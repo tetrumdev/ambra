@@ -88,3 +88,23 @@ export function editUpcoming(queue: QueueSnapshot, revision: number, expected: n
   if (action === "remove") return { ...queue, upcoming: queue.upcoming.filter((_, at) => at !== index) };
   return { ...queue, history: archive(queue), current: entry, upcoming: queue.upcoming.slice(index + 1) };
 }
+
+const entryKey = (item: QueueItem) => `${item.source?.kind ?? ""}:${item.source?.id ?? ""}:${item.source?.entryId ?? ""}:${item.globalTrackId}`;
+
+/**
+ * How the queue reached its current song, as on desktop (useQueueStep): 1 moving ahead through
+ * it, -1 going back, 0 when it was replaced (something else played, a shuffle).
+ */
+export function queueStep(before: QueueSnapshot | null | undefined, after: QueueSnapshot | null | undefined): -1 | 0 | 1 {
+  const current = after?.current;
+  if (!before || !current) return 0;
+  const key = entryKey(current);
+  const was = before.upcoming.map(entryKey);
+  const now = after.upcoming.map(entryKey);
+  const ahead = was.indexOf(key);
+  // Ahead: what was queued after it is still next, though more may have been added after.
+  if (ahead >= 0 && was.slice(ahead + 1).every((item, index) => now[index] === item)) return 1;
+  // Back: it was played before, and what was queued still comes last.
+  if ((before.history ?? []).some(item => entryKey(item) === key) && was.every((item, index) => now[now.length - was.length + index] === item)) return -1;
+  return 0;
+}

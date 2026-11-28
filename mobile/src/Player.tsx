@@ -47,6 +47,7 @@ import { LyricsView } from "./LyricsView";
 import { prefetchLyrics } from "./useLyrics";
 import { playerTiming } from "./playerMotion";
 import { Progress } from "./Progress";
+import { queueStep } from "./queueModel";
 import { SongText } from "./SongText";
 import { Swirl } from "./Swirl";
 import { Icon } from "./Icons";
@@ -113,7 +114,13 @@ function LiveProgress({ view, duration, active, disabled, onSeek }: {
   onSeek: (seconds: number) => void;
 }) {
   const position = usePosition(active && !!view?.playing && !view.buffering, view?.positionSeconds ?? 0, duration);
-  return <Progress position={position} duration={duration} revision={view?.revision ?? 0} disabled={disabled} onSeek={onSeek} />;
+  // How the queue got to this song, worked out once when it changes.
+  const queue = view?.queue ?? null;
+  const songKey = queue?.current?.globalTrackId;
+  const [song, setSong] = useState<{ key: string | undefined; queue: SessionView["queue"] | null; step: -1 | 0 | 1 }>({ key: songKey, queue, step: 0 });
+  if (songKey !== undefined && songKey !== song.key) setSong({ key: songKey, queue, step: queueStep(song.queue, queue) });
+  else if (queue !== song.queue) setSong({ ...song, queue });
+  return <Progress position={position} duration={duration} revision={view?.revision ?? 0} disabled={disabled} onSeek={onSeek} songKey={songKey} step={song.key === songKey ? song.step : 0} />;
 }
 
 /**
