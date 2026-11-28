@@ -74,6 +74,12 @@ export function lyricScrollSettled(state: LyricScrollMotion, target: LyricScroll
     && ripple.value === target.offset && ripple.velocity === 0 && ripple.pending === ripple.goal);
 }
 
+/** A seek, not the clock running: back more than a moment or ahead faster than it plays. */
+export function lyricTimeJumped(previous: number, time: number) {
+  "worklet";
+  return Number.isFinite(previous) && (time < previous - 50 || time - previous > 350);
+}
+
 export function shouldAdvanceLyricRow(previous: { time: number; moving: boolean }, time: number, active: boolean, seconds: number) {
   "worklet";
   const snap = !Number.isFinite(previous.time) || time < previous.time - 50 || time - previous.time > Math.max(350, seconds * 1000 + 150);
