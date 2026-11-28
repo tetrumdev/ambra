@@ -56,6 +56,8 @@ export type PhoneDownload = {
 type Downloads = {
   phone: ReadonlyMap<string, PhoneDownload>;
   server: ReadonlySet<string>;
+  /** The server's downloads kept as FLAC, which the phone plays as HLS. */
+  serverFlac: ReadonlySet<string>;
   jobs: DownloadJob[];
   /** What this phone is downloading right now. */
   active: { done: number; total: number; current: string | null } | null;
@@ -66,7 +68,7 @@ type Downloads = {
 /** A playlist, album or mix sent to this phone, its songs in order. */
 export type DownloadedCollection = { id: string; kind: "playlist" | "album" | "mix"; title: string; trackIds: string[] };
 
-let state: Downloads = { phone: new Map(), server: new Set(), jobs: [], active: null, collections: [] };
+let state: Downloads = { phone: new Map(), server: new Set(), serverFlac: new Set(), jobs: [], active: null, collections: [] };
 const listeners = new Set<() => void>();
 function publish(change: Partial<Downloads>) {
   state = { ...state, ...change };
@@ -80,6 +82,7 @@ const DOWNLOADABLE = new Set(["tidal", "qobuz", "spotify"]);
 export const isDownloadable = (id: string) => DOWNLOADABLE.has(id.split(":", 1)[0]);
 export const onPhone = (id: string) => state.phone.has(id);
 export const onServer = (id: string) => state.server.has(id);
+export const flacOnServer = (id: string) => state.serverFlac.has(id);
 /** How a song row marks it: downloading now, or saved here in Hi-Res or other quality (Qobuz's check). */
 export type DownloadMark = "downloading" | "hiRes" | "saved" | null;
 function markOf(id: string): DownloadMark {
@@ -142,8 +145,8 @@ let jobPoll: ReturnType<typeof setTimeout> | undefined;
 export async function refreshServerDownloads() {
   clearTimeout(jobPoll);
   try {
-    const body = await request<{ entries: { id: string }[]; jobs: DownloadJob[] }>("/api/downloads", { timeoutMs: 10_000 });
-    publish({ server: new Set(body.entries.map(entry => entry.id)), jobs: body.jobs });
+    const body = await request<{ entries: { id: string; container?: string }[]; jobs: DownloadJob[] }>("/api/downloads", { timeoutMs: 10_000 });
+    publish({ server: new Set(body.entries.map(entry => entry.id)), serverFlac: new Set(body.entries.filter(entry => entry.container === "flac").map(entry => entry.id)), jobs: body.jobs });
     if (body.jobs.some(job => !job.finished)) jobPoll = setTimeout(() => void refreshServerDownloads(), 2000);
   } catch { /* Offline: keep what was last known. */ }
 }

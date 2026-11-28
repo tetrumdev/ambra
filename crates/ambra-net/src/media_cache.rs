@@ -106,18 +106,19 @@ enum Kind {
 fn classify(path: &str) -> Option<(Kind, String)> {
     let route = path.split('?').next().unwrap_or(path);
     let parts: Vec<&str> = route.trim_start_matches('/').split('/').collect();
-    match parts.as_slice() {
-        ["api", "providers", provider, "tracks", track, rest @ ..] => {
-            let group = format!("/api/providers/{provider}/tracks/{track}");
-            match rest {
-                ["stream"] => Some((Kind::Progressive, group)),
-                ["playlist.m3u8"] => Some((Kind::Playlist, group)),
-                ["dash", "init"] => Some((Kind::Segment, group)),
-                ["dash", number] if number.bytes().all(|byte| byte.is_ascii_digit()) => Some((Kind::Segment, group)),
-                _ => None,
-            }
-        }
-        ["api", "music", "local", "files", id] => Some((Kind::Progressive, format!("/api/music/local/files/{id}"))),
+    let (group, rest, download) = match parts.as_slice() {
+        ["api", "providers", provider, "tracks", track, rest @ ..] => (format!("/api/providers/{provider}/tracks/{track}"), rest, false),
+        // The server's own downloads, as one file or as HLS, are read ahead like a stream.
+        ["api", "downloads", "play", provider, track, rest @ ..] => (format!("/api/downloads/play/{provider}/{track}"), rest, true),
+        ["api", "music", "local", "files", id] => return Some((Kind::Progressive, format!("/api/music/local/files/{id}"))),
+        _ => return None,
+    };
+    match rest {
+        [] if download => Some((Kind::Progressive, group)),
+        ["stream"] if !download => Some((Kind::Progressive, group)),
+        ["playlist.m3u8"] => Some((Kind::Playlist, group)),
+        ["dash", "init"] => Some((Kind::Segment, group)),
+        ["dash", number] if number.bytes().all(|byte| byte.is_ascii_digit()) => Some((Kind::Segment, group)),
         _ => None,
     }
 }
@@ -523,6 +524,10 @@ mod tests {
         assert!(matches!(classify("/api/providers/tidal/tracks/9/dash/12"), Some((Kind::Segment, group)) if group == "/api/providers/tidal/tracks/9"));
         assert!(matches!(classify("/api/providers/tidal/tracks/9/dash/init?x"), Some((Kind::Segment, _))));
         assert!(matches!(classify("/api/music/local/files/abc"), Some((Kind::Progressive, _))));
+        assert!(matches!(classify("/api/downloads/play/qobuz/7?access_token=x"), Some((Kind::Progressive, group)) if group == "/api/downloads/play/qobuz/7"));
+        assert!(matches!(classify("/api/downloads/play/qobuz/7/playlist.m3u8"), Some((Kind::Playlist, _))));
+        assert!(matches!(classify("/api/downloads/play/qobuz/7/dash/3"), Some((Kind::Segment, group)) if group == "/api/downloads/play/qobuz/7"));
+        assert!(classify("/api/downloads/play/qobuz/7/stream").is_none());
         assert!(classify("/api/music/local/files/abc/palette").is_none());
         assert!(classify("/api/providers/tidal/tracks/9/metadata").is_none());
         assert!(classify("/api/session").is_none());

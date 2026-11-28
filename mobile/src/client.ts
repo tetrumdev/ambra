@@ -844,7 +844,11 @@ export function prefetchMedia(source: string) {
  * (server `qobuz_hls.rs`): Apple's player can't seek inside a FLAC file, and lands far from
  * where it says it is.
  */
-export const phonePlaybackSource = (source: string) => source.replace(/(\/api\/providers\/qobuz\/tracks\/[^/?#]+)\/stream(?=$|[?#])/, "$1/playlist.m3u8");
+export const phonePlaybackSource = (source: string, serverFlac: (id: string) => boolean = () => false) => source
+  .replace(/(\/api\/providers\/qobuz\/tracks\/[^/?#]+)\/stream(?=$|[?#])/, "$1/playlist.m3u8")
+  // The server's own FLAC downloads too; anything else it keeps isn't served that way.
+  .replace(/(\/api\/downloads\/play\/([^/?#]+)\/([^/?#]+))(?=$|[?#])/, (whole, path: string, provider: string, id: string) =>
+    serverFlac(`${provider}:${decodeURIComponent(id)}`) ? `${path}/playlist.m3u8` : whole);
 
 export function phoneMediaUrl(source: string) {
   const path = phoneMediaPath(source);
