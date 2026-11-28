@@ -45,8 +45,10 @@ const albumKey = (track: Track) => JSON.stringify([track.provider, track.albumId
 /** How long a song's cover may load before a smaller copy stands in for it. */
 const COVER_WAIT_MS = 500;
 
-export function AlbumArtwork({ track, active, layout = "center", resting = false, direction }: ArtworkProps & {
+export function AlbumArtwork({ track, active, layout = "center", resting = false, direction, paused = false }: ArtworkProps & {
   active: boolean;
+  /** Shrinks the cover a little, as the phone does. */
+  paused?: boolean;
   layout?: "center" | "lyrics";
   /** The lyrics left on their own at the end of the vocals, or are returning on their own with the next song, so the cover drifts instead of gliding. */
   resting?: boolean;
@@ -195,7 +197,7 @@ export function AlbumArtwork({ track, active, layout = "center", resting = false
   const drop = (id: number) => setLayers((current) => current.filter((layer) => layer.id !== id || !layer.leaving));
 
   return (
-    <div id="albumCover" ref={cover} data-active={active} data-layout={layout} data-empty={!track} aria-hidden={!active}>
+    <div id="albumCover" ref={cover} data-active={active} data-paused={paused && !!track} data-layout={layout} data-empty={!track} aria-hidden={!active}>
       <div ref={shadow} className="coverGlow" data-tone="shadow" />
       <div ref={halo} className="coverGlow" data-tone="halo" />
       {layers.map((layer) => (

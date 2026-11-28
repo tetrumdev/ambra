@@ -13,6 +13,7 @@ export const finishDownloadActivity = (total: number) => native?.finish(total).c
 const volume = requireOptionalNativeModule<{
   get(): number;
   set(volume: number): Promise<void>;
+  showSlider?(shown: boolean): Promise<void>;
   addListener(event: "onChange", listener: (event: { volume: number }) => void): { remove(): void };
 }>("AmbraVolume");
 export const systemVolume = volume ? () => volume.get() : undefined;
@@ -21,4 +22,10 @@ export const setSystemVolume = volume ? (level: number) => { void volume.set(lev
 export function subscribeSystemVolume(listener: (volume: number) => void) {
   const subscription = volume?.addListener("onChange", event => listener(event.volume));
   return () => subscription?.remove();
+}
+
+/** While the app's own slider for this phone is on screen, iOS doesn't also show its volume overlay. */
+export function hideSystemVolumeOverlay() {
+  void volume?.showSlider?.(true).catch(() => {});
+  return () => { void volume?.showSlider?.(false).catch(() => {}); };
 }

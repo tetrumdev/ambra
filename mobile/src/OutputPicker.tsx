@@ -8,7 +8,7 @@ import {
 import { Icon } from "./Icons";
 import { phoneEndpointInfo, phoneLatencyMs, setPhoneLatencyMs, subscribePhoneEndpoint, subscribePhoneLatency } from "./phoneEndpoint";
 import { PHONE_DEVICE_ID } from "./phonePlayback";
-import { subscribeSystemVolume } from "../modules/ambra-activity/src";
+import { hideSystemVolumeOverlay, subscribeSystemVolume } from "../modules/ambra-activity/src";
 import { Sheet } from "./Sheet";
 import { VolumeSlider } from "./shell/Slider";
 import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
@@ -192,6 +192,7 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
                 label={row.syncs ? `Play on ${row.output.deviceName} too` : `Update Ambra on ${row.output.endpointName} to play in step`} onPress={() => toggle(row.output)} />}
             </View>
             {on && !row.offline && <VolumeSlider value={level} label={`${row.output.deviceName} volume`} onChange={value => setVolume(row.output, value)} />}
+            {on && !row.offline && row.phone && <SystemVolumeOverlayHidden />}
             {on && row.phone && playing.length > 1 && <PhoneDelay />}
           </View>;
         })}
@@ -283,3 +284,9 @@ const styles = StyleSheet.create({
   delaySign: { fontFamily: fonts.sans, color: colors.text, fontSize: 18, fontWeight: "600" },
   delayValue: { minWidth: 58, textAlign: "center", fontFamily: fonts.sans, color: colors.text, fontSize: textSize.small, fontVariant: ["tabular-nums"] },
 });
+
+/** Two bars showing the same level would be one too many. */
+function SystemVolumeOverlayHidden() {
+  useEffect(() => hideSystemVolumeOverlay(), []);
+  return null;
+}

@@ -107,3 +107,10 @@ test("a player that can swap songs keeps playing them, so iOS keeps the audio se
   expect(created[0].player.playing).toBe(true);
   expect(playback.status().currentSource).toBe("/api/b");
 });
+
+test("a lyric line not laid out yet is glided toward from the spacing of the ones that are", async () => {
+  const { estimatedCell } = await import("../src/lyricsAnimation");
+  const measured = new Map([[4, { top: 400, height: 90 }], [6, { top: 600, height: 90 }]]);
+  expect(estimatedCell(measured, 20)).toEqual({ top: 2000, height: 90 });
+  expect(estimatedCell(new Map(), 3)).toBeUndefined();
+});

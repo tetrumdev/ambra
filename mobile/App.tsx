@@ -23,6 +23,7 @@ import { useOfflineSession } from "./src/offlineSession";
  * server plays on (it's downloaded ahead) and the switch waits for it to stop.
  */
 const OFFLINE_AFTER_MS = 5_000;
+const TICK_MS = 2000;
 
 /** TEMPORARY: unsent playback diagnostics, kept on disk across restarts. */
 const DIAGNOSTICS_FILE = `${FileSystem.documentDirectory}ambra-diagnostics.json`;
@@ -66,7 +67,16 @@ export default function App() {
   }, [paired]);
   useEffect(() => {
     if (unreachableSince === null) return;
-    const timer = setInterval(() => setNow(Date.now()), 2000);
+    let last = Date.now();
+    const timer = setInterval(() => {
+      const at = Date.now();
+      // The timer stood still: iOS had the app asleep, which isn't time spent out of reach.
+      // Woken by the lock screen's play, the connection gets its own chance to answer before
+      // downloads take over; taking over released the phone's player, so play did nothing.
+      if (at - last > TICK_MS * 2) setUnreachableSince(at);
+      last = at;
+      setNow(at);
+    }, TICK_MS);
     return () => clearInterval(timer);
   }, [unreachableSince]);
   useEffect(() => {
