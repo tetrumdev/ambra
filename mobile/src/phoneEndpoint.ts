@@ -6,8 +6,8 @@ import * as SecureStore from "expo-secure-store";
 import { type SessionView, Unpaired, clientId, command, currentTrack, endpointRequest, phoneMediaUrl, phonePlaybackSource, playingOutputs, prefetchMedia, refreshSession, sampleSyncClock, sessionView, setLocalControl, setLocalPlayback, subscribe, syncClockOffset } from "./client";
 import { PHONE_DEVICE_ID, PhonePlayback } from "./phonePlayback";
 import { diag } from "./diagnostics";
-import { phonePlayableDownload, phoneUrlForSource } from "./downloads";
-import { setSystemVolume, systemVolume } from "../modules/ambra-activity/src";
+import { flacOnServer, phonePlayableDownload, phoneUrlForSource } from "./downloads";
+import { playerSync, setSystemVolume, systemVolume } from "../modules/ambra-activity/src";
 
 export type PhoneEndpointInfo = { id: string; name: string; ready: boolean; error: string | null };
 
@@ -149,12 +149,13 @@ export function followPhoneOutput() {
         return created;
       },
       activate: () => configureAudioSession(true),
+      exactStart: playerSync ?? undefined,
       // A song downloaded to this phone plays from that copy, sparing the network.
       mediaUrl: source => {
         const download = phoneUrlForSource(source);
-        return download ? phonePlayableDownload(download) : phoneMediaUrl(phonePlaybackSource(source));
+        return download ? phonePlayableDownload(download) : phoneMediaUrl(phonePlaybackSource(source, flacOnServer));
       },
-      prefetch: source => { if (!phoneUrlForSource(source)) prefetchMedia(phonePlaybackSource(source)); },
+      prefetch: source => { if (!phoneUrlForSource(source)) prefetchMedia(phonePlaybackSource(source, flacOnServer)); },
       metadata,
       ownsOutput,
       changed,

@@ -1,4 +1,12 @@
 {
-  "platforms": ["apple"],
-  "apple": { "modules": ["AmbraActivityModule", "AmbraVolumeModule"] }
+  "platforms": [
+    "apple"
+  ],
+  "apple": {
+    "modules": [
+      "AmbraActivityModule",
+      "AmbraVolumeModule",
+      "AmbraSyncModule"
+    ]
+  }
 }

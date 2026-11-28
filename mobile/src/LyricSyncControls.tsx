@@ -1,10 +1,20 @@
 import { useEffect, useState } from "react";
 import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming, type EntryAnimationsValues } from "react-native-reanimated";
 import type { LyricSync } from "./lyricSync";
 import { Touchable } from "./Touchable";
 import { Icon } from "./Icons";
 import { fonts, colors, radius, space, textSize } from "./theme";
+
+/** Desktop's lyricsControlsFade and lyricsResumeAppear: a 250 ms fade, rising `rise` points as it comes. */
+const controlsAppear = (rise: number) => (_values: EntryAnimationsValues) => {
+  "worklet";
+  const timing = { duration: 250, easing: Easing.bezier(0.25, 0.1, 0.25, 1) };
+  return {
+    initialValues: { opacity: 0, transform: [{ translateY: rise }] },
+    animations: { opacity: withTiming(1, timing), transform: [{ translateY: withTiming(0, timing) }] },
+  };
+};
 
 export function LyricSyncControls({ value, loaded, error, following, plain, height, playing, onResume, onResync, onNudge, onReset, onToggle }: {
   value: LyricSync & { auto?: boolean }; loaded: boolean; error: string | null; following: boolean; plain: boolean; height: number; playing: boolean;
@@ -33,7 +43,7 @@ export function LyricSyncControls({ value, loaded, error, following, plain, heig
   return <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
     {open && <>
       <Pressable accessibilityLabel="Close lyric timing" accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} />
-      <View accessibilityViewIsModal onAccessibilityEscape={() => setOpen(false)} style={styles.panel}>
+      <Animated.View entering={controlsAppear(0)} accessibilityViewIsModal onAccessibilityEscape={() => setOpen(false)} style={styles.panel}>
         <ScrollView scrollsToTop={false} style={{ maxHeight: Math.max(120, height - 72) }} contentContainerStyle={styles.panelContent}>
           <Text style={styles.title}>Lyric timing</Text>
           <Text style={styles.detail}>{timing}</Text>
@@ -45,17 +55,21 @@ export function LyricSyncControls({ value, loaded, error, following, plain, heig
           <Touchable accessibilityRole="button" disabled={!loaded} onPress={() => { onToggle(); setOpen(false); }} style={styles.action}><Text style={styles.label}>{value.unsynced ? "Turn sync back on" : "Turn sync off for this song"}</Text></Touchable>
           {!!(failure || error) && <Text accessibilityRole="alert" style={styles.failure}>{failure || error}</Text>}
         </ScrollView>
-      </View>
+      </Animated.View>
     </>}
-    {!plain && !following && <Touchable accessibilityRole="button" accessibilityLabel="Return to current lyric" scale={0.96} onPress={onResume} style={styles.resume}><Icon name="lyrics" size={15} /><Text style={styles.label}>Live lyrics</Text></Touchable>}
-    <Animated.View style={[styles.sync, quietStyle]}>
-      <Touchable accessibilityRole="button" accessibilityLabel="Adjust lyric sync" accessibilityState={{ expanded: open }} hitSlop={8} scale={0.9} onPress={() => setOpen(value => !value)} style={styles.control}><Text style={styles.small}>Sync</Text></Touchable>
+    {!plain && !following && <Animated.View entering={controlsAppear(5)} style={styles.resumeSlot} pointerEvents="box-none"><Touchable accessibilityRole="button" accessibilityLabel="Return to current lyric" scale={0.96} onPress={onResume} style={styles.resume}><Icon name="lyrics" size={15} /><Text style={styles.label}>Live lyrics</Text></Touchable></Animated.View>}
+    {/* The fade in and the step back while playing are separate layers, so neither undoes the other. */}
+    <Animated.View entering={controlsAppear(0)} style={styles.sync}>
+      <Animated.View style={quietStyle}>
+        <Touchable accessibilityRole="button" accessibilityLabel="Adjust lyric sync" accessibilityState={{ expanded: open }} hitSlop={8} scale={0.9} onPress={() => setOpen(value => !value)} style={styles.control}><Text style={styles.small}>Sync</Text></Touchable>
+      </Animated.View>
     </Animated.View>
   </View>;
 }
 
 const styles = StyleSheet.create({
-  resume: { position: "absolute", bottom: 8, alignSelf: "center", minHeight: 40, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: space.sm, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.14)", backgroundColor: "rgba(30,30,30,0.7)" },
+  resumeSlot: { position: "absolute", bottom: 8, alignSelf: "center" },
+  resume: { minHeight: 40, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: space.sm, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.14)", backgroundColor: "rgba(30,30,30,0.7)" },
   sync: { position: "absolute", bottom: 12, right: 18 },
   control: { minHeight: 28, paddingHorizontal: 11, justifyContent: "center", borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.14)", backgroundColor: "rgba(30,30,30,0.6)" },
   small: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "500" },

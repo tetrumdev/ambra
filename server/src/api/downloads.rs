@@ -126,7 +126,7 @@ impl Downloads {
         }
     }
 
-    fn store(&self) -> Result<&Store, ApiError> {
+    pub(super) fn store(&self) -> Result<&Store, ApiError> {
         self.store.as_ref().map_err(|error| ApiError::service_unavailable(error.clone()))
     }
 
@@ -188,6 +188,10 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/downloads/clients/{client_id}/progress", post(progress))
         .route("/api/downloads/source/{provider}/{track_id}", get(source))
         .route("/api/downloads/play/{provider}/{track_id}", get(play))
+        // The phone plays FLAC downloads as HLS, which Apple's player can seek exactly (qobuz_hls).
+        .route("/api/downloads/play/{provider}/{track_id}/playlist.m3u8", get(play_playlist))
+        .route("/api/downloads/play/{provider}/{track_id}/dash/init", get(play_initialization))
+        .route("/api/downloads/play/{provider}/{track_id}/dash/{segment}", get(play_segment))
 }
 
 /// Starts the worker that saves songs on the server, one at a time.
@@ -549,6 +553,33 @@ async fn play(
         Some(entry) => decrypted_response(&state, entry.file, false, Some(&headers), &entry.mime_type),
         None => stream_track(State(state), Path((provider, track_id)), headers).await,
     }
+}
+
+/// The server's FLAC download of a track, for the HLS routes; anything else isn't served as HLS.
+fn flac_download(state: &AppState, provider: &str, track_id: &str) -> Result<String, ApiError> {
+    let id = format!("{}:{track_id}", provider_slug(parse_provider(provider)?));
+    match state.downloads.server_entry(&id) {
+        Some(entry) if entry.container == "flac" => Ok(entry.file),
+        _ => Err(ApiError::not_found(format!("{id} isn't downloaded as FLAC on the server"))),
+    }
+}
+
+async fn play_playlist(
+    State(state): State<AppState>,
+    Path((provider, track_id)): Path<(String, String)>,
+    access: Option<Extension<crate::access::MediaAccessToken>>,
+) -> Result<Response, ApiError> {
+    let file = flac_download(&state, &provider, &track_id)?;
+    let query = access.as_ref().map_or_else(String::new, |Extension(token)| format!("?{}={}", crate::access::TOKEN_PARAMETER, urlencoding::encode(&token.0)));
+    super::qobuz_hls::download_playlist(&state, &file, &query).await
+}
+
+async fn play_initialization(State(state): State<AppState>, Path((provider, track_id)): Path<(String, String)>) -> Result<Response, ApiError> {
+    super::qobuz_hls::download_initialization(&state, &flac_download(&state, &provider, &track_id)?).await
+}
+
+async fn play_segment(State(state): State<AppState>, Path((provider, track_id, segment)): Path<(String, String, u32)>) -> Result<Response, ApiError> {
+    super::qobuz_hls::download_segment(&state, &flac_download(&state, &provider, &track_id)?, segment).await
 }
 
 fn decrypted_response(
