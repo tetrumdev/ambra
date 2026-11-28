@@ -23,6 +23,7 @@ import { colors, fonts, radius, space, textSize } from "./theme";
 // MaskedView 0.3.2's constructor intersection loses component props with TypeScript 6.
 const FadeMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
 const sources = { amll: "AMLL TTML DB", "lrc.red": "lrc.red", lrclib: "LRCLIB" };
+const PAUSE_SLOT = 56;
 // CSS `ease`, matching the desktop line and group fades.
 const lyricEase = Easing.bezier(0.25, 0.1, 0.25, 1);
 
@@ -241,7 +242,12 @@ const Group = memo(function Group({ block, index, distance, side, following, tim
     if (target !== previous) fade.set(withTiming(target, { duration: reduced ? 150 : 500, easing: lyricEase }));
   });
   const style = useAnimatedStyle(() => ({ opacity: fade.get() }));
-  if (block.kind === "pause") return <Animated.View accessible={side === 0} accessibilityLabel="Instrumental break" style={[{ height: side === 0 ? 56 : 0, overflow: "hidden" }, style, rippleStyle]}><View style={styles.dots}>{[0, 1, 2].map(dotIndex => <PauseDot key={dotIndex} index={dotIndex} {...{ block, time, reduced }} running={running && side === 0} />)}</View></Animated.View>;
+  // A break's slot opens and closes gradually, so the lines around it ease apart and back
+  // together instead of jumping; its dots keep animating until they've faded out.
+  const slot = useSharedValue(side === 0 ? PAUSE_SLOT : 0);
+  useEffect(() => { slot.set(withTiming(side === 0 ? PAUSE_SLOT : 0, { duration: reduced ? 0 : 450, easing: lyricEase })); }, [side, reduced, slot]);
+  const slotStyle = useAnimatedStyle(() => ({ height: slot.get() }));
+  if (block.kind === "pause") return <Animated.View accessible={side === 0} accessibilityLabel="Instrumental break" style={[{ overflow: "hidden" }, slotStyle, style, rippleStyle]}><View style={styles.dots}>{[0, 1, 2].map(dotIndex => <PauseDot key={dotIndex} index={dotIndex} {...{ block, time, reduced }} running={running && distance <= 1} />)}</View></Animated.View>;
   return <Animated.View style={[styles.group, style, rippleStyle]}>{block.rows.map((row, rowIndex) => <Row key={row.id} {...{ row, time, fontSize, plain, reduced, offset, disabled, onSeek }} animate={running && distance <= 2} past={side < 0} wrapBlock={rowIndex === 0 && row.kind === "lead" ? index : undefined} />)}</Animated.View>;
 });
 
