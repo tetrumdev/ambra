@@ -43,6 +43,14 @@
 
 /* As on the phone, the cover steps back while paused. Its layers shrink rather than the cover,
    whose transform places it and glides it between layouts; `scale` adds to their own motion. */
+/* An explicit 1 rather than `none`, so the step back starts from a number and glides. */
+#albumCover > * {
+    scale: 1;
+    /* Kept on their own compositor layers, so the step back neither repaints the masked glows each
+       frame nor waits on promoting them, which stalled a pause's first frames. */
+    will-change: scale;
+}
+
 #albumCover[data-paused="true"] > * {
     scale: 0.9;
 }
