@@ -24,6 +24,14 @@ type Host = {
   changed(): void;
   /** The server's clock less this phone's monotonic one (`performance.now`), when known. */
   serverOffset?(): number | null;
+  /**
+   * The exact start of a synced group (AVPlayer's preroll and host-clock start); without it the
+   * phone starts with play() and rejoins with seeks, which land a few hundred ms off.
+   */
+  exactStart?: {
+    prepare(player: PhonePlayer, position: number): Promise<void>;
+    startAt(player: PhonePlayer, position: number, delayMs: number, rate: number): Promise<{ lateMs: number; prepareMs: number; startsInMs: number }>;
+  };
   /** How long sound takes from the player to the ear: the listener's setting for this phone. */
   outputLatencyMs?(): number;
   /** The system volume (0 to 1), as the phone's buttons set it; without one, the player's own is used. */
@@ -37,6 +45,8 @@ const START_LATENCY_MS = 60;
 const SYNC_CHECK_MS = 200;
 /** Seeks to rejoin the group are at least this far apart, so one can land before the next. */
 const REALIGN_COOLDOWN_MS = 1500;
+/** How far ahead an exact rejoin is first planned, before it's learned. */
+const DEFAULT_PREPARE_MS = 300;
 /** Learned per seek: how long a seek takes to take effect. */
 const DEFAULT_SEEK_LATENCY_MS = 80;
 
@@ -90,6 +100,8 @@ export class PhonePlayback {
   private syncTimer: ReturnType<typeof setInterval> | null = null;
   private seekLatencyMs = DEFAULT_SEEK_LATENCY_MS;
   private realigning = false;
+  /** Learned: how long an exact restart takes to get ready, so a rejoin is planned that far ahead. */
+  private prepareMs = DEFAULT_PREPARE_MS;
   private realignedAt = -Infinity;
   /** The player's position at the last check, to tell playing from stalled. */
   private progress: { time: number; at: number } | null = null;
@@ -133,9 +145,17 @@ export class PhonePlayback {
     this.intendedPlaying = true;
   }
 
-  private held(epoch: number) {
+  private async held(epoch: number) {
     if (this.sync?.epoch !== epoch || this.sync.anchor) return;
-    this.player?.pause();
+    const player = this.player;
+    player?.pause();
+    // Ready only once in place and prepared, so the group's start is a start and nothing more.
+    if (player && this.host.exactStart) {
+      const started = performance.now();
+      await this.host.exactStart.prepare(player, player.currentTime).catch(() => {});
+      this.diag("sync_prepared", { tookMs: Math.round(performance.now() - started) });
+    }
+    if (this.sync?.epoch !== epoch || this.sync.anchor || this.player !== player) return;
     this.sync.ready = true;
     this.host.changed();
   }
@@ -184,7 +204,20 @@ export class PhonePlayback {
       player.play();
       this.host.changed();
     };
-    if (wait > 0) {
+    const exact = this.host.exactStart;
+    if (exact) {
+      // AVPlayer starts on the host clock when the group does, from where it was prepared while
+      // held (or, late, as far into the song as the group is by then). `begin` only tells the
+      // player's bookkeeping it plays; it runs once the start has happened, or as a fallback.
+      const ahead = atMs - latency - performance.now();
+      sync.startTimer = setTimeout(begin, Math.max(0, ahead) + 1000);
+      void exact.startAt(player, position, ahead, 1).then(started => {
+        this.diag("sync_exact_start", { lateMs: Math.round(started.lateMs), prepareMs: Math.round(started.prepareMs), startsInMs: Math.round(started.startsInMs) });
+        if (this.sync !== sync || this.player !== player || !sync.startTimer) return;
+        clearTimeout(sync.startTimer);
+        sync.startTimer = setTimeout(begin, Math.max(0, started.startsInMs) + 30);
+      }).catch(() => {});
+    } else if (wait > 0) {
       // In place now, so starting is only a play().
       if (Math.abs(player.currentTime - position) > 0.02) void this.seek(player, position, "sync_start");
       sync.startTimer = setTimeout(begin, wait);
@@ -202,6 +235,20 @@ export class PhonePlayback {
     this.realigning = true;
     try {
       const latency = (this.host.outputLatencyMs?.() ?? 0);
+      const exact = this.host.exactStart;
+      if (exact) {
+        // Stops, lands exactly and starts again on the timeline a moment from now: one short gap
+        // that lands where the group is, instead of a seek that resumes a few hundred ms behind.
+        const ahead = this.prepareMs;
+        const started = await exact.startAt(player, Math.max(0, positionAt(sync.anchor, performance.now() + ahead + latency)), ahead, 1);
+        this.prepareMs = Math.min(800, Math.max(120, this.prepareMs * 0.7 + (started.prepareMs + 60) * 0.3));
+        this.diag("sync_exact_realign", { lateMs: Math.round(started.lateMs), prepareMs: Math.round(started.prepareMs), startsInMs: Math.round(started.startsInMs) });
+        // Measured only once it plays again.
+        await new Promise(resolve => setTimeout(resolve, Math.max(0, started.startsInMs) + 100));
+        this.progress = null;
+        sync.trim.reset();
+        return;
+      }
       const target = positionAt(sync.anchor, performance.now() + this.seekLatencyMs + latency);
       const asked = performance.now();
       await this.seek(player, Math.max(0, target), "sync_realign");
@@ -227,7 +274,7 @@ export class PhonePlayback {
       const now = performance.now();
       if (this.intendedPlaying && !this.ended && this.native?.isLoaded && !this.native.isBuffering && now - this.realignedAt >= REALIGN_COOLDOWN_MS) {
         this.realignedAt = now;
-        player.play();
+        if (!this.host.exactStart) player.play();
         void this.realign(player, sync);
       }
       return;
@@ -517,7 +564,7 @@ export class PhonePlayback {
     if (holding) this.hold(epoch);
     else if (["load_native_audio", "seek_native_audio", "play_native_audio", "pause_native_audio"].includes(command)) this.clearSync();
     const result = await this.run(command, args, holding);
-    if (holding) this.held(epoch);
+    if (holding) await this.held(epoch);
     return result;
   }
 

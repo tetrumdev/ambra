@@ -29,3 +29,14 @@ export function hideSystemVolumeOverlay() {
   void volume?.showSlider?.(true).catch(() => {});
   return () => { void volume?.showSlider?.(false).catch(() => {}); };
 }
+
+/**
+ * A synced group's exact start (AVPlayer's preroll and host-clock start), for an expo-audio
+ * player; absent in Expo Go and on Android, where the group falls back to play() and seeks.
+ */
+export const playerSync = requireOptionalNativeModule<{
+  /** Seeks exactly to `position` and prepares to play there, paused. */
+  prepare(player: object, position: number): Promise<void>;
+  /** Song position `position` is heard `delayMs` from now, playing at `rate`; later and further on if getting there takes longer. */
+  startAt(player: object, position: number, delayMs: number, rate: number): Promise<{ lateMs: number; prepareMs: number; startsInMs: number }>;
+}>("AmbraSync");

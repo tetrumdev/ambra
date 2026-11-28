@@ -14,6 +14,7 @@ import { CompactBar, PageHeader, useFrontPageScroll, useNavigation } from "./nav
 import { useDownloads } from "./downloads";
 import { signIn, signOut } from "./playlistTools";
 import { refreshLibrary } from "./library";
+import { setLyricBlur, useLyricBlur } from "./lyricBlur";
 import { colors, fonts, radius, space, textSize } from "./theme";
 
 // As desktop's Server settings name them. pwnat needs raw sockets, which phones don't allow.
@@ -32,6 +33,7 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const front = useFrontPageScroll(list);
   const { phone, active } = useDownloads();
+  const lyricBlur = useLyricBlur();
   const downloadedBytes = [...phone.values()].reduce((sum, entry) => sum + entry.sizeBytes, 0);
   const enabled = useSyncExternalStore(subscribeServicePreferences, servicePreferences);
   const [server, setServer] = useState("Selected server");
@@ -128,6 +130,14 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
       <Button title="Cancel" onPress={cancelSignIn} style={styles.button} />
     </View>}
     {serviceMessage && <Text accessibilityRole="alert" style={styles.note}>{serviceMessage}</Text>}
+    <Text accessibilityRole="header" style={styles.sectionTitle}>Lyrics</Text>
+    <View style={[styles.card, styles.service]}>
+      <View style={styles.serviceText}>
+        <Text style={styles.name}>Blur distant lines</Text>
+        <Text style={styles.detail}>As on desktop. Turn off if lyrics stutter on this phone.</Text>
+      </View>
+      <Switch accessibilityLabel="Blur distant lyric lines" value={lyricBlur} onValueChange={value => { void setLyricBlur(value).catch(() => {}); }} trackColor={{ false: "#262626", true: "#876428" }} thumbColor={colors.text} />
+    </View>
     <Text accessibilityRole="header" style={styles.sectionTitle}>Downloads</Text>
     <View style={styles.card}>
       <Text style={styles.name}>{phone.size} {phone.size === 1 ? "song" : "songs"} on this phone</Text>

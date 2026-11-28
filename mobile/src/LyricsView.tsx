@@ -2,7 +2,7 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, ty
 import { AccessibilityInfo, ActivityIndicator, AppState, StyleSheet, Text, View, useWindowDimensions, type TextStyle, type ViewProps } from "react-native";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
-import Animated, { Easing, FadeInRight, FadeOutLeft, useAnimatedReaction, useAnimatedStyle, useFrameCallback, useSharedValue, withTiming, type FrameInfo, type SharedValue } from "react-native-reanimated";
+import Animated, { Easing, useAnimatedReaction, withDelay, type EntryAnimationsValues, type ExitAnimationsValues, useAnimatedStyle, useFrameCallback, useSharedValue, withTiming, type FrameInfo, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { needsLyricsRetry, type TrackLyrics } from "../../desktop/src/utils/lyricsWire";
 import { lyricActive } from "../../desktop/src/utils/lyricsTiming";
@@ -14,6 +14,7 @@ import { useLyrics } from "./useLyrics";
 import { lyricPositionMs, nudgeLyricSync } from "./lyricSync";
 import { useLyricSync } from "./useLyricSync";
 import { LyricSyncControls } from "./LyricSyncControls";
+import { useLyricBlur } from "./lyricBlur";
 import { advanceNativeDot, advanceNativeLetter, lyricClockStep, lyricFontSize, nativeDot, nativeLetter, shouldAdvanceLyricRow, type LyricScrollMotion, type NativeLetter } from "./lyricsAnimation";
 import { LyricCell, LyricList, LyricMeasurements, WordLayout, useLyricScroll } from "./useLyricScroll";
 import { Icon } from "./Icons";
@@ -24,10 +25,44 @@ import { colors, fonts, radius, space, textSize } from "./theme";
 const FadeMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
 const sources = { amll: "AMLL TTML DB", "lrc.red": "lrc.red", lrclib: "LRCLIB" };
 const PAUSE_SLOT = 56;
-const songEnter = FadeInRight.duration(450).delay(120);
-const songExit = FadeOutLeft.duration(450);
+/** Desktop's blur for groups by distance from the sung line (blurSteps), in points. */
+const BLUR_STEPS = [0, 0, 0.8, 1.4, 2];
 // CSS `ease`, matching the desktop line and group fades.
 const lyricEase = Easing.bezier(0.25, 0.1, 0.25, 1);
+// Desktop's change of song (LyricsView.css): the old lyrics drift up and fade while the new ones
+// rise into place a beat later, on the app's smooth curve, whichever way the queue moved.
+const songEase = Easing.bezier(0.4, 0, 0, 1);
+const songEnter = (values: EntryAnimationsValues) => {
+  "worklet";
+  return {
+    initialValues: { opacity: 0.001, transform: [{ translateY: values.targetHeight * 0.06 }] },
+    animations: {
+      opacity: withDelay(120, withTiming(1, { duration: 500, easing: songEase })),
+      transform: [{ translateY: withDelay(120, withTiming(0, { duration: 500, easing: songEase })) }],
+    },
+  };
+};
+/** Desktop's lyricsArrive: the new song's rise, without its wait. */
+const lyricsArrive = (values: EntryAnimationsValues) => {
+  "worklet";
+  return {
+    initialValues: { opacity: 0.001, transform: [{ translateY: values.targetHeight * 0.06 }] },
+    animations: {
+      opacity: withTiming(1, { duration: 500, easing: songEase }),
+      transform: [{ translateY: withTiming(0, { duration: 500, easing: songEase }) }],
+    },
+  };
+};
+const songExit = (values: ExitAnimationsValues) => {
+  "worklet";
+  return {
+    initialValues: { opacity: 1, transform: [{ translateY: 0 }] },
+    animations: {
+      opacity: withTiming(0, { duration: 450, easing: lyricEase }),
+      transform: [{ translateY: withTiming(-values.currentHeight * 0.05, { duration: 500, easing: songEase }) }],
+    },
+  };
+};
 
 function useLyricClock(view: SessionView | null, duration: number, offset: number, active: boolean) {
   const [foreground, setForeground] = useState(AppState.currentState === "active");
@@ -234,8 +269,10 @@ function Credits({ lyrics, plain, motion, followingUI, reduced, index }: { lyric
 
 // Only the distance to the sung line (clamped where the look stops changing) and which side
 // it's on reach each group, so a line change re-renders the few groups whose look changes.
-const Group = memo(function Group({ block, index, distance, side, following, time, fontSize, plain, reduced, running, offset, disabled, onSeek, scrollMotion, followingUI }: {
+const Group = memo(function Group({ block, index, distance, side, following, time, fontSize, plain, reduced, running, offset, disabled, onSeek, scrollMotion, followingUI, blurred }: {
   block: LyricBlock; index: number; distance: number; side: -1 | 0 | 1; following: boolean; time: SharedValue<number>; fontSize: number; plain: boolean; reduced: boolean; running: boolean; offset: number; disabled: boolean; onSeek: (seconds: number) => void;
+  /** Lines away from the sung one are blurred by how far they are, as on desktop. */
+  blurred: boolean;
   scrollMotion: SharedValue<LyricScrollMotion>; followingUI: SharedValue<boolean>;
 }) {
   const fade = useSharedValue(0.38);
@@ -253,7 +290,8 @@ const Group = memo(function Group({ block, index, distance, side, following, tim
   useEffect(() => { slot.set(withTiming(side === 0 ? PAUSE_SLOT : 0, { duration: reduced ? 0 : 450, easing: lyricEase })); }, [side, reduced, slot]);
   const slotStyle = useAnimatedStyle(() => ({ height: slot.get() }));
   if (block.kind === "pause") return <Animated.View accessible={side === 0} accessibilityLabel="Instrumental break" style={[{ overflow: "hidden" }, slotStyle, style, rippleStyle]}><View style={styles.dots}>{[0, 1, 2].map(dotIndex => <PauseDot key={dotIndex} index={dotIndex} {...{ block, time, reduced }} running={running && distance <= 1} />)}</View></Animated.View>;
-  return <Animated.View style={[styles.group, style, rippleStyle]}>{block.rows.map((row, rowIndex) => <Row key={row.id} {...{ row, time, fontSize, plain, reduced, offset, disabled, onSeek }} animate={running && distance <= 2} past={side < 0} wrapBlock={rowIndex === 0 && row.kind === "lead" ? index : undefined} />)}</Animated.View>;
+  const blur = blurred && following && side !== 0 ? BLUR_STEPS[distance] : 0;
+  return <Animated.View style={[styles.group, style, rippleStyle, blur ? { filter: [{ blur }] } : null]}>{block.rows.map((row, rowIndex) => <Row key={row.id} {...{ row, time, fontSize, plain, reduced, offset, disabled, onSeek }} animate={running && distance <= 2} past={side < 0} wrapBlock={rowIndex === 0 && row.kind === "lead" ? index : undefined} />)}</Animated.View>;
 });
 
 function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, retry, sync }: { lyrics: TrackLyrics; view: SessionView | null; duration: number; active: boolean; height: number; disabled: boolean; onSeek: (seconds: number) => void; retry: () => void; sync: ReturnType<typeof useLyricSync> }) {
@@ -288,7 +326,8 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
     setFollowing(true);
     seek.current(seconds);
   }, [preview, stopTimer, plain, lyrics, blocks, glide]);
-  const renderItem = useCallback(({ item, index }: { item: LyricBlock; index: number }) => <Group block={item} {...{ index, following, time, fontSize, plain, reduced, running, disabled, scrollMotion, followingUI }} distance={Math.min(4, Math.abs(index - focus))} side={index < focus ? -1 : index === focus ? 0 : 1} offset={lyrics.offsetMs} onSeek={lineSeek} />, [focus, following, time, fontSize, plain, reduced, running, disabled, lyrics.offsetMs, lineSeek, scrollMotion, followingUI]);
+  const blurred = useLyricBlur() && !plain && !reduced;
+  const renderItem = useCallback(({ item, index }: { item: LyricBlock; index: number }) => <Group block={item} {...{ index, following, time, fontSize, plain, reduced, running, disabled, scrollMotion, followingUI, blurred }} distance={Math.min(4, Math.abs(index - focus))} side={index < focus ? -1 : index === focus ? 0 : 1} offset={lyrics.offsetMs} onSeek={lineSeek} />, [focus, following, time, fontSize, plain, reduced, running, disabled, lyrics.offsetMs, lineSeek, scrollMotion, followingUI, blurred]);
   const contentStyle = useMemo(() => ({ paddingHorizontal: 26, paddingTop: plain ? 24 : height * 0.43, paddingBottom: plain ? 90 : height * 0.57 }), [plain, height]);
   return <View style={styles.fill}>
     <FadeMask style={styles.fill} maskElement={<LinearGradient colors={["transparent", "black", "black", "transparent"]} locations={[0, 0.14, 0.82, 1]} style={StyleSheet.absoluteFill} />}>
@@ -308,13 +347,19 @@ export function LyricsView({ track, view, active, height, disabled, onSeek }: { 
   const sync = useLyricSync(track?.globalId ?? "", result.lyrics ?? null);
   const shiftMs = sync.value.correctionMs + sync.globalMs;
   const lyrics = useMemo(() => result.lyrics && shiftMs ? { ...result.lyrics, offsetMs: result.lyrics.offsetMs + shiftMs } : result.lyrics, [result.lyrics, shiftMs]);
+  // Lyrics (or a message) that had to load rise in over the loading text, as on desktop; ones
+  // already loaded arrive with the song.
+  const [late, setLate] = useState<string | null>(null);
+  if (track && result.loading && late !== track.globalId) setLate(track.globalId);
   if (!(lyrics?.status === "lyrics" && lyrics.lines.length) && !active && !result.lyrics && !result.error) return null;
-  // Between songs the old lyrics fade out drifting left while the new ones fade in from the right.
+  // Between songs the old lyrics drift up and away while the new ones rise into place.
   return <View style={styles.fill}>
     <Animated.View key={track?.globalId ?? "none"} entering={songEnter} exiting={songExit} style={StyleSheet.absoluteFill}>
-      {lyrics?.status === "lyrics" && lyrics.lines.length
-        ? <LyricLines key={result.key} lyrics={lyrics} view={view} duration={view?.duration || track?.durationSeconds || 0} {...{ active, height, disabled, onSeek, sync }} retry={result.retry} />
-        : <LyricsMessage track={track} result={result} />}
+      <Animated.View key={result.loading ? "loading" : "loaded"} entering={!result.loading && late === track?.globalId ? lyricsArrive : undefined} style={styles.fill}>
+        {lyrics?.status === "lyrics" && lyrics.lines.length
+          ? <LyricLines key={result.key} lyrics={lyrics} view={view} duration={view?.duration || track?.durationSeconds || 0} {...{ active, height, disabled, onSeek, sync }} retry={result.retry} />
+          : <LyricsMessage track={track} result={result} />}
+      </Animated.View>
     </Animated.View>
   </View>;
 }
