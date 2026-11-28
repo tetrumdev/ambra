@@ -11,6 +11,9 @@ type AppScrollbarProps = {
 const MINIMUM_THUMB_HEIGHT = 36;
 const clamp = (value: number, maximum: number) => Math.min(maximum, Math.max(0, value));
 
+/** The share of the page left empty before the column collapses; its width back grows cards far less. */
+const COLLAPSE_SPARE = 0.04;
+
 export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProps) {
   const railRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
@@ -102,6 +105,12 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
       thumbTravel = Math.max(0, railHeight - thumbHeight);
       thumb.style.height = `${thumbHeight}px`;
       thumb.hidden = maximumScroll === 0;
+      // With nothing to scroll the column gives its width back, but only once the page fits with
+      // room to spare: the width it gives back makes cards a little taller, which mustn't bring
+      // the scrollbar straight back.
+      const collapsed = rail.dataset.collapsed === "true";
+      const collapse = collapsed ? maximumScroll === 0 : scrollElement.scrollHeight <= scrollElement.clientHeight * (1 - COLLAPSE_SPARE);
+      if (collapse !== collapsed) rail.dataset.collapsed = String(collapse);
       updatePosition();
     };
 

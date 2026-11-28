@@ -1,48 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { LyricLine, TrackLyrics } from "../types/lyrics";
+import type { TrackLyrics } from "../types/lyrics";
 import type { Track } from "../types/music";
 import { loadLyrics } from "./lyricsCache";
 import { bestCorrection, type OffsetEvidence, trustedCorrection } from "./lyricsAutoTuning";
+import { ENDING_VERSION, lyricWindows, parseStoredOffsets, timingKey, type LyricWindow } from "./lyricsSyncModel";
+
+export { MAX_LINE_MS } from "./lyricsSyncModel";
 import { lyricSyncOverride } from "./lyricsSyncOverrides";
 import { nativeAudioSource } from "./nativeAudioSource";
 import { vocalCurve } from "../api/server";
 import { getPersistentItem, setPersistentItem } from "./persistentStorage";
-
-type LyricWindow = { startMs: number; endMs: number };
-
-// Line-only timings rarely carry ends; assume a line is sung for at most this long.
-const LINE_FALLBACK_MS = 6000;
-/** Longer than any sung line; a final line is sometimes timed as held through the whole outro. */
-export const MAX_LINE_MS = 15_000;
-
-/** Sung intervals on the audio timeline the lyrics currently assume. */
-function lyricWindows(lyrics: TrackLyrics): LyricWindow[] {
-  const windows: LyricWindow[] = [];
-  const add = (line: LyricLine, nextStart: number | null) => {
-    if (!line.text.trim() || line.startMs === null) return;
-    const timed = line.segments.filter(segment => segment.text.trim()
-      && segment.startMs !== null && segment.endMs !== null && segment.endMs > segment.startMs);
-    const spans = timed.length > 1
-      ? timed.map(segment => [segment.startMs!, segment.endMs!])
-      : [[line.startMs, Math.min(line.endMs ?? Math.min(nextStart ?? Infinity, line.startMs + LINE_FALLBACK_MS), line.startMs + MAX_LINE_MS)]];
-    for (const [start, end] of spans) {
-      if (end > start) windows.push({ startMs: start - lyrics.offsetMs, endMs: end - lyrics.offsetMs });
-    }
-  };
-  lyrics.lines.forEach((line, index) => {
-    const nextStart = lyrics.lines.slice(index + 1).find(next => next.startMs !== null && next.startMs > line.startMs!)?.startMs ?? null;
-    add(line, nextStart);
-    for (const background of line.backgroundVocals) add(background, nextStart);
-  });
-  return windows;
-}
-
-/** Identifies one lyric timing, so a saved result is dropped if the lyrics change. */
-function timingKey(lyrics: TrackLyrics, windows: LyricWindow[]): string {
-  // Lyrics aligned by the server's vocal model are matched again, against its vocal curve.
-  return JSON.stringify([lyrics.source, lyrics.offsetMs, windows.length,
-    windows[0]?.startMs, windows[windows.length - 1]?.endMs, lyrics.vocalTiming === "aligned"]);
-}
 
 export type DetectedOffset = {
   /** Milliseconds to add to `lyrics.offsetMs`; 0 when no reliable shift exists. */
@@ -66,37 +33,8 @@ function decide(evidence: OffsetEvidence): DetectedOffset {
 export const lyricAutoSyncKey = "ambra.lyrics-autosync.v2";
 const storageKey = lyricAutoSyncKey;
 const MAX_TRACKS = 2000;
-/** Raised when vocal endings are measured differently, so songs where none was found are heard again. */
-const ENDING_VERSION = 3;
-
-type StoredOffsets = Record<string, OffsetEvidence & { timing: string; ending?: number }>;
-
-function readStoredOffsets(): StoredOffsets {
-  try {
-    const value: unknown = JSON.parse(getPersistentItem(storageKey) ?? "{}");
-    if (typeof value !== "object" || value === null) return {};
-    const offsets: StoredOffsets = {};
-    for (const [trackId, entry] of Object.entries(value)) {
-      if (typeof entry !== "object" || entry === null) continue;
-      const { timing, bestMs, prominence, margin, vocalEndMs, ending, vocal } = entry as Record<string, unknown>;
-      if (typeof timing !== "string" || typeof prominence !== "number" || !Number.isFinite(prominence)) continue;
-      // Analyzed before vocal endings were measured, so the song is analyzed again once.
-      if (!("vocalEndMs" in entry)) continue;
-      if (vocalEndMs === null && ending !== ENDING_VERSION) continue;
-      offsets[trackId] = {
-        timing,
-        bestMs: typeof bestMs === "number" && Number.isFinite(bestMs) ? bestMs : null,
-        prominence,
-        margin: typeof margin === "number" && Number.isFinite(margin) ? margin : null,
-        vocalEndMs: typeof vocalEndMs === "number" && Number.isFinite(vocalEndMs) ? vocalEndMs : null,
-        ...(vocal === true ? { vocal } : {}),
-        ...(typeof ending === "number" ? { ending } : {}),
-      };
-    }
-    return offsets;
-  } catch {
-    return {};
-  }
+function readStoredOffsets() {
+  try { return parseStoredOffsets(getPersistentItem(storageKey)); } catch { return {}; }
 }
 
 function storeOffset(trackId: string, timing: string, evidence: OffsetEvidence) {

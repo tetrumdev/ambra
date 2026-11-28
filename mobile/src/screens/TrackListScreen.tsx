@@ -9,7 +9,9 @@ import { serviceAllowed, servicePreferences, subscribeServicePreferences } from 
 import { openMenu, type MenuAction } from "../shell/ContextMenu";
 import { colors, fonts, haptic, radius, space, textSize } from "../theme";
 import { Touchable, anchorOf, type Frame } from "../Touchable";
-import { TrackRow } from "../TrackRow";
+import { ROW_HEIGHT, TrackRow } from "../TrackRow";
+import { ListScrollbar } from "../ListScrollbar";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { boundRows } from "../TrackBrowser";
 import { useTrackMenus, type RemoveAction } from "../TrackMenus";
 import { ReorderRow, moved, useReorder } from "../reorder";
@@ -74,6 +76,9 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   const bound = useMemo(() => boundRows(packages ? { playlist: { id: source.id, name: title, trackIds: shown.map(track => track.globalId), packages }, tracks: shown } : null), [packages, shown, source.id, title]);
   const { openSong, enqueue } = useTrackMenus(remove);
   const list = useRef<FlatList<Track>>(null);
+  // Rows are one height, so the list's whole length is known before they're drawn.
+  const [frame, setFrame] = useState({ header: 0, viewport: 0 });
+  const insets = useSafeAreaInsets();
   const front = useFrontPageScroll(list);
   const reorder = useReorder({
     list: list as never,
@@ -113,7 +118,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     run(() => changeQueue(queue => playEntries(queue, order, shown), true));
   };
   const listHeader = (
-    <View onLayout={event => reorder.onRowsLayout(event.nativeEvent.layout.height)}>
+    <View onLayout={event => { const header = event.nativeEvent.layout.height; reorder.onRowsLayout(header); setFrame(current => ({ ...current, header })); }}>
       <PageHeader scroll={scroll} large={false} />
       <View style={styles.hero}>
         {/* Pulled past the top, the cover swells from its bottom edge. */}
@@ -141,7 +146,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   );
 
   return (
-    <View style={styles.screen} {...reorder.containerProps}>
+    <View style={styles.screen} {...reorder.containerProps} onLayout={event => { reorder.containerProps.onLayout(event); const viewport = event.nativeEvent.layout.height; setFrame(current => ({ ...current, viewport })); }}>
       <AnimatedFlatList
         ref={list}
         scrollsToTop={front}
@@ -154,7 +159,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         data={shown}
         keyExtractor={(track, index) => `${track.globalId}:${index}`}
         contentContainerStyle={[styles.content, { paddingBottom: bottomInset + 16 }]}
-        scrollIndicatorInsets={{ bottom: bottomInset }}
+        showsVerticalScrollIndicator={false}
+        getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: frame.header + ROW_HEIGHT * index, index })}
         extraData={`${nowId}:${playing}`}
         initialNumToRender={12}
         maxToRenderPerBatch={8}
@@ -170,6 +176,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
           return <ReorderRow index={index} reorder={onReorder ? reorder : undefined} onHold={onMenu}>{row}</ReorderRow>;
         }}
       />
+      <ListScrollbar scroll={scroll} content={frame.header + shown.length * ROW_HEIGHT + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
       {reorder.overlay}
       <CompactBar title={title} scroll={scroll} threshold={300} />
     </View>

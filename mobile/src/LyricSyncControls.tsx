@@ -7,7 +7,7 @@ import { Icon } from "./Icons";
 import { fonts, colors, radius, space, textSize } from "./theme";
 
 export function LyricSyncControls({ value, loaded, error, following, plain, height, playing, onResume, onResync, onNudge, onReset, onToggle }: {
-  value: LyricSync; loaded: boolean; error: string | null; following: boolean; plain: boolean; height: number; playing: boolean;
+  value: LyricSync & { auto?: boolean }; loaded: boolean; error: string | null; following: boolean; plain: boolean; height: number; playing: boolean;
   onResume: () => void; onResync: () => Promise<void>; onNudge: (delta: number) => void; onReset: () => void; onToggle: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -29,7 +29,7 @@ export function LyricSyncControls({ value, loaded, error, following, plain, heig
     catch (error) { setFailure(error instanceof Error ? error.message : "Couldn’t refresh playback. Try again."); }
     finally { setBusy(false); }
   };
-  const timing = value.correctionMs === 0 ? "Original timing" : `${(Math.abs(value.correctionMs) / 1000).toFixed(1)} s ${value.correctionMs > 0 ? "earlier" : "later"}`;
+  const timing = value.correctionMs === 0 ? "Original timing" : `${value.auto ? "Auto-synced · " : ""}${(Math.abs(value.correctionMs) / 1000).toFixed(1)} s ${value.correctionMs > 0 ? "earlier" : "later"}`;
   return <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
     {open && <>
       <Pressable accessibilityLabel="Close lyric timing" accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} />

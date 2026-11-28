@@ -74,12 +74,6 @@ export function lyricScrollSettled(state: LyricScrollMotion, target: LyricScroll
     && ripple.value === target.offset && ripple.velocity === 0 && ripple.pending === ripple.goal);
 }
 
-/** A seek, not the clock running: back more than a moment or ahead faster than it plays. */
-export function lyricTimeJumped(previous: number, time: number) {
-  "worklet";
-  return Number.isFinite(previous) && (time < previous - 50 || time - previous > 350);
-}
-
 export function shouldAdvanceLyricRow(previous: { time: number; moving: boolean }, time: number, active: boolean, seconds: number) {
   "worklet";
   const snap = !Number.isFinite(previous.time) || time < previous.time - 50 || time - previous.time > Math.max(350, seconds * 1000 + 150);
@@ -120,4 +114,14 @@ export function advanceLyricScrollMotion(state: LyricScrollMotion, target: Lyric
 /** Anchor the first visual line, rather than the centre of a tall wrapped stanza. */
 export function lyricScrollTarget(top: number, anchor: number, viewport: number, content: number) {
   return Math.max(0, Math.min(Math.max(0, content - viewport), top + anchor - viewport * 0.43));
+}
+
+/** Where an unmeasured block probably sits, from the spacing of the blocks laid out so far. */
+export function estimatedCell(measured: Map<number, { top: number; height: number }>, index: number) {
+  const known = [...measured.entries()].sort(([left], [right]) => left - right);
+  if (!known.length) return undefined;
+  const [first, last] = [known[0], known[known.length - 1]];
+  const step = last[0] > first[0] ? (last[1].top - first[1].top) / (last[0] - first[0]) : first[1].height;
+  const [nearest, cell] = known.reduce((best, entry) => Math.abs(entry[0] - index) < Math.abs(best[0] - index) ? entry : best);
+  return { top: cell.top + (index - nearest) * step, height: cell.height };
 }

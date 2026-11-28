@@ -138,20 +138,22 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
     return () => subscription.remove();
   }, [canGoBack, back]);
 
-  const drag = useRef({ mode: "tabs" as "tabs" | "back", start: 0, slot: 0 });
+  const drag = useRef({ mode: "tabs" as "tabs" | "back", start: 0, slot: 0, from: 0 });
   const begin = (edge: boolean) => {
     const { tab: current, stacks: all } = latest.current;
     const deep = all[current].length > 1;
+    // A drag that catches a page mid-animation carries on from where it is, not from its rest.
     drag.current = deep || edge
-      ? { mode: "back", start: all[current].length - 1, slot: 0 }
-      : { mode: "tabs", start: page.get(), slot: Math.round(page.get()) };
+      ? { mode: "back", start: all[current].length - 1, slot: 0, from: depths[current].get() }
+      : { mode: "tabs", start: page.get(), slot: Math.round(page.get()), from: 0 };
   };
   const move = (translationX: number) => {
     const { tab: current, width: w } = latest.current;
     if (drag.current.mode === "back") {
-      const { start } = drag.current;
-      const pulled = translationX >= 0 ? translationX / w : rubberBand(translationX, 30) / w;
-      depths[current].set(Math.min(start + 0.04, Math.max(start - 1, start - pulled)));
+      const { start, from } = drag.current;
+      const at = from - translationX / w;
+      // Past the page's rest it gives a little, as before.
+      depths[current].set(Math.max(start - 1, at <= start ? at : Math.min(start + 0.04, start + rubberBand((at - start) * w, 30) / w)));
       return;
     }
     const raw = drag.current.start - translationX / w;
@@ -166,7 +168,9 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
     if (drag.current.mode === "back") {
       const length = all[current].length;
       if (length < 2) { depths[current].set(withSpring(0, springs.settle)); return; }
-      const going = !canceled && (translationX > w * 0.4 || (velocityX > 500 && translationX > 12));
+      // Decided by where the page is, so one caught mid-way finishes the way it's nearest.
+      const backed = length - 1 - depths[current].get();
+      const going = !canceled && (velocityX > 500 || (backed > 0.4 && velocityX > -500));
       if (going) { haptic.tap(); back(velocityX / w); }
       else depths[current].set(withSpring(length - 1, { ...springs.settle, velocity: -velocityX / w }));
       return;

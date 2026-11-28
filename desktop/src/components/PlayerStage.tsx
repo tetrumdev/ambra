@@ -192,6 +192,7 @@ export const PlayerStage = memo(function PlayerStage({
           layout={lyricsOnStage ? "lyrics" : "center"}
           resting={lyricsDrift}
           direction={skipDirection}
+          paused={!playing}
         />
       )}
 
