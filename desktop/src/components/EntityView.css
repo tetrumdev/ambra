@@ -127,10 +127,18 @@
     font: inherit;
 }
 .trackNumber,
+/* A song in the library: a small check beside its title rather than a word. */
 .savedTrackBadge {
-    font-size: var(--text-caption);
+    flex: none;
+    width: 13px;
+    height: 13px;
+    vertical-align: -2px;
     opacity: 0.6;
-    font-weight: 400;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 .trackNumber {
     display: inline-block;

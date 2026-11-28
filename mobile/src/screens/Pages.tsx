@@ -5,7 +5,7 @@ import type { Track } from "../../../desktop/src/types/music";
 import { musicProviderName } from "../../../desktop/src/utils/musicProviderName";
 import { sortAlbumTracks, tracksForEntity } from "../../../desktop/src/utils/browse";
 import { changeQueue, directMode, offlineActive, thumbnailArtwork } from "../client";
-import { phoneTrack, removePhoneDownloads, useDownloads } from "../downloads";
+import { phoneTrack, removePhoneDownloads, useDownloads, type DownloadedCollection } from "../downloads";
 import { Icon, type IconName } from "../Icons";
 import {
   albumTracks, artistAlbums, artistProfile, createPlaylist, deletePlaylist, deleteServicePlaylist, discover, duplicatePlaylist,
@@ -228,28 +228,63 @@ export function SectionScreen({ section }: { section: "artists" | "albums" | "tr
  * Songs saved on this phone, which play with or without a server: the playlists, albums and
  * mixes sent here first, each as one, then every song. Given a collection, just its songs.
  */
+const ALL_DOWNLOADED = "all";
+const gigabytes = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(bytes > 1024 ** 3 ? 1 : 2)} GB`;
+
+/**
+ * What's on this phone, grouped by where it came from, as Qobuz does: every song together, then
+ * the playlists and albums downloaded. A library playlist counts once all its songs are here,
+ * wherever the download was started.
+ */
 export function DownloadsScreen({ collection: collectionKey }: { collection?: string }) {
   const { phone, active, collections } = useDownloads();
-  const { push } = useNavigation();
+  const library = useLibrary();
+  const { push, bottomInset } = useNavigation();
+  const scroll = useAnimatedValue(0);
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const front = useFrontPageScroll(list);
   const all = useMemo(() => new Map([...phone.values()].map(entry => [entry.id, phoneTrack(entry)])), [phone]);
-  const shown = useMemo(() => collections
-    .map(collection => ({ ...collection, tracks: collection.trackIds.flatMap(id => all.get(id) ?? []) }))
-    .filter(collection => collection.tracks.length > 0), [collections, all]);
-  const opened = collectionKey ? shown.find(collection => `${collection.kind}:${collection.id}` === collectionKey) : undefined;
+  const shown = useMemo(() => {
+    const remembered = collections.map(collection => ({ ...collection, tracks: collection.trackIds.flatMap(id => all.get(id) ?? []) }));
+    const known = new Set(remembered.map(collection => `${collection.kind}:${collection.id}`));
+    const complete = library.playlists
+      .filter(playlist => playlist.trackIds.length > 0 && !known.has(`playlist:${playlist.id}`) && playlist.trackIds.every(id => all.has(id)))
+      .map(playlist => ({ id: playlist.id, kind: "playlist" as const, title: playlist.name, trackIds: playlist.trackIds, tracks: playlist.trackIds.map(id => all.get(id)!) }));
+    return [...remembered, ...complete].filter(collection => collection.tracks.length > 0);
+  }, [collections, all, library.playlists]);
+  const opened = collectionKey && collectionKey !== ALL_DOWNLOADED ? shown.find(collection => `${collection.kind}:${collection.id}` === collectionKey) : undefined;
   const tracks = useMemo(() => opened ? opened.tracks : [...all.values()], [opened, all]);
-  const size = tracks.reduce((sum, track) => sum + (phone.get(track.globalId)?.sizeBytes ?? 0), 0);
-  const header = !collectionKey && shown.length > 0 ? <CardRow title="Playlists and Albums" cards={shown.map(collection => ({
-    key: `${collection.kind}:${collection.id}`, title: collection.title, subtitle: songs(collection.tracks.length),
-    image: null, images: [...new Set(collection.tracks.map(track => thumbnailArtwork(track)).filter((url): url is string => !!url))].slice(0, 4),
-    onPress: () => push({ kind: "downloads", collection: `${collection.kind}:${collection.id}` }),
-  }))} /> : undefined;
+  const sizeOf = (items: Track[]) => items.reduce((sum, track) => sum + (phone.get(track.globalId)?.sizeBytes ?? 0), 0);
+  if (!collectionKey) {
+    const total = sizeOf(tracks);
+    const group = (kinds: DownloadedCollection["kind"][], title: string) => {
+      const items = shown.filter(collection => kinds.includes(collection.kind));
+      return items.length > 0 && <View key={title}>
+        <Text style={styles.group}>{title}</Text>
+        {items.map(collection => <Row key={`${collection.kind}:${collection.id}`} title={collection.title} detail={`${songs(collection.tracks.length)} · ${gigabytes(sizeOf(collection.tracks))}`}
+          art={<CardArt image={null} images={[...new Set(collection.tracks.map(track => thumbnailArtwork(track)).filter((url): url is string => !!url))].slice(0, 4)} size={48} />}
+          onPress={() => push({ kind: "downloads", collection: `${collection.kind}:${collection.id}` })} />)}
+      </View>;
+    };
+    return <View style={styles.screen}>
+      <Animated.ScrollView ref={list} scrollsToTop={front} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}>
+        <PageHeader title="Downloads" scroll={scroll} />
+        <Row title="All Downloaded" detail={`${songs(tracks.length)} · ${gigabytes(total)}${active ? ` · ${active.done + 1} of ${active.total}` : ""}`} icon="download"
+          onPress={() => push({ kind: "downloads", collection: ALL_DOWNLOADED })} />
+        {group(["playlist", "mix"], "Playlists")}
+        {group(["album"], "Albums")}
+      </Animated.ScrollView>
+      <CompactBar title="Downloads" scroll={scroll} />
+    </View>;
+  }
+  const size = sizeOf(tracks);
   return <TrackListScreen
-    title={opened?.title ?? "Downloads"}
-    subtitle={`${(size / 1024 ** 3).toFixed(size > 1024 ** 3 ? 1 : 2)} GB${!opened && active ? ` · ${active.done + 1} of ${active.total}` : ""}`}
+    title={opened?.title ?? "All Downloaded"}
+    subtitle={`${gigabytes(size)}${!opened && active ? ` · ${active.done + 1} of ${active.total}` : ""}`}
     art={<CollectionArt tracks={tracks} />}
     tracks={tracks}
     source={{ kind: "library", id: opened ? `downloads:${collectionKey}` : "downloads" }}
-    header={header}
     remove={{ label: "Remove Download", run: track => removePhoneDownloads([track.globalId]) }}
     collectionActions={[{ label: opened ? "Remove Downloads" : "Remove All Downloads", icon: "remove", destructive: true, disabled: !tracks.length,
       run: () => void removePhoneDownloads(tracks.map(track => track.globalId)).then(() => showToast("Downloads removed")) }]}

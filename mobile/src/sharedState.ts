@@ -23,6 +23,24 @@ export async function readState(signal?: AbortSignal, fresh = false): Promise<Sn
   return loading;
 }
 
+/** Brings the snapshot up to date with only what changed since it was read. */
+export async function refreshState(signal?: AbortSignal): Promise<Snapshot> {
+  const base = cached;
+  if (!base) return readState(signal);
+  try {
+    const result = await request<{ revision: number; changes?: Record<string, string | null> }>(`/api/state?since=${base.revision}&without=ambra.queue.v1`, { signal, timeoutMs: 30_000 });
+    const values = { ...base.values };
+    for (const [key, value] of Object.entries(result.changes ?? {})) if (value === null) delete values[key]; else values[key] = value;
+    const fresh = { revision: result.revision, values };
+    if (cached === base) cached = fresh;
+    return fresh;
+  } catch (error) {
+    // The server's state was replaced: read all of it again.
+    if ((error as { status?: number }).status !== 409) throw error;
+    return readState(signal, true);
+  }
+}
+
 /** A key's value with server URLs moved onto this phone's bridge, or null. */
 export function stateValue(snapshot: Snapshot, key: string): string | null {
   const value = snapshot.values[key];

@@ -547,7 +547,13 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
           {onOpenEntity && !selecting
             ? <TrackTitleLink track={track} onOpenEntity={onOpenEntity} />
             : <span className="trackTitleText">{track.name}</span>}
-          {saved && <small className="savedTrackBadge">Saved</small>}
+          {saved && (
+            <svg className="savedTrackBadge" viewBox="0 0 16 16" role="img" aria-label="In your library">
+              <title>In your library</title>
+              <circle cx="8" cy="8" r="7" />
+              <path d="M4.9 8.2l2.1 2.1 4.1-4.4" />
+            </svg>
+          )}
         </span>
         {showProviderIcon && (
           <ProviderIcon provider={track.provider} />

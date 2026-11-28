@@ -1,5 +1,40 @@
+import { fitTuning, lyricWindows, parseLyricSyncOverrides, parseStoredOffsets, parseSyncSamples, timingKey, trustedCorrectionWith, type AutoSyncTuning, type LyricSyncOverride, type StoredOffsets } from "../../desktop/src/utils/lyricsSyncModel";
+import type { TrackLyrics } from "../../desktop/src/utils/lyricsWire";
+
 export const MAX_LYRIC_CORRECTION_MS = 60_000;
 export type LyricSync = { correctionMs: number; unsynced: boolean };
+
+/** The keys desktop syncs lyric timing through (desktop/src/utils/serverState.ts). */
+export const lyricSyncKeys = { overrides: "ambra.lyrics-sync.v1", autoSync: "ambra.lyrics-autosync.v2", samples: "ambra.lyrics-autosync-samples.v1", preferences: "ambra.ui-preferences.v1" } as const;
+
+/** Every device's lyric timing, as the server keeps it. */
+export type SharedLyricSync = { overrides: Record<string, LyricSyncOverride>; autoSync: StoredOffsets; tuning: AutoSyncTuning; enabled: boolean; globalMs: number };
+
+export function sharedLyricSync(value: (key: string) => string | null): SharedLyricSync {
+  let ui: Record<string, unknown> = {};
+  try { ui = (JSON.parse(value(lyricSyncKeys.preferences) ?? "{}") as { ui?: Record<string, unknown> }).ui ?? {}; } catch { /* unreadable: defaults */ }
+  const offset = ui.lyricsOffsetMs;
+  return {
+    overrides: parseLyricSyncOverrides(value(lyricSyncKeys.overrides)),
+    autoSync: parseStoredOffsets(value(lyricSyncKeys.autoSync)),
+    tuning: fitTuning(Object.values(parseSyncSamples(value(lyricSyncKeys.samples)))),
+    enabled: ui.autoSyncLyrics === true,
+    globalMs: typeof offset === "number" && Number.isFinite(offset) ? Math.max(-MAX_LYRIC_CORRECTION_MS, Math.min(MAX_LYRIC_CORRECTION_MS, offset)) : 0,
+  };
+}
+
+/**
+ * A song's timing as desktop shows it: the listener's own correction, or else what auto-sync
+ * found in these lyrics and trusts, when auto-sync is on.
+ */
+export function lyricSyncFor(shared: SharedLyricSync, trackId: string, lyrics: TrackLyrics | null): LyricSync & { auto: boolean } {
+  const override = shared.overrides[trackId];
+  const unsynced = override?.unsynced === true;
+  if (override?.correctionMs !== undefined) return { correctionMs: override.correctionMs, unsynced, auto: false };
+  const found = shared.enabled && lyrics && lyrics.sync !== "none" ? shared.autoSync[trackId] : undefined;
+  const correctionMs = found && lyrics && found.timing === timingKey(lyrics, lyricWindows(lyrics)) ? trustedCorrectionWith(found, shared.tuning) ?? 0 : 0;
+  return { correctionMs, unsynced, auto: correctionMs !== 0 };
+}
 export const defaultLyricSync: LyricSync = { correctionMs: 0, unsynced: false };
 
 export function parseLyricSync(encoded: string | null): LyricSync {
