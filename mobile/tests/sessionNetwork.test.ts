@@ -97,4 +97,9 @@ test("Qobuz songs play on the phone as HLS, which Apple's player can seek", () =
   for (const source of ["/api/providers/tidal/tracks/7/playlist.m3u8", "/api/providers/spotify/tracks/7/stream", "/api/downloads/play/qobuz/7", "/api/providers/qobuz/tracks/7/streamed"]) {
     expect(client.phonePlaybackSource(source)).toBe(source);
   }
+  // The server's FLAC downloads play as HLS too; its other downloads stay as they are.
+  const flac = (id: string) => id === "qobuz:7";
+  expect(client.phonePlaybackSource("/api/downloads/play/qobuz/7", flac)).toBe("/api/downloads/play/qobuz/7/playlist.m3u8");
+  expect(client.phonePlaybackSource("/api/downloads/play/qobuz/7?access_token=x", flac)).toBe("/api/downloads/play/qobuz/7/playlist.m3u8?access_token=x");
+  expect(client.phonePlaybackSource("/api/downloads/play/tidal/9", flac)).toBe("/api/downloads/play/tidal/9");
 });

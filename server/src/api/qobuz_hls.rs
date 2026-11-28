@@ -1,7 +1,8 @@
 //! Qobuz songs as HLS for the phone (`ambra_net::flac_hls`): Apple's player can't seek inside
 //! a FLAC file, so it plays `playlist.m3u8`, `dash/init` and `dash/{n}` instead of `stream`,
 //! the same routes Tidal's segmented songs use. Each segment is whole FLAC frames, read from
-//! the same bytes `stream` serves.
+//! the same bytes `stream` serves. The server's own FLAC downloads are served the same way
+//! (`/api/downloads/play/.../playlist.m3u8`), read from the vault.
 
 use std::{
     collections::HashMap,
@@ -34,22 +35,41 @@ static PLANS: Mutex<Option<HashMap<String, Plan>>> = Mutex::new(None);
 /// Plans kept at once; a song's is cheap to work out again.
 const PLANS_KEPT: usize = 64;
 
-/// Reads byte ranges of the FLAC file `stream` serves for a track.
-struct File {
-    location: PlaybackLocation,
-    http: reqwest::Client,
+/// Reads byte ranges of a FLAC file: the one `stream` serves for a Qobuz track, or a download.
+enum File {
+    Qobuz { location: PlaybackLocation, http: reqwest::Client },
+    /// The server's downloaded copy, decrypted as it's read.
+    Download { downloads: Arc<super::downloads::Downloads>, file: String },
 }
 
 impl File {
     async fn open(state: &AppState, track_id: &str) -> Result<Self, ApiError> {
         let provider = qobuz_provider(state)?;
         let source = provider.playback_source(track_id).await.map_err(ApiError::upstream)?;
-        Ok(Self { location: source.location, http: state.download_http_client.clone() })
+        Ok(Self::Qobuz { location: source.location, http: state.download_http_client.clone() })
     }
 
     /// The bytes in `range`, and the file's whole length.
     async fn read(&self, range: Range<u64>) -> Result<(Vec<u8>, u64), ApiError> {
-        match &self.location {
+        let (location, http) = match self {
+            Self::Qobuz { location, http } => (location, http),
+            Self::Download { downloads, file } => {
+                let mut reader = downloads.store()?.open_file(file).map_err(ApiError::internal)?;
+                return tokio::task::spawn_blocking(move || {
+                    use std::io::{Read, Seek, SeekFrom};
+                    let length = reader.len();
+                    let range = range.start.min(length)..range.end.min(length);
+                    let mut bytes = vec![0; (range.end - range.start) as usize];
+                    reader.seek(SeekFrom::Start(range.start))?;
+                    reader.read_exact(&mut bytes)?;
+                    Ok::<_, std::io::Error>((bytes, length))
+                })
+                .await
+                .map_err(ApiError::internal)?
+                .map_err(ApiError::internal);
+            }
+        };
+        match location {
             PlaybackLocation::Cmaf(source) => {
                 let length = source.content_length();
                 let range = range.start.min(length)..range.end.min(length);
@@ -57,7 +77,7 @@ impl File {
                 Ok((bytes.concat(), length))
             }
             PlaybackLocation::Direct(url) => {
-                let response = self.http.get(url).header(ACCEPT_ENCODING, "identity")
+                let response = http.get(url).header(ACCEPT_ENCODING, "identity")
                     .header(RANGE, format!("bytes={}-{}", range.start, range.end.saturating_sub(1)))
                     .send().await.map_err(|error| ApiError::upstream(error.without_url()))?;
                 let length = response.headers().get(CONTENT_RANGE).and_then(|value| value.to_str().ok())
@@ -75,7 +95,11 @@ impl File {
 }
 
 async fn plan(state: &AppState, track_id: &str) -> Result<(File, Plan), ApiError> {
-    let file = File::open(state, track_id).await?;
+    plan_for(File::open(state, track_id).await?, track_id).await
+}
+
+/// How `file` is cut into segments, kept under `track_id`.
+async fn plan_for(file: File, track_id: &str) -> Result<(File, Plan), ApiError> {
     if let Some(plan) = PLANS.lock().ok().and_then(|plans| plans.as_ref()?.get(track_id).cloned()) {
         return Ok((file, plan));
     }
@@ -84,7 +108,7 @@ async fn plan(state: &AppState, track_id: &str) -> Result<(File, Plan), ApiError
         match flac_hls::parse_header(&head) {
             Ok(header) => break header,
             Err(Some(needed)) if needed as u64 <= length && needed > head.len() => head = file.read(0..needed as u64).await?.0,
-            Err(_) => return Err(ApiError::not_found(format!("Qobuz track {track_id} isn't FLAC this player can segment"))),
+            Err(_) => return Err(ApiError::not_found(format!("Track {track_id} isn't FLAC this player can segment"))),
         }
     };
     let segments = match header.segments(length) {
@@ -97,10 +121,10 @@ async fn plan(state: &AppState, track_id: &str) -> Result<(File, Plan), ApiError
                 let from = scan.wanted();
                 let (bytes, _) = file.read(from..from + 4 * flac_hls::MAX_FRAME as u64).await?;
                 if !scan.feed(&bytes) {
-                    return Err(ApiError::internal(format!("Qobuz track {track_id}'s FLAC frames couldn't be followed")));
+                    return Err(ApiError::internal(format!("Track {track_id}'s FLAC frames couldn't be followed")));
                 }
             }
-            scan.segments().ok_or_else(|| ApiError::internal(format!("Qobuz track {track_id} has no segments")))?
+            scan.segments().ok_or_else(|| ApiError::internal(format!("Track {track_id} has no segments")))?
         }
     };
     let plan = Plan { header, segments: Arc::new(segments) };
@@ -124,20 +148,46 @@ fn respond(content_type: &'static str, body: Vec<u8>) -> Result<Response, ApiErr
 }
 
 pub async fn playlist(state: &AppState, track_id: &str, query: &str) -> Result<Response, ApiError> {
-    let (_, plan) = plan(state, track_id).await?;
-    respond("application/vnd.apple.mpegurl", flac_hls::playlist(&plan.segments, plan.header.sample_rate, query).into_bytes())
+    playlist_of(plan(state, track_id).await?, query)
 }
 
 pub async fn initialization(state: &AppState, track_id: &str) -> Result<Response, ApiError> {
-    let (_, plan) = plan(state, track_id).await?;
-    respond("audio/mp4", flac_hls::init_segment(&plan.header))
+    initialization_of(plan(state, track_id).await?)
 }
 
 pub async fn segment(state: &AppState, track_id: &str, index: u32) -> Result<Response, ApiError> {
-    let (file, plan) = plan(state, track_id).await?;
+    segment_of(plan(state, track_id).await?, track_id, index).await
+}
+
+/// The server's FLAC download `file`, planned under its own key.
+async fn download_plan(state: &AppState, file: &str) -> Result<(File, Plan), ApiError> {
+    plan_for(File::Download { downloads: state.downloads.clone(), file: file.to_owned() }, &format!("download:{file}")).await
+}
+
+pub async fn download_playlist(state: &AppState, file: &str, query: &str) -> Result<Response, ApiError> {
+    playlist_of(download_plan(state, file).await?, query)
+}
+
+pub async fn download_initialization(state: &AppState, file: &str) -> Result<Response, ApiError> {
+    initialization_of(download_plan(state, file).await?)
+}
+
+pub async fn download_segment(state: &AppState, file: &str, index: u32) -> Result<Response, ApiError> {
+    segment_of(download_plan(state, file).await?, file, index).await
+}
+
+fn playlist_of((_, plan): (File, Plan), query: &str) -> Result<Response, ApiError> {
+    respond("application/vnd.apple.mpegurl", flac_hls::playlist(&plan.segments, plan.header.sample_rate, query).into_bytes())
+}
+
+fn initialization_of((_, plan): (File, Plan)) -> Result<Response, ApiError> {
+    respond("audio/mp4", flac_hls::init_segment(&plan.header))
+}
+
+async fn segment_of((file, plan): (File, Plan), track_id: &str, index: u32) -> Result<Response, ApiError> {
     let segment = *plan.segments.get(index as usize).ok_or_else(|| ApiError::not_found(format!("Segment {index} is outside this song")))?;
     let (bytes, _) = file.read(segment.start..segment.end).await?;
     let media = flac_hls::media_segment(&plan.header, index as usize, &segment, &bytes)
-        .ok_or_else(|| ApiError::internal(format!("Qobuz track {track_id}'s segment {index} isn't whole FLAC frames")))?;
+        .ok_or_else(|| ApiError::internal(format!("Track {track_id}'s segment {index} isn't whole FLAC frames")))?;
     respond("audio/mp4", media)
 }
