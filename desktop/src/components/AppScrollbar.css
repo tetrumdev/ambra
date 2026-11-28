@@ -11,10 +11,13 @@
     border-left: 1px solid var(--border-control);
 }
 
-/* Keep the column reserved when the rail is hidden. Giving the space back can widen
-   responsive cards enough to make them taller and bring the scrollbar back. */
+/* With nothing to scroll the rail hides; its column is given back only when the page fits with
+   room to spare (AppScrollbar), since the width can make cards taller and bring the rail back. */
 .appScrollbar:has(> .appScrollbarThumb[hidden]) {
     visibility: hidden;
+}
+:root:has(.appScrollbar[data-collapsed="true"]) {
+    --scrollbar-column-width: 0px;
 }
 
 .appScrollbarThumb {

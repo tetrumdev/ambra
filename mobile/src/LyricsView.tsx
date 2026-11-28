@@ -2,7 +2,7 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, ty
 import { AccessibilityInfo, ActivityIndicator, AppState, StyleSheet, Text, View, useWindowDimensions, type TextStyle, type ViewProps } from "react-native";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
-import Animated, { Easing, useAnimatedReaction, useAnimatedStyle, useFrameCallback, useSharedValue, withTiming, type FrameInfo, type SharedValue } from "react-native-reanimated";
+import Animated, { Easing, FadeInRight, FadeOutLeft, useAnimatedReaction, useAnimatedStyle, useFrameCallback, useSharedValue, withTiming, type FrameInfo, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { needsLyricsRetry, type TrackLyrics } from "../../desktop/src/utils/lyricsWire";
 import { lyricActive } from "../../desktop/src/utils/lyricsTiming";
@@ -24,6 +24,8 @@ import { colors, fonts, radius, space, textSize } from "./theme";
 const FadeMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
 const sources = { amll: "AMLL TTML DB", "lrc.red": "lrc.red", lrclib: "LRCLIB" };
 const PAUSE_SLOT = 56;
+const songEnter = FadeInRight.duration(450).delay(120);
+const songExit = FadeOutLeft.duration(450);
 // CSS `ease`, matching the desktop line and group fades.
 const lyricEase = Easing.bezier(0.25, 0.1, 0.25, 1);
 
@@ -99,8 +101,11 @@ function useLyricClock(view: SessionView | null, duration: number, offset: numbe
     held.current = { seconds, at: Date.now(), revision: view?.revision ?? 0 };
     const at = position();
     time.set(at);
+    // The running clock starts from the tapped line too; otherwise its next frame takes the
+    // lyrics back to the old line before the seek arrives, and the list turns round mid-glide.
+    sample.set({ ...sample.get(), time: at, wall: Date.now() });
     setPreviewRevision(value => value + 1);
-  }, [position, time, view?.revision]);
+  }, [position, time, sample, view?.revision]);
   const resync = useCallback(async () => {
     resyncAbort.current?.abort();
     const abort = new AbortController();
@@ -294,16 +299,27 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
         ListFooterComponent={<Credits {...{ lyrics, plain, followingUI, reduced }} motion={scrollMotion} index={blocks.length - 1} />}
       /></LyricMeasurements>
     </FadeMask>
-    {lyrics.sync !== "none" && <LyricSyncControls value={sync.value} loaded={sync.loaded} error={sync.error} {...{ following, plain, height }} playing={!!view?.playing && !view.buffering} onResume={resume} onResync={syncPlayback} onNudge={delta => { sync.update(value => nudgeLyricSync(value, delta)); resume(); }} onReset={() => { sync.update(value => ({ ...value, correctionMs: 0 })); resume(); }} onToggle={() => { sync.update(value => ({ ...value, unsynced: !value.unsynced })); resume(); }} />}
+    {lyrics.sync !== "none" && <LyricSyncControls value={sync.value} loaded={sync.loaded} error={sync.error} {...{ following, plain, height }} playing={!!view?.playing && !view.buffering} onResume={resume} onResync={syncPlayback} onNudge={delta => { sync.update(value => nudgeLyricSync(value, delta)); resume(); }} onReset={() => { sync.reset(); resume(); }} onToggle={() => { sync.update(value => ({ ...value, unsynced: !value.unsynced })); resume(); }} />}
   </View>;
 }
 
 export function LyricsView({ track, view, active, height, disabled, onSeek }: { track: Track | null; view: SessionView | null; active: boolean; height: number; disabled: boolean; onSeek: (seconds: number) => void }) {
   const result = useLyrics(track, active);
-  const sync = useLyricSync(track?.globalId ?? "");
-  const lyrics = useMemo(() => result.lyrics && sync.value.correctionMs ? { ...result.lyrics, offsetMs: result.lyrics.offsetMs + sync.value.correctionMs } : result.lyrics, [result.lyrics, sync.value.correctionMs]);
-  if (lyrics?.status === "lyrics" && lyrics.lines.length) return <LyricLines key={result.key} lyrics={lyrics} view={view} duration={view?.duration || track?.durationSeconds || 0} {...{ active, height, disabled, onSeek, sync }} retry={result.retry} />;
-  if (!active && !result.lyrics && !result.error) return null;
+  const sync = useLyricSync(track?.globalId ?? "", result.lyrics ?? null);
+  const shiftMs = sync.value.correctionMs + sync.globalMs;
+  const lyrics = useMemo(() => result.lyrics && shiftMs ? { ...result.lyrics, offsetMs: result.lyrics.offsetMs + shiftMs } : result.lyrics, [result.lyrics, shiftMs]);
+  if (!(lyrics?.status === "lyrics" && lyrics.lines.length) && !active && !result.lyrics && !result.error) return null;
+  // Between songs the old lyrics fade out drifting left while the new ones fade in from the right.
+  return <View style={styles.fill}>
+    <Animated.View key={track?.globalId ?? "none"} entering={songEnter} exiting={songExit} style={StyleSheet.absoluteFill}>
+      {lyrics?.status === "lyrics" && lyrics.lines.length
+        ? <LyricLines key={result.key} lyrics={lyrics} view={view} duration={view?.duration || track?.durationSeconds || 0} {...{ active, height, disabled, onSeek, sync }} retry={result.retry} />
+        : <LyricsMessage track={track} result={result} />}
+    </Animated.View>
+  </View>;
+}
+
+function LyricsMessage({ track, result }: { track: Track | null; result: ReturnType<typeof useLyrics> }) {
   const instrumental = result.lyrics?.status === "instrumental";
   return <View style={styles.message}>
     {result.loading ? <ActivityIndicator color={colors.text} accessibilityLabel="Finding lyrics" /> : <Icon name="lyrics" size={30} color={colors.secondary} />}

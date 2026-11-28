@@ -2,11 +2,9 @@ import { createContext, memo, useCallback, useContext, useEffect, useRef, useSta
 import { FlatList, View, type FlatListProps } from "react-native";
 import Animated, { scrollTo, useAnimatedReaction, useAnimatedRef, useFrameCallback, useScrollOffset, useSharedValue, type FrameInfo, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import { advanceLyricScrollMotion, lyricRipple, lyricTimeJumped, lyricScrollSettled, lyricScrollTarget, type LyricScrollGoal, type LyricScrollMotion } from "./lyricsAnimation";
+import { advanceLyricScrollMotion, estimatedCell, lyricRipple, lyricScrollSettled, lyricScrollTarget, type LyricScrollGoal, type LyricScrollMotion } from "./lyricsAnimation";
 import type { LyricBlock } from "./lyricsModel";
 
-/** How long after a line is tapped its seek still counts as that tap (desktop's value). */
-const LINE_SEEK_MS = 2000;
 // Use RN's cell renderer API so measured content coordinates include wrapping and singer labels.
 export const LyricList = Animated.createAnimatedComponent(FlatList<LyricBlock>);
 const CellLayout = createContext<(index: number, top: number | null, height: number) => void>(() => {});
@@ -109,7 +107,9 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
   const align = useCallback(() => {
     const state = latest.current;
     if (!state.running || state.plain || !state.following || state.focus < 0) return;
-    const cell = measure.current.get(state.focus);
+    // A distant line isn't laid out yet: the list glides toward where it should be, which brings
+    // it into the list's window, and once it's measured the glide carries on to its exact place.
+    const cell = measure.current.get(state.focus) ?? estimatedCell(measure.current, state.focus);
     if (!cell) {
       if (target.current.index !== state.focus) {
         target.current.attempts = 0;
@@ -153,18 +153,9 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
     const paint = requestAnimationFrame(align);
     return () => cancelAnimationFrame(paint);
   }, [focus, height, fontSize, running, following, reduced, wrap, align]);
-  useEffect(() => { if (!following) { target.current.previousFocus = -1; target.current.force = true; } }, [following]);
+  // Returning from browsing glides from where the list was left to the sung line.
+  useEffect(() => { if (!following) target.current.previousFocus = -1; }, [following]);
   useEffect(() => () => { if (retry.current) clearTimeout(retry.current); }, []);
-  // As on desktop: a jump in time snaps the lyrics to the new line, unless it's the seek a
-  // tapped line just made, which glides there.
-  const lineSeekAt = useRef(-Infinity);
-  const jumped = useCallback(() => {
-    if (Date.now() - lineSeekAt.current < LINE_SEEK_MS) lineSeekAt.current = -Infinity;
-    else target.current.force = true;
-  }, []);
-  useAnimatedReaction(() => time.get(), (now, previous) => {
-    if (previous !== null && lyricTimeJumped(previous, now)) scheduleOnRN(jumped);
-  });
   const failed = useCallback((info: { index: number; averageItemLength: number }) => {
     if (!latest.current.running || !latest.current.following || target.current.index !== info.index || target.current.attempts++ >= 40) return;
     list.current?.scrollToOffset({ offset: Math.max(0, info.averageItemLength * info.index - latest.current.height * 0.43), animated: false });
@@ -172,7 +163,6 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
     retry.current = setTimeout(() => { retry.current = null; align(); }, 120);
   }, [list, align]);
   const realign = useCallback(() => {
-    target.current.force = true;
     target.current.attempts = 0;
     target.current.previousFocus = -1;
     if (retry.current) clearTimeout(retry.current);
@@ -180,6 +170,6 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
     requestAnimationFrame(align);
   }, [align]);
   /** A tapped line is moved to from where the list was scrolled, not jumped to. */
-  const glide = useCallback(() => { target.current.force = false; lineSeekAt.current = Date.now(); }, []);
+  const glide = useCallback(() => { target.current.force = false; }, []);
   return { list, motion, followingUI, record, recordWord, contentSize, failed, realign, glide };
 }

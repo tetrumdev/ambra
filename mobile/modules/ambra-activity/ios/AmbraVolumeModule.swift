@@ -5,7 +5,8 @@ import UIKit
 
 /// The phone's system volume, the one its buttons set, so the app's volume slider moves it too.
 /// iOS lets apps change it only through the system volume slider, kept here off screen; while it
-/// is in a window, iOS also doesn't show its volume overlay over the app's own slider.
+/// is in a window, iOS also doesn't show its volume overlay, so it's there only while the app's
+/// own slider for this phone is on screen.
 public class AmbraVolumeModule: Module {
   private var volumeView: MPVolumeView?
   private var watching: NSKeyValueObservation?
@@ -29,19 +30,29 @@ public class AmbraVolumeModule: Module {
       Double(AVAudioSession.sharedInstance().outputVolume)
     }
 
+    // The app's slider came into view (true) or left it (false).
+    AsyncFunction("showSlider") { (shown: Bool) in
+      if shown { _ = self.attached() } else { self.volumeView?.removeFromSuperview() }
+    }.runOnQueue(.main)
+
     AsyncFunction("set") { (volume: Double) in
-      let view = self.volumeView ?? MPVolumeView(frame: CGRect(x: -2000, y: -2000, width: 1, height: 1))
-      self.volumeView = view
-      if view.superview == nil {
-        let window = UIApplication.shared.connectedScenes
-          .compactMap { ($0 as? UIWindowScene)?.windows.first { $0.isKeyWindow } }
-          .first
-        window?.addSubview(view)
-        view.layoutIfNeeded()
-      }
+      let view = self.attached()
       guard let slider = view.subviews.compactMap({ $0 as? UISlider }).first else { return }
       slider.setValue(Float(min(1, max(0, volume))), animated: false)
       slider.sendActions(for: .valueChanged)
     }.runOnQueue(.main)
+  }
+
+  private func attached() -> MPVolumeView {
+    let view = self.volumeView ?? MPVolumeView(frame: CGRect(x: -2000, y: -2000, width: 1, height: 1))
+    self.volumeView = view
+    if view.superview == nil {
+      let window = UIApplication.shared.connectedScenes
+        .compactMap { ($0 as? UIWindowScene)?.windows.first { $0.isKeyWindow } }
+        .first
+      window?.addSubview(view)
+      view.layoutIfNeeded()
+    }
+    return view
   }
 }
