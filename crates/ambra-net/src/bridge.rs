@@ -112,8 +112,8 @@ impl Bridge {
     /// With a cache directory, audio is downloaded ahead of the player and survives reconnects.
     pub async fn start_with_cache(manager: Arc<ConnectionManager>, cache_directory: Option<std::path::PathBuf>) -> Result<Self> {
         let cache = cache_directory.map(|directory| MediaCache::new(manager.clone(), directory)).transpose()?;
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let address = listener.local_addr()?;
+        let listener = crate::loopback::Listener::bind().await?;
+        let address = listener.address();
         let mut secret = [0; 32];
         getrandom::fill(&mut secret).map_err(|e| std::io::Error::other(e.to_string()))?;
         let capability = hex::encode(secret);

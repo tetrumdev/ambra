@@ -65,8 +65,8 @@ pub async fn open(directory: &str) -> Result<Arc<Offline>> {
         Store::open(root.join("downloads"), &root.join("vault").join("download-vault.key"))
             .map_err(|error| format!("Downloads are unavailable: {error}"))?,
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|error| error.to_string())?;
-    let address = listener.local_addr().map_err(|error| error.to_string())?;
+    let listener = ambra_net::loopback::Listener::bind().await.map_err(|error| error.to_string())?;
+    let address = listener.address();
     let mut secret = [0_u8; 24];
     getrandom::fill(&mut secret).map_err(|error| error.to_string())?;
     let capability = secret.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
