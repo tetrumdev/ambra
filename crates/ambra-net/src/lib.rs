@@ -7,6 +7,7 @@ pub mod gate;
 pub mod hyperdht;
 pub mod identity;
 pub mod lan;
+pub mod loopback;
 pub mod manager;
 pub mod media_cache;
 pub mod pairing;
