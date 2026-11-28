@@ -11,8 +11,8 @@
     border-left: 1px solid var(--border-control);
 }
 
-/* With nothing to scroll the rail hides; its column is given back only when the page fits with
-   room to spare (AppScrollbar), since the width can make cards taller and bring the rail back. */
+/* With nothing to scroll the rail hides and its column is given back, unless that width makes the
+   page scroll after all (AppScrollbar keeps the column for that page then). */
 .appScrollbar:has(> .appScrollbarThumb[hidden]) {
     visibility: hidden;
 }
