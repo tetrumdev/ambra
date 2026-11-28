@@ -79,6 +79,8 @@ async fn call(directory: &str, operation: &str, args: Value) -> ambra_net::Resul
             Ok(Value::Null)
         }
         "resume" => {
+            // iOS may have taken the loopback servers' sockets while the app was suspended.
+            ambra_net::loopback::resumed();
             let manager = SESSION
                 .lock()
                 .map_err(|_| "Native session lock failed")?
