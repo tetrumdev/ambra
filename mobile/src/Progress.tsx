@@ -4,7 +4,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, {
+  Easing,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
@@ -20,6 +22,13 @@ const HEIGHT = 7;
 const HELD_HEIGHT = 14;
 /** How far past the margins the bar reaches while held. */
 const HELD_REACH = 6;
+/** Desktop's playhead motion (PlaybackProgress.tsx): a jump bigger than this glides. */
+const GLIDE_AFTER_SECONDS = 1.5;
+const glide = { duration: 500, easing: Easing.bezier(0.4, 0, 0, 1) };
+/** Moving through the queue wipes the old song's bar off, ahead to the right, back to the left. */
+const WIPE_MS = 750;
+/** A jump back this soon after the song changed is its start arriving. */
+const NEW_SONG_WITHIN_MS = 2000;
 
 /**
  * Scrubs like Apple Music: holding grows the bar, and the playhead moves by how far the thumb
@@ -31,6 +40,8 @@ export function Progress({
   revision,
   disabled,
   onSeek,
+  songKey,
+  step = 0,
 }: {
   position: number;
   duration: number;
@@ -38,6 +49,10 @@ export function Progress({
   revision: number;
   disabled: boolean;
   onSeek: (seconds: number) => void;
+  /** Changes with each new song, so the bar shows the change instead of gliding back. */
+  songKey?: string;
+  /** How the queue got to the song: 1 ahead, -1 back, 0 any other way. */
+  step?: -1 | 0 | 1;
 }) {
   const width = useRef(1);
   const drag = useRef({ start: 0, value: 0, moved: false, edge: 0 });
@@ -61,10 +76,38 @@ export function Progress({
   const pressed = useSharedValue(0);
   const fill = useSharedValue(fraction);
   const scrubbing = scrub !== null;
+  const reduced = useReducedMotion();
+  const wipeFrom = useSharedValue(0);
+  const wipeBack = useSharedValue(false);
+  const wipeAt = useSharedValue(1);
+  const song = useRef({ key: songKey, changedAt: -Infinity, wiped: false, glideUntil: 0 });
   useEffect(() => {
-    // Follows a finger exactly; otherwise eases over the gap between position reports.
-    fill.set(scrubbing ? fraction : withTiming(fraction, { duration: 250 }));
-  }, [fraction, scrubbing, fill]);
+    // Follows a finger exactly.
+    if (scrubbing) { fill.set(fraction); return; }
+    const now = Date.now();
+    const shown = song.current;
+    // A moment with no song (one loading) isn't a change of song.
+    if (songKey !== undefined && songKey !== shown.key) {
+      const first = shown.key === undefined;
+      song.current = { key: songKey, changedAt: now, wiped: !first && step !== 0 && !reduced, glideUntil: 0 };
+      if (song.current.wiped) {
+        wipeFrom.set(fill.get());
+        wipeBack.set(step < 0);
+        wipeAt.set(0);
+        wipeAt.set(withTiming(1, { duration: WIPE_MS, easing: Easing.linear }));
+        fill.set(fraction);
+        return;
+      }
+    }
+    const jump = Math.abs(fraction - fill.get()) * Math.max(duration, 1) > GLIDE_AFTER_SECONDS;
+    // The new song's start arriving after its wipe began isn't a seek back.
+    if (jump && song.current.wiped && fraction < fill.get() && now - song.current.changedAt < NEW_SONG_WITHIN_MS) { fill.set(fraction); return; }
+    if (jump && !reduced) song.current.glideUntil = now + glide.duration;
+    // Skips and seeks glide on desktop's curve, finishing a glide already under way; otherwise
+    // it eases over the gap between position reports.
+    const gliding = song.current.glideUntil > now;
+    fill.set(withTiming(fraction, gliding ? { ...glide, duration: song.current.glideUntil - now } : { duration: 250 }));
+  }, [fraction, scrubbing, fill, songKey, step, duration, reduced, wipeFrom, wipeBack, wipeAt]);
 
   const pan = usePanGesture({
     enabled: !disabled && duration > 0,
@@ -119,6 +162,31 @@ export function Progress({
   // A transform, not a width: it moves every frame while playing, and a width would lay the
   // player out again each time.
   const fillStyle = useAnimatedStyle(() => ({ transform: [{ scaleX: fill.value }] }));
+  // The old song's bar during a wipe. Ahead, it fills the rest of the way, then leaves right;
+  // back, a bar sweeps in from the right over it, then draws back onto the new playhead.
+  const wipeStyle = useAnimatedStyle(() => {
+    const at = wipeAt.get();
+    if (at >= 1) return { left: "0%", width: "0%" };
+    const ease = Easing.bezierFn(0.45, 0, 0.15, 1);
+    const from = wipeFrom.get();
+    let clear: number, end: number;
+    if (wipeBack.get()) {
+      const moved = (2 - fill.get()) * ease(at);
+      clear = Math.max(0, 1 - moved);
+      end = Math.min(1, 2 - moved);
+    } else {
+      const moved = (2 - from) * (1 - ease(1 - at));
+      end = Math.min(1, from + moved);
+      clear = Math.max(0, moved - (1 - from));
+    }
+    return { left: `${clear * 100}%`, width: `${Math.max(0, end - clear) * 100}%` };
+  });
+  // Going back, the old bar stays as it was until the sweep covers it.
+  const heldStyle = useAnimatedStyle(() => {
+    const at = wipeAt.get();
+    const covered = at >= 1 || !wipeBack.get() || (2 - fill.get()) * Easing.bezierFn(0.45, 0, 0.15, 1)(at) >= 1;
+    return { width: `${covered ? 0 : wipeFrom.get() * 100}%` };
+  });
   const timesStyle = useAnimatedStyle(() => ({
     opacity: 0.75 + 0.25 * pressed.value,
     transform: [{ translateY: 4 * pressed.value }],
@@ -136,7 +204,9 @@ export function Progress({
         >
           <View style={styles.barSlot}>
             <Animated.View style={[styles.bar, barStyle]}>
+              <Animated.View style={[styles.wipe, heldStyle]} />
               <Animated.View style={[styles.fill, fillStyle]} />
+              <Animated.View style={[styles.wipe, wipeStyle]} />
             </Animated.View>
           </View>
         </View>
@@ -166,6 +236,7 @@ const styles = StyleSheet.create({
   hit: { paddingVertical: 14, marginVertical: -14 },
   barSlot: { height: HELD_HEIGHT, justifyContent: "center" },
   bar: { overflow: "hidden" },
+  wipe: { position: "absolute", top: 0, bottom: 0, left: 0, backgroundColor: colors.text },
   fill: { width: "100%", height: "100%", transformOrigin: "left", backgroundColor: colors.text },
   times: {
     flexDirection: "row",
