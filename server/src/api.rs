@@ -293,6 +293,10 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         .route("/api/library/events", get(library_events_stream))
         .route("/api/providers/{provider}/playlists", get(playlists::list))
         .route("/api/providers/{provider}/playlists/{playlist_id}", get(playlists::contents).post(playlists::change).delete(playlists::delete))
+        // A phone photo, Base64-encoded, runs well past the usual body limit.
+        .route("/api/providers/{provider}/playlists/{playlist_id}/cover", get(playlists::cover)
+            .put(playlists::set_cover).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024))
+            .delete(playlists::remove_cover))
         .route("/api/library/tracks", post(add_track))
         .route("/api/library/tracks/remove", post(remove_tracks))
         .route("/api/recommendations/discover", get(discover::get))

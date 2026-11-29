@@ -18,6 +18,7 @@ import {
 import type { Playlist, Track } from "../types/music";
 import type { ListeningEntry } from "../hooks/useListeningHistory";
 import { TrackArtwork } from "./TrackArtwork";
+import { PlaylistCover } from "./PlaylistCover";
 import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
 import { SongContextMenu, isKeyboardMenuClick, songMenuPosition } from "../utils/trackMenu";
 import { isTrackAvailable, useServiceAvailability, useServiceStatus } from "../hooks/useServiceAvailability";
@@ -382,7 +383,7 @@ function AmbraHome({ entries, tracks, playlists, error, onAction, onSelectPlayli
                 <li className="homeCard" key={playlist.id}>
                   <button className="homeCardButton" type="button" onClick={() => onSelectPlaylist(playlist.id)}>
                     <div className="homeArtwork homePlaylistArtwork" aria-hidden="true">
-                      {artwork.length > 0 ? (
+                      {playlist.artwork?.length ? <PlaylistCover artwork={playlist.artwork} /> : artwork.length > 0 ? (
                         <div className="playlistArtworkGrid">
                           {Array.from({ length: 4 }, (_, index) => artwork[index]
                             ? <TrackArtwork key={index} track={artwork[index]} alt="" />

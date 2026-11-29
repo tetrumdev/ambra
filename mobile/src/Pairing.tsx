@@ -79,7 +79,7 @@ export function Pairing({ savedAddress, onPaired, onCancel, initialError = null 
           {error && <Text style={styles.error}>{error}</Text>}
           <Button title={busy ? "Connecting" : "Connect"} variant="primary" haptic="firm" hapticOnPressIn
             onPress={() => void start()} disabled={busy || !address.trim()}>
-            {busy ? <ActivityIndicator color={colors.black} /> : undefined}
+            {busy ? <ActivityIndicator color={colors.base} /> : undefined}
           </Button>
         </>}
       </KeyboardAvoidingView>
@@ -88,13 +88,13 @@ export function Pairing({ savedAddress, onPaired, onCancel, initialError = null 
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.black },
+  screen: { flex: 1, backgroundColor: colors.base },
   content: { flex: 1, justifyContent: "center", paddingHorizontal: 32, gap: space.lg },
   title: { color: colors.text, fontFamily: fonts.serif, fontSize: 40, fontWeight: "500", textAlign: "center" },
-  body: { color: colors.secondary, fontFamily: fonts.sans, fontSize: 15, lineHeight: 22, textAlign: "center" },
+  body: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.row, lineHeight: 22, textAlign: "center" },
   code: { color: colors.text, fontFamily: fonts.sans, fontSize: 52, fontWeight: "700", letterSpacing: 6, textAlign: "center", fontVariant: ["tabular-nums"] },
   hint: { color: colors.muted, fontSize: textSize.detail, textAlign: "center", fontFamily: "Menlo" },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.small, textAlign: "center" },
   secondary: { alignSelf: "center", padding: 12 },
-  secondaryText: { color: colors.secondary, fontFamily: fonts.sans, fontSize: 15, fontWeight: "600" },
+  secondaryText: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.row, fontWeight: "600" },
 });

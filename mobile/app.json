@@ -53,6 +53,14 @@
     },
     "plugins": [
       "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "AMBRA uses a photo you choose as a playlist's cover.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
       "expo-secure-store",
       "expo-font",
       [

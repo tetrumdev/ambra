@@ -1,4 +1,3 @@
-import * as Haptics from "expo-haptics";
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import Animated, {
@@ -6,11 +5,12 @@ import Animated, {
   useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import Svg, { G, Path } from "react-native-svg";
 import { playerTiming } from "./playerMotion";
-import { motion } from "./theme";
+import { colors, haptic as feedback, motion, springs } from "./theme";
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
@@ -73,8 +73,8 @@ function PlayPauseIcon({ playing, size }: { playing: boolean; size: number }) {
   const right = useAnimatedProps(() => ({ d: morph(1, progress.value) }));
   return (
     <Svg width={size} height={size} viewBox="3 3 18 18">
-      <AnimatedPath animatedProps={left} fill="white" />
-      <AnimatedPath animatedProps={right} fill="white" />
+      <AnimatedPath animatedProps={left} fill={colors.text} />
+      <AnimatedPath animatedProps={right} fill={colors.text} />
     </Svg>
   );
 }
@@ -123,7 +123,7 @@ function SkipIcon({
     <Svg width={width} height={(width * 276) / 430} viewBox="0 0 430 276">
       <G
         transform={backwards ? "translate(430 276) rotate(180)" : undefined}
-        fill="white"
+        fill={colors.text}
       >
         <AnimatedPath animatedProps={entering} />
         <AnimatedPath animatedProps={middle} />
@@ -134,7 +134,6 @@ function SkipIcon({
 }
 
 const press = { duration: motion.press.duration, easing: Easing.bezier(...motion.press.curve) };
-const settle = { duration: motion.settle.duration, easing: Easing.bezier(...motion.settle.curve) };
 
 function ControlButton({
   label,
@@ -146,7 +145,7 @@ function ControlButton({
 }: {
   label: string;
   onPress: () => void;
-  haptic: Haptics.ImpactFeedbackStyle;
+  haptic: keyof typeof feedback;
   disabled: boolean;
   children: ReactNode;
   compact?: boolean;
@@ -163,9 +162,9 @@ function ControlButton({
       hitSlop={8}
       onPressIn={() => {
         down.set(withTiming(1, press));
-        void Haptics.impactAsync(haptic);
+        feedback[haptic]();
       }}
-      onPressOut={() => down.set(withTiming(0, settle))}
+      onPressOut={() => down.set(withSpring(0, springs.release))}
       onPress={onPress}
       style={[styles.button, compact && styles.compact, disabled && styles.disabled]}
     >
@@ -177,7 +176,7 @@ function ControlButton({
 /** The open player's play button, also the mini-player's: the same morph, press and haptic. */
 export function PlayPauseButton({ playing, disabled, size, onToggle }: { playing: boolean; disabled: boolean; size: number; onToggle: () => void }) {
   return (
-    <ControlButton label={playing ? "Pause" : "Play"} disabled={disabled} haptic={Haptics.ImpactFeedbackStyle.Medium} onPress={onToggle} compact={size < 30}>
+    <ControlButton label={playing ? "Pause" : "Play"} disabled={disabled} haptic="firm" onPress={onToggle} compact={size < 30}>
       <PlayPauseIcon playing={playing} size={size} />
     </ControlButton>
   );
@@ -202,7 +201,7 @@ export function Controls({
       <ControlButton
         label="Previous"
         disabled={disabled}
-        haptic={Haptics.ImpactFeedbackStyle.Light}
+        haptic="tap"
         onPress={() => {
           setActivations((current) => ({
             ...current,
@@ -217,7 +216,7 @@ export function Controls({
       <ControlButton
         label="Next"
         disabled={disabled}
-        haptic={Haptics.ImpactFeedbackStyle.Light}
+        haptic="tap"
         onPress={() => {
           setActivations((current) => ({ ...current, next: current.next + 1 }));
           onNext();

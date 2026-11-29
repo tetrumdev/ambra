@@ -1,3 +1,4 @@
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { makeMutable, withSpring } from "react-native-reanimated";
 import { springs } from "../theme";
 
@@ -24,4 +25,22 @@ export function coverWithSheet() {
 /** A sheet being dragged away gives back the app behind it as it goes (0 to 1). */
 export function previewUncover(progress: number) {
   sheetDepth.set(Math.max(0, depth - Math.min(1, Math.max(0, progress))));
+}
+
+/**
+ * Whether the surface around a list (a page sliding in, a sheet rising) has come to rest. Lists
+ * render only a screenful while it moves, so the motion never waits on rows being built, then
+ * fill far ahead once it stops so a fast scroll never outruns them. It latches: once at rest,
+ * a list stays filled.
+ */
+export const SettledContext = createContext(true);
+export function useSettled() {
+  const settled = useContext(SettledContext);
+  const [latched, setLatched] = useState(settled);
+  if (settled && !latched) setLatched(true);
+  return latched;
+}
+/** `useSettled` for a render prop (a sheet's content), whose surface's context it reads. */
+export function WhenSettled({ children }: { children: (settled: boolean) => ReactNode }) {
+  return children(useSettled());
 }

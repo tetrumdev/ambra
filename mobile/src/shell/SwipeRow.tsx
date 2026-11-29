@@ -1,7 +1,8 @@
-import { useRef, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { Icon, type IconName } from "../Icons";
 import { colors, fonts, haptic, rubberBand, springs } from "../theme";
 import { usePageGesture } from "./gestures";
@@ -29,12 +30,16 @@ export function SwipeRow({ start, end, children, enabled = true }: {
   const x = useSharedValue(0);
   const armed = useSharedValue(0);
   const state = useRef<{ armed: SwipeAction | null }>({ armed: null });
+  /** The actions behind the row exist only while it's being swiped: a long list builds nothing for them. */
+  const [revealed, setRevealed] = useState(false);
+  const hide = () => setRevealed(false);
   const pan = usePanGesture({
     runOnJS: true,
     enabled: enabled && !!(start || end),
     activeOffsetX: [-14, 14],
     failOffsetY: [-10, 10],
     block: page ?? undefined,
+    onActivate: () => setRevealed(true),
     onUpdate: event => {
       const raw = event.translationX;
       const action = raw > 0 ? start : end;
@@ -52,16 +57,30 @@ export function SwipeRow({ start, end, children, enabled = true }: {
       const action = state.current.armed;
       state.current.armed = null;
       armed.set(withSpring(0, springs.snappy));
-      x.set(withSpring(0, { ...springs.release, velocity: event.velocityX }));
+      x.set(withSpring(0, { ...springs.release, velocity: event.velocityX }, done => { if (done) scheduleOnRN(hide); }));
       if (action && !event.canceled) action.run();
     },
     onFinalize: () => {
       if (state.current.armed) { state.current.armed = null; armed.set(withSpring(0, springs.snappy)); }
-      x.set(withSpring(0, springs.release));
+      x.set(withSpring(0, springs.release, done => { if (done) scheduleOnRN(hide); }));
     },
   });
 
   const rowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }] }));
+
+  if (!start && !end) return <>{children}</>;
+  return (
+    <GestureDetector gesture={pan}>
+      <View collapsable={false} style={styles.frame}>
+        {revealed && <Reveal start={start} end={end} x={x} armed={armed} />}
+        <Animated.View style={rowStyle}>{children}</Animated.View>
+      </View>
+    </GestureDetector>
+  );
+}
+
+/** What a swipe uncovers: a wash over the uncovered strip, and the action's icon growing from the edge. */
+function Reveal({ start, end, x, armed }: { start?: SwipeAction; end?: SwipeAction; x: SharedValue<number>; armed: SharedValue<number> }) {
   const startStyle = useAnimatedStyle(() => {
     const shown = Math.max(0, x.get());
     return {
@@ -76,35 +95,30 @@ export function SwipeRow({ start, end, children, enabled = true }: {
       transform: [{ translateX: -Math.min(0, shown - ARM) * 0.35 }, { scale: interpolate(shown, [0, ARM], [0.5, 1], "clamp") + armed.get() * 0.22 }],
     };
   });
-  const startWash = useAnimatedStyle(() => ({ opacity: x.get() > 0 ? 0.25 + armed.get() * 0.75 : 0 }));
-  const endWash = useAnimatedStyle(() => ({ opacity: x.get() < 0 ? 0.25 + armed.get() * 0.75 : 0 }));
-
-  if (!start && !end) return <>{children}</>;
-  return (
-    <GestureDetector gesture={pan}>
-      <View collapsable={false} style={styles.frame}>
-        {start && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.wash, start.destructive && styles.destructive, startWash]} />}
-        {end && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.wash, end.destructive && styles.destructive, endWash]} />}
-        {start && <Animated.View pointerEvents="none" style={[styles.action, styles.start, startStyle]}>
-          <Icon name={start.icon} size={20} color={start.destructive ? colors.error : colors.accent} />
-          <Text style={[styles.label, start.destructive && styles.destructiveLabel]}>{start.label}</Text>
-        </Animated.View>}
-        {end && <Animated.View pointerEvents="none" style={[styles.action, styles.end, endStyle]}>
-          <Icon name={end.icon} size={20} color={end.destructive ? colors.error : colors.accent} />
-          <Text style={[styles.label, end.destructive && styles.destructiveLabel]}>{end.label}</Text>
-        </Animated.View>}
-        <Animated.View style={[styles.row, rowStyle]}>{children}</Animated.View>
-      </View>
-    </GestureDetector>
-  );
+  // Rows are see-through, so each wash covers only the strip the row has uncovered.
+  const startWash = useAnimatedStyle(() => ({ width: Math.max(0, x.get()), opacity: x.get() > 0 ? 0.25 + armed.get() * 0.75 : 0 }));
+  const endWash = useAnimatedStyle(() => ({ width: Math.max(0, -x.get()), opacity: x.get() < 0 ? 0.25 + armed.get() * 0.75 : 0 }));
+  return <>
+    {start && <Animated.View pointerEvents="none" style={[styles.wash, styles.washStart, start.destructive && styles.destructive, startWash]} />}
+    {end && <Animated.View pointerEvents="none" style={[styles.wash, styles.washEnd, end.destructive && styles.destructive, endWash]} />}
+    {start && <Animated.View pointerEvents="none" style={[styles.action, styles.start, startStyle]}>
+      <Icon name={start.icon} size={20} color={start.destructive ? colors.error : colors.accent} />
+      <Text style={[styles.label, start.destructive && styles.destructiveLabel]}>{start.label}</Text>
+    </Animated.View>}
+    {end && <Animated.View pointerEvents="none" style={[styles.action, styles.end, endStyle]}>
+      <Icon name={end.icon} size={20} color={end.destructive ? colors.error : colors.accent} />
+      <Text style={[styles.label, end.destructive && styles.destructiveLabel]}>{end.label}</Text>
+    </Animated.View>}
+  </>;
 }
 
 const styles = StyleSheet.create({
   frame: { overflow: "hidden" },
   // Deep amber on black, like desktop's selection; red for removing.
-  wash: { backgroundColor: "#1d1303" },
+  wash: { position: "absolute", top: 0, bottom: 0, backgroundColor: "#1d1303" },
+  washStart: { left: 0 },
+  washEnd: { right: 0 },
   destructive: { backgroundColor: "#260a0a" },
-  row: { backgroundColor: colors.black },
   action: { position: "absolute", top: 0, bottom: 0, width: ARM, alignItems: "center", justifyContent: "center", gap: 3 },
   start: { left: 0 },
   end: { right: 0 },

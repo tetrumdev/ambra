@@ -9,7 +9,7 @@ import {
   type ComponentType,
   type ReactElement,
 } from "react";
-import { AppState, BackHandler, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from "react-native";
+import { AppState, BackHandler, Platform, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from "react-native";
 import { BlurTargetView, BlurView } from "expo-blur";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
@@ -22,7 +22,6 @@ import Animated, {
   useDerivedValue,
   useSharedValue,
   withSpring,
-  withTiming,
   type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -56,7 +55,7 @@ import { TabPager, ToastHost, reason, showToast, tabs, type Navigator, type Rout
 import { AlbumScreen, ArtistScreen, DownloadsScreen, HomeScreen, LibraryScreen, MixScreen, PlaylistScreen, SectionScreen } from "./screens/Pages";
 import { SheetHosts } from "./Sheets";
 import { OutputPicker } from "./OutputPicker";
-import { colors, fonts, haptic, radius, rubberBand, space, springs, textSize } from "./theme";
+import { colors, fonts, haptic, radius, rubberBand, space, springs, textSize, fill, glass } from "./theme";
 import { HOLD_MS, Touchable } from "./Touchable";
 import { MINI_ART_SIZE, MINI_HEIGHT, NAVIGATION_HEIGHT, playerFrame, playerLayout } from "./playerGeometry";
 import { SearchScreen } from "./SearchScreen";
@@ -78,7 +77,14 @@ const firm = () => haptic.firm();
 const tap = () => haptic.tap();
 const coverSpring = { damping: 20, stiffness: 140, mass: 1 };
 /** Opening and closing the player: quick, settled, never bouncing past the screen's edge. */
-const sheetSpring = { damping: 34, stiffness: 300, mass: 1, overshootClamping: true };
+const sheetSpring = springs.player;
+const TEXT_MODES = ["mini", "expanded", "header"] as const;
+/**
+ * Android before 12 has no live blur, so the mini-player and dock would show the page through a
+ * thin wash. There they're a denser tinted glass instead, still a layer but clearly deliberate.
+ */
+const NO_BLUR = Platform.OS === "android" && Number(Platform.Version) < 31;
+const MINI_ALPHA = NO_BLUR ? 0.9 : 0.4;
 /** Pulling the open player up this far, then letting go, opens the queue. */
 const PULL_FOR_QUEUE = 72;
 // MaskedView 0.3.2's constructor intersection loses React component props with TypeScript 6.
@@ -167,9 +173,15 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const { width, height } = useWindowDimensions();
   const layout = playerLayout(width, height, insets.top, insets.bottom);
   const [expanded, setExpanded] = useState(startExpanded);
+  /**
+   * Open and come to rest. Heavy or abrupt changes (the swirl's animation, unmounting the mini
+   * player's glass) wait for this rather than `expanded`, which flips as the motion starts.
+   */
+  const [restingOpen, setRestingOpen] = useState(startExpanded);
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const lyricsMode = useSharedValue(0);
-  useEffect(() => { lyricsMode.set(withTiming(lyricsOpen ? 1 : 0, playerTiming)); }, [lyricsOpen, lyricsMode]);
+  // A spring, so switching between art and lyrics mid-way turns around smoothly.
+  useEffect(() => { lyricsMode.set(withSpring(lyricsOpen ? 1 : 0, springs.player)); }, [lyricsOpen, lyricsMode]);
   // Lyrics are built only while shown (and while fading out), not for every song in art view.
   const [lyricsMounted, setLyricsMounted] = useState(false);
   useEffect(() => {
@@ -182,13 +194,24 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>(restoredPlace.tab ?? "Home");
   useEffect(() => { rememberPlace({ tab }); }, [tab]);
+  /** Tab choices arrive as the pager moves; the tab itself is set once it settles (above). */
+  const followPager = useCallback(() => {}, []);
   const page = useSharedValue(tabs.indexOf(restoredPlace.tab ?? "Home"));
+  // The chosen tab follows the pager once it comes to rest, not when the slide starts: re-rendering
+  // the app mid-slide is what made switching tabs stutter.
+  useAnimatedReaction(() => {
+    const at = page.get();
+    const slot = Math.round(at);
+    return Math.abs(at - slot) < 0.002 ? slot : -1;
+  }, (slot, before) => { if (slot >= 0 && slot !== before && tabs[slot]) scheduleOnRN(setTab, tabs[slot]); });
   const [popToRoot, setPopToRoot] = useState(0);
   const navigator = useRef<Navigator | null>(null);
   const takeNavigator = useCallback((next: Navigator) => { navigator.current = next; }, []);
   useEffect(() => { void loadServicePreferences().catch(failure => setError(String(failure))); }, []);
   // A normalized value preserves either endpoint when screen dimensions or safe areas change.
   const expansion = useSharedValue(startExpanded ? 1 : 0);
+  // Fully open and still, however it got there (a tap, a drag, back from the queue); moving at all ends it.
+  useAnimatedReaction(() => expansion.get() > 0.999, (resting, before) => { if (resting !== before) scheduleOnRN(setRestingOpen, resting); });
   const expandedNow = useRef(startExpanded);
   /** The same, for gestures running on the UI thread. */
   const expandedUI = useSharedValue(startExpanded);
@@ -335,6 +358,9 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   // Lyrics load with the song, not when opened: the playing song's, then the next one's.
   useEffect(() => { prefetchLyrics(track); prefetchLyrics(nextTrack); }, [track?.globalId, nextTrack?.globalId]); // eslint-disable-line react-hooks/exhaustive-deps
   const previousTrack = byId.get(view?.queue.history?.at(-1)?.globalTrackId ?? "") ?? null;
+  // The neighbours' covers are fetched ahead, so a skip shows the new cover with the new song.
+  const coversNear = [nextTrack, previousTrack].map(near => near?.fullCover || near?.cover).filter((uri): uri is string => !!uri);
+  useEffect(() => { if (coversNear.length) void Image.prefetch(coversNear, "memory-disk").catch(() => {}); }, [coversNear.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Swiping the song sideways skips, in the mini-player and on the open player's cover alike.
   // Like a carousel, the neighbouring song slides in with the finger; letting go past the
@@ -467,7 +493,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     // Rounded: a spring creeping toward 1 makes numbers like 1.2e-8, which aren't valid in a
     // color string and crashed the native side.
     const level = Math.round(40 * (1 - p));
-    const alpha = Math.round(1000 * Math.min(1, 0.4 + 4 * p)) / 1000;
+    const alpha = Math.round(1000 * Math.min(1, MINI_ALPHA + 4 * p)) / 1000;
     return { backgroundColor: `rgba(${level}, ${level}, ${level}, ${alpha})`, borderColor: `rgba(255, 255, 255, ${Math.round(140 * (1 - p)) / 1000})` };
   });
   // Transforms only: moving or resizing with left/top would lay the player out again every frame.
@@ -492,13 +518,18 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   useAnimatedReaction(() => frame.get().textHeader ? "header" : frame.get().textExpanded ? "expanded" : "mini", (mode, before) => {
     if (mode !== before) scheduleOnRN(setTextMode, mode);
   });
+  // The placement React has actually laid the text out for. Text stays hidden until it matches
+  // the motion's, so a slow render delays the fade-in rather than showing the text reflow.
+  const laidOut = useSharedValue<number>(TEXT_MODES.indexOf(startExpanded ? "expanded" : "mini"));
+  useLayoutEffect(() => { laidOut.set(TEXT_MODES.indexOf(textMode)); }, [textMode, laidOut]);
   // The song's text travels with its cover, and the neighbours' text with theirs, fading in as it
   // nears its place: when a swipe lands, the neighbour's title sits exactly where the new one is.
   // Shared values are read in each style itself: Reanimated only follows those in a style's own closure.
   const textFrame = (f: ReturnType<typeof frame.get>, lyrics: number, offset: number) => {
     "worklet";
+    const wanted = f.textHeader ? 2 : f.textExpanded ? 1 : 0;
     return {
-      opacity: f.textOpacity * (1 - Math.min(1, Math.abs(offset) / 140)),
+      opacity: (laidOut.get() === wanted ? f.textOpacity : 0) * (1 - Math.min(1, Math.abs(offset) / 140)),
       transform: [
         { translateX: f.textLeft + offset },
         { translateY: f.textTop },
@@ -584,7 +615,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
       <Animated.View style={[styles.recede, recedeStyle]}>
         <Animated.View style={[styles.library, libraryStyle]} pointerEvents={expanded ? "none" : "auto"} accessibilityElementsHidden={expanded} importantForAccessibility={expanded ? "no-hide-descendants" : "auto"}>
           <BlurTargetView ref={libraryBackdrop} collapsable={false} style={StyleSheet.absoluteFill}>
-            <TabPager tab={tab} onTab={setTab} page={page} bottomInset={layout.miniBottom + MINI_HEIGHT} popToRoot={popToRoot} onNavigator={takeNavigator} render={render} />
+            <TabPager tab={tab} onTab={followPager} page={page} bottomInset={layout.miniBottom + MINI_HEIGHT} popToRoot={popToRoot} onNavigator={takeNavigator} render={render} />
           </BlurTargetView>
           <Animated.View pointerEvents={expanded ? "none" : "box-none"} style={[styles.dock, { height: dockHeight }, dockStyle]}>
             <DockMask pointerEvents="none" style={StyleSheet.absoluteFill} maskElement={
@@ -594,25 +625,25 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
               <View style={[StyleSheet.absoluteFill, styles.dockTint]} />
             </DockMask>
             <View style={[styles.navigation, { height: NAVIGATION_HEIGHT + insets.bottom, paddingBottom: insets.bottom + 6 }]}>
-              <TabBar labels={tabs} index={tabs.indexOf(tab)} page={page} onSelect={index => setTab(tabs[index])} onReselect={() => setPopToRoot(value => value + 1)} />
+              <TabBar labels={tabs} index={tabs.indexOf(tab)} page={page} onSelect={followPager} onReselect={() => setPopToRoot(value => value + 1)} />
             </View>
           </Animated.View>
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, shadeStyle]} />
         </Animated.View>
         <Animated.View pointerEvents="none" style={[styles.surface, styles.surfaceBackground, surfaceStyle, backgroundStyle]}>
           {/* Frosted like the dock under it while small; gone well before the player is open. */}
-          {!expanded && <Animated.View style={[StyleSheet.absoluteFill, miniStyle]}>
+          {!restingOpen && <Animated.View style={[StyleSheet.absoluteFill, miniStyle]}>
             <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={55} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" />
           </Animated.View>}
         </Animated.View>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderTopLeftRadius: screenCornerRadius, borderTopRightRadius: screenCornerRadius, overflow: "hidden" }, swirlStyle]}>
           {/* Darkened like the desktop lyrics view, and more behind the white controls. */}
-          <Swirl track={track} playing={playing && expanded} darkened />
+          <Swirl track={track} playing={playing && restingOpen} darkened />
         </Animated.View>
         <GestureDetector gesture={pan}>
           <Animated.View collapsable={false} style={[styles.surface, surfaceStyle]} onAccessibilityEscape={expanded ? closePlayer : undefined}>
             {/* Mini-player swipes reveal the neighbouring songs beside it. */}
-            {!expanded && <>
+            {!restingOpen && <>
               <Ghost track={carried ? carried.next : nextTrack} side={1} skip={skipX} width={width - 16} />
               <Ghost track={carried ? carried.previous : previousTrack} side={-1} skip={skipX} width={width - 16} />
             </>}
@@ -663,7 +694,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
               <View style={[styles.footer, { bottom: insets.bottom + 8 }]}>
                 <View style={styles.footerText}>
                   <Touchable accessibilityRole="button" accessibilityLabel={`Change audio output, currently ${outputName ?? "none selected"}`} scale={0.92} onPress={() => setOutputOpen(true)} style={styles.outputButton}>
-                    <Icon name="output" size={14} color={view?.output ? "white" : colors.muted} />
+                    <Icon name="output" size={14} color={view?.output ? colors.text : colors.muted} />
                     <Text style={[styles.output, !view?.output && { color: colors.muted }]} numberOfLines={1}>{outputName ?? "Choose an output"}</Text>
                   </Touchable>
                   {shownError && <Text accessibilityRole="alert" numberOfLines={2} style={styles.error}>{shownError}</Text>}
@@ -700,14 +731,14 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, overflow: "hidden", backgroundColor: colors.black },
-  recede: { flex: 1, overflow: "hidden", borderCurve: "continuous", backgroundColor: colors.black },
+  screen: { flex: 1, overflow: "hidden", backgroundColor: colors.base },
+  recede: { flex: 1, overflow: "hidden", borderCurve: "continuous", backgroundColor: colors.base },
   library: { flex: 1, overflow: "hidden", borderCurve: "continuous" },
   dock: { position: "absolute", left: 0, right: 0, bottom: 0, overflow: "hidden" },
-  dockTint: { backgroundColor: "rgba(0, 0, 0, 0.45)" },
+  dockTint: { backgroundColor: NO_BLUR ? "rgba(10, 10, 10, 0.92)" : "rgba(10, 10, 10, 0.45)" },
   navigation: { position: "absolute", left: 0, right: 0, bottom: 0, justifyContent: "flex-end", paddingHorizontal: 20 },
   settingsButton: { position: "absolute", right: 14, width: 44, height: 44, alignItems: "center", justifyContent: "center", zIndex: 3 },
-  shade: { backgroundColor: colors.black },
+  shade: { backgroundColor: colors.base },
   surface: { position: "absolute", overflow: "hidden", borderCurve: "continuous" },
   surfaceBackground: { borderWidth: StyleSheet.hairlineWidth },
   collapseGesture: { position: "absolute", alignSelf: "center", height: 44, width: 72, zIndex: 2 },
@@ -715,29 +746,29 @@ const styles = StyleSheet.create({
   collapse: { height: 44, width: 72, alignItems: "center", justifyContent: "center" },
   coverTouch: { position: "absolute" },
   lyrics: { position: "absolute", left: 0 },
-  lyricsSelected: { backgroundColor: "rgba(255,255,255,0.12)", borderRadius: radius.md },
+  lyricsSelected: { backgroundColor: fill.pressed, borderRadius: radius.md },
   grabHandle: { width: 36, height: 5, borderRadius: 3, backgroundColor: "rgba(255,255,255,0.4)" },
   footer: { position: "absolute", left: 20, right: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md },
   footerText: { flex: 1, alignItems: "flex-start" },
-  outputButton: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36, maxWidth: "100%", paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: "rgba(255, 255, 255, 0.08)" },
+  outputButton: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36, maxWidth: "100%", paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: fill.card },
   footerButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   output: { flexShrink: 1, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600" },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 18, marginTop: 4, paddingHorizontal: 4 },
-  pullHint: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 8, maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: "rgba(0, 0, 0, 0.6)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255, 255, 255, 0.15)" },
+  pullHint: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 8, maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: glass.panel, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge },
   pullHintText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", flexShrink: 1 },
   mini: { position: "absolute", left: 0, right: 0, top: 0, height: MINI_HEIGHT, flexDirection: "row", alignItems: "center", paddingRight: 4 },
   miniTrack: { flex: 1, height: MINI_HEIGHT },
   miniButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  miniProgress: { position: "absolute", left: 16, right: 16, bottom: 0, height: 2, borderRadius: 1, overflow: "hidden", backgroundColor: "rgba(255, 255, 255, 0.1)" },
+  miniProgress: { position: "absolute", left: 16, right: 16, bottom: 0, height: 2, borderRadius: 1, overflow: "hidden", backgroundColor: fill.hairline },
   miniFill: { height: 2, backgroundColor: "rgba(255, 255, 255, 0.8)", transformOrigin: "left" },
   ghost: { position: "absolute", left: 10, right: 96, top: 10, height: 44, flexDirection: "row", alignItems: "center", gap: 12 },
   cover: { position: "absolute", left: 0, top: 0, transformOrigin: "top left", zIndex: 1 },
   carousel: { position: "absolute", left: 0, right: 0, height: 1, overflow: "visible" },
-  neighbour: { position: "absolute", top: 0, borderRadius: 15, borderCurve: "continuous", overflow: "hidden", backgroundColor: "rgba(255, 255, 255, 0.06)" },
-  coverEmpty: { shadowColor: "white", shadowOpacity: 0.18, shadowRadius: 30, shadowOffset: { width: 0, height: 0 } },
+  neighbour: { position: "absolute", top: 0, borderRadius: 15, borderCurve: "continuous", overflow: "hidden", backgroundColor: fill.faint },
+  coverEmpty: { shadowColor: colors.text, shadowOpacity: 0.18, shadowRadius: 30, shadowOffset: { width: 0, height: 0 } },
   info: { position: "absolute", left: 0, top: 0, transformOrigin: "top left" },
   title: { color: colors.text, fontFamily: fonts.sans, fontWeight: "700", letterSpacing: -0.3, fontSize: 19, lineHeight: 24 },
-  artist: { color: "rgba(255, 255, 255, 0.75)", fontFamily: fonts.sans, fontSize: 16, lineHeight: 20, marginTop: 6 },
+  artist: { color: "rgba(255, 255, 255, 0.75)", fontFamily: fonts.sans, fontSize: textSize.body, lineHeight: 20, marginTop: 6 },
   details: { position: "absolute", left: 0, top: 0 },
   progress: { position: "absolute", left: 30 },
   controls: { position: "absolute", left: 0 },

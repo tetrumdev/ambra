@@ -81,6 +81,8 @@ export type Playlist = {
   remoteId?: string;
   editable?: boolean;
   trackCount?: number;
+  /** A service playlist's cover: one image, or up to four that tile (ServicePlaylist.artwork). */
+  artwork?: string[];
   /** Consecutive songs bound to always play together, in order, even when shuffled. */
   packages?: GlobalTrackId[][];
 };

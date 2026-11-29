@@ -15,6 +15,7 @@ import { albumCard, artistCard } from "./screens/Pages";
 import { servicePreferences, services, subscribeServicePreferences, type Service } from "./servicePreferences";
 import { Segmented } from "./shell/Segmented";
 import { Icon } from "./Icons";
+import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
 import { Touchable, type Frame } from "./Touchable";
 import { ReorderRow } from "./reorder";
 import { colors, fonts, haptic, radius, space, textSize } from "./theme";
@@ -29,6 +30,8 @@ const empty: SearchSnapshot = { results: [], allResults: [], artists: [], albums
  * One search across every service. The field sits at the top and stays there; the title above
  * it slides away as results scroll. Songs swipe and hold like everywhere else.
  */
+const noop = () => {};
+
 export function SearchScreen() {
   const { bottomInset, push } = useNavigation();
   const { trackId: nowId, playing } = useNowPlaying();
@@ -46,6 +49,7 @@ export function SearchScreen() {
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const scroll = useAnimatedValue(0);
   const list = useRef<FlatList<Track>>(null);
+  const bar = useScrollFrame();
   const front = useFrontPageScroll(list);
   const focus = useAnimatedValue(0);
   useEffect(() => { Animated.spring(focus, { toValue: focused ? 1 : 0, damping: 22, stiffness: 260, mass: 0.7, useNativeDriver: true }).start(); }, [focused, focus]);
@@ -76,7 +80,7 @@ export function SearchScreen() {
     const view = sessionView();
     const track = results[index];
     if (!track) return;
-    openSong(index, entries, results, frame, <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} detail={musicProviderName(track.provider)} onPress={() => {}} />);
+    openSong(index, entries, results, frame, <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} detail={musicProviderName(track.provider)} onPress={noop} onMenu={noop} />);
   }, [openSong]);
   // The sections in the order the query asks for them: those before the songs sit above the
   // list, those after follow its first few songs (or the header, when there are no songs).
@@ -92,10 +96,11 @@ export function SearchScreen() {
     : <View>{song}{below}{results.length > LEADING_SONGS && <Text style={styles.songsHeading}>More songs</Text>}</View>;
   return <View style={styles.screen}>
     <AnimatedFlatList ref={list} scrollsToTop={front} data={results} keyExtractor={track => track.globalId} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange}
       scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
       contentContainerStyle={{ paddingTop: insets.top + titleHeight + 136, paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
-      scrollIndicatorInsets={{ top: insets.top + titleHeight + 124, bottom: bottomInset }} extraData={`${nowId}:${playing}`} initialNumToRender={12} maxToRenderPerBatch={8}
-      renderItem={({ item, index }) => withSections(index, <ReorderRow index={index} onHold={menu}><TrackRow track={item} index={index} active={nowId === item.globalId} playing={playing} detail={musicProviderName(item.provider)}
+      extraData={`${nowId}:${playing}`} initialNumToRender={12} maxToRenderPerBatch={8}
+      renderItem={({ item, index }) => withSections(index, <ReorderRow index={index} onHold={menu}><TrackRow track={item} index={index} active={nowId === item.globalId} playing={nowId === item.globalId && playing} detail={musicProviderName(item.provider)}
         onPress={play} onMenu={menu}
         swipeStart={{ icon: "playNext", label: "Play Next", run: () => enqueue(index, latest.current.entries, latest.current.results, true) }}
         swipeEnd={{ icon: "addToQueue", label: "Queue", run: () => enqueue(index, latest.current.entries, latest.current.results, false) }} /></ReorderRow>)}
@@ -107,6 +112,7 @@ export function SearchScreen() {
       </View>}
       ListEmptyComponent={!snapshot.isSearching && !snapshot.error ? <Text style={styles.empty}>{query.trim() ? "No results" : "Find songs, artists and albums across your library and services."}</Text> : undefined}
       ListFooterComponent={snapshot.isSearching ? <ActivityIndicator accessibilityLabel="Searching music services" color={colors.muted} style={styles.loading} /> : undefined} />
+    <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + titleHeight + 124} bottom={bottomInset} />
     {/* The header floats over the results; scrolling slides the title up behind the field. */}
     <Animated.View style={[styles.header, { paddingTop: insets.top + 28, transform: [{ translateY: scroll.interpolate({ inputRange: [0, titleHeight], outputRange: [0, -titleHeight], extrapolate: "clamp" }) }] }]}>
       <Animated.Text accessibilityRole="header" style={[styles.title, { opacity: scroll.interpolate({ inputRange: [0, titleHeight * 0.7], outputRange: [1, 0], extrapolate: "clamp" }) }]}>Search</Animated.Text>
@@ -117,7 +123,7 @@ export function SearchScreen() {
           placeholder="Songs, artists, albums" placeholderTextColor={colors.faint} selectionColor={colors.accent} keyboardAppearance="dark"
           autoCorrect={false} autoCapitalize="none" returnKeyType="search" style={styles.input} />
         {query.length > 0 && <Touchable accessibilityRole="button" accessibilityLabel="Clear search" haptic="tick" scale={0.8} onPress={() => { setQuery(""); input.current?.focus(); }} style={styles.clear}>
-          <Icon name="close" size={12} color={colors.black} />
+          <Icon name="close" size={12} color={colors.base} />
         </Touchable>}
       </Animated.View>
       <View style={styles.filters}>
@@ -125,14 +131,14 @@ export function SearchScreen() {
           items={[{ value: "all" as const, label: "AMBRA" }, ...services.filter(service => selected[service]).map(service => ({ value: service, label: musicProviderName(service) }))]} />
       </View>
       {/* Results slide under the header; a short fade softens the edge they meet. */}
-      <LinearGradient pointerEvents="none" colors={[colors.black, "transparent"]} style={styles.headerFade} />
+      <LinearGradient pointerEvents="none" colors={[colors.base, "transparent"]} style={styles.headerFade} />
     </Animated.View>
   </View>;
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.black },
-  header: { position: "absolute", left: 0, right: 0, top: 0, backgroundColor: colors.black, paddingBottom: 8 },
+  screen: { flex: 1, backgroundColor: colors.base },
+  header: { position: "absolute", left: 0, right: 0, top: 0, backgroundColor: colors.base, paddingBottom: 8 },
   title: { color: colors.text, fontFamily: fonts.serif, fontSize: textSize.page, fontWeight: "500", height: 58, paddingHorizontal: 20 },
   searchBox: { flexDirection: "row", alignItems: "center", gap: space.md, marginHorizontal: 20, paddingHorizontal: 14, minHeight: 48, borderRadius: radius.pill, backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   searchRing: { borderRadius: radius.pill, borderWidth: 1, borderColor: colors.accent },
@@ -140,7 +146,7 @@ const styles = StyleSheet.create({
   clear: { width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: colors.muted },
   headerFade: { position: "absolute", left: 0, right: 0, bottom: -16, height: 16 },
   filters: { marginTop: 12, marginHorizontal: 0 },
-  empty: { color: colors.muted, fontFamily: fonts.sans, fontSize: 15, lineHeight: 23, padding: 24, textAlign: "center" },
+  empty: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.row, lineHeight: 23, padding: 24, textAlign: "center" },
   loading: { margin: 24 },
   notice: { padding: 12 },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: 21 },

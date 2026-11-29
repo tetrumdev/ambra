@@ -1,6 +1,6 @@
 use super::*;
 use crate::playlists::{
-    MatchTrack, PlaylistChange, PlaylistContents, PlaylistEntry, ServicePlaylist, reorder_moves,
+    cover_jpeg, cover_path, kept_cover, MatchTrack, PlaylistChange, PlaylistContents, PlaylistEntry, ServicePlaylist, reorder_moves,
 };
 
 macro_rules! provider_call {
@@ -17,7 +17,85 @@ pub(super) async fn list(
     State(state): State<AppState>,
     Path(provider): Path<MusicProvider>,
 ) -> Result<Json<Vec<ServicePlaylist>>, ApiError> {
-    Ok(Json(provider_call!(&state, provider, playlists)?))
+    let mut playlists = provider_call!(&state, provider, playlists)?;
+    for playlist in &mut playlists {
+        with_kept_cover(provider, playlist);
+    }
+    Ok(Json(playlists))
+}
+
+/// A cover chosen in AMBRA stands in for the service's own.
+fn with_kept_cover(provider: MusicProvider, playlist: &mut ServicePlaylist) {
+    if let Some(cover) = kept_cover(provider_slug(provider), &playlist.id) {
+        playlist.artwork = vec![cover];
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct CoverUpload {
+    /// The image, Base64-encoded: JPEG or PNG, any size.
+    image: String,
+}
+
+/// Sets a playlist's cover: on Spotify itself, which keeps its own; for Tidal and Qobuz, which
+/// offer no way to, AMBRA keeps it and shows it in place of theirs.
+pub(super) async fn set_cover(
+    State(state): State<AppState>,
+    Path((provider, id)): Path<(MusicProvider, String)>,
+    Json(upload): Json<CoverUpload>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&id)?;
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, upload.image.trim())
+        .map_err(|_| ApiError::bad_request("The cover isn't a readable image."))?;
+    let jpeg = tokio::task::spawn_blocking(move || cover_jpeg(&bytes))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(ApiError::bad_request)?;
+    let lock = mutation_lock(&state, provider, &id).await;
+    let _guard = lock.lock().await;
+    if provider == MusicProvider::Spotify {
+        editable_playlist(&state, provider, &id).await?;
+        spotify_provider(&state)
+            .await?
+            .set_playlist_cover(&id, &jpeg)
+            .await
+            .map_err(ApiError::upstream)?;
+    } else {
+        let path = cover_path(provider_slug(provider), &id);
+        if let Some(folder) = path.parent() {
+            tokio::fs::create_dir_all(folder).await.map_err(ApiError::internal)?;
+        }
+        tokio::fs::write(&path, &jpeg).await.map_err(ApiError::internal)?;
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// Puts back the service's own cover where AMBRA kept one.
+pub(super) async fn remove_cover(
+    Path((provider, id)): Path<(MusicProvider, String)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&id)?;
+    match tokio::fs::remove_file(cover_path(provider_slug(provider), &id)).await {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(ApiError::internal(error)),
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub(super) async fn cover(
+    Path((provider, id)): Path<(MusicProvider, String)>,
+) -> Result<Response, ApiError> {
+    validate_id(&id)?;
+    let bytes = tokio::fs::read(cover_path(provider_slug(provider), &id))
+        .await
+        .map_err(|_| ApiError::not_found("This playlist has no cover of its own.".into()))?;
+    Response::builder()
+        .header(CONTENT_TYPE, "image/jpeg")
+        // The address changes with the cover.
+        .header(CACHE_CONTROL, "private, max-age=31536000, immutable")
+        .body(Body::from(bytes))
+        .map_err(ApiError::internal)
 }
 
 #[derive(Serialize)]
@@ -34,7 +112,8 @@ pub(super) async fn contents(
     Path((provider, id)): Path<(MusicProvider, String)>,
 ) -> Result<Json<ContentsResponse>, ApiError> {
     validate_id(&id)?;
-    let contents = provider_call!(&state, provider, playlist, &id)?;
+    let mut contents = provider_call!(&state, provider, playlist, &id)?;
+    with_kept_cover(provider, &mut contents.playlist);
     let mut seen = HashSet::new();
     let entries: Vec<LibraryEntry> = contents
         .entries

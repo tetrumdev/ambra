@@ -22,6 +22,20 @@ export function lyricWordRuns(words: LyricWord[]): LyricWordRun[] {
   }
   return runs;
 }
+/** Where a word too wide for the line takes a hyphen: the last timed or guessed syllable break within `limit` letters. */
+export function hyphenPoint(letters: { text: string; motion: { segment: unknown } }[], limit: number) {
+  const text = letters.map(letter => letter.text.toLowerCase());
+  // A final silent "e" doesn't make a syllable ("compen-sate", not "compensa-te").
+  const vowel = (index: number) => /^[aeiouyà-ÿ]$/.test(text[index] ?? "") && !(index === text.length - 1 && text[index] === "e");
+  const letter = (index: number) => /^\p{L}$/u.test(text[index] ?? "");
+  for (let index = Math.min(limit, text.length - 3); index >= 2; index--) {
+    if (!letter(index - 1) || !letter(index)) continue;
+    if (letters[index].motion.segment !== letters[index - 1].motion.segment) return index;
+    if (vowel(index - 1) && !vowel(index) && vowel(index + 1)) return index;
+    if (vowel(index - 2) && !vowel(index - 1) && !vowel(index) && vowel(index + 1) && !/^(th|ch|sh|ph|wh|gh|ck|ng|qu)$/.test(text[index - 1] + text[index])) return index;
+  }
+  return Math.max(1, limit);
+}
 export type LyricRow = { id: string; line: LyricLine; kind: "lead" | "background" | "romanization"; alternate: boolean; singer: string; words: LyricWord[] };
 export type LyricBlock = { kind: "lines"; id: string; line: number; rows: LyricRow[] } | { kind: "pause"; id: string; startMs: number; endMs: number };
 
