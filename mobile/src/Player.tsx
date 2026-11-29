@@ -494,25 +494,27 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   });
   // The song's text travels with its cover, and the neighbours' text with theirs, fading in as it
   // nears its place: when a swipe lands, the neighbour's title sits exactly where the new one is.
-  const textFrame = (offset: number) => {
+  // Shared values are read in each style itself: Reanimated only follows those in a style's own closure.
+  const textFrame = (f: ReturnType<typeof frame.get>, lyrics: number, offset: number) => {
     "worklet";
-    const f = frame.get();
     return {
       opacity: f.textOpacity * (1 - Math.min(1, Math.abs(offset) / 140)),
       transform: [
         { translateX: f.textLeft + offset },
         { translateY: f.textTop },
-        { scale: TEXT_SCALE.mini + (TEXT_SCALE.expanded + (TEXT_SCALE.header - TEXT_SCALE.expanded) * lyricsMode.get() - TEXT_SCALE.mini) * f.expansion },
+        { scale: TEXT_SCALE.mini + (TEXT_SCALE.expanded + (TEXT_SCALE.header - TEXT_SCALE.expanded) * lyrics - TEXT_SCALE.mini) * f.expansion },
       ],
     };
   };
-  const neighbourReach = () => {
-    "worklet";
-    return frame.get().expansion < 0.5 ? width - 16 : carouselStep;
-  };
-  const textStyle = useAnimatedStyle(() => textFrame(skipX.get()));
-  const nextTextStyle = useAnimatedStyle(() => textFrame(neighbourReach() + skipX.get()));
-  const previousTextStyle = useAnimatedStyle(() => textFrame(skipX.get() - neighbourReach()));
+  const textStyle = useAnimatedStyle(() => textFrame(frame.get(), lyricsMode.get(), skipX.get()));
+  const nextTextStyle = useAnimatedStyle(() => {
+    const f = frame.get();
+    return textFrame(f, lyricsMode.get(), (f.expansion < 0.5 ? width - 16 : carouselStep) + skipX.get());
+  });
+  const previousTextStyle = useAnimatedStyle(() => {
+    const f = frame.get();
+    return textFrame(f, lyricsMode.get(), skipX.get() - (f.expansion < 0.5 ? width - 16 : carouselStep));
+  });
   const textWidth = (textMode === "mini" ? width - 16 - 66 - 96 : textMode === "header" ? width - 130 : width - 60) / TEXT_SCALE[textMode];
   const detailStyle = useAnimatedStyle(() => ({
     opacity: interpolate(frame.get().expansion, [0.35, 0.85], [0, 1], "clamp"),
