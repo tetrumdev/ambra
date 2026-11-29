@@ -338,7 +338,8 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
     if (next !== previous) scheduleOnRN(setFocus, next);
   });
   const [following, setFollowing] = useState(true);
-  // Opened mid-song, the list starts at the sung line instead of rendering down to it batch by batch.
+  // Opened mid-song, every line down to the sung one is laid out at once: starting the list at
+  // that line left the ones above to arrive in batches, each moving everything on screen.
   const [startAt] = useState(() => focus > 2 ? focus : undefined);
   const { list: listRef, motion: scrollMotion, followingUI, record, recordWord, contentSize, failed, realign, glide, aligned } = useLyricScroll({ blocks, focus, time, height, fontSize, running, following, reduced, plain });
   const resumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -375,9 +376,8 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
   return <View style={styles.fill}>
     <Animated.View style={[styles.fill, revealStyle]}>
     <FadeMask style={styles.fill} maskElement={<LinearGradient colors={["transparent", "black", "black", "transparent"]} locations={[0, 0.14, 0.82, 1]} style={StyleSheet.absoluteFill} />}>
-      <LyricMeasurements record={record} recordWord={recordWord}><LyricList ref={listRef} scrollsToTop={false} data={blocks} keyExtractor={block => block.id} renderItem={renderItem} CellRendererComponent={LyricCell} style={styles.fill} contentContainerStyle={contentStyle} showsVerticalScrollIndicator={false} initialNumToRender={6} maxToRenderPerBatch={5} windowSize={5} removeClippedSubviews={false} scrollEventThrottle={16} onContentSizeChange={contentSize}
+      <LyricMeasurements record={record} recordWord={recordWord}><LyricList ref={listRef} scrollsToTop={false} data={blocks} keyExtractor={block => block.id} renderItem={renderItem} CellRendererComponent={LyricCell} style={styles.fill} contentContainerStyle={contentStyle} showsVerticalScrollIndicator={false} initialNumToRender={startAt === undefined ? 6 : startAt + 6} maxToRenderPerBatch={5} windowSize={5} removeClippedSubviews={false} scrollEventThrottle={16} onContentSizeChange={contentSize}
         onScrollBeginDrag={() => { if (!plain) setFollowing(false); stopTimer(); }} onScrollEndDrag={armResume} onMomentumScrollBegin={stopTimer} onMomentumScrollEnd={armResume}
-        initialScrollIndex={startAt}
         onScrollToIndexFailed={failed}
         ListHeaderComponent={plain ? <View style={styles.plainNote}><Text style={styles.credit}>Lyrics aren’t time-synced.</Text>{needsLyricsRetry(lyrics) && <Touchable onPress={retry} scale={0.97}><Text style={styles.retryText}>Check for synced lyrics</Text></Touchable>}</View> : undefined}
         ListFooterComponent={<Credits {...{ lyrics, plain, followingUI, reduced }} motion={scrollMotion} index={blocks.length - 1} />}

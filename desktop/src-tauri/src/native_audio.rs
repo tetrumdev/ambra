@@ -1926,7 +1926,8 @@ impl<O: AudioOutput> PlaybackEngine<O> {
                 let audible_frames = self.rendered_frames.saturating_sub(queued_frames);
                 let current_time =
                     self.position_base + audible_frames as f64 / f64::from(spec.sample_rate);
-                update_status(&self.status, |status| status.current_time = current_time);
+                let heard = (current_time - self.hearing_latency().as_secs_f64()).max(0.0);
+                update_status(&self.status, |status| status.current_time = heard);
                 thread::sleep(Duration::from_millis(1));
                 return Ok(());
             }
@@ -2154,8 +2155,11 @@ impl<O: AudioOutput> PlaybackEngine<O> {
             if previous_time.is_none() && let Some(handoff) = self.unheard_handoff.take() {
                 publish_handoff(&self.status, self.event_app.as_ref().filter(|_| self.persist), handoff);
             }
+            // What's heard, not what left the queue: Bluetooth headphones play a few hundred
+            // milliseconds later, and lyrics here and on other devices follow this position.
+            let heard = (current_time - self.hearing_latency().as_secs_f64()).max(0.0);
             update_status(&self.status, |status| {
-                status.current_time = previous_time.unwrap_or(current_time);
+                status.current_time = previous_time.unwrap_or(heard);
                 if sync_error_ms.is_some() {
                     status.sync_error_ms = sync_error_ms;
                 }

@@ -1181,7 +1181,9 @@ enum Command {
     Toggle,
     Seek { #[serde(rename = "positionSeconds")] position_seconds: f64 },
     Next,
-    Previous,
+    /// `restart` is what the listener saw when they pressed it (past the first few seconds, so
+    /// the song starts over); the server's own position can run ahead of a slow start.
+    Previous { #[serde(default)] restart: Option<bool> },
     Stop,
     Output { output: Option<Output> },
     /// Plays on all of these in step, the first leading; at most one output per computer.
@@ -1195,7 +1197,7 @@ async fn command(InSession(core): InSession, Query(query): Query<ReadQuery>, Jso
     let before = { let transport = core.transport(); json!({ "positionNow": transport.position_now(), "playing": transport.playing, "buffering": transport.buffering }) };
     crate::diagnostics::record("server", "session_command", json!({ "session": core.id, "command": format!("{command:?}"), "before": before }));
     let retry_live = matches!(&command, Command::Play | Command::Toggle | Command::Seek { .. }) && core.transport().error.is_some();
-    let interrupts_live = retry_live || matches!(&command, Command::Pause | Command::Stop | Command::Seek { .. } | Command::Next | Command::Previous | Command::PlayTrack { .. } | Command::Output { .. } | Command::Outputs { .. })
+    let interrupts_live = retry_live || matches!(&command, Command::Pause | Command::Stop | Command::Seek { .. } | Command::Next | Command::Previous { .. } | Command::PlayTrack { .. } | Command::Output { .. } | Command::Outputs { .. })
         || matches!(&command, Command::Toggle) && core.transport().playing;
     if interrupts_live && let Some(manager) = core.soloist(false) { manager.interrupt(); }
     let guard = core.operation.lock().await;
@@ -1244,10 +1246,10 @@ async fn command(InSession(core): InSession, Query(query): Query<ReadQuery>, Jso
         }
         Command::Seek { .. } => Err("Invalid position".into()),
         Command::Next => skip(&core, true).await,
-        Command::Previous => {
+        Command::Previous { restart } => {
             // Past the first few seconds it starts the song over; before that it goes back one,
             // or starts over when nothing played before it.
-            let restart = core.transport().position_now() > RESTART_AFTER_SECONDS;
+            let restart = restart.unwrap_or_else(|| core.transport().position_now() > RESTART_AFTER_SECONDS);
             let rewound = !restart && core.step_queue(QueueStep::Rewind).await.is_ok_and(|patch| patch.is_some());
             let mut transport = core.transport();
             transport.set_position(0.0);

@@ -43,6 +43,7 @@ import { StatusDot } from "./StatusDot";
 import { AlbumCover } from "./AlbumCover";
 import { Artwork } from "./Artwork";
 import { LyricsView } from "./LyricsView";
+import { diag } from "./diagnostics";
 import { prefetchLyrics } from "./useLyrics";
 import { playerTiming } from "./playerMotion";
 import { Progress } from "./Progress";
@@ -312,6 +313,13 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   );
   const view = useSyncExternalStore(subscribe, sessionView);
   const track = currentTrack(view);
+  // The last song there was, kept through a moment without one (a session refreshing as the app
+  // comes back), so the lyrics aren't torn down and rebuilt for the same song.
+  const [lastTrack, setLastTrack] = useState(track);
+  if (track && track !== lastTrack) setLastTrack(track);
+  const lyricTrack = track ?? lastTrack;
+  // TEMPORARY lyric-jump diagnostics: what empties the song while lyrics are open.
+  useEffect(() => { if (!track && lastTrack) diag("lyrics.track_gone", { had: lastTrack.globalId, view: !!view }); }, [track, lastTrack, view]);
   // Shown at once, and kept until the session says the same (or gives up on it): an answer that
   // still has the old state, or a position report on the way, would flick the button back.
   const [wanted, setWanted] = useState<boolean | null>(null);
@@ -670,7 +678,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
               </Animated.View>
             ))}
             <Animated.View pointerEvents={expanded && lyricsOpen ? "auto" : "none"} accessibilityElementsHidden={!expanded || !lyricsOpen} importantForAccessibility={expanded && lyricsOpen ? "auto" : "no-hide-descendants"} style={[styles.lyrics, { top: layout.lyricsTop, width, height: layout.lyricsHeight }, lyricsStyle]}>
-              {lyricsMounted && <LyricsView key={track?.globalId ?? "empty"} track={track} view={view} active={expanded && lyricsOpen && gesturesEnabled} height={layout.lyricsHeight} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
+              {lyricsMounted && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && gesturesEnabled} height={layout.lyricsHeight} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
             </Animated.View>
             <Animated.View pointerEvents={expanded ? "box-none" : "none"} accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.details, { width, height }, detailStyle]}>
               {/* The cover itself: tap to play or pause, swipe to skip, hold for the song's menu. */}
