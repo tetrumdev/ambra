@@ -58,7 +58,7 @@ import { SheetHosts } from "./Sheets";
 import { OutputPicker } from "./OutputPicker";
 import { colors, fonts, haptic, radius, rubberBand, space, springs, textSize } from "./theme";
 import { HOLD_MS, Touchable } from "./Touchable";
-import { MINI_HEIGHT, NAVIGATION_HEIGHT, playerFrame, playerLayout } from "./playerGeometry";
+import { MINI_ART_SIZE, MINI_HEIGHT, NAVIGATION_HEIGHT, playerFrame, playerLayout } from "./playerGeometry";
 import { SearchScreen } from "./SearchScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { loadServicePreferences } from "./servicePreferences";
@@ -66,6 +66,7 @@ import { ContextMenuHost, openMenu } from "./shell/ContextMenu";
 import { sheetDepth } from "./shell/chrome";
 import { TabBar } from "./shell/TabBar";
 import { editActions } from "./TrackMenus";
+import { rememberPlace, restoredPlace } from "./place";
 
 const PAUSED_COVER_SCALE = 0.9;
 /** Space between covers in the open player's carousel. */
@@ -144,7 +145,8 @@ function MiniProgress({ view, duration, shown }: { view: SessionView | null; dur
 }
 
 /** The song a swipe would move to, peeking in from the side it will come from. */
-function Ghost({ track, label, side, skip, width }: { track: Track | null; label: string; side: 1 | -1; skip: SharedValue<number>; width: number }) {
+/** The neighbouring song's cover beside the mini-player's, where its own cover lands when the swipe completes. */
+function Ghost({ track, side, skip, width }: { track: Track | null; side: 1 | -1; skip: SharedValue<number>; width: number }) {
   const style = useAnimatedStyle(() => {
     const x = skip.get();
     const toward = side === 1 ? -x : x;
@@ -152,20 +154,19 @@ function Ghost({ track, label, side, skip, width }: { track: Track | null; label
   });
   return (
     <Animated.View pointerEvents="none" style={[styles.ghost, style]}>
-      <Artwork track={track} size={44} />
-      <View style={styles.ghostText}>
-        <Text numberOfLines={1} style={styles.ghostLabel}>{label}</Text>
-        <Text numberOfLines={1} style={styles.ghostTitle}>{track?.name ?? (side === 1 ? "End of queue" : "Start of song")}</Text>
-      </View>
+      <Artwork track={track} size={MINI_ART_SIZE} />
     </Animated.View>
   );
 }
+
+/** A first launch opens the player, as before; later ones open where the app was left. */
+const startExpanded = restoredPlace.expanded ?? true;
 
 export function Player({ connectionError = null, onChangeServer }: { connectionError?: string | null; onChangeServer: () => void }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const layout = playerLayout(width, height, insets.top, insets.bottom);
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(startExpanded);
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const lyricsMode = useSharedValue(0);
   useEffect(() => { lyricsMode.set(withTiming(lyricsOpen ? 1 : 0, playerTiming)); }, [lyricsOpen, lyricsMode]);
@@ -179,20 +180,22 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const [outputOpen, setOutputOpen] = useState(false);
   const libraryBackdrop = useRef<ComponentRef<typeof View>>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("Home");
-  const page = useSharedValue(0);
+  const [tab, setTab] = useState<Tab>(restoredPlace.tab ?? "Home");
+  useEffect(() => { rememberPlace({ tab }); }, [tab]);
+  const page = useSharedValue(tabs.indexOf(restoredPlace.tab ?? "Home"));
   const [popToRoot, setPopToRoot] = useState(0);
   const navigator = useRef<Navigator | null>(null);
   const takeNavigator = useCallback((next: Navigator) => { navigator.current = next; }, []);
   useEffect(() => { void loadServicePreferences().catch(failure => setError(String(failure))); }, []);
   // A normalized value preserves either endpoint when screen dimensions or safe areas change.
-  const expansion = useSharedValue(1);
-  const expandedNow = useRef(true);
+  const expansion = useSharedValue(startExpanded ? 1 : 0);
+  const expandedNow = useRef(startExpanded);
   /** The same, for gestures running on the UI thread. */
-  const expandedUI = useSharedValue(true);
+  const expandedUI = useSharedValue(startExpanded);
   const commitExpanded = useCallback((open: boolean) => {
     expandedNow.current = open;
     setExpanded(open);
+    rememberPlace({ expanded: open });
   }, []);
   const settle = useCallback((open: boolean, velocity = 0) => {
     commitExpanded(open);
@@ -216,7 +219,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   // The drag runs on the UI thread, so it never waits behind React or the swirl on the JS
   // thread; only haptics and the resulting state go back to React.
   const pull = useSharedValue(0);
-  const dragStart = useSharedValue(1);
+  const dragStart = useSharedValue(startExpanded ? 1 : 0);
   const dragPassed = useSharedValue(false);
   const dragPulling = useSharedValue(false);
   const travel = Math.max(1, layout.miniTop);
@@ -341,9 +344,13 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const skipLimit = Math.min(110, width * 0.28);
   const carouselStep = layout.coverSize + CAROUSEL_GAP;
   const skipPending = useRef<{ from: string | null; timer: ReturnType<typeof setTimeout> } | null>(null);
+  // The songs either side as they were when the skip was let go. The queue moves at once, so
+  // until the new cover is in place the carousel must not swap in the song after the next one.
+  const [carried, setCarried] = useState<{ previous: Track | null; next: Track | null } | null>(null);
   const cancelSkip = useCallback(() => {
     if (skipPending.current) clearTimeout(skipPending.current.timer);
     skipPending.current = null;
+    setCarried(null);
     skipX.set(withSpring(0, springs.settle));
   }, [skipX]);
   const commitSkip = (direction: number, armed: boolean) => {
@@ -360,6 +367,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     }
     // Nothing to move to (a previous that restarts the song, the end of the queue): slide back.
     skipPending.current = { from: track?.globalId ?? null, timer: setTimeout(cancelSkip, 2500) };
+    setCarried({ previous: previousTrack, next: nextTrack });
     send(direction < 0 ? "next" : "previous");
   };
   // The new song's cover has replaced the old one in place: the carousel returns to rest
@@ -369,7 +377,9 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     clearTimeout(skipPending.current.timer);
     skipPending.current = null;
     cancelAnimation(skipX);
-    skipX.set(0);
+    // A frame later, so the new cover this commit mounts is on screen before the carousel moves off it.
+    requestAnimationFrame(() => skipX.set(0));
+    setCarried(null);
   }, [skipX]);
   const coverInstant = useCallback(() => skipPending.current !== null && skipPending.current.from !== (track?.globalId ?? null), [track?.globalId]);
   useEffect(() => () => { if (skipPending.current) clearTimeout(skipPending.current.timer); }, []);
@@ -478,22 +488,31 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   });
   // The text is laid out at the open player's size and scaled, so its size follows the
   // transition continuously. Its layout width changes only between placements, while invisible.
-  const [textMode, setTextMode] = useState<"mini" | "expanded" | "header">("expanded");
+  const [textMode, setTextMode] = useState<"mini" | "expanded" | "header">(startExpanded ? "expanded" : "mini");
   useAnimatedReaction(() => frame.get().textHeader ? "header" : frame.get().textExpanded ? "expanded" : "mini", (mode, before) => {
     if (mode !== before) scheduleOnRN(setTextMode, mode);
   });
-  const textStyle = useAnimatedStyle(() => {
+  // The song's text travels with its cover, and the neighbours' text with theirs, fading in as it
+  // nears its place: when a swipe lands, the neighbour's title sits exactly where the new one is.
+  const textFrame = (offset: number) => {
+    "worklet";
     const f = frame.get();
-    const x = skipX.get();
     return {
-      opacity: f.textOpacity * (f.expansion < 0.5 ? 1 - Math.min(1, Math.abs(x) / 140) : 1 - Math.min(0.6, Math.abs(x) / carouselStep)),
+      opacity: f.textOpacity * (1 - Math.min(1, Math.abs(offset) / 140)),
       transform: [
-        { translateX: f.textLeft + (f.expansion < 0.5 ? x : x * 0.25) },
+        { translateX: f.textLeft + offset },
         { translateY: f.textTop },
         { scale: TEXT_SCALE.mini + (TEXT_SCALE.expanded + (TEXT_SCALE.header - TEXT_SCALE.expanded) * lyricsMode.get() - TEXT_SCALE.mini) * f.expansion },
       ],
     };
-  });
+  };
+  const neighbourReach = () => {
+    "worklet";
+    return frame.get().expansion < 0.5 ? width - 16 : carouselStep;
+  };
+  const textStyle = useAnimatedStyle(() => textFrame(skipX.get()));
+  const nextTextStyle = useAnimatedStyle(() => textFrame(neighbourReach() + skipX.get()));
+  const previousTextStyle = useAnimatedStyle(() => textFrame(skipX.get() - neighbourReach()));
   const textWidth = (textMode === "mini" ? width - 16 - 66 - 96 : textMode === "header" ? width - 130 : width - 60) / TEXT_SCALE[textMode];
   const detailStyle = useAnimatedStyle(() => ({
     opacity: interpolate(frame.get().expansion, [0.35, 0.85], [0, 1], "clamp"),
@@ -592,11 +611,11 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
           <Animated.View collapsable={false} style={[styles.surface, surfaceStyle]} onAccessibilityEscape={expanded ? closePlayer : undefined}>
             {/* Mini-player swipes reveal the neighbouring songs beside it. */}
             {!expanded && <>
-              <Ghost track={nextTrack} label="Next" side={1} skip={skipX} width={width - 16} />
-              <Ghost track={previousTrack} label="Previous" side={-1} skip={skipX} width={width - 16} />
+              <Ghost track={carried ? carried.next : nextTrack} side={1} skip={skipX} width={width - 16} />
+              <Ghost track={carried ? carried.previous : previousTrack} side={-1} skip={skipX} width={width - 16} />
             </>}
             {expanded && !lyricsOpen && <Animated.View pointerEvents="none" style={[styles.carousel, { top: layout.coverTop }, carouselStyle]}>
-              {[previousTrack, nextTrack].map((neighbour, index) => {
+              {(carried ? [carried.previous, carried.next] : [previousTrack, nextTrack]).map((neighbour, index) => {
                 const source = neighbour ? neighbour.fullCover || neighbour.cover : null;
                 const scale = playing ? 1 : PAUSED_COVER_SCALE;
                 return <View key={index} style={[styles.neighbour, { left: layout.coverLeft + (index ? carouselStep : -carouselStep), width: layout.coverSize, height: layout.coverSize, transform: [{ scale }] }]}>
@@ -608,9 +627,15 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
               <AlbumCover track={track} size={layout.coverSize} direction={skipDirection} cornerStyle={artCornerStyle} instant={coverInstant} onShown={coverShown} />
             </Animated.View>
             <Animated.View pointerEvents="none" accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.info, { width: textWidth }, textStyle]}>
-              <SongText style={styles.title} direction={skipDirection}>{track?.name ?? "Nothing playing"}</SongText>
-              <SongText style={[styles.artist, shownError && !expanded && { color: colors.error }]} direction={skipDirection}>{shownArtist}</SongText>
+              <SongText style={styles.title} direction={skipDirection} instant={coverInstant}>{track?.name ?? "Nothing playing"}</SongText>
+              <SongText style={[styles.artist, shownError && !expanded && { color: colors.error }]} direction={skipDirection} instant={coverInstant}>{shownArtist}</SongText>
             </Animated.View>
+            {([[carried ? carried.next : nextTrack, nextTextStyle], [carried ? carried.previous : previousTrack, previousTextStyle]] as const).map(([neighbour, style], index) => (
+              <Animated.View key={index} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.info, { width: textWidth }, style]}>
+                <Text numberOfLines={1} style={styles.title}>{neighbour?.name.replace(/\s+/g, " ") ?? ""}</Text>
+                <Text numberOfLines={1} style={styles.artist}>{neighbour?.artist?.replace(/\s+/g, " ") ?? ""}</Text>
+              </Animated.View>
+            ))}
             <Animated.View pointerEvents={expanded && lyricsOpen ? "auto" : "none"} accessibilityElementsHidden={!expanded || !lyricsOpen} importantForAccessibility={expanded && lyricsOpen ? "auto" : "no-hide-descendants"} style={[styles.lyrics, { top: layout.lyricsTop, width, height: layout.lyricsHeight }, lyricsStyle]}>
               {lyricsMounted && <LyricsView key={track?.globalId ?? "empty"} track={track} view={view} active={expanded && lyricsOpen && gesturesEnabled} height={layout.lyricsHeight} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
             </Animated.View>
@@ -704,9 +729,6 @@ const styles = StyleSheet.create({
   miniProgress: { position: "absolute", left: 16, right: 16, bottom: 0, height: 2, borderRadius: 1, overflow: "hidden", backgroundColor: "rgba(255, 255, 255, 0.1)" },
   miniFill: { height: 2, backgroundColor: "rgba(255, 255, 255, 0.8)", transformOrigin: "left" },
   ghost: { position: "absolute", left: 10, right: 96, top: 10, height: 44, flexDirection: "row", alignItems: "center", gap: 12 },
-  ghostText: { flex: 1, gap: 2 },
-  ghostLabel: { color: colors.accent, fontFamily: fonts.sans, fontSize: 10, fontWeight: "700", letterSpacing: 0.6, textTransform: "uppercase" },
-  ghostTitle: { color: colors.text, fontFamily: fonts.sans, fontSize: 14, fontWeight: "600" },
   cover: { position: "absolute", left: 0, top: 0, transformOrigin: "top left", zIndex: 1 },
   carousel: { position: "absolute", left: 0, right: 0, height: 1, overflow: "visible" },
   neighbour: { position: "absolute", top: 0, borderRadius: 15, borderCurve: "continuous", overflow: "hidden", backgroundColor: "rgba(255, 255, 255, 0.06)" },

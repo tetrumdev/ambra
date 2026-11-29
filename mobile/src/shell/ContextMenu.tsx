@@ -1,14 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import { BlurView } from "expo-blur";
-import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { scheduleOnRN } from "react-native-worklets";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Artwork } from "../Artwork";
 import type { Track } from "../client";
 import { Icon, type IconName } from "../Icons";
-import { colors, fonts, haptic, radius, space, textSize } from "../theme";
-import type { Anchor, Frame } from "../Touchable";
+import { Sheet } from "../Sheet";
+import { colors, fonts, haptic, space, textSize } from "../theme";
+import { PRESS_DELAY_MS, type Anchor, type Frame } from "../Touchable";
 
 export type MenuAction = { label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => void; section?: boolean };
 export type MenuRequest = {
@@ -27,7 +24,7 @@ const listeners = new Set<() => void>();
 const publish = (next: typeof current) => { current = next; for (const listener of listeners) listener(); };
 let dismiss: (() => void) | null = null;
 
-/** Opens desktop's compact glass menu at a touch or beside a lifted row, over everything (one at a time). */
+/** Opens a menu sheet over everything (one at a time). */
 export function openMenu(request: MenuRequest) {
   if (!request.actions.length) return;
   publish({ ...request, id: Date.now() });
@@ -37,157 +34,136 @@ export function closeMenu() { dismiss?.(); }
 export const menuOpen = () => current !== null;
 export function subscribeMenu(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 
-const WIDTH = 236;
-const EDGE = 12;
-const GAP = 10;
-const opening = { duration: 240, easing: Easing.bezier(0.16, 1, 0.3, 1) };
-const closing = { duration: 150, easing: Easing.bezier(0.4, 0, 1, 1) };
-
 export function ContextMenuHost() {
   const request = useSyncExternalStore(subscribeMenu, () => current);
   if (!request) return null;
-  return <MenuPanel key={request.id} request={request} onClosed={() => { if (current?.id === request.id) publish(null); }} />;
+  return <MenuSheet key={request.id} request={request} onClosed={() => { if (current?.id === request.id) publish(null); }} />;
 }
 
-function MenuPanel({ request, onClosed }: { request: MenuRequest; onClosed: () => void }) {
-  const { width, height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
-  const shown = useSharedValue(0);
-  const closingNow = useRef(false);
-  const lifted = request.lifted;
-  const anchor = request.anchor ?? (lifted ? { x: lifted.frame.x + lifted.frame.width / 2, y: lifted.frame.y + lifted.frame.height } : { x: width / 2, y: height / 2 });
-
-  useEffect(() => {
-    if (size) shown.set(withTiming(1, opening));
-    return () => cancelAnimation(shown);
-  }, [size, shown]);
-  const close = (then?: () => void) => {
-    if (closingNow.current) return;
-    closingNow.current = true;
-    shown.set(withTiming(0, closing, finished => { if (finished) scheduleOnRN(onClosed); }));
-    // The choice runs as the menu leaves, so its result (a sheet, a page) arrives right after.
-    if (then) setTimeout(then, 90);
-  };
-  useEffect(() => {
-    dismiss = () => close();
-    const back = BackHandler.addEventListener("hardwareBackPress", () => { close(); return true; });
-    return () => { back.remove(); dismiss = null; };
-  });
-
-  const top0 = insets.top + EDGE;
-  const bottom0 = height - insets.bottom - EDGE;
-  const panelWidth = Math.min(WIDTH, width - EDGE * 2);
-  // Beside a lifted row: aligned to its right edge, under it when there's room, else above.
-  const left = lifted
-    ? Math.min(Math.max(EDGE, lifted.frame.x + lifted.frame.width - panelWidth - 8), width - EDGE - panelWidth)
-    : Math.min(Math.max(EDGE, anchor.x - panelWidth / 2), width - EDGE - panelWidth);
-  const startY = lifted ? lifted.frame.y + lifted.frame.height + GAP : anchor.y + 14;
-  const endY = lifted ? lifted.frame.y - GAP : anchor.y - 14;
-  const below = !size || startY + size.height <= bottom0 || bottom0 - startY >= endY - top0;
-  const room = below ? bottom0 - startY : endY - top0;
-  const panelHeight = size ? Math.min(size.height, Math.max(160, room)) : undefined;
-  const top = !size || !panelHeight ? startY : below ? Math.min(startY, bottom0 - panelHeight) : Math.max(top0, endY - panelHeight);
-  const originX = Math.min(Math.max(0, anchor.x - left), panelWidth);
-  const originY = below ? 0 : panelHeight ?? 0;
-
-  const backdropStyle = useAnimatedStyle(() => ({ opacity: shown.get() }));
-  const panelStyle = useAnimatedStyle(() => {
-    const t = shown.get();
-    return { opacity: Math.min(1, t * 1.4), transform: [{ scale: 0.86 + 0.14 * t }] };
-  });
-  // The held row rises a touch and casts a shadow, staying sharp above the dimmed screen.
-  const liftedStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 + 0.025 * shown.get() }], shadowOpacity: 0.6 * shown.get() }));
-
+/**
+ * A song's or collection's options, as a sheet from the bottom like the output picker: what it
+ * is at the top, then its options as full-width rows in their groups. A long menu scrolls.
+ */
+function MenuSheet({ request, onClosed }: { request: MenuRequest; onClosed: () => void }) {
+  const { track } = request;
+  const title = track?.name ?? request.title;
+  const subtitle = track ? [track.artist, track.album].filter(Boolean).join("  ·  ") : request.subtitle;
   return (
-    <View style={StyleSheet.absoluteFill}>
-      <Animated.View style={[StyleSheet.absoluteFill, styles.scrim, backdropStyle]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close menu" style={StyleSheet.absoluteFill} onPress={() => close()} />
-      </Animated.View>
-      {lifted && <Animated.View pointerEvents="none" style={[styles.lifted, { left: lifted.frame.x, top: lifted.frame.y, width: lifted.frame.width, height: lifted.frame.height }, liftedStyle]}>
-        {lifted.node}
-      </Animated.View>}
-      <Animated.View
-        accessibilityViewIsModal
-        onAccessibilityEscape={() => close()}
-        style={[styles.panel, { left, top, width: panelWidth, height: panelHeight, transformOrigin: `${originX}px ${originY}px 0px` }, !size && styles.measuring, panelStyle]}
-      >
-        <BlurView pointerEvents="none" tint="dark" intensity={70} style={StyleSheet.absoluteFill} />
-        <ScrollView scrollsToTop={false} bounces={false} scrollEnabled={!!size && !!panelHeight && panelHeight < size.height} showsVerticalScrollIndicator={false}>
-          <View style={styles.list} onLayout={event => { if (!size) setSize(event.nativeEvent.layout); }}>
-            {!lifted && (request.track || request.title) && <View style={styles.heading}>
-              {request.track && <Artwork track={request.track} size={40} />}
-              <View style={styles.headingText}>
-                <Text numberOfLines={1} style={styles.title}>{request.track?.name ?? request.title}</Text>
-                {(request.track?.artist ?? request.subtitle) && <Text numberOfLines={1} style={styles.subtitle}>{request.track?.artist ?? request.subtitle}</Text>}
-              </View>
-            </View>}
-            {request.actions.map((action, index) => (
-              <MenuItem key={action.label} action={action} rule={(index > 0 && !!action.section) || (index === 0 && !lifted && !!(request.track || request.title))} onPress={() => close(action.run)} />
-            ))}
-          </View>
-        </ScrollView>
-      </Animated.View>
-    </View>
+    <Sheet label={title ? `Options for ${title}` : "Options"} onClose={onClosed} grip={(title || request.lifted) ? <View style={styles.heading}>
+      {track ? <Artwork track={track} size={56} /> : null}
+      {title ? <View style={styles.headingText}>
+        <Text numberOfLines={2} style={styles.title}>{title.replace(/\s+/g, " ")}</Text>
+        {subtitle ? <Text numberOfLines={1} style={styles.subtitle}>{subtitle}</Text> : null}
+      </View> : <View style={styles.headingText}>{request.lifted?.node}</View>}
+    </View> : undefined}>
+      {close => <MenuOptions actions={request.actions} close={close} />}
+    </Sheet>
   );
 }
 
-/** Desktop's menu option (.uiMenuOption): a rounded highlight under the finger, no rules between options. */
+/** Options that keep the song somewhere: shown as their own row of tiles. */
+const keeping: IconName[] = ["add", "playlistAdd", "download", "duplicate"];
+
+/**
+ * The menu in blocks, as Qobuz's: its first group (playing) as a row of tiles, then the ways to
+ * keep it as smaller tiles, then the rest in a rounded card, with anything destructive last.
+ */
+function blocks(actions: MenuAction[]) {
+  const groups: MenuAction[][] = [];
+  for (const action of actions) {
+    if (action.section || !groups.length) groups.push([]);
+    groups[groups.length - 1].push(action);
+  }
+  const [first, ...rest] = groups;
+  const later = rest.flat();
+  const keep = later.filter(action => !action.destructive && keeping.includes(action.icon));
+  const out: { kind: "tiles" | "card"; actions: MenuAction[] }[] = [];
+  // A menu of one group (a playlist's, say) stays a list; tiles are for the quick choices up top.
+  if (rest.length && first.length >= 2 && first.length <= 4) out.push({ kind: "tiles", actions: first });
+  else out.push({ kind: "card", actions: first });
+  if (keep.length >= 2) out.push({ kind: "tiles", actions: keep });
+  const other = later.filter(action => !action.destructive && !(keep.length >= 2 && keep.includes(action)));
+  if (other.length) out.push({ kind: "card", actions: other });
+  const destructive = later.filter(action => action.destructive);
+  if (destructive.length) out.push({ kind: "card", actions: destructive });
+  return out;
+}
+
+function MenuOptions({ actions, close }: { actions: MenuAction[]; close: () => void }) {
+  useEffect(() => {
+    dismiss = () => close();
+    return () => { dismiss = null; };
+  }, [close]);
+  // The choice runs as the sheet falls, so its result (a sheet, a page) arrives right after.
+  const choose = (action: MenuAction) => { close(); setTimeout(action.run, 90); };
+  return (
+    <ScrollView style={styles.options} contentContainerStyle={styles.blocks} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
+      {blocks(actions).map((block, index) => block.kind === "tiles"
+        ? <View key={index} style={styles.tiles}>{block.actions.map((action, at) => <MenuTile key={action.label} action={action} wide={at === block.actions.length - 1 && block.actions.length % 2 === 1} onPress={() => choose(action)} />)}</View>
+        : <View key={index} style={styles.card}>{block.actions.map((action, at) => <MenuItem key={action.label} action={action} rule={at > 0} onPress={() => choose(action)} />)}</View>)}
+    </ScrollView>
+  );
+}
+
+/** A block in a two-column grid: its icon, then its name, for the choices people reach for most. */
+function MenuTile({ action, wide, onPress }: { action: MenuAction; wide: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="menuitem"
+      accessibilityLabel={action.label}
+      accessibilityState={{ disabled: action.disabled }}
+      disabled={action.disabled}
+      unstable_pressDelay={PRESS_DELAY_MS}
+      onPressIn={() => haptic.tick()}
+      onPress={onPress}
+      style={({ pressed }) => [styles.tile, wide && styles.tileWide, pressed && styles.tilePressed, action.disabled && styles.disabled]}
+    >
+      <Icon name={action.icon} size={20} color={colors.text} optical />
+      <Text style={styles.tileLabel} numberOfLines={1}>{action.label}</Text>
+    </Pressable>
+  );
+}
+
+/** A row in a card: its icon, then its name, a hairline from the one above. */
 function MenuItem({ action, rule, onPress }: { action: MenuAction; rule: boolean; onPress: () => void }) {
   const tint = action.destructive ? colors.error : colors.text;
   return (
-    <>
+    <Pressable
+      accessibilityRole="menuitem"
+      accessibilityState={{ disabled: action.disabled }}
+      disabled={action.disabled}
+      // A long menu scrolls, so a press shows only once it isn't a scroll, as the app's rows do.
+      unstable_pressDelay={PRESS_DELAY_MS}
+      onPressIn={() => haptic.tick()}
+      onPress={onPress}
+      style={({ pressed }) => [styles.item, pressed && styles.pressed, action.disabled && styles.disabled]}
+    >
       {rule && <View style={styles.rule} />}
-      <Pressable
-        accessibilityRole="menuitem"
-        accessibilityState={{ disabled: action.disabled }}
-        disabled={action.disabled}
-        onPressIn={() => haptic.tick()}
-        onPress={onPress}
-        style={({ pressed }) => [styles.item, pressed && styles.pressed, action.disabled && styles.disabled]}
-      >
-        <Text style={[styles.label, { color: tint }]} numberOfLines={1}>{action.label}</Text>
-        <Icon name={action.icon} size={15} color={action.destructive ? colors.error : colors.secondary} />
-      </Pressable>
-    </>
+      <Icon name={action.icon} size={20} color={action.destructive ? colors.error : colors.text} optical />
+      <Text style={[styles.label, { color: tint }]} numberOfLines={1}>{action.label}</Text>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  scrim: { backgroundColor: "rgba(0, 0, 0, 0.5)" },
-  lifted: {
-    position: "absolute",
-    borderRadius: radius.md,
-    borderCurve: "continuous",
-    backgroundColor: colors.black,
-    shadowColor: "black",
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 10 },
-  },
-  panel: {
-    position: "absolute",
-    overflow: "hidden",
-    borderRadius: radius.md + 2,
-    borderCurve: "continuous",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.14)",
-    // Desktop's --glass-menu, a little clearer for the stronger blur behind it.
-    backgroundColor: "rgba(29, 29, 29, 0.62)",
-    shadowColor: "black",
-    shadowOpacity: 0.45,
-    shadowRadius: 32,
-    shadowOffset: { width: 0, height: 14 },
-  },
-  list: { padding: 5 },
-  measuring: { opacity: 0 },
-  heading: { flexDirection: "row", alignItems: "center", gap: space.md, padding: 7 },
-  headingText: { flex: 1, gap: 2 },
-  title: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.small, fontWeight: "600" },
+  heading: { flexDirection: "row", alignItems: "center", gap: space.md + 2, paddingHorizontal: 4, paddingTop: 4, paddingBottom: 14 },
+  headingText: { flex: 1, gap: 3 },
+  title: { color: colors.text, fontFamily: fonts.sans, fontSize: 17, fontWeight: "600" },
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail },
-  item: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 42, paddingHorizontal: 11, borderRadius: radius.sm + 1, borderCurve: "continuous" },
-  // Between playback and editing, as desktop's menus group them.
-  rule: { height: StyleSheet.hairlineWidth, marginVertical: 5, marginHorizontal: 6, backgroundColor: "rgba(255, 255, 255, 0.12)" },
-  pressed: { backgroundColor: "rgba(255, 255, 255, 0.1)" },
+  options: { flexShrink: 1 },
+  blocks: { gap: 12, paddingBottom: 4 },
+  tiles: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  // Two to a row; an odd last one takes the whole row.
+  tile: { flexBasis: "47%", flexGrow: 1, minHeight: 56, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, borderRadius: 14, borderCurve: "continuous", backgroundColor: "rgba(255, 255, 255, 0.07)" },
+  tileWide: { flexBasis: "100%" },
+  tilePressed: { backgroundColor: "rgba(255, 255, 255, 0.13)", transform: [{ scale: 0.96 }] },
+  tileLabel: { flex: 1, color: colors.text, fontFamily: fonts.sans, fontSize: 15, fontWeight: "500" },
+  card: { borderRadius: 14, borderCurve: "continuous", overflow: "hidden", backgroundColor: "rgba(255, 255, 255, 0.07)" },
+  // Icon and name sit where the tiles' do, so every block lines up down the sheet.
+  item: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 50, paddingHorizontal: 14 },
+  // From the name's edge, as iOS insets a grouped list's separators.
+  rule: { position: "absolute", top: 0, left: 46, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: "rgba(255, 255, 255, 0.1)" },
+  pressed: { backgroundColor: "rgba(255, 255, 255, 0.08)" },
   disabled: { opacity: 0.4 },
-  label: { flex: 1, fontFamily: fonts.sans, fontSize: 14, letterSpacing: 0.1 },
+  label: { flex: 1, fontFamily: fonts.sans, fontSize: 15, fontWeight: "500" },
 });

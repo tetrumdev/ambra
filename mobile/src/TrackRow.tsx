@@ -27,7 +27,7 @@ function DownloadMark({ id }: { id: string }) {
  * A song in a list. Tap plays it; swipe right plays it next, left adds it to the queue. Holding
  * it (see `ReorderRow`) or tapping ⋯ lifts it and opens its menu beside it.
  */
-export const TrackRow = memo(function TrackRow({ track, index, active, playing, bound, detail, swipeStart, swipeEnd, onPress, onMenu }: {
+export const TrackRow = memo(function TrackRow({ track, index, active, playing, bound, detail, swipeStart, swipeEnd, onPress, onMenu, menuSpace }: {
   track: Track;
   index: number;
   active: boolean;
@@ -41,6 +41,8 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
   onPress: (index: number) => void;
   /** Opens the song's menu beside the row, at `frame` on screen. */
   onMenu?: (index: number, frame: Frame) => void;
+  /** Leaves the menu button's room without one, so a lone row lines up with rows that have it. */
+  menuSpace?: boolean;
 }) {
   const row = useRef<ComponentRef<typeof View>>(null);
   return (
@@ -64,7 +66,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
         {bound !== "first" && bound !== "middle" && <View pointerEvents="none" style={styles.rule} />}
         <Artwork track={track} />
         <View style={styles.text}>
-          <Text numberOfLines={1} style={[styles.name, active && styles.activeName]}>{track.name}</Text>
+          <Text numberOfLines={1} style={[styles.name, active && styles.activeName]}>{track.name.replace(/\s+/g, " ")}</Text>
           <View style={styles.byline}>
             <DownloadMark id={track.globalId} />
             <Text numberOfLines={1} style={styles.artist}>{detail ? `${track.artist}  ·  ${detail}` : track.artist}</Text>
@@ -74,7 +76,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
         {onMenu ? <Touchable accessibilityRole="button" accessibilityLabel={`Options for ${track.name}`} haptic="hold" hitSlop={6} scale={0.8}
           onPress={() => row.current?.measureInWindow((x, y, width, height) => onMenu(index, { x, y, width, height }))} style={styles.more}>
           <Icon name="more" rotation={90} size={14} color={colors.faint} />
-        </Touchable> : <View style={styles.moreSpacer} />}
+        </Touchable> : <View style={menuSpace ? styles.more : styles.moreSpacer} />}
       </Touchable>
       </View>
     </SwipeRow>

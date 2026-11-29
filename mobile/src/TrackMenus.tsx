@@ -64,7 +64,7 @@ export function useTrackMenus(remove?: RemoveAction) {
    */
   const openSong = useCallback((index: number, entries: QueueItem[], tracks: Track[], frame: Frame, row: ReactNode) => {
     const edits = editActions(tracks[index], push, run, remove);
-    openMenu({ lifted: { frame, node: row }, actions: [
+    openMenu({ lifted: { frame, node: row }, track: tracks[index], actions: [
       ...playbackActions(index, entries, tracks, run, queueEmpty()),
       ...edits.map((action, at) => at === 0 ? { ...action, section: true } : action),
     ] });

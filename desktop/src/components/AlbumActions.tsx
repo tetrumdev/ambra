@@ -11,10 +11,11 @@ type AlbumActionsProps = {
   onAction: (action: EntityAction, tracks: Track[]) => void;
   onAddTracks: (tracks: Track[]) => void;
   playlistOptions?: PlaylistMenuOptions;
+  className?: string;
 };
 
 /** An album's three-dots menu beside Play, like a playlist's. */
-export function AlbumActions({ title, tracks, savedTrackIds, onAction, onAddTracks, playlistOptions }: AlbumActionsProps) {
+export function AlbumActions({ title, tracks, savedTrackIds, onAction, onAddTracks, playlistOptions, className = "libraryMoreBtn" }: AlbumActionsProps) {
   const [menu, setMenu] = useState<{ x: number; y: number; flipY: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const empty = !tracks.length;
@@ -23,7 +24,7 @@ export function AlbumActions({ title, tracks, savedTrackIds, onAction, onAddTrac
       <button
         ref={trigger}
         type="button"
-        className="libraryMoreBtn"
+        className={className}
         aria-label={`Options for ${title}`}
         aria-haspopup="menu"
         aria-expanded={Boolean(menu)}

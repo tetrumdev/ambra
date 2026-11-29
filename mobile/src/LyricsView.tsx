@@ -306,7 +306,9 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
     if (next !== previous) scheduleOnRN(setFocus, next);
   });
   const [following, setFollowing] = useState(true);
-  const { list: listRef, motion: scrollMotion, followingUI, record, recordWord, contentSize, failed, realign, glide } = useLyricScroll({ blocks, focus, time, height, fontSize, running, following, reduced, plain });
+  // Opened mid-song, the list starts at the sung line instead of rendering down to it batch by batch.
+  const [startAt] = useState(() => focus > 2 ? focus : undefined);
+  const { list: listRef, motion: scrollMotion, followingUI, record, recordWord, contentSize, failed, realign, glide, aligned } = useLyricScroll({ blocks, focus, time, height, fontSize, running, following, reduced, plain });
   const resumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seek = useRef(onSeek);
   useEffect(() => { seek.current = onSeek; }, [onSeek]);
@@ -329,15 +331,27 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
   const blurred = useLyricBlur() && !plain && !reduced;
   const renderItem = useCallback(({ item, index }: { item: LyricBlock; index: number }) => <Group block={item} {...{ index, following, time, fontSize, plain, reduced, running, disabled, scrollMotion, followingUI, blurred }} distance={Math.min(4, Math.abs(index - focus))} side={index < focus ? -1 : index === focus ? 0 : 1} offset={lyrics.offsetMs} onSeek={lineSeek} />, [focus, following, time, fontSize, plain, reduced, running, disabled, lyrics.offsetMs, lineSeek, scrollMotion, followingUI, blurred]);
   const contentStyle = useMemo(() => ({ paddingHorizontal: 26, paddingTop: plain ? 24 : height * 0.43, paddingBottom: plain ? 90 : height * 0.57 }), [plain, height]);
+  // Opened mid-song, rows settle into place for a moment; they fade in once the list sits at the sung line.
+  const revealed = useSharedValue(startAt === undefined ? 1 : 0);
+  useAnimatedReaction(() => aligned.get(), done => { if (done) revealed.set(withTiming(1, { duration: 220 })); });
+  useEffect(() => {
+    // In case alignment never comes (paused before the first line, plain lyrics), show them anyway.
+    const timer = setTimeout(() => revealed.set(withTiming(1, { duration: 220 })), 1200);
+    return () => clearTimeout(timer);
+  }, [revealed]);
+  const revealStyle = useAnimatedStyle(() => ({ opacity: revealed.get() }));
   return <View style={styles.fill}>
+    <Animated.View style={[styles.fill, revealStyle]}>
     <FadeMask style={styles.fill} maskElement={<LinearGradient colors={["transparent", "black", "black", "transparent"]} locations={[0, 0.14, 0.82, 1]} style={StyleSheet.absoluteFill} />}>
       <LyricMeasurements record={record} recordWord={recordWord}><LyricList ref={listRef} scrollsToTop={false} data={blocks} keyExtractor={block => block.id} renderItem={renderItem} CellRendererComponent={LyricCell} style={styles.fill} contentContainerStyle={contentStyle} showsVerticalScrollIndicator={false} initialNumToRender={6} maxToRenderPerBatch={5} windowSize={5} removeClippedSubviews={false} scrollEventThrottle={16} onContentSizeChange={contentSize}
         onScrollBeginDrag={() => { if (!plain) setFollowing(false); stopTimer(); }} onScrollEndDrag={armResume} onMomentumScrollBegin={stopTimer} onMomentumScrollEnd={armResume}
+        initialScrollIndex={startAt}
         onScrollToIndexFailed={failed}
         ListHeaderComponent={plain ? <View style={styles.plainNote}><Text style={styles.credit}>Lyrics aren’t time-synced.</Text>{needsLyricsRetry(lyrics) && <Touchable onPress={retry} scale={0.97}><Text style={styles.retryText}>Check for synced lyrics</Text></Touchable>}</View> : undefined}
         ListFooterComponent={<Credits {...{ lyrics, plain, followingUI, reduced }} motion={scrollMotion} index={blocks.length - 1} />}
       /></LyricMeasurements>
     </FadeMask>
+    </Animated.View>
     {lyrics.sync !== "none" && <LyricSyncControls value={sync.value} loaded={sync.loaded} error={sync.error} {...{ following, plain, height }} playing={!!view?.playing && !view.buffering} onResume={resume} onResync={syncPlayback} onNudge={delta => { sync.update(value => nudgeLyricSync(value, delta)); resume(); }} onReset={() => { sync.reset(); resume(); }} onToggle={() => { sync.update(value => ({ ...value, unsynced: !value.unsynced })); resume(); }} />}
   </View>;
 }

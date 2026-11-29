@@ -41,6 +41,8 @@ type HeaderGeometry = {
   titleHeight: number;
   actionsHeight: number;
   detailsHeight: number;
+  /** Header content between the title and the buttons, like an album's byline. */
+  extraHeight: number;
   actions: HTMLElement | null;
   compactActions: HTMLElement | null;
 };
@@ -147,11 +149,11 @@ export function TrackCollectionView({
       165 - (artworkSize + 14 + 6 * (1 - artworkProgress) + 15 * titleLag);
     const actionsShift =
       geometry.titleHeight * (1 - titleScale) + 8 * titleProgress + 6 * detailsProgress;
-    const detailsShift = actionsShift + (geometry.actionsHeight + 8) * detailsProgress;
+    const detailsShift = actionsShift + (geometry.extraHeight + geometry.actionsHeight + 8) * detailsProgress;
     const bodyHeight = geometry.bodyHeight
       - geometry.titleHeight * (1 - titleScale)
       - 12 * titleProgress
-      - (geometry.actionsHeight + geometry.detailsHeight + 14) * detailsProgress;
+      - (geometry.extraHeight + geometry.actionsHeight + geometry.detailsHeight + 14) * detailsProgress;
     const currentHeight = Math.max(44, artworkSize, bodyHeight);
 
     element.style.setProperty("--playlist-artwork-scale", String(artworkSize / 145));
@@ -210,6 +212,7 @@ export function TrackCollectionView({
     const compactActions = body.querySelector<HTMLElement>(".libraryCompactActions");
     const titleText = titleElement.querySelector<HTMLElement>(".libraryTitleText");
     const details = body.querySelector<HTMLElement>(".libraryInfo");
+    const extra = body.querySelector<HTMLElement>(".libraryHeaderExtra");
     let measureFrame: number | null = null;
 
     const measure = () => {
@@ -223,6 +226,7 @@ export function TrackCollectionView({
         titleHeight: titleElement.offsetHeight,
         actionsHeight: actions?.offsetHeight ?? 0,
         detailsHeight: details?.offsetHeight ?? 0,
+        extraHeight: extra?.offsetHeight ?? 0,
         actions,
         compactActions,
       };
@@ -327,7 +331,7 @@ export function TrackCollectionView({
               {compactActions}
             </div>
           )}
-          {headerContent}
+          {collapsibleHeader && headerContent ? <div className="libraryHeaderExtra">{headerContent}</div> : headerContent}
           {showPlaybackActions && (
             <div className="libraryPlayActions">
               <button

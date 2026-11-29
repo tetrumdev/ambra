@@ -34,6 +34,11 @@
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
+    /* Playlists that run past the footer fade out instead of being cut mid-line; the extra
+       room lets the last one scroll clear of the fade. */
+    padding-bottom: 28px;
+    -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to bottom, black calc(100% - 40px), transparent);
 }
 
 .sidebarFooter {
