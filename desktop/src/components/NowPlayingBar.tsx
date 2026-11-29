@@ -162,7 +162,7 @@ export function NowPlayingBar({
         inert={variant !== "compact"}
       >
         {track ? (
-          <TrackArtwork track={track} alt="" loading="eager" fetchPriority="high" />
+          <TrackArtwork track={track} alt="" loading="eager" fetchPriority="high" holdPrevious />
         ) : (
           <img src="/ambra.png" alt="" />
         )}

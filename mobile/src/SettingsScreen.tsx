@@ -117,7 +117,7 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
         {connected && (connected[service]
           ? <Button title="Sign out" accessibilityLabel={`Sign out of ${musicProviderName(service)}`} disabled={busy !== null || signingIn !== null} onPress={() => disconnect(service)} />
           : <Button title={signingIn === service ? "Waiting…" : "Sign in"} variant="primary" accessibilityLabel={`Sign in to ${musicProviderName(service)}`} disabled={signingIn !== null} onPress={() => startSignIn(service)} />)}
-        <Switch accessibilityLabel={`Use ${musicProviderName(service)} on this phone`} value={enabled[service]} disabled={busy !== null} onValueChange={value => toggle(service, value)} trackColor={{ false: "#262626", true: "#876428" }} thumbColor={colors.text} />
+        <Toggle accessibilityLabel={`Use ${musicProviderName(service)} on this phone`} value={enabled[service]} disabled={busy !== null} onValueChange={value => toggle(service, value)} />
       </View>)}
     </View>
     {signingIn && <View style={styles.signIn}>
@@ -136,7 +136,7 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
         <Text style={styles.name}>Blur distant lines</Text>
         <Text style={styles.detail}>As on desktop. Turn off if lyrics stutter on this phone.</Text>
       </View>
-      <Switch accessibilityLabel="Blur distant lyric lines" value={lyricBlur} onValueChange={value => { void setLyricBlur(value).catch(() => {}); }} trackColor={{ false: "#262626", true: "#876428" }} thumbColor={colors.text} />
+      <Toggle accessibilityLabel="Blur distant lyric lines" value={lyricBlur} onValueChange={value => { void setLyricBlur(value).catch(() => {}); }} />
     </View>
     <Text accessibilityRole="header" style={styles.sectionTitle}>Downloads</Text>
     <View style={styles.card}>
@@ -149,6 +149,11 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
     <Text style={styles.version}>AMBRA {Constants.expoConfig?.version ?? ""}</Text>
     </View>
   </Animated.ScrollView><CompactBar title="Settings" scroll={scroll} /></View>;
+}
+
+/** The app's switch. A bare Switch as a row child sits high on newer iOS; a wrapping view centers it. */
+function Toggle(props: Omit<React.ComponentProps<typeof Switch>, "trackColor" | "thumbColor">) {
+  return <View><Switch {...props} trackColor={{ false: "#262626", true: "#876428" }} thumbColor={colors.text} /></View>;
 }
 
 const styles = StyleSheet.create({

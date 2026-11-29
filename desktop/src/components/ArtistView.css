@@ -17,6 +17,7 @@
 }
 .artistView .columnInfo {
     position: static;
+    margin-top: 0;
     padding-top: 12px;
     padding-bottom: 20px;
     background: transparent;

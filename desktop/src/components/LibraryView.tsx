@@ -23,6 +23,7 @@ import { formatTotalDuration } from "../utils/totalDuration";
 import { PerfProfiler } from "./PerfProfiler";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
+import { TrackArtwork } from "./TrackArtwork";
 
 export type LibrarySection = "overview" | "artists" | "albums" | "tracks" | "downloaded";
 
@@ -162,7 +163,7 @@ function AlbumSection({ albums, onOpenEntity }: { albums: LibraryAlbum[]; onOpen
 }
 
 /** The library's own menu, beside Play and Shuffle. */
-function LibraryActions({ tracks }: { tracks: Track[] }) {
+function LibraryActions({ tracks, className = "libraryMoreBtn" }: { tracks: Track[]; className?: string }) {
   const [menu, setMenu] = useState<{ x: number; y: number; flipY: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const ids = tracks.map(track => track.globalId);
@@ -171,7 +172,7 @@ function LibraryActions({ tracks }: { tracks: Track[] }) {
       <button
         ref={trigger}
         type="button"
-        className="libraryMoreBtn"
+        className={className}
         aria-label="Library options"
         aria-haspopup="menu"
         aria-expanded={Boolean(menu)}
@@ -255,7 +256,18 @@ export const LibraryView = memo(function LibraryView({
       title={librarySections.find(item => item.id === section)!.label}
       removalLabel={section === "downloaded" ? "Remove Download" : "Remove from Library"}
       showPlaybackActions={section !== "artists"}
+      // Song lists behave like a playlist: the header shrinks into a bar that keeps Play and Shuffle.
+      collapsibleHeader={!content}
+      headerArtwork={content ? undefined : (
+        <div className="playlistArtworkGrid" aria-hidden="true">
+          {Array.from({ length: 4 }, (_, index) => {
+            const track = props.tracks[index];
+            return track ? <TrackArtwork key={`${track.globalId}:${index}`} track={track} alt="" /> : <span key={`empty:${index}`} />;
+          })}
+        </div>
+      )}
       playbackActions={<LibraryActions tracks={props.tracks} />}
+      compactActions={<LibraryActions tracks={props.tracks} className="libraryCompactBtn" />}
       summary={
         section === "artists"
           ? { count: artists.length, unit: "artist", showDuration: false }

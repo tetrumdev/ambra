@@ -42,7 +42,10 @@ export function useCoreQueue(availableTracks: Track[]): QueueController {
   const confirmed = useMemo(() => coreQueue(availableTracks), [raw?.queue, availableTracks]);
   // A change shown before the server confirms it; dropped once the server's queue moves past it.
   const [optimistic, setOptimistic] = useState<{ state: QueueState; after: number } | null>(null);
-  const state = optimistic && confirmed.revision <= optimistic.after ? optimistic.state : confirmed;
+  // Requests from this device not yet answered. While any is out, a view the server sent for an
+  // earlier one (a skip among several) must not replace what this device already shows.
+  const unanswered = useRef(0);
+  const state = optimistic && (unanswered.current > 0 || confirmed.revision <= optimistic.after) ? optimistic.state : confirmed;
   const stateRef = useRef(state);
   stateRef.current = state;
   // The revision `stateRef` was built on. The server's next view can already be in the store
@@ -50,16 +53,23 @@ export function useCoreQueue(availableTracks: Track[]): QueueController {
   const shownRevision = useRef(confirmed.revision);
   shownRevision.current = confirmed.revision;
 
+  // The last answer is in: the server's queue now includes every request, so it is shown.
+  const settle = useCallback(() => {
+    unanswered.current -= 1;
+    if (unanswered.current === 0) setOptimistic(null);
+  }, []);
+
   const change = useCallback((transform: (state: QueueState) => QueueState, playTrackId?: string) => {
     const next = transform(stateRef.current);
     if (next === stateRef.current) return next;
     stateRef.current = next;
     setOptimistic({ state: next, after: coreQueue(tracksRef.current).revision });
+    unanswered.current += 1;
     void coreChangeQueue(() => tracksRef.current, transform, playTrackId)
       .catch(error => console.warn("Could not change the queue:", error))
-      .finally(() => setOptimistic(current => current?.state === next ? null : current));
+      .finally(settle);
     return next;
-  }, []);
+  }, [settle]);
 
   const playFromContext = useCallback((context: QueueContext, startTrackId: GlobalTrackId) => {
     const entries = contextEntriesFrom(context, startTrackId);
@@ -104,11 +114,13 @@ export function useCoreQueue(availableTracks: Track[]): QueueController {
       stateRef.current = moved;
       setOptimistic({ state: moved, after: shownRevision.current });
     }
-    const settle = () => { if (moved) setOptimistic(current => current?.state === moved ? null : current); };
     // With nothing to ask, the server's own move replaces this one once it hears of it.
-    if (command !== null) void coreCommand(command).catch(() => {}).finally(settle);
+    if (command !== null) {
+      unanswered.current += 1;
+      void coreCommand(command).catch(() => {}).finally(settle);
+    }
     return transition.item;
-  }, []);
+  }, [settle]);
   const next = useCallback((tellServer = true) => move(advanceQueue(stateRef.current, historyEntry), tellServer ? "next" : null), [move]);
   const previous = useCallback(() => move(rewindQueue(stateRef.current), "previous"), [move]);
   const completeCurrent = useCallback(() => next(), [next]);

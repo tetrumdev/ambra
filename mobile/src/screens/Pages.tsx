@@ -360,7 +360,7 @@ export function LibraryScreen() {
         {services.map(service => library.servicePlaylists[service].length > 0 && <View key={service}>
           <Text style={styles.group}>{musicProviderName(service)}</Text>
           {library.servicePlaylists[service].map(playlist => <Row key={playlist.id} title={playlist.name} detail={songs(playlist.trackCount)}
-            art={<CardArt image={null} size={48} />}
+            art={<CardArt image={null} size={48} icon={service} />}
             onPress={() => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name })} />)}
         </View>)}
       </>}
@@ -450,10 +450,10 @@ export function HomeScreen() {
             <CardRow title="Recently Played" cards={trackCards(recent, "recent")} />
             <CardRow title="Your Playlists" cards={[
               ...library.playlists.map(playlist => ({ key: playlist.id, title: playlist.name, subtitle: songs(playlist.trackIds.length), image: null, images: covers(playlist.trackIds), onPress: () => push({ kind: "playlist", id: playlist.id, name: playlist.name }) })),
-              ...services.flatMap(service => library.servicePlaylists[service].map(playlist => ({ key: `${service}:${playlist.id}`, title: playlist.name, subtitle: musicProviderName(service), image: null, onPress: () => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name }) }))),
+              ...services.flatMap(service => library.servicePlaylists[service].map(playlist => ({ key: `${service}:${playlist.id}`, title: playlist.name, subtitle: musicProviderName(service), image: null, icon: service, onPress: () => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name }) }))),
             ]} />
             {older.length > 0 && <CardRow title="Haven’t Played in a While" cards={trackCards(older, "older")} />}
-            <CardRow title="Discover" cards={trackCards(found?.tracks ?? [], "discover")} empty={discoverError ?? (found ? undefined : "Finding music for you…")} />
+            {(!found || found.tracks.length > 0) && <CardRow title="Discover" cards={trackCards(found?.tracks ?? [], "discover")} empty={discoverError ?? (found ? undefined : "Finding music for you…")} />}
             {downloaded.length > 0 && <CardRow title="On This Phone" cards={trackCards(downloaded, "downloads")} />}
           </>}
       </Animated.ScrollView>

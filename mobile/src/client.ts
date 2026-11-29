@@ -179,7 +179,7 @@ export async function networkStatus(): Promise<NetworkStatus> {
   if (!baseUrl) return { state: "Offline", error: "Not paired" };
   try {
     const response = await fetch(`${baseUrl}/api/health`, { signal: deadline(4000) });
-    return response.ok ? { state: "Connected", method: "Direct LAN" } : { state: "Offline", error: `The server answered ${response.status}` };
+    return response.ok ? { state: "Connected", method: "Direct LAN" } : { state: "Offline", error: serverRefusal(response.status) };
   } catch {
     return { state: "Offline", error: "Can't reach the server on this network" };
   }
@@ -359,7 +359,7 @@ async function send<T>(path: string, init: RequestInit & { timeoutMs?: number } 
     }
     const body = await response.json().catch(() => null) as (T & { error?: string }) | null;
     assertConnection(epoch);
-    if (!response.ok) throw Object.assign(new Error(body?.error ?? `The server answered ${response.status}`), { status: response.status, body });
+    if (!response.ok) throw Object.assign(new Error(body?.error ?? serverRefusal(response.status)), { status: response.status, body });
     return body as T;
   } catch (error) {
     if (!init.signal?.aborted) diag("client.request_failed", { path: path.split("?")[0], error: String(error), timedOut: timeout.signal.aborted });
@@ -409,6 +409,13 @@ export async function requestPairing(address: string, name: string, signal?: Abo
   return request<PairingStarted>("/api/pair/request", {
     method: "POST", body: JSON.stringify({ clientId: id, clientName: name.slice(0, 64) }), timeoutMs: 30_000, signal,
   });
+}
+
+/** A failed status in words; the server's own text, when it sends some, says more. */
+function serverRefusal(status: number) {
+  // 426: this server only accepts Ambra's encrypted connection, which Expo Go can't make.
+  if (status === 426) return "The server only accepts encrypted connections now. Pair this phone again.";
+  return status >= 500 ? `The server ran into a problem (${status}). Try again.` : `The server turned this down (${status}).`;
 }
 
 /**
@@ -522,9 +529,32 @@ let shown: SessionView | null = null;
  */
 let localControl: ((action: string, details: Record<string, unknown>) => boolean | ((answer: SessionView | null) => void)) | null = null;
 
+/**
+ * The queue after this phone's skips the server hasn't answered yet, as desktop's useCoreQueue
+ * does: an answer to an earlier skip of several must not show a song this phone already left.
+ */
+let skipQueue: SessionView["queue"] | null = null;
+let unansweredSkips = 0;
+
 function show() {
   shown = view && local ? { ...view, playing: local.playing, buffering: local.buffering, positionSeconds: local.positionSeconds } : view;
+  // The old song's position and length don't belong to the new one, which starts from its beginning.
+  if (shown && skipQueue) shown = { ...shown, queue: skipQueue, positionSeconds: 0, duration: 0, playing: false };
   for (const listener of listeners) listener();
+}
+
+/** The queue `action` leads to on the server (session.rs), or the same one when it only restarts the song. */
+function skipped(queue: SessionView["queue"], action: "next" | "previous", restarts: boolean): SessionView["queue"] {
+  const { current, upcoming, history = [] } = queue;
+  if (action === "next") {
+    if (!upcoming.length) return queue;
+    const played = current ? [...history, { ...current, historyId: `${Date.now()}`, playedAt: new Date().toISOString() }] : history;
+    return { ...queue, history: played, current: upcoming[0], upcoming: upcoming.slice(1) };
+  }
+  const last = history.at(-1);
+  if (restarts || !last) return queue;
+  const { historyId: _id, playedAt: _at, ...previous } = last;
+  return { ...queue, history: history.slice(0, -1), current: previous, upcoming: current ? [current, ...upcoming] : upcoming };
 }
 
 /** Whether this phone is playing the server's song itself right now. */
@@ -634,7 +664,7 @@ function accept(next: ArrivingView) {
       if (!target) continue;
       target.revision = rest.revision;
       target.serverTimeMs = rest.serverTimeMs;
-      if (target === view || !local) target.positionSeconds = rest.positionSeconds;
+      if (target === view || (!local && !skipQueue)) target.positionSeconds = rest.positionSeconds;
     }
     diagEvery("view_position", 1000, "client.view_position", viewFields());
     for (const listener of positionListeners) listener();
@@ -677,7 +707,7 @@ async function followStream(stop: AbortSignal): Promise<boolean> {
     }
     if (response.status === 404 && asked !== MAIN_SESSION) { setSession(MAIN_SESSION); return true; }
     if (response.status === 404 || !response.body) return false;
-    if (!response.ok) throw Object.assign(new Error(`The server answered ${response.status}`), { status: response.status });
+    if (!response.ok) throw Object.assign(new Error(serverRefusal(response.status)), { status: response.status });
     await readJsonLines<ArrivingView>(response.body, next => {
       lines++;
       if (epoch !== connectionEpoch || asked !== session) { quit(); return; }
@@ -786,13 +816,27 @@ export function command(action: string, details: Record<string, unknown> = {}) {
   if (handled === true) return Promise.resolve();
   const settle = typeof handled === "function" ? handled : null;
   const epoch = connectionEpoch;
+  const skip = (action === "next" || action === "previous") && view ? action : null;
+  if (skip && view) {
+    // Only the first of several can restart the song: after a skip the new one is at its start.
+    const restarts = !skipQueue && (view.positionSeconds + (view.playing ? sessionViewAge() : 0)) > 3;
+    skipQueue = skipped(skipQueue ?? view.queue, skip, restarts);
+    unansweredSkips += 1;
+    show();
+  }
+  const answered = () => {
+    if (!skip) return;
+    unansweredSkips -= 1;
+    // The last answer is in: the server's queue now includes every skip.
+    if (unansweredSkips === 0) { skipQueue = null; show(); }
+  };
   return inOrder(async () => {
     assertConnection(epoch);
     accept(await request<ArrivingView>(inSession(`/api/session/command${view ? `?queue=${view.queueRevision}&patches=1` : ""}`), {
       method: "POST",
       body: JSON.stringify({ action, ...details }),
     }));
-  }).then(() => { settle?.(view); }, reason => { settle?.(null); return offlineInstead(reason, session => session.command(action, details)); });
+  }).then(() => { answered(); settle?.(view); }, reason => { answered(); settle?.(null); return offlineInstead(reason, session => session.command(action, details)); });
 }
 
 export function endpoints(signal: AbortSignal) {
@@ -918,7 +962,7 @@ export async function sendDiagnostics(events: Record<string, unknown>[]) {
       headers: { "Content-Type": "application/json", ...(directToken ? { Authorization: `Bearer ${directToken}` } : {}) },
       body: JSON.stringify({ source: "phone", events }),
     });
-    if (!response.ok) throw new Error(`The server answered ${response.status}`);
+    if (!response.ok) throw new Error(serverRefusal(response.status));
   } finally { clearTimeout(timer); }
 }
 

@@ -10,14 +10,19 @@ import { providerThumbnail } from "../utils/providerThumbnail";
 type TrackArtworkProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> & {
   track: Track;
   preferProviderThumbnail?: boolean;
+  /** While a new track's artwork loads, the last one stays rather than a white placeholder. */
+  holdPrevious?: boolean;
 };
 
-export function TrackArtwork({ track, preferProviderThumbnail = false, onError, onLoad, ...imageProps }: TrackArtworkProps) {
+export function TrackArtwork({ track, preferProviderThumbnail = false, holdPrevious = false, onError, onLoad, ...imageProps }: TrackArtworkProps) {
   const thumbnail = thumbnailArtwork(track);
   const primary = preferProviderThumbnail ? providerThumbnail(track.nativeCover ?? track.cover) : thumbnail;
   const key = `${track.globalId}:${primary}`;
   const [resolved, setResolved] = useState<{ key: string; src: string } | null>(null);
-  const src = resolved?.key === key ? resolved.src : cachedArtwork(primary) ? primary : whiteArtwork;
+  const loading = resolved?.key !== key && !cachedArtwork(primary);
+  const shown = useRef<string | null>(null);
+  const src = !loading ? (resolved?.key === key ? resolved!.src : primary) : holdPrevious && shown.current ? shown.current : whiteArtwork;
+  if (!loading) shown.current = src;
   const imageRef = useRef<HTMLImageElement>(null);
   const [nearby, setNearby] = useState(imageProps.loading === "eager");
   const candidates = useMemo(

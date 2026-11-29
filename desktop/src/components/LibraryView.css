@@ -298,6 +298,13 @@
     transform: rotate(90deg);
 }
 
+/* Header content above the buttons (an album's byline) leaves with them, then folds away. */
+.playlistView .libraryHeaderExtra {
+    opacity: calc(1 - var(--playlist-actions-progress));
+    transform: translateY(calc(-1 * var(--playlist-actions-shift)));
+}
+
+.playlistView[data-playlist-actions-hidden] .libraryHeaderExtra,
 .playlistView[data-playlist-actions-hidden] .libraryPlayActions {
     pointer-events: none;
     visibility: hidden;
@@ -320,6 +327,7 @@
                 var(--playlist-expanded-header-height)
         )
     );
+    margin-top: 0;
     padding-top: 10px;
     padding-bottom: 24px;
 }
@@ -636,6 +644,15 @@
     padding-left: 4px;
 }
 
+/* With no Play or Shuffle between them (Artists), the count belongs with the title. */
+.libraryTitle:has(+ .libraryInfo) {
+    margin-bottom: 4px;
+}
+
+.libraryTitle + .libraryInfo {
+    margin-top: 0;
+}
+
 .libraryInfo span {
     margin: 0;
 }
@@ -681,17 +698,19 @@
     align-items: baseline;
     padding-left: 15px;
     top: 0;
+    /* Solid through the labels; only the padding below them fades into the rows. */
     background: linear-gradient(
         to bottom,
-        rgb(var(--surface-black-rgb) / 1) 70%,
-        rgb(var(--surface-black-rgb) / 0.92) 76%,
-        rgb(var(--surface-black-rgb) / 0.75) 82%,
-        rgb(var(--surface-black-rgb) / 0.5) 88%,
-        rgb(var(--surface-black-rgb) / 0.22) 94%,
+        rgb(var(--surface-black-rgb) / 1) calc(100% - 22px),
+        rgb(var(--surface-black-rgb) / 0.75) calc(100% - 15px),
+        rgb(var(--surface-black-rgb) / 0.35) calc(100% - 7px),
         transparent 100%
     );
     color: #b6b6b6;
-    padding-top: 45px;
+    /* Stuck at the top, the labels sit below the floating search pill instead of under it;
+       the negative margin keeps the resting layout where it was. */
+    margin-top: -19px;
+    padding-top: 64px;
     padding-bottom: 24px;
     z-index: 8;
 }
