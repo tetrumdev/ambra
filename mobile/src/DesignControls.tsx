@@ -65,7 +65,7 @@ const styles = StyleSheet.create({
   primary: { borderColor: colors.text, backgroundColor: colors.text },
   destructive: { borderColor: "transparent", backgroundColor: colors.destructive },
   buttonLabel: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.small, fontWeight: "600", textAlign: "center" },
-  inverseLabel: { color: colors.black },
+  inverseLabel: { color: colors.base },
   inputText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body },
   field: { ...fieldFrame, paddingHorizontal: space.md, paddingVertical: space.sm },
   focus: { borderColor: colors.accent },

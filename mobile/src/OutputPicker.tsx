@@ -9,7 +9,7 @@ import { Icon } from "./Icons";
 import { phoneEndpointInfo, phoneLatencyMs, setPhoneLatencyMs, subscribePhoneEndpoint, subscribePhoneLatency } from "./phoneEndpoint";
 import { PHONE_DEVICE_ID } from "./phonePlayback";
 import { hideSystemVolumeOverlay, subscribeSystemVolume } from "../modules/ambra-activity/src";
-import { Sheet } from "./Sheet";
+import { Sheet, SheetScrollView } from "./Sheet";
 import { VolumeSlider } from "./shell/Slider";
 import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
 import { Touchable } from "./Touchable";
@@ -154,7 +154,7 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
       <Text style={styles.title}>Output</Text>
       <Text style={styles.subtitle} numberOfLines={1}>{playing.length > 1 ? `Playing on ${playing.length} outputs in step` : playing[0] ? `Playing on ${playing[0].deviceName}` : "Choose where to play"}</Text>
     </View>}>
-      {() => <ScrollView scrollsToTop={false} style={styles.list} contentContainerStyle={styles.listContent}>
+      {() => <SheetScrollView scrollsToTop={false} style={styles.list} contentContainerStyle={styles.listContent}>
         {list.length > 1 && <>
           <Text style={styles.section}>Session</Text>
           <Chips items={list.map(item => ({ id: item.id, label: item.name, detail: item.playing ? "Playing" : undefined }))} selected={session} onSelect={id => { haptic.tick(); setSession(id); }} />
@@ -181,7 +181,7 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
                 onPress={() => { if (!(on && playing.length === 1)) void playGeneral([row.output]); }}
                 style={styles.row}
               >
-                <View style={[styles.deviceIcon, on && styles.deviceIconOn]}><Icon name="output" size={15} color={on ? colors.black : colors.secondary} /></View>
+                <View style={[styles.deviceIcon, on && styles.deviceIconOn]}><Icon name="output" size={15} color={on ? colors.base : colors.secondary} /></View>
                 <View style={styles.name}>
                   <Text numberOfLines={1} style={[styles.device, on && styles.deviceOn]}>{row.output.deviceName}</Text>
                   {row.detail && <Text numberOfLines={1} style={styles.detail}>{row.detail}</Text>}
@@ -198,7 +198,7 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
         })}
         {loading && !rows.length && <ActivityIndicator color={colors.muted} style={styles.loading} />}
         {!loading && !rows.length && <Text style={styles.empty}>No outputs are online. Open Ambra on a computer to play there.</Text>}
-      </ScrollView>}
+      </SheetScrollView>}
     </Sheet>
   );
 }
@@ -227,7 +227,7 @@ function Chips({ items, selected, busy, onSelect }: { items: { id: string; label
       const on = item.id === selected;
       return <Touchable key={item.id} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={item.label} haptic="tick" scale={0.92} onPress={() => onSelect(item.id)} style={[styles.chip, on && styles.chipOn]}>
         <Text numberOfLines={1} style={[styles.chipText, on && styles.chipTextOn]}>{item.label}</Text>
-        {busy === item.id ? <ActivityIndicator size="small" color={on ? colors.black : colors.text} /> : item.detail && <View style={[styles.dot, on && styles.dotOn]} />}
+        {busy === item.id ? <ActivityIndicator size="small" color={on ? colors.base : colors.text} /> : item.detail && <View style={[styles.dot, on && styles.dotOn]} />}
       </Touchable>;
     })}
   </ScrollView>;
@@ -240,7 +240,7 @@ function GroupToggle({ on, disabled, label, onPress }: { on: boolean; disabled: 
   const dot = useAnimatedStyle(() => ({ transform: [{ scale: fill.get() }], opacity: Math.min(1, fill.get() * 2) }));
   return <Touchable accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled }} accessibilityLabel={label} disabled={disabled} haptic="firm" scale={0.8} hitSlop={8} onPress={onPress} style={styles.toggle}>
     <View style={[styles.ring, on && styles.ringOn]}>
-      <Animated.View style={[styles.ringFill, dot]}><Icon name="check" size={12} color={colors.black} /></Animated.View>
+      <Animated.View style={[styles.ringFill, dot]}><Icon name="check" size={12} color={colors.base} /></Animated.View>
     </View>
   </Touchable>;
 }
@@ -256,9 +256,9 @@ const styles = StyleSheet.create({
   chip: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 38, paddingHorizontal: 16, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, backgroundColor: colors.raised },
   chipOn: { backgroundColor: colors.text, borderColor: colors.text },
   chipText: { fontFamily: fonts.sans, color: colors.secondary, fontSize: textSize.detail, fontWeight: "600", maxWidth: 160 },
-  chipTextOn: { color: colors.black },
+  chipTextOn: { color: colors.base },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent },
-  dotOn: { backgroundColor: colors.black },
+  dotOn: { backgroundColor: colors.base },
   card: { borderRadius: radius.lg, borderCurve: "continuous", paddingHorizontal: 6, paddingBottom: 2, borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
   // Same inset as the plain rows, so selecting an output does not shift its icon and name.
   cardOn: { backgroundColor: colors.raised, borderColor: glass.border, paddingBottom: 6 },
@@ -271,7 +271,7 @@ const styles = StyleSheet.create({
   deviceOn: { color: colors.text, fontWeight: "600" },
   detail: { fontFamily: fonts.sans, color: colors.muted, fontSize: textSize.caption },
   toggle: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  ring: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: "#4a4a4a", alignItems: "center", justifyContent: "center" },
+  ring: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: colors.control, alignItems: "center", justifyContent: "center" },
   ringOn: { borderColor: colors.text },
   ringFill: { width: 24, height: 24, borderRadius: 12, backgroundColor: colors.text, alignItems: "center", justifyContent: "center" },
   error: { fontFamily: fonts.sans, color: colors.error, fontSize: textSize.detail, lineHeight: 20, paddingHorizontal: 8 },

@@ -38,6 +38,7 @@ impl SpotifyProvider {
                         name: metadata.attributes.get_or_default().name().to_owned(),
                         editable: metadata.capabilities.get_or_default().can_edit_items(),
                         track_count: metadata.length().max(0) as u64,
+                        artwork: spotify_artwork(metadata.attributes.get_or_default()),
                     });
                 } else {
                     result.push(self.playlist(&id).await?.playlist);
@@ -78,6 +79,7 @@ impl SpotifyProvider {
                     name: page.attributes.get_or_default().name().to_owned(),
                     editable: page.capabilities.get_or_default().can_edit_items(),
                     track_count: page.length().max(0) as u64,
+                    artwork: spotify_artwork(page.attributes.get_or_default()),
                 });
             }
             let contents = page.contents.get_or_default();
@@ -206,6 +208,39 @@ impl SpotifyProvider {
         self.change_playlist(id, revision, vec![op]).await
     }
 
+    /// Replaces the playlist's cover on Spotify with `jpeg` (at most 256 KB once encoded).
+    pub async fn set_playlist_cover(&self, id: &str, jpeg: &[u8]) -> ProviderResult<()> {
+        let body = general_purpose::STANDARD.encode(jpeg);
+        let mut token = self.access_token(None).await?;
+        for attempt in 0..2 {
+            let response = self
+                .http_client
+                .put(format!("https://api.spotify.com/v1/playlists/{id}/images"))
+                .bearer_auth(&token)
+                .header(reqwest::header::CONTENT_TYPE, "image/jpeg")
+                .body(body.clone())
+                .send()
+                .await?;
+            let status = response.status();
+            if status.is_success() {
+                return Ok(());
+            }
+            if status == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 {
+                token = self.access_token(Some(&token)).await?;
+                continue;
+            }
+            if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::UNAUTHORIZED {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Spotify didn't allow the cover change. Reconnect Spotify in Settings → Services so AMBRA can change playlist covers.",
+                )
+                .into());
+            }
+            return Err(io::Error::other(format!("Spotify couldn't change the cover (HTTP {status}).")).into());
+        }
+        unreachable!("the loop returns on its second attempt")
+    }
+
     /// Spotify deletes a playlist by removing it from the user's rootlist.
     pub async fn delete_playlist(&self, id: &str) -> ProviderResult<()> {
         self.access_token(None).await?;
@@ -313,4 +348,26 @@ impl SpotifyProvider {
             .collect();
         self.change_playlist(id, revision, ops).await
     }
+}
+
+/**
+ * A playlist's cover as Spotify shows it: a picture someone chose, or the tile of its first albums
+ * Spotify makes otherwise. Spotify lists it at several sizes; the largest wins.
+ */
+fn spotify_artwork(attributes: &protocol::ListAttributes) -> Vec<String> {
+    const SIZES: [&str; 4] = ["xlarge", "large", "default", "small"];
+    let sized = attributes
+        .picture_size
+        .iter()
+        .filter(|size| size.url().starts_with("https://"))
+        .min_by_key(|size| SIZES.iter().position(|name| *name == size.target_name()).unwrap_or(SIZES.len()));
+    if let Some(size) = sized {
+        return vec![size.url().to_owned()];
+    }
+    let picture = attributes.picture();
+    if picture.is_empty() {
+        return Vec::new();
+    }
+    let hex: String = picture.iter().map(|byte| format!("{byte:02x}")).collect();
+    vec![format!("https://i.scdn.co/image/{hex}")]
 }

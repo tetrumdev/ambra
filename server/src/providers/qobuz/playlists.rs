@@ -215,5 +215,15 @@ fn qobuz_playlist(value: &Value, user_id: u64) -> ProviderResult<ServicePlaylist
             .to_owned(),
         editable: value["owner"]["id"].as_u64() == Some(user_id),
         track_count: value["tracks_count"].as_u64().unwrap_or(0),
+        // Qobuz covers a playlist with its first albums' covers, tiled.
+        artwork: value["images300"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|image| image.as_str())
+            .filter(|image| image.starts_with("https://"))
+            .take(4)
+            .map(str::to_owned)
+            .collect(),
     })
 }

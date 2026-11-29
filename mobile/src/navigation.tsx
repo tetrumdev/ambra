@@ -1,7 +1,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Animated as RNAnimated, BackHandler, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, { Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { FadeIn, FadeOut, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import type { CatalogAlbum, CatalogArtist, RecommendationMix } from "../../desktop/src/api/server";
@@ -9,6 +9,7 @@ import { currentTrack, sessionView, subscribe as subscribeSession } from "./clie
 import { Icon } from "./Icons";
 import type { Service } from "./servicePreferences";
 import { PageGestureContext } from "./shell/gestures";
+import { SettledContext } from "./shell/chrome";
 import { colors, fonts, glass, haptic, radius, rubberBand, space, springs, textSize } from "./theme";
 import { Touchable } from "./Touchable";
 import { rememberPlace, restoredPlace } from "./place";
@@ -39,7 +40,6 @@ const restoredStacks = (): Record<Tab, Entry[]> => {
 };
 /** Pages kept mounted under the top one, so going back returns to the same scroll position. */
 const KEPT = 8;
-const enterTiming = { duration: 300, easing: Easing.bezier(0.16, 1, 0.3, 1) };
 /** How far the page underneath sits to the left while another covers it. */
 const UNDER = 0.28;
 
@@ -88,6 +88,16 @@ export function useNavigation() {
  */
 export type Navigator = { push(route: Route): void };
 
+/**
+ * Each page's element is built once: the same element lets React skip the page entirely when the
+ * pager re-renders (switching tabs, pushing elsewhere), instead of re-rendering every page.
+ */
+const pages = new WeakMap<Entry, ReactNode>();
+function built(entry: Entry, render: (route: Route) => ReactNode) {
+  if (!pages.has(entry)) pages.set(entry, render(entry.route));
+  return pages.get(entry);
+}
+
 /** Memoized: the player re-renders with every session update, and the pages needn't. */
 export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, popToRoot, onNavigator, render }: {
   tab: Tab;
@@ -112,16 +122,24 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
   const latest = useRef({ tab, stacks, width, onTab });
   useLayoutEffect(() => { latest.current = { tab, stacks, width, onTab }; });
 
+  const entering = useRef<{ tab: Tab; to: number } | null>(null);
   const push = useCallback((next: Route) => {
     const current = latest.current.tab;
     const length = latest.current.stacks[current].length;
     const entry = { id: nextEntry++, route: next };
+    // The new page mounts a whole width to the right; it slides in once it is built (see below),
+    // so building it never shares a frame with the slide.
+    entering.current = { tab: current, to: length };
     setStacks(all => ({ ...all, [current]: [...all[current], entry] }));
-    // The new page mounts a whole width to the right, then slides in over the current one.
-    depths[current].set(withTiming(length, enterTiming));
+  }, []);
+  useEffect(() => {
+    const next = entering.current;
+    if (!next) return;
+    entering.current = null;
+    depths[next.tab].set(withSpring(next.to, springs.settle));
     // depths is a fixed set of shared values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [stacks]);
   useEffect(() => { onNavigator?.({ push }); }, [onNavigator, push]);
   const pop = useCallback((which: Tab) => setStacks(all => all[which].length > 1 ? { ...all, [which]: all[which].slice(0, -1) } : all), []);
   const back = useCallback((velocity = 0) => {
@@ -136,7 +154,7 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
     if (!popToRoot) return;
     const current = latest.current.tab;
     if (latest.current.stacks[current].length < 2) return;
-    depths[current].set(withTiming(0, enterTiming, done => { if (done) scheduleOnRN(() => setStacks(all => ({ ...all, [current]: all[current].slice(0, 1) }))); }));
+    depths[current].set(withSpring(0, springs.settle, done => { if (done) scheduleOnRN(() => setStacks(all => ({ ...all, [current]: all[current].slice(0, 1) }))); }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [popToRoot]);
   const canGoBack = stacks[tab].length > 1;
@@ -216,9 +234,9 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
           <View collapsable={false} style={styles.pager}>
             {tabs.map((name, index) => (
               <TabColumn key={name} index={index} page={page} width={width} active={name === tab}>
-                {stacks[name].map(({ id, route }, at) => (
-                  <StackPage key={id} index={at} depth={depths[name]} width={width} top={at === stacks[name].length - 1} front={name === tab && at === stacks[name].length - 1} toTop={popToRoot} kept={at >= stacks[name].length - KEPT}>
-                    {render(route)}
+                {stacks[name].map((entry, at) => (
+                  <StackPage key={entry.id} index={at} depth={depths[name]} width={width} top={at === stacks[name].length - 1} front={name === tab && at === stacks[name].length - 1} toTop={popToRoot} kept={at >= stacks[name].length - KEPT}>
+                    {built(entry, render)}
                   </StackPage>
                 ))}
               </TabColumn>
@@ -235,14 +253,15 @@ function TabColumn({ index, page, width, active, children }: { index: number; pa
   const style = useAnimatedStyle(() => {
     const offset = index - page.get();
     // Neighbours sit a little behind and dimmer, so the swipe reads as moving between cards.
-    return {
-      transform: [{ translateX: offset * width }, { scale: 1 - Math.min(1, Math.abs(offset)) * 0.06 }],
-      opacity: 1 - Math.min(1, Math.abs(offset)) * 0.5,
-    };
+    return { transform: [{ translateX: offset * width }, { scale: 1 - Math.min(1, Math.abs(offset)) * 0.06 }] };
   });
+  // Dimmed by a shade over the page rather than the page's own opacity: fading a whole page
+  // makes the GPU redraw it offscreen every frame, which is what stuttered between tabs.
+  const shade = useAnimatedStyle(() => ({ opacity: Math.min(1, Math.abs(index - page.get())) * 0.5 }));
   return (
     <Animated.View pointerEvents={active ? "auto" : "none"} accessibilityElementsHidden={!active} importantForAccessibility={active ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, styles.tabColumn, style]}>
       {children}
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, shade]} />
     </Animated.View>
   );
 }
@@ -256,10 +275,13 @@ function StackPage({ index, depth, width, top, front, toTop, kept, children }: {
   });
   const shade = useAnimatedStyle(() => ({ opacity: Math.min(1, Math.max(0, depth.get() - index)) * 0.55 }));
   const edge = useAnimatedStyle(() => ({ opacity: index > 0 ? Math.min(1, Math.max(0, 1 - Math.abs(index - depth.get()))) : 0 }));
+  // A page is at rest once it has slid fully into place; its lists then fill in (see useSettled).
+  const [settled, setSettled] = useState(() => Math.abs(depth.get() - index) < 0.01 || depth.get() > index);
+  useAnimatedReaction(() => Math.abs(depth.get() - index) < 0.01, (now, before) => { if (now && !before) scheduleOnRN(setSettled, true); });
   if (!kept) return null;
   return (
     <Animated.View pointerEvents={top ? "auto" : "none"} accessibilityElementsHidden={!top} importantForAccessibility={top ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, styles.page, style]}>
-      <PageIndexContext.Provider value={index}><FrontPageContext.Provider value={frontPage}>{children}</FrontPageContext.Provider></PageIndexContext.Provider>
+      <SettledContext.Provider value={settled}><PageIndexContext.Provider value={index}><FrontPageContext.Provider value={frontPage}>{children}</FrontPageContext.Provider></PageIndexContext.Provider></SettledContext.Provider>
       {index > 0 && <Animated.View pointerEvents="none" style={[styles.pageEdge, edge]} />}
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, shade]} />
     </Animated.View>
@@ -383,10 +405,10 @@ export function useRun() {
 }
 
 const styles = StyleSheet.create({
-  pager: { flex: 1, overflow: "hidden", backgroundColor: colors.black },
-  page: { backgroundColor: colors.black },
+  pager: { flex: 1, overflow: "hidden", backgroundColor: colors.base },
+  page: { backgroundColor: colors.base },
   pageEdge: { position: "absolute", left: -1, top: 0, bottom: 0, width: 1, backgroundColor: "rgba(255, 255, 255, 0.08)" },
-  shade: { backgroundColor: colors.black },
+  shade: { backgroundColor: colors.base },
   edge: { position: "absolute", left: 0, top: 0, bottom: 0, width: 22 },
   // Pages under a pushed one sit off to the left; clipped, they can't show inside a neighbouring tab.
   tabColumn: { overflow: "hidden" },
@@ -397,11 +419,11 @@ const styles = StyleSheet.create({
   title: { color: colors.text, fontFamily: fonts.serif, fontSize: textSize.page, fontWeight: "500" },
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail },
   compact: { position: "absolute", left: 0, right: 0, top: 0 },
-  compactFill: { backgroundColor: colors.black, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
+  compactFill: { backgroundColor: colors.base, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   compactRight: { position: "absolute", right: 12, flexDirection: "row", gap: 8 },
   // Kept centred, clear of the buttons on the right.
   compactTitleNarrow: { left: 104, right: 104 },
-  compactTitle: { position: "absolute", left: 60, right: 60, textAlign: "center", color: colors.text, fontFamily: fonts.sans, fontSize: 16, fontWeight: "600" },
+  compactTitle: { position: "absolute", left: 60, right: 60, textAlign: "center", color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "600" },
   toast: { position: "absolute", alignSelf: "center", backgroundColor: glass.panel, borderColor: glass.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 10, maxWidth: "90%" },
   toastText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", textAlign: "center" },
 });

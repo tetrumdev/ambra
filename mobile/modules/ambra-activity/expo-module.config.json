@@ -6,7 +6,8 @@
     "modules": [
       "AmbraActivityModule",
       "AmbraVolumeModule",
-      "AmbraSyncModule"
+      "AmbraSyncModule",
+      "AmbraBlurModule"
     ]
   }
 }

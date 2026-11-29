@@ -56,5 +56,5 @@ const styles = StyleSheet.create({
   pill: { position: "absolute", top: 0, bottom: 0, borderRadius: radius.pill, backgroundColor: colors.text },
   hidden: { opacity: 0 },
   text: { fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", color: colors.muted },
-  textOn: { color: colors.black },
+  textOn: { color: colors.base },
 });

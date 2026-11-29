@@ -4,13 +4,14 @@ import type { CatalogAlbum, CatalogArtist } from "../../../desktop/src/api/serve
 import type { Track } from "../../../desktop/src/types/music";
 import { musicProviderName } from "../../../desktop/src/utils/musicProviderName";
 import { sortAlbumTracks, tracksForEntity } from "../../../desktop/src/utils/browse";
-import { changeQueue, directMode, offlineActive, thumbnailArtwork } from "../client";
+import { changeQueue, directMode, offlineActive, playlistArtwork, thumbnailArtwork } from "../client";
+import { pickCover, type PickedCover } from "../coverPicker";
 import { phoneTrack, removePhoneDownloads, useDownloads, type DownloadedCollection } from "../downloads";
 import { Icon, type IconName } from "../Icons";
 import {
   albumTracks, artistAlbums, artistProfile, createPlaylist, deletePlaylist, deleteServicePlaylist, discover, duplicatePlaylist,
   libraryAlbums, libraryArtists, playlistSongs, providerRecommendations, recommendationArtwork, recommendationMix, refreshLibrary, removeFromLibrary,
-  removeFromPlaylist, removeFromServicePlaylist, renamePlaylist, renameServicePlaylist, reorderLibrary, reorderPlaylist, servicePlaylistContents, useLibrary,
+  removeFromPlaylist, removeFromServicePlaylist, renamePlaylist, renameServicePlaylist, reorderLibrary, setServicePlaylistCover, reorderPlaylist, servicePlaylistContents, useLibrary,
   type ArtistProfile, type Discover, type ProviderRecommendations, type RecommendationMix, type ServicePlaylistContents,
 } from "../library";
 import { CompactBar, PageHeader, reason, showToast, useFrontPageScroll, useNavigation, useRun, type Route } from "../navigation";
@@ -22,6 +23,8 @@ import { PromptSheet, openDownloadSheet } from "../Sheets";
 import { colors, fonts, radius, textSize } from "../theme";
 import { Touchable } from "../Touchable";
 import { useTrackMenus } from "../TrackMenus";
+import { ListScrollbar, useScrollFrame } from "../ListScrollbar";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CardArt, CardGrid, CardRow, type Card } from "./Cards";
 import { CollectionArt, TrackListScreen } from "./TrackListScreen";
 import { exportPlaylist, importMusic, improvePlaylist } from "../playlistTools";
@@ -48,6 +51,8 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [improving, setImproving] = useState<{ done: number; total: number } | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  /** A cover just chosen, shown until this page closes: Spotify takes a moment to make its copy. */
+  const [picked, setPicked] = useState<string | null>(null);
   const improvement = useRef<AbortController | null>(null);
   useEffect(() => () => improvement.current?.abort(), []);
   useEffect(() => {
@@ -61,9 +66,23 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
   const tracks = useMemo(() => ambra ? playlistSongs(ambra, library) : contents?.tracks ?? [], [ambra, library, contents]);
   const title = ambra?.name ?? contents?.playlist.name ?? name;
   const editable = !provider || !!contents?.playlist.editable;
+  const artwork = contents?.playlist.artwork ?? (provider ? library.servicePlaylists[provider].find(playlist => playlist.id === id)?.artwork : undefined);
+  // Spotify keeps a cover only its owner can change; the server keeps one for any Tidal or Qobuz playlist.
+  const coverable = !!provider && !!contents && (provider !== "spotify" || editable);
+  const changeCover = (cover: PickedCover | null) => {
+    if (!provider) return;
+    setPicked(cover?.uri ?? null);
+    void setServicePlaylistCover(provider, id, cover?.base64 ?? null)
+      .then(() => setReload(count => count + 1))
+      .catch(failure => { setPicked(null); showToast(reason(failure, "Couldn't change the cover."), true); });
+  };
   const actions: MenuAction[] = offlineActive() ? [] : [
     ...(editable ? [{ label: "Rename Playlist", icon: "edit" as const, run: () => setPrompt({ title: "Rename playlist", initial: title, confirmLabel: "Save",
       onSubmit: value => provider ? renameServicePlaylist(provider, id, value).then(() => setReload(count => count + 1)) : renamePlaylist(id, value) }) }] : []),
+    ...(coverable ? [{ label: "Change Cover", icon: "edit" as const, run: () => void pickCover().then(cover => { if (cover) changeCover(cover); })
+      .catch(failure => showToast(reason(failure, "Couldn't open your photos."), true)) }] : []),
+    // A cover the server keeps can be taken away again; Spotify's belongs to Spotify.
+    ...(coverable && artwork?.[0]?.startsWith("/api/") ? [{ label: "Remove Cover", icon: "remove" as const, run: () => changeCover(null) }] : []),
     { label: "Duplicate Playlist", icon: "duplicate", run: () => void duplicatePlaylist(title, tracks).then(() => showToast("Playlist duplicated")).catch(failure => showToast(reason(failure, "Couldn't duplicate this playlist."), true)) },
     { label: "Download Playlist", icon: "download", disabled: !tracks.length, run: () => openDownloadSheet(tracks, title, { id: provider ? `${provider}:${id}` : id, kind: "playlist" }) },
     ...(ambra ? [{ label: improving ? "Improving…" : "Improve Playlist", icon: "sparkle" as const, disabled: !!improving || !tracks.length, run: () => {
@@ -90,7 +109,9 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
     <TrackListScreen
       title={title}
       subtitle={provider ? musicProviderName(provider) : "AMBRA playlist"}
-      art={<CollectionArt tracks={tracks} />}
+      art={picked ? <CollectionArt image={picked} />
+        : provider && artwork?.length ? <CardArt image={artwork.length < 4 ? playlistArtwork(provider, artwork[0], true) : null} images={artwork.map(url => playlistArtwork(provider, url))} size={200} />
+        : <CollectionArt tracks={tracks} />}
       tracks={tracks}
       source={{ kind: "playlist", id }}
       packages={ambra?.packages}
@@ -218,7 +239,7 @@ export function SectionScreen({ section }: { section: "artists" | "albums" | "tr
     : libraryAlbums(library.tracks).map(album => albumCard(album, push));
   const title = section === "artists" ? "Artists" : "Albums";
   return <View style={styles.screen}>
-    <CardGrid cards={cards} bottomInset={bottomInset} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: false })}
+    <CardGrid cards={cards} bottomInset={bottomInset} scroll={scroll}
       header={<PageHeader title={title} subtitle={`${cards.length} ${section}`} scroll={scroll} />} />
     <CompactBar title={title} scroll={scroll} />
   </View>;
@@ -242,6 +263,8 @@ export function DownloadsScreen({ collection: collectionKey }: { collection?: st
   const { push, bottomInset } = useNavigation();
   const scroll = useAnimatedValue(0);
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const bar = useScrollFrame();
+  const insets = useSafeAreaInsets();
   const front = useFrontPageScroll(list);
   const all = useMemo(() => new Map([...phone.values()].map(entry => [entry.id, phoneTrack(entry)])), [phone]);
   const shown = useMemo(() => {
@@ -267,7 +290,7 @@ export function DownloadsScreen({ collection: collectionKey }: { collection?: st
       </View>;
     };
     return <View style={styles.screen}>
-      <Animated.ScrollView ref={list} scrollsToTop={front} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
+      <Animated.ScrollView ref={list} scrollsToTop={front} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}>
         <PageHeader title="Downloads" scroll={scroll} />
         <Row title="All Downloaded" detail={`${songs(tracks.length)} · ${gigabytes(total)}${active ? ` · ${active.done + 1} of ${active.total}` : ""}`} icon="download"
@@ -275,6 +298,7 @@ export function DownloadsScreen({ collection: collectionKey }: { collection?: st
         {group(["playlist", "mix"], "Playlists")}
         {group(["album"], "Albums")}
       </Animated.ScrollView>
+      <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
       <CompactBar title="Downloads" scroll={scroll} />
     </View>;
   }
@@ -315,6 +339,8 @@ export function LibraryScreen() {
   const { push, bottomInset } = useNavigation();
   const scroll = useAnimatedValue(0);
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const bar = useScrollFrame();
+  const insets = useSafeAreaInsets();
   const front = useFrontPageScroll(list);
   const [prompt, setPrompt] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -324,9 +350,9 @@ export function LibraryScreen() {
   const albums = useMemo(() => libraryAlbums(library.tracks).length, [library.tracks]);
   const covers = (trackIds: string[]) => trackIds.map(id => library.playlistTracks.get(id) ?? library.tracks.find(track => track.globalId === id)).map(track => thumbnailArtwork(track)).filter((url): url is string => !!url).slice(0, 4);
   return <View style={styles.screen}>
-    <Animated.ScrollView ref={list} scrollsToTop={front} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
+    <Animated.ScrollView ref={list} scrollsToTop={front} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
       onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void refreshLibrary().finally(() => setRefreshing(false)); }} tintColor="white" />}>
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void refreshLibrary().finally(() => setRefreshing(false)); }} tintColor={colors.text} colors={[colors.text]} progressBackgroundColor={colors.raised} />}>
       <PageHeader title="Library" scroll={scroll}
         right={<View style={styles.headerButtons}>
           {!offline && <RoundButton icon="add" label="New playlist" onPress={() => setPrompt(true)} />}
@@ -360,11 +386,12 @@ export function LibraryScreen() {
         {services.map(service => library.servicePlaylists[service].length > 0 && <View key={service}>
           <Text style={styles.group}>{musicProviderName(service)}</Text>
           {library.servicePlaylists[service].map(playlist => <Row key={playlist.id} title={playlist.name} detail={songs(playlist.trackCount)}
-            art={<CardArt image={null} size={48} icon={service} />}
+            art={<CardArt image={null} images={playlist.artwork?.map(url => playlistArtwork(service, url))} size={48} icon={service} />}
             onPress={() => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name })} />)}
         </View>)}
       </>}
     </Animated.ScrollView>
+    <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
     <CompactBar title="Library" scroll={scroll} />
     {prompt && <PromptSheet title="New playlist" initial="" confirmLabel="Create" onSubmit={value => createPlaylist(value)} onClose={() => setPrompt(false)} />}
   </View>;
@@ -411,6 +438,8 @@ export function HomeScreen() {
   const { openPlayback } = useTrackMenus();
   const scroll = useAnimatedValue(0);
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const bar = useScrollFrame();
+  const insets = useSafeAreaInsets();
   const front = useFrontPageScroll(list);
   const [source, setSource] = useState<"ambra" | Service>("ambra");
   const [found, setFound] = useState<Discover | null>(null);
@@ -439,7 +468,7 @@ export function HomeScreen() {
   const covers = (trackIds: string[]) => trackIds.map(id => library.playlistTracks.get(id)).map(track => thumbnailArtwork(track)).filter((url): url is string => !!url).slice(0, 4);
   return (
     <View style={styles.screen}>
-      <Animated.ScrollView ref={list} scrollsToTop={front} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
+      <Animated.ScrollView ref={list} scrollsToTop={front} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}>
         <PageHeader title="Home" scroll={scroll}
           right={<RoundButton icon="settings" label="Settings" onPress={() => push({ kind: "settings" })} />} />
@@ -450,13 +479,14 @@ export function HomeScreen() {
             <CardRow title="Recently Played" cards={trackCards(recent, "recent")} />
             <CardRow title="Your Playlists" cards={[
               ...library.playlists.map(playlist => ({ key: playlist.id, title: playlist.name, subtitle: songs(playlist.trackIds.length), image: null, images: covers(playlist.trackIds), onPress: () => push({ kind: "playlist", id: playlist.id, name: playlist.name }) })),
-              ...services.flatMap(service => library.servicePlaylists[service].map(playlist => ({ key: `${service}:${playlist.id}`, title: playlist.name, subtitle: musicProviderName(service), image: null, icon: service, onPress: () => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name }) }))),
+              ...services.flatMap(service => library.servicePlaylists[service].map(playlist => ({ key: `${service}:${playlist.id}`, title: playlist.name, subtitle: musicProviderName(service), image: null, images: playlist.artwork?.map(url => playlistArtwork(service, url)), icon: service, onPress: () => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name }) }))),
             ]} />
             {older.length > 0 && <CardRow title="Haven’t Played in a While" cards={trackCards(older, "older")} />}
             {(!found || found.tracks.length > 0) && <CardRow title="Discover" cards={trackCards(found?.tracks ?? [], "discover")} empty={discoverError ?? (found ? undefined : "Finding music for you…")} />}
             {downloaded.length > 0 && <CardRow title="On This Phone" cards={trackCards(downloaded, "downloads")} />}
           </>}
       </Animated.ScrollView>
+      <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
       <CompactBar title="Home" scroll={scroll} />
     </View>
   );
@@ -465,7 +495,7 @@ export function HomeScreen() {
 export { albumCard, artistCard };
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.black },
+  screen: { flex: 1, backgroundColor: colors.base },
   headerButtons: { flexDirection: "row", gap: 8, paddingBottom: 6 },
   roundButton: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   overview: { flexDirection: "row", gap: 10, paddingHorizontal: 20, marginBottom: 14 },
@@ -475,7 +505,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 64, paddingHorizontal: 20, paddingVertical: 8 },
   rowIcon: { width: 48, height: 48, borderRadius: radius.md, borderCurve: "continuous", alignItems: "center", justifyContent: "center", backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   rowText: { flex: 1, gap: 3 },
-  rowTitle: { color: colors.text, fontFamily: fonts.sans, fontSize: 15 },
+  rowTitle: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.row },
   rowDetail: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.caption },
   group: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.heading, fontWeight: "600", paddingHorizontal: 20, paddingTop: 26, paddingBottom: 6 },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.detail, paddingHorizontal: 20, paddingBottom: 8 },

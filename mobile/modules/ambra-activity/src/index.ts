@@ -1,4 +1,5 @@
-import { requireOptionalNativeModule } from "expo-modules-core";
+import { requireNativeViewManager, requireOptionalNativeModule } from "expo-modules-core";
+import { Platform, type ViewProps } from "react-native";
 
 /** The downloads Live Activity (Dynamic Island, Lock Screen); absent in Expo Go and on Android. */
 const native = requireOptionalNativeModule<{
@@ -40,3 +41,11 @@ export const playerSync = requireOptionalNativeModule<{
   /** Song position `position` is heard `delayMs` from now, playing at `rate`; later and further on if getting there takes longer. */
   startAt(player: object, position: number, delayMs: number, rate: number): Promise<{ lateMs: number; prepareMs: number; startsInMs: number }>;
 }>("AmbraSync");
+
+/**
+ * Blurs its children by `radius` points on iOS; null in Expo Go, on Android (which draws the
+ * `filter` style itself), and in builds made before this view existed.
+ */
+export const BlurView = Platform.OS === "ios" && requireOptionalNativeModule("AmbraBlur")
+  ? requireNativeViewManager<ViewProps & { radius: number }>("AmbraBlur")
+  : null;

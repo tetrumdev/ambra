@@ -1,7 +1,7 @@
 import { useEffect, useMemo, type ReactNode } from "react";
 import { Animated, Easing, Pressable, useAnimatedValue, type GestureResponderEvent, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
-import { disabledOpacity, motion, PRESSED_ALPHA, haptic as feedback } from "./theme";
+import { disabledOpacity, motion, PRESSED_ALPHA, springs, haptic as feedback } from "./theme";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const press = { duration: motion.press.duration, easing: Easing.bezier(...motion.press.curve) };
@@ -16,7 +16,7 @@ export const PRESS_DELAY_MS = 119;
 /** Where a touch landed on screen, so menus can open from it. */
 export type Anchor = { x: number; y: number };
 /** Where something sits on screen, in window coordinates. */
-export type Frame = { x: number; y: number; width: number; height: number };
+export type Frame = { x: number; y: number; width: number; height: number; /** Names the row a lifted menu came from. */ token?: number };
 export const anchorOf = (event: GestureResponderEvent): Anchor => ({ x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
 
 type Props = Omit<PressableProps, "style" | "children" | "onLongPress"> & {
@@ -43,13 +43,13 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, ha
   useEffect(() => () => down.stopAnimation(), [down]);
   // Native Animated keeps press/recycle lifetimes out of the Worklets runtime.
   const animated = useMemo(() => ({
-    ...(!reduceMotion ? { transform: [{ scale: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: [1 + (1 - scale) * 0.4, 1, scale, scale - (1 - scale) * 0.6] }) }] } : {}),
+    ...(!reduceMotion && scale !== 1 ? { transform: [{ scale: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: [1 + (1 - scale) * 0.4, 1, scale, scale - (1 - scale) * 0.6] }) }] } : {}),
     ...(highlight ? { backgroundColor: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: ["rgba(255, 255, 255, 0)", "rgba(255, 255, 255, 0)", `rgba(255, 255, 255, ${PRESSED_ALPHA})`, `rgba(255, 255, 255, ${PRESSED_ALPHA * 1.6})`], extrapolate: "clamp" }) } : {}),
   }), [down, scale, highlight, reduceMotion]);
   const release = () => {
     if (reduceMotion) down.setValue(0);
-    // Flows back to rest, without rebounding past it.
-    else Animated.timing(down, { toValue: 0, duration: 220, easing: Easing.bezier(0.2, 0.7, 0.2, 1), useNativeDriver: true, isInteraction: false }).start();
+    // Springs back to rest from wherever the press had got to, without rebounding past it.
+    else Animated.spring(down, { toValue: 0, ...springs.release, overshootClamping: true, useNativeDriver: true, isInteraction: false }).start();
   };
   return (
     <AnimatedPressable

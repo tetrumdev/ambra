@@ -43,7 +43,7 @@ export type IconName = keyof typeof assets;
 const aspect: Partial<Record<IconName, number>> = {
   play: 639 / 737, pause: 130 / 183, skip: 430 / 276, shuffle: 136 / 89, queue: 142 / 83, lyrics: 117 / 96,
   playNext: 148 / 87, addToQueue: 148 / 96, output: 235 / 213, download: 101 / 110, credits: 132 / 117,
-  playlistAdd: 172 / 99, volumeMid: 195 / 213, volumeMuted: 231 / 213, tidal: 124 / 83,
+  playlistAdd: 172 / 99, volumeMid: 195 / 213, volumeMuted: 231 / 213, tidal: 124 / 83, more: 51 / 250,
 };
 
 /**
@@ -51,7 +51,11 @@ const aspect: Partial<Record<IconName, number>> = {
  * look small and full squares look big. Optical sizing gives every icon the same area instead,
  * centred in the same box, so a column or row of different icons reads as one size.
  */
-export function Icon({ name, size = sizes.icon, color = colors.text, rotation = 0, optical = false }: { name: IconName; size?: number; color?: string; rotation?: number; optical?: boolean }) {
+export function Icon({ name, size = sizes.icon, color = colors.text, rotation = 0, optical = false, exact = false }: {
+  name: IconName; size?: number; color?: string; rotation?: number; optical?: boolean;
+  /** Drawn in a box of its own proportions, `size` tall, rather than fitted into a square. */
+  exact?: boolean;
+}) {
   if (optical) {
     const ratio = aspect[name] ?? 1;
     const side = size * 0.84;
@@ -66,7 +70,7 @@ export function Icon({ name, size = sizes.icon, color = colors.text, rotation = 
   return (
     <Image
       source={assets[name]}
-      style={{ width: size, height: size, transform: [{ rotate: `${rotation}deg` }] }}
+      style={{ width: exact ? size * (aspect[name] ?? 1) : size, height: size, transform: [{ rotate: `${rotation}deg` }] }}
       contentFit="contain"
       tintColor={color}
       transition={0}

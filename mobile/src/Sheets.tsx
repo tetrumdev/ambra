@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import type { Track } from "../../desktop/src/types/music";
 import { musicProviderName } from "../../desktop/src/utils/musicProviderName";
 import { nativeNetworkAvailable } from "../modules/ambra-network/src";
@@ -9,7 +9,7 @@ import { Icon } from "./Icons";
 import { addToPlaylist, addToServicePlaylist, createPlaylist, trackCredits, useLibrary, type CreditGroup } from "./library";
 import { reason, showToast } from "./navigation";
 import { services } from "./servicePreferences";
-import { Sheet } from "./Sheet";
+import { Sheet, SheetScrollView } from "./Sheet";
 import { colors, fonts, haptic, radius, space, textSize } from "./theme";
 import { Button, Field } from "./DesignControls";
 import { Touchable } from "./Touchable";
@@ -97,7 +97,7 @@ function DownloadSheet({ request, onClose }: { request: DownloadRequest; onClose
       <Text style={styles.title} numberOfLines={2}>Download {request.title}</Text>
       <Text style={styles.detail}>{songs(request.tracks.length)}</Text>
     </View>}>
-      {close => <ScrollView scrollsToTop={false} style={styles.body} contentContainerStyle={styles.bodyContent}>
+      {close => <SheetScrollView scrollsToTop={false} style={styles.body} contentContainerStyle={styles.bodyContent}>
         {request.tracks.length === 0 ? <Text style={styles.error}>None of these songs can be downloaded. Only songs from a streaming service can.</Text>
           : step === "started" ? <>
             {progress.length === 0 && <Text style={styles.detail}>Download started.</Text>}
@@ -131,14 +131,14 @@ function DownloadSheet({ request, onClose }: { request: DownloadRequest; onClose
               {clients?.length === 0 && <Text style={styles.detail}>No apps are open on this server.</Text>}
               {clients?.map(client => <Touchable key={client.id} accessibilityRole="checkbox" accessibilityState={{ checked: chosen.has(client.id) }} highlight haptic="select"
                 onPress={() => setChosen(current => { const next = new Set(current); if (next.has(client.id)) next.delete(client.id); else next.add(client.id); return next; })} style={styles.option}>
-                <View style={[styles.box, chosen.has(client.id) && styles.boxChecked]}>{chosen.has(client.id) && <Icon name="check" size={12} color={colors.black} />}</View>
+                <View style={[styles.box, chosen.has(client.id) && styles.boxChecked]}>{chosen.has(client.id) && <Icon name="check" size={12} color={colors.base} />}</View>
                 <Text style={styles.label}>{client.name}{client.id === self ? " (this phone)" : ""}</Text>
               </Touchable>)}
               <Button title={busy ? "Starting…" : "Download"} variant="primary" disabled={busy || chosen.size === 0} haptic="firm" onPress={() => void start({ kind: "clients", clientIds: [...chosen] })} style={styles.primary} />
             </>}
           </>}
         {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-      </ScrollView>}
+      </SheetScrollView>}
     </Sheet>
   );
 }
@@ -158,7 +158,7 @@ export function PlaylistPicker({ tracks, onClose }: { tracks: Track[]; onClose: 
   const single = tracks.length === 1 ? tracks[0] : null;
   return (
     <Sheet label="Add to Playlist" tall onClose={onClose} grip={<View style={styles.heading}><Text style={styles.title}>Add to Playlist</Text></View>}>
-      {() => <ScrollView scrollsToTop={false} style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps="handled">
+      {() => <SheetScrollView scrollsToTop={false} style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps="handled">
         <View style={styles.create}>
           <Field value={name} onChangeText={setName} placeholder="New playlist" style={styles.input} accessibilityLabel="New AMBRA playlist name" />
           <Button title="Create" variant="primary" disabled={!name.trim() || busy} onPress={() => add(() => createPlaylist(name, tracks), name.trim())} />
@@ -181,7 +181,7 @@ export function PlaylistPicker({ tracks, onClose }: { tracks: Track[]; onClose: 
             </Touchable>)}
           </View>;
         })}
-      </ScrollView>}
+      </SheetScrollView>}
     </Sheet>
   );
 }
@@ -199,7 +199,7 @@ export function CreditsSheet({ track, onClose }: { track: Track; onClose: () => 
       <Text style={styles.title} numberOfLines={2}>Credits</Text>
       <Text style={styles.detail} numberOfLines={1}>{track.name} · {track.artist}</Text>
     </View>}>
-      {() => <ScrollView scrollsToTop={false} style={styles.body} contentContainerStyle={styles.bodyContent}>
+      {() => <SheetScrollView scrollsToTop={false} style={styles.body} contentContainerStyle={styles.bodyContent}>
         {!credits && !error && <ActivityIndicator color={colors.muted} style={styles.loading} />}
         {error && <Text style={styles.error}>{error}</Text>}
         {credits?.credits.length === 0 && <Text style={styles.detail}>No credits are available for this song.</Text>}
@@ -208,7 +208,7 @@ export function CreditsSheet({ track, onClose }: { track: Track; onClose: () => 
           <Text style={styles.label}>{group.names.join(", ")}</Text>
         </View>)}
         {credits?.source && <Text style={styles.detail}>From {musicProviderName(credits.source as "tidal")}</Text>}
-      </ScrollView>}
+      </SheetScrollView>}
     </Sheet>
   );
 }
@@ -243,19 +243,19 @@ export function PromptSheet({ title, message, initial, confirmLabel, destructive
 
 const styles = StyleSheet.create({
   heading: { paddingHorizontal: 8, paddingTop: 6, paddingBottom: 10, gap: space.xs },
-  title: { color: colors.text, fontFamily: fonts.serif, fontSize: 28, fontWeight: "500" },
+  title: { color: colors.text, fontFamily: fonts.serif, fontSize: textSize.display, fontWeight: "500" },
   body: { flexGrow: 0 },
   bodyContent: { paddingHorizontal: 8, paddingBottom: 12, gap: space.xs },
   section: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600", letterSpacing: 0.7, textTransform: "uppercase", paddingTop: 16, paddingBottom: 6 },
   option: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 50, paddingHorizontal: 10, borderRadius: radius.md, borderCurve: "continuous" },
-  label: { flex: 1, color: colors.text, fontFamily: fonts.sans, fontSize: 15 },
+  label: { flex: 1, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.row },
   selected: { fontWeight: "600" },
   detail: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 19 },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 19, paddingTop: 8 },
   primary: { marginTop: 16 },
   job: { paddingVertical: 8, gap: 2 },
   backRow: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36 },
-  box: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: "#4a4a4a", alignItems: "center", justifyContent: "center" },
+  box: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: colors.control, alignItems: "center", justifyContent: "center" },
   boxChecked: { backgroundColor: colors.text, borderColor: colors.text },
   loading: { padding: 16 },
   create: { flexDirection: "row", gap: space.sm, alignItems: "center", paddingTop: 4 },

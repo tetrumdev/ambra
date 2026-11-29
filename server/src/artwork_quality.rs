@@ -89,8 +89,8 @@ pub fn trusted_artwork_url(provider: &str, url: &str) -> bool {
         (provider, parsed.host_str()),
         ("tidal", Some("resources.tidal.com"))
             | ("qobuz", Some("static.qobuz.com"))
-            | ("spotify", Some("i.scdn.co"))
-    )
+            | ("spotify", Some("i.scdn.co" | "mosaic.scdn.co"))
+    ) || (provider == "spotify" && parsed.host_str().is_some_and(|host| host.ends_with(".spotifycdn.com")))
 }
 
 pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {

@@ -3,7 +3,7 @@ import { StyleSheet, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { Icon } from "../Icons";
-import { haptic, rubberBand, springs } from "../theme";
+import { colors, haptic, rubberBand, springs } from "../theme";
 
 const HEIGHT = 30;
 
@@ -88,6 +88,6 @@ const styles = StyleSheet.create({
   frame: { height: 44, justifyContent: "center" },
   disabled: { opacity: 0.4 },
   track: { height: HEIGHT, borderRadius: HEIGHT / 2, overflow: "hidden", backgroundColor: "#1a1a1a", borderCurve: "continuous" },
-  fill: { width: "100%", height: "100%", transformOrigin: "left", backgroundColor: "rgba(255, 255, 255, 0.92)" },
+  fill: { width: "100%", height: "100%", transformOrigin: "left", backgroundColor: colors.text },
   icon: { position: "absolute", left: 10, top: 0, bottom: 0, justifyContent: "center" },
 });

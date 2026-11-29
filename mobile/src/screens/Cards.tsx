@@ -1,9 +1,11 @@
 import { Image } from "expo-image";
 import { useRef, type ReactElement } from "react";
-import { FlatList, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Animated, FlatList, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { ScrollView } from "react-native-gesture-handler";
 import { usePageGesture } from "../shell/gestures";
 import { useFrontPageScroll } from "../navigation";
+import { ListScrollbar, useScrollFrame } from "../ListScrollbar";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fonts, space, textSize } from "../theme";
 import { Touchable, anchorOf, type Anchor } from "../Touchable";
 import { Icon, type IconName } from "../Icons";
@@ -71,36 +73,42 @@ export function CardRow({ title, cards, empty, size = CARD }: { title: string; c
 }
 
 /** Two columns of cards, for library artists and albums. */
-export function CardGrid({ cards, header, bottomInset, onScroll }: { cards: Card[]; header?: ReactElement; bottomInset: number; onScroll?: React.ComponentProps<typeof FlatList>["onScroll"] }) {
+export function CardGrid({ cards, header, bottomInset, scroll }: { cards: Card[]; header?: ReactElement; bottomInset: number; scroll: Animated.Value }) {
   const { width } = useWindowDimensions();
   const size = (width - 20 * 2 - 16) / 2;
   const list = useRef<FlatList<Card>>(null);
   const front = useFrontPageScroll(list);
-  return (
-    <FlatList
+  const bar = useScrollFrame();
+  const insets = useSafeAreaInsets();
+  return <View style={styles.grid}>
+    <Animated.FlatList
       ref={list}
+      showsVerticalScrollIndicator={false}
+      onLayout={bar.onLayout}
+      onContentSizeChange={bar.onContentSizeChange}
       scrollsToTop={front}
       data={cards}
       keyExtractor={card => card.key}
       numColumns={2}
       columnWrapperStyle={styles.gridRow}
       contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: bottomInset + 24 }}
-      scrollIndicatorInsets={{ bottom: bottomInset }}
       initialNumToRender={10}
       maxToRenderPerBatch={8}
       windowSize={5}
-      onScroll={onScroll}
+      onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
       scrollEventThrottle={16}
       ListHeaderComponent={header}
       // The page header brings its own side inset.
       ListHeaderComponentStyle={styles.gridHeader}
       renderItem={({ item }) => <CardView card={item} width={size} />}
     />
-  );
+    <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
+  </View>;
 }
 
 const styles = StyleSheet.create({
   section: { paddingTop: 22 },
+  grid: { flex: 1 },
   heading: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.heading, fontWeight: "600", paddingHorizontal: 20, paddingBottom: 12 },
   row: { gap: GAP, paddingHorizontal: 20 },
   gridRow: { gap: space.lg, marginBottom: 20 },
