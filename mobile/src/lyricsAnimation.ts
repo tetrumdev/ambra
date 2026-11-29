@@ -117,14 +117,20 @@ export function advanceLyricRipple(state: LyricRipple, target: LyricScrollGoal, 
   if (state.value !== state.goal || state.velocity) advanceSpring(state, state.goal, rippleSpring, seconds);
 }
 
-/** Keep the native scroll and all compensating transforms in one UI-frame snapshot. */
+/**
+ * While following, the native scroll glides with the row the wave starts from, so each row's
+ * transform only carries its lag behind that row. Reanimated can land transforms a frame after the
+ * scroll (it skips its commit while React commits); jumping the scroll a whole line at once showed
+ * that frame as the whole block jumping a line. Now such a frame is off by the lag alone.
+ */
 export function advanceLyricScrollMotion(state: LyricScrollMotion, target: LyricScrollGoal, now: number, seconds: number, nativeOffset: number, following: boolean, reduced: boolean) {
   "worklet";
-  const offset = following ? target.offset : nativeOffset;
+  const current = following ? target.offset : nativeOffset;
   for (let index = 0; index < state.ripples.length; index++) {
-    advanceLyricRipple(state.ripples[index], target, index, now, seconds, offset, !following || reduced);
+    advanceLyricRipple(state.ripples[index], target, index, now, seconds, current, !following || reduced);
   }
-  state.offset = offset;
+  const lead = state.ripples[Math.min(state.ripples.length - 1, Math.max(0, target.origin))];
+  state.offset = following && lead ? lead.value : current;
 }
 
 /** Anchor the first visual line, rather than the centre of a tall wrapped stanza. */
