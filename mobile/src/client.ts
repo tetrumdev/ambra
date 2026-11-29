@@ -860,9 +860,12 @@ export function command(action: string, details: Record<string, unknown> = {}) {
   const settle = typeof handled === "function" ? handled : null;
   const epoch = connectionEpoch;
   const skip = (action === "next" || action === "previous") && view ? action : null;
+  // Whether a previous starts the song over, decided from what was on screen when it was pressed
+  // and sent along: the server's own position can run ahead of a slow start.
+  let restarts = false;
   if (skip && view) {
     // Only the first of several can restart the song: after a skip the new one is at its start.
-    const restarts = !skipQueue && (view.positionSeconds + (view.playing ? sessionViewAge() : 0)) > 3;
+    restarts = !skipQueue && (view.positionSeconds + (view.playing ? sessionViewAge() : 0)) > 3;
     skipQueue = skipped(skipQueue ?? view.queue, skip, restarts);
     unansweredSkips += 1;
     show();
@@ -877,7 +880,7 @@ export function command(action: string, details: Record<string, unknown> = {}) {
     assertConnection(epoch);
     accept(await request<ArrivingView>(inSession(`/api/session/command${view ? `?queue=${view.queueRevision}&patches=1` : ""}`), {
       method: "POST",
-      body: JSON.stringify({ action, ...details }),
+      body: JSON.stringify({ action, ...details, ...(skip === "previous" ? { restart: restarts } : {}) }),
     }));
   }).then(() => { answered(); settle?.(view); }, reason => { answered(); settle?.(null); return offlineInstead(reason, session => session.command(action, details)); });
 }
