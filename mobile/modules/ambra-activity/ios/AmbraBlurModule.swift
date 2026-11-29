@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import QuartzCore
+import UIKit
 
 /// Blurs lyric lines away from the sung one. React Native only draws `filter: blur` on iOS behind a
 /// SwiftUI wrapper that is off by default and re-parents the view whenever the blur comes and goes.
@@ -31,9 +32,21 @@ final class AmbraBlurView: ExpoView {
         return
       }
       filter.setValue(radius, forKey: "inputRadius")
-      // Keeps the edges of each line from fading toward transparent black.
-      filter.setValue(true, forKey: "inputNormalizeEdges")
+      // Not `inputNormalizeEdges`: it fills the whole line's box with the blurred clear space around
+      // the words, a dark slab behind each line.
+      matchScreenScale()
       layer.filters = [filter]
     }
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    matchScreenScale()
+  }
+
+  /// A filtered layer is drawn offscreen at its rasterization scale, 1 by default: on a 3x screen
+  /// every point of a blurred line came out as one blocky pixel.
+  private func matchScreenScale() {
+    layer.rasterizationScale = window?.screen.scale ?? UIScreen.main.scale
   }
 }
