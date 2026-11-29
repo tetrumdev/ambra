@@ -1,5 +1,5 @@
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type ReactElement } from "react";
-import { AccessibilityInfo, ActivityIndicator, AppState, StyleSheet, Text, View, useWindowDimensions, type TextStyle, type ViewProps } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, AppState, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent, type TextStyle, type ViewProps } from "react-native";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
 import Animated, { Easing, useAnimatedReaction, withDelay, type EntryAnimationsValues, type ExitAnimationsValues, useAnimatedStyle, useFrameCallback, useSharedValue, withTiming, type FrameInfo, type SharedValue } from "react-native-reanimated";
@@ -9,12 +9,13 @@ import { lyricActive } from "../../desktop/src/utils/lyricsTiming";
 import { sessionViewAge, subscribePosition, type SessionView, type Track } from "./client";
 import { refreshLyricPlayback } from "./lyricsPlayback";
 import { diag, diagEvery } from "./diagnostics";
-import { focusBlock, lyricBlocks, lyricSeekSeconds, lyricWordRuns, type LyricBlock, type LyricRow } from "./lyricsModel";
+import { focusBlock, lyricBlocks, lyricSeekSeconds, lyricWordRuns, hyphenPoint, type LyricBlock, type LyricWord, type LyricRow } from "./lyricsModel";
 import { useLyrics } from "./useLyrics";
 import { lyricPositionMs, nudgeLyricSync } from "./lyricSync";
 import { useLyricSync } from "./useLyricSync";
 import { LyricSyncControls } from "./LyricSyncControls";
 import { useLyricBlur } from "./lyricBlur";
+import { BlurView } from "../modules/ambra-activity/src";
 import { advanceNativeDot, advanceNativeLetter, lyricClockStep, lyricFontSize, nativeDot, nativeLetter, shouldAdvanceLyricRow, type LyricScrollMotion, type NativeLetter } from "./lyricsAnimation";
 import { LyricCell, LyricList, LyricMeasurements, WordLayout, useLyricScroll } from "./useLyricScroll";
 import { Icon } from "./Icons";
@@ -24,7 +25,6 @@ import { colors, fonts, radius, space, textSize } from "./theme";
 // MaskedView 0.3.2's constructor intersection loses component props with TypeScript 6.
 const FadeMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
 const sources = { amll: "AMLL TTML DB", "lrc.red": "lrc.red", lrclib: "LRCLIB" };
-const PAUSE_SLOT = 56;
 /** Desktop's blur for groups by distance from the sung line (blurSteps), in points. */
 const BLUR_STEPS = [0, 0, 0.8, 1.4, 2];
 // CSS `ease`, matching the desktop line and group fades.
@@ -159,26 +159,56 @@ function useLyricClock(view: SessionView | null, duration: number, offset: numbe
   return { time, reduced, running: active && foreground, preview, resync };
 }
 
-const LetterGlow = memo(function LetterGlow({ text, index, letters, font, animate }: { text: string; index: number; letters: SharedValue<NativeLetter[]>; font: TextStyle; animate: boolean }) {
-  const glow = useAnimatedStyle(() => ({ opacity: animate ? (letters.get()[index]?.glow.value ?? 0) * 0.5 : 0 }));
+/** Whether a row's letters move and whether it has been sung, read on the UI thread so a line change re-renders no letters. */
+type RowStage = { animate: boolean; past: boolean };
+
+const LetterGlow = memo(function LetterGlow({ text, index, letters, font, stage }: { text: string; index: number; letters: SharedValue<NativeLetter[]>; font: TextStyle; stage: SharedValue<RowStage> }) {
+  const glow = useAnimatedStyle(() => ({ opacity: stage.get().animate ? (letters.get()[index]?.glow.value ?? 0) * 0.5 : 0 }));
   return <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, glow]}><Text accessible={false} maxFontSizeMultiplier={1.4} style={[font, styles.letter, { textShadowColor: "white", textShadowRadius: Number(font.fontSize) * 0.18, textShadowOffset: { width: 0, height: 0 } }]}>{text}</Text></Animated.View>;
 });
 
-const Letter = memo(function Letter({ text, index, letters, font, emphasis, animate, past }: { text: string; index: number; letters: SharedValue<NativeLetter[]>; font: TextStyle; emphasis: boolean; animate: boolean; past: boolean }) {
+const Letter = memo(function Letter({ text, index, letters, font, emphasis, stage, onLayout }: { text: string; index: number; letters: SharedValue<NativeLetter[]>; font: TextStyle; emphasis: boolean; stage: SharedValue<RowStage>; onLayout?: (event: LayoutChangeEvent) => void }) {
   const size = Number(font.fontSize);
   const style = useAnimatedStyle(() => {
     const pose = letters.get()[index];
+    const { animate, past } = stage.get();
     return {
       opacity: 0.45 + 0.55 * (animate && pose ? pose.head : past ? 1 : 0),
       transform: [{ translateY: animate && pose ? -pose.lift.value * size : 0 }, { scale: animate && pose ? pose.scale.value : 1 }],
     };
   });
   // Animate compositor layers, leaving font shaping and text-shadow properties static.
-  return <Animated.View accessible={false} style={[styles.glyph, style]}>
+  return <Animated.View accessible={false} onLayout={onLayout} style={[styles.glyph, style]}>
     <Text accessible={false} maxFontSizeMultiplier={1.4} style={[font, styles.letter]}>{text}</Text>
-    {emphasis && <LetterGlow {...{ text, index, letters, font, animate }} />}
+    {emphasis && <LetterGlow {...{ text, index, letters, font, stage }} />}
   </Animated.View>;
 });
+
+/** A word wider than the line breaks with a hyphen at a guessed syllable and carries on below. */
+function Word({ letters, start, trailing, font, shared, stage, reduced, onLayout }: {
+  letters: LyricWord["letters"]; start: number; trailing: string; font: TextStyle; shared: SharedValue<NativeLetter[]>; stage: SharedValue<RowStage>; reduced: boolean; onLayout?: (event: LayoutChangeEvent) => void;
+}) {
+  const lineHeight = Number(font.lineHeight);
+  const [wrapped, setWrapped] = useState(false);
+  const [split, setSplit] = useState<number | null>(null);
+  const tops = useRef<number[]>([]);
+  // Only a word already found wrapping measures its letters, to see how many fit on the first line.
+  const measure = (index: number) => (event: LayoutChangeEvent) => {
+    tops.current[index] = event.nativeEvent.layout.y;
+    if (tops.current.filter(top => top !== undefined).length < letters.length) return;
+    const fit = tops.current.findIndex(top => top > tops.current[0] + lineHeight / 2);
+    if (fit > 1) setSplit(hyphenPoint(letters, fit - 1));
+  };
+  const letter = (item: LyricWord["letters"][number], index: number) => <Letter key={index} text={item.text} index={start + index} letters={shared} font={font} stage={stage} emphasis={item.motion.emphasis && !reduced} onLayout={wrapped && split === null ? measure(index) : undefined} />;
+  if (split !== null) return <>
+    <View style={styles.word} onLayout={onLayout}>{letters.slice(0, split).map(letter)}<Letter text="-" index={start + split - 1} letters={shared} font={font} stage={stage} emphasis={false} /></View>
+    <View style={styles.lineBreak} />
+    <Word letters={letters.slice(split)} start={start + split} {...{ trailing, font, shared, stage, reduced }} />
+  </>;
+  return <View style={styles.word} onLayout={event => { onLayout?.(event); if (!wrapped && event.nativeEvent.layout.height > lineHeight * 1.5) setWrapped(true); }}>
+    {letters.map(letter)}{!!trailing && <Text accessible={false} maxFontSizeMultiplier={1.4} style={font}>{trailing}</Text>}
+  </View>;
+}
 
 const Row = memo(function Row({ row, time, fontSize, animate, past, plain, reduced, offset, disabled, onSeek, wrapBlock }: {
   row: LyricRow; time: SharedValue<number>; fontSize: number; animate: boolean; past: boolean; plain: boolean; reduced: boolean; offset: number; disabled: boolean; onSeek: (seconds: number) => void;
@@ -187,6 +217,10 @@ const Row = memo(function Row({ row, time, fontSize, animate, past, plain, reduc
 }) {
   const letters = useSharedValue(row.words.flatMap(word => word.letters.map(letter => nativeLetter(letter.motion))));
   const runs = useMemo(() => lyricWordRuns(row.words), [row.words]);
+  // Where each word's letters start in the row's shared letter list.
+  const starts = useMemo(() => runs.map((_, index) => runs.slice(0, index).reduce((sum, run) => sum + run.letters.length, 0)), [runs]);
+  const stage = useSharedValue<RowStage>({ animate, past });
+  useEffect(() => { stage.set({ animate, past }); }, [animate, past, stage]);
   const recordWord = useContext(WordLayout);
   const last = useSharedValue({ time: NaN, moving: true });
   // A provider retry may replace text/timings under the same row ID. Reset its physics when content changes.
@@ -222,7 +256,6 @@ const Row = memo(function Row({ row, time, fontSize, animate, past, plain, reduc
     textAlign: row.alternate ? "right" : "left",
     color: plain ? "rgba(255,255,255,0.92)" : "rgba(255,255,255,0.72)",
   }), [fontSize, row.kind, row.alternate, plain]);
-  let letterIndex = 0;
   const intensity = useSharedValue(plain ? 0.92 : 0.72);
   useAnimatedReaction(() => plain ? 0.92 : lyricActive(timing, time.get()) ? 1 : 0.72, (next, previous) => {
     if (next !== previous) intensity.set(withTiming(next, { duration: reduced ? 150 : 400, easing: lyricEase }));
@@ -232,7 +265,7 @@ const Row = memo(function Row({ row, time, fontSize, animate, past, plain, reduc
     {!!row.singer && <Text style={styles.singer}>{row.singer}</Text>}
     {row.words.length && !plain ? <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.words, row.alternate && styles.alternate]}>
       {runs.map((word, index) => word.break ? <View key={index} style={styles.lineBreak} />
-        : <View key={index} style={styles.word} onLayout={wrapBlock === undefined ? undefined : event => recordWord(wrapBlock, index, event.nativeEvent.layout.y, word.letters[0]?.motion.segment.startMs ?? null, font.lineHeight ?? fontSize * 1.27)}>{word.letters.map((letter, index) => <Letter key={index} text={letter.text} index={letterIndex++} letters={letters} font={font} animate={animate} past={past} emphasis={letter.motion.emphasis && !reduced} />)}{!!word.trailing && <Text accessible={false} maxFontSizeMultiplier={1.4} style={font}>{word.trailing}</Text>}</View>)}
+        : <Word key={`${index}-${fontSize}`} letters={word.letters} start={starts[index]} trailing={word.trailing} shared={letters} {...{ font, stage, reduced }} onLayout={wrapBlock === undefined ? undefined : event => recordWord(wrapBlock, index, event.nativeEvent.layout.y, word.letters[0]?.motion.segment.startMs ?? null, font.lineHeight ?? fontSize * 1.27)} />)}
     </View> : <Animated.View style={colorStyle}><Text accessible={false} maxFontSizeMultiplier={1.4} style={[font, styles.letter]}>{row.line.text || "\u00a0"}</Text></Animated.View>}
   </>;
   const style = row.kind === "lead" ? undefined : { marginTop: row.kind === "background" ? 10 : 9 };
@@ -258,7 +291,8 @@ function useRippleStyle(index: number, motion: SharedValue<LyricScrollMotion>, f
   return useAnimatedStyle(() => {
     const state = motion.get();
     const ripple = state.ripples[index];
-    return { transform: [{ translateY: !followingUI.get() || reduced || !ripple || ripple.epoch < 0 ? 0 : state.offset - ripple.value }] };
+    if (!ripple) return { transform: [{ translateY: 0 }] };
+    return { transform: [{ translateY: (!followingUI.get() || reduced || ripple.epoch < 0 ? 0 : state.offset - ripple.value) + ripple.gap }] };
   });
 }
 
@@ -284,14 +318,12 @@ const Group = memo(function Group({ block, index, distance, side, following, tim
     if (target !== previous) fade.set(withTiming(target, { duration: reduced ? 150 : 500, easing: lyricEase }));
   });
   const style = useAnimatedStyle(() => ({ opacity: fade.get() }));
-  // A break's slot opens and closes gradually, so the lines around it ease apart and back
-  // together instead of jumping; its dots keep animating until they've faded out.
-  const slot = useSharedValue(side === 0 ? PAUSE_SLOT : 0);
-  useEffect(() => { slot.set(withTiming(side === 0 ? PAUSE_SLOT : 0, { duration: reduced ? 0 : 450, easing: lyricEase })); }, [side, reduced, slot]);
-  const slotStyle = useAnimatedStyle(() => ({ height: slot.get() }));
-  if (block.kind === "pause") return <Animated.View accessible={side === 0} accessibilityLabel="Instrumental break" style={[{ overflow: "hidden" }, slotStyle, style, rippleStyle]}><View style={styles.dots}>{[0, 1, 2].map(dotIndex => <PauseDot key={dotIndex} index={dotIndex} {...{ block, time, reduced }} running={running && distance <= 1} />)}</View></Animated.View>;
+  // A break's dots keep animating until they've faded out.
+  if (block.kind === "pause") return <Animated.View accessible={side === 0} accessibilityLabel="Instrumental break" style={[styles.pause, style, rippleStyle]}><View style={styles.dots}>{[0, 1, 2].map(dotIndex => <PauseDot key={dotIndex} index={dotIndex} {...{ block, time, reduced }} running={running && distance <= 1} />)}</View></Animated.View>;
   const blur = blurred && following && side !== 0 ? BLUR_STEPS[distance] : 0;
-  return <Animated.View style={[styles.group, style, rippleStyle, blur ? { filter: [{ blur }] } : null]}>{block.rows.map((row, rowIndex) => <Row key={row.id} {...{ row, time, fontSize, plain, reduced, offset, disabled, onSeek }} animate={running && distance <= 2} past={side < 0} wrapBlock={rowIndex === 0 && row.kind === "lead" ? index : undefined} />)}</Animated.View>;
+  const rows = block.rows.map((row, rowIndex) => <Row key={row.id} {...{ row, time, fontSize, plain, reduced, offset, disabled, onSeek }} animate={running && distance <= 2} past={side < 0} wrapBlock={rowIndex === 0 && row.kind === "lead" ? index : undefined} />);
+  // iOS blurs through its own view, kept even at no blur so a line change never rebuilds the group.
+  return <Animated.View style={[styles.group, style, rippleStyle, !BlurView && blur ? { filter: [{ blur }] } : null]}>{BlurView ? <BlurView radius={blur}>{rows}</BlurView> : rows}</Animated.View>;
 });
 
 function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, retry, sync }: { lyrics: TrackLyrics; view: SessionView | null; duration: number; active: boolean; height: number; disabled: boolean; onSeek: (seconds: number) => void; retry: () => void; sync: ReturnType<typeof useLyricSync> }) {
@@ -397,7 +429,9 @@ const styles = StyleSheet.create({
   alternate: { justifyContent: "flex-end" },
   word: { flexDirection: "row", flexWrap: "wrap", maxWidth: "100%" },
   lineBreak: { width: "100%", height: 0 },
-  singer: { color: "rgba(255,255,255,0.6)", fontFamily: fonts.sans, fontSize: 11, lineHeight: 16.5, marginTop: 10, marginBottom: 5 },
+  // Takes no room in the layout: rows below make space for the dots with a transform (openLyricPause).
+  pause: { height: 0, overflow: "visible" },
+  singer: { color: "rgba(255,255,255,0.6)", fontFamily: fonts.sans, fontSize: textSize.micro, lineHeight: 16.5, marginTop: 10, marginBottom: 5 },
   dots: { flexDirection: "row", alignItems: "center", gap: 11, height: 26, paddingHorizontal: 2 },
   dot: { width: 11, height: 11, borderRadius: 6, backgroundColor: colors.text },
   credits: { marginTop: 30, gap: space.xs },
@@ -407,7 +441,7 @@ const styles = StyleSheet.create({
   resume: { position: "absolute", bottom: 8, alignSelf: "center", minHeight: 42, paddingHorizontal: 17, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: "#454545", backgroundColor: "rgba(22,22,22,0.94)", flexDirection: "row", alignItems: "center", gap: space.sm },
   resumeText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "500" },
   message: { flex: 1, alignItems: "flex-start", justifyContent: "center", paddingHorizontal: 30, gap: 18 },
-  messageTitle: { color: "rgba(255,255,255,0.85)", fontFamily: fonts.sans, fontWeight: "600", fontSize: 28, lineHeight: 35.5, letterSpacing: -0.98 },
+  messageTitle: { color: "rgba(255,255,255,0.85)", fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.display, lineHeight: 35.5, letterSpacing: -0.98 },
   messageDetail: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: 21 },
   retry: { minHeight: 42, borderRadius: radius.pill, paddingHorizontal: 20, justifyContent: "center", backgroundColor: "rgba(255,255,255,0.12)" },
   retryText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "500" },

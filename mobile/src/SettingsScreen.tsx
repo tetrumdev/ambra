@@ -16,6 +16,8 @@ import { signIn, signOut } from "./playlistTools";
 import { refreshLibrary } from "./library";
 import { setLyricBlur, useLyricBlur } from "./lyricBlur";
 import { colors, fonts, radius, space, textSize } from "./theme";
+import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 // As desktop's Server settings name them. pwnat needs raw sockets, which phones don't allow.
 const methodItems: { value: ConnectionMethod | "auto"; label: string }[] = [
@@ -31,6 +33,8 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
   const { push, bottomInset } = useNavigation();
   const scroll = useAnimatedValue(0);
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const bar = useScrollFrame();
+  const insets = useSafeAreaInsets();
   const front = useFrontPageScroll(list);
   const { phone, active } = useDownloads();
   const lyricBlur = useLyricBlur();
@@ -90,7 +94,7 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
     setError(null);
     void setServiceEnabled(service, value).catch(reason => setError(reason instanceof Error ? reason.message : "Couldn't save this setting.")).finally(() => setBusy(null));
   };
-  return <View style={styles.screen}><Animated.ScrollView ref={list} scrollsToTop={front} style={styles.screen} scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
+  return <View style={styles.screen}><Animated.ScrollView ref={list} scrollsToTop={front} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
     contentContainerStyle={{ paddingBottom: bottomInset + 24 }}>
     <View style={styles.offset}><PageHeader title="Settings" scroll={scroll} /></View>
     <View style={styles.body}>
@@ -148,7 +152,7 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
     {error && <View style={styles.errorBox}><Text accessibilityRole="alert" style={styles.error}>{error}</Text><Touchable accessibilityRole="button" onPress={() => { setLoading(true); setError(null); setAttempt(value => value + 1); }} style={styles.retry}><Text style={styles.buttonText}>Retry</Text></Touchable></View>}
     <Text style={styles.version}>AMBRA {Constants.expoConfig?.version ?? ""}</Text>
     </View>
-  </Animated.ScrollView><CompactBar title="Settings" scroll={scroll} /></View>;
+  </Animated.ScrollView><ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} /><CompactBar title="Settings" scroll={scroll} /></View>;
 }
 
 /** The app's switch. A bare Switch as a row child sits high on newer iOS; a wrapping view centers it. */
@@ -157,7 +161,7 @@ function Toggle(props: Omit<React.ComponentProps<typeof Switch>, "trackColor" | 
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.black },
+  screen: { flex: 1, backgroundColor: colors.base },
   offset: { marginHorizontal: 0 },
   body: { paddingHorizontal: 20 },
   sectionTitle: { color: colors.text, fontFamily: fonts.sans, fontSize: 18, fontWeight: "600", marginTop: 28, marginBottom: 12 },

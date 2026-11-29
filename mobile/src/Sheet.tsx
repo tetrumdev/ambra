@@ -1,23 +1,94 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
-import { BackHandler, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import { createContext, useCallback, useContext, useEffect, useRef, useMemo, useState, type ComponentProps, type ComponentRef, type ReactNode } from "react";
+import { BlurView } from "expo-blur";
+import { BackHandler, Platform, Pressable, StyleSheet, View, useAnimatedValue, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { FlatList, GestureDetector, ScrollView, usePanGesture, type PanGesture } from "react-native-gesture-handler";
+import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
-import { coverWithSheet, previewUncover } from "./shell/chrome";
-import { colors, haptic, motion, radius, rubberBand, space, springs } from "./theme";
+import { ListScrollbar, ScrollbarBlocks, useScrollFrame } from "./ListScrollbar";
+import { coverWithSheet, previewUncover as previewAppUncover, SettledContext } from "./shell/chrome";
+import { fill, glass, haptic, motion, radius, rubberBand, space, springs } from "./theme";
 
-const fall = { duration: motion.sheetOut, easing: Easing.in(Easing.quad) };
-/** Black below the sheet, so pulling it up past its height never shows a gap. */
+/**
+ * iOS frosts the sheet over the receding app. Android's blur needs a separate target view and
+ * costs a pass per frame on mid-range phones, so there the sheet is a solid lifted layer instead.
+ */
+const FROSTED = Platform.OS === "ios";
+/** Material below the sheet, so pulling it up past its height never shows a gap. */
 const OVERDRAW = 240;
 
 /**
- * A black sheet that rises over everything while the app behind it recedes. It follows a drag
- * on its grip: down it travels with the finger and drops away when flicked or pulled far enough;
- * up it stretches against growing resistance and springs back. Children get `close` so a
- * choice can dismiss it in the same motion.
+ * Where the sheet is, for something drawn with it above the dimmed app: `shown` runs 0 to 1 as
+ * it rises, `drag` is how far a finger has pulled it down, `height` how tall it stands.
  */
-export function Sheet({ label, onClose, grip, children, tall = false, dragAnywhere = false }: {
+export type SheetMotion = { shown: SharedValue<number>; drag: SharedValue<number>; height: SharedValue<number> };
+
+/** The sheet's drag, and how far its list is scrolled, so a list at its top hands a pull down to the sheet. */
+const SheetScroll = createContext<{ pan: PanGesture; onScrolled: (offset: number) => void } | null>(null);
+
+/**
+ * Scrolled down, a swipe down scrolls the list back; at the top, it pulls the sheet away instead.
+ * Once scrolled it bounces at its ends as iOS lists do; back at rest at the top it stops bouncing,
+ * so the next pull down there moves the sheet rather than stretching the list.
+ */
+function useSheetScroll<P extends {
+  onScroll?: ((event: NativeSyntheticEvent<NativeScrollEvent>) => void) | null;
+  onMomentumScrollEnd?: ((event: NativeSyntheticEvent<NativeScrollEvent>) => void) | null;
+  onScrollEndDrag?: ((event: NativeSyntheticEvent<NativeScrollEvent>) => void) | null;
+  bounces?: boolean;
+}>(props: P) {
+  const sheet = useContext(SheetScroll);
+  const [bouncy, setBouncy] = useState(false);
+  const rest = (event: NativeSyntheticEvent<NativeScrollEvent>) => { if (event.nativeEvent.contentOffset.y <= 0.5) setBouncy(false); };
+  return {
+    simultaneousWith: sheet?.pan,
+    disallowInterruption: false,
+    bounces: props.bounces !== false && bouncy,
+    scrollEventThrottle: 16,
+    onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const offset = event.nativeEvent.contentOffset.y;
+      sheet?.onScrolled(offset);
+      if (offset > 0.5) setBouncy(true);
+      props.onScroll?.(event);
+    },
+    onMomentumScrollEnd: (event: NativeSyntheticEvent<NativeScrollEvent>) => { rest(event); props.onMomentumScrollEnd?.(event); },
+    onScrollEndDrag: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      // Let go past the top, it springs back as momentum, which ends in onMomentumScrollEnd.
+      if (!event.nativeEvent.velocity?.y && event.nativeEvent.contentOffset.y >= 0) rest(event);
+      props.onScrollEndDrag?.(event);
+    },
+  };
+}
+
+/** A sheet's scrolling content, with the app's scrollbar unless told to hide one; see useSheetScroll. */
+export function SheetScrollView({ style, ...props }: ComponentProps<typeof ScrollView>) {
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scroll = useAnimatedValue(0);
+  const bar = useScrollFrame();
+  const sheetScroll = useSheetScroll({ ...props, onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => { scroll.setValue(event.nativeEvent.contentOffset.y); props.onScroll?.(event); } });
+  if (props.showsVerticalScrollIndicator === false) return <ScrollView style={style} {...props} {...sheetScroll} />;
+  return <View style={[styles.scrollArea, style]}>
+    <ScrollView ref={list} {...props} {...sheetScroll} style={styles.scrollArea} showsVerticalScrollIndicator={false}
+      onLayout={event => { bar.onLayout(event); props.onLayout?.(event); }}
+      onContentSizeChange={(width, height) => { bar.onContentSizeChange(width, height); props.onContentSizeChange?.(width, height); }} />
+    <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} />
+  </View>;
+}
+
+/** A sheet's scrolling list; see useSheetScroll. */
+export function SheetFlatList<T>(props: ComponentProps<typeof FlatList<T>>) {
+  const scroll = useSheetScroll(props);
+  return <FlatList<T> {...props} {...scroll} />;
+}
+
+/**
+ * A black sheet that rises over everything while the app behind it recedes. It follows a drag
+ * anywhere on it: down it travels with the finger and drops away when flicked or pulled far enough;
+ * up it stretches against growing resistance and springs back. A list inside keeps the drag while
+ * it can scroll back up (see useSheetScroll). Children get `close` so a choice can dismiss it in the
+ * same motion.
+ */
+export function Sheet({ label, onClose, grip, children, tall = false, behind, reserve = 0, recede = true }: {
   label: string;
   onClose: () => void;
   /** Header content beside the handle, also a place to drag the sheet from. */
@@ -25,8 +96,12 @@ export function Sheet({ label, onClose, grip, children, tall = false, dragAnywhe
   children: (close: () => void) => ReactNode;
   /** Fixed near full height, for lists. */
   tall?: boolean;
-  /** The whole sheet is a grip, for short sheets with nothing to scroll. */
-  dragAnywhere?: boolean;
+  /** Drawn over the dimmed app, under the sheet, moving with it (a held song lifted above its menu). */
+  behind?: (motion: SheetMotion) => ReactNode;
+  /** Room kept clear above the sheet, for what `behind` floats there. */
+  reserve?: number;
+  /** Push the app back a step while open. Off where something floats in place over the app. */
+  recede?: boolean;
   /** Accepted for older callers; every sheet now looks the same. */
   variant?: "sheet" | "menu";
 }) {
@@ -36,36 +111,76 @@ export function Sheet({ label, onClose, grip, children, tall = false, dragAnywhe
   const shown = useSharedValue(0);
   const drag = useSharedValue(0);
   const closing = useRef(false);
+  /** Risen and at rest: lists inside fill in only now, so building rows never stutters the rise. */
+  const [settled, setSettled] = useState(false);
+  const previewUncover = (progress: number) => { if (recede) previewAppUncover(progress); };
+  /** Closed by a swipe, a tap outside or Back, so a finger can still catch it on the way down. */
+  const catchable = useRef(false);
+  /** Where the sheet was when this drag caught it. */
+  const base = useRef(0);
   const passed = useRef(false);
+  const scrolled = useRef(0);
+  /** The drag started on the header, which always moves the sheet, however far the list is scrolled. */
+  const fromGrip = useRef(false);
+  const gripHeight = useRef(0);
+  /** This drag belongs to the list: it started scrolled down, or scrolled it. */
+  const scrolling = useRef(false);
   const uncover = useRef<() => void>(() => {});
 
   useEffect(() => {
-    uncover.current = coverWithSheet();
-    shown.set(withSpring(1, motion.sheetIn));
+    uncover.current = recede ? coverWithSheet() : () => {};
+    shown.set(withSpring(1, motion.sheetIn, done => { if (done) scheduleOnRN(setSettled, true); }));
     return () => { uncover.current(); cancelAnimation(shown); cancelAnimation(drag); };
-  }, [shown, drag]);
+  }, [shown, drag, recede]);
   const finish = useCallback(() => { uncover.current(); onClose(); }, [onClose]);
-  const close = useCallback((velocity = 0) => {
+  /** Falls away on a spring that keeps a flick's speed; `chosen` closes for a choice, which can't be caught back. */
+  const fallAway = useCallback((velocity: number, chosen: boolean) => {
     if (closing.current) return;
     closing.current = true;
+    catchable.current = !chosen;
     uncover.current();
-    const remaining = Math.max(1, height.get() - drag.get());
-    // A flick keeps its speed on the way out; a tap or Back falls away at the usual pace.
-    const duration = velocity > 0 ? Math.min(motion.sheetOut, Math.max(110, remaining / velocity * 1000)) : motion.sheetOut;
-    shown.set(withTiming(0, { ...fall, duration, easing: velocity > 0 ? Easing.out(Easing.quad) : fall.easing }, done => { if (done) scheduleOnRN(finish); }));
+    // The sheet sits at travel·(1 − shown) + drag·shown, so the finger's speed in points becomes speed in `shown`.
+    const span = Math.max(1, height.get() + OVERDRAW - drag.get());
+    shown.set(withSpring(0, { ...motion.sheetOut, velocity: -Math.max(0, velocity) / span }, done => { if (done) scheduleOnRN(finish); }));
   }, [height, drag, shown, finish]);
+  const close = useCallback(() => fallAway(0, true), [fallAway]);
+  const dismiss = useCallback(() => fallAway(0, false), [fallAway]);
   useEffect(() => {
-    const back = BackHandler.addEventListener("hardwareBackPress", () => { close(); return true; });
+    const back = BackHandler.addEventListener("hardwareBackPress", () => { dismiss(); return true; });
     return () => back.remove();
-  }, [close]);
+  }, [dismiss]);
 
   const threshold = () => Math.min(140, height.get() * 0.3);
   const pan = usePanGesture({
     runOnJS: true,
     activeOffsetY: [-6, 6],
     failOffsetX: [-24, 24],
+    onBegin: event => { fromGrip.current = event.y <= gripHeight.current; },
+    onActivate: () => {
+      base.current = 0;
+      // Caught on its way down: it stops under the finger and follows it again from there.
+      if (closing.current && catchable.current) {
+        const travel = height.get() + OVERDRAW;
+        const at = travel * (1 - shown.get()) + drag.get() * shown.get();
+        cancelAnimation(shown);
+        cancelAnimation(drag);
+        closing.current = false;
+        uncover.current = recede ? coverWithSheet() : () => {};
+        shown.set(1);
+        drag.set(at);
+        base.current = at;
+        passed.current = at > threshold();
+        haptic.tick();
+      }
+      scrolling.current = !base.current && !fromGrip.current && scrolled.current > 0.5;
+    },
     onUpdate: event => {
-      const y = event.translationY;
+      if (closing.current) return;
+      if (scrolling.current || (!base.current && !fromGrip.current && scrolled.current > 0.5)) {
+        if (!scrolling.current) { scrolling.current = true; drag.set(0); previewUncover(0); }
+        return;
+      }
+      const y = base.current + event.translationY;
       drag.set(y >= 0 ? y : rubberBand(y, 120));
       previewUncover(Math.max(0, y) / Math.max(1, height.get()));
       const past = y > threshold();
@@ -76,18 +191,27 @@ export function Sheet({ label, onClose, grip, children, tall = false, dragAnywhe
     },
     onDeactivate: event => {
       passed.current = false;
+      if (scrolling.current) { scrolling.current = false; return; }
+      if (closing.current) return;
+      const y = base.current + event.translationY;
       const flicked = event.translationY > 20 && event.velocityY > 650;
-      if (!event.canceled && !closing.current && (event.translationY > threshold() || flicked)) {
-        close(Math.max(event.velocityY, 0));
+      // Caught and thrown back up, it returns even from far down.
+      const thrownBack = event.velocityY < -500;
+      if (!event.canceled && !thrownBack && (y > threshold() || flicked)) {
+        fallAway(event.velocityY, false);
       } else {
         previewUncover(0);
         drag.set(withSpring(0, { ...springs.release, velocity: event.velocityY }));
       }
     },
     onFinalize: event => {
-      if (event.canceled) { previewUncover(0); drag.set(withSpring(0, springs.release)); }
+      scrolling.current = false;
+      if (event.canceled && !closing.current) { previewUncover(0); drag.set(withSpring(0, springs.release)); }
     },
   });
+
+  const sheetMotion = useMemo(() => ({ shown, drag, height }), [shown, drag, height]);
+  const scrollContext = useMemo(() => ({ pan, onScrolled: (offset: number) => { scrolled.current = offset; } }), [pan]);
 
   // Dragged away, the sheet travels from where the finger left it to fully hidden.
   const sheetStyle = useAnimatedStyle(() => {
@@ -107,25 +231,24 @@ export function Sheet({ label, onClose, grip, children, tall = false, dragAnywhe
   // `close` only runs from events; the compiler can't tell that a render-prop won't call it now.
   // eslint-disable-next-line react-hooks/refs
   const content = children(close);
-  const maxHeight = screenHeight - insets.top - space.lg;
+  const maxHeight = screenHeight - insets.top - space.lg - reserve;
   return (
     <View style={StyleSheet.absoluteFill}>
       <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]}>
-        <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel={`Close ${label}`} onPress={() => close()} />
+        <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel={`Close ${label}`} onPress={dismiss} />
       </Animated.View>
+      {behind?.(sheetMotion)}
       <Animated.View
         accessibilityViewIsModal
         accessibilityLabel={label}
-        onAccessibilityEscape={() => close()}
+        onAccessibilityEscape={dismiss}
         onLayout={event => height.set(event.nativeEvent.layout.height - OVERDRAW)}
         style={[styles.sheet, tall ? { height: maxHeight + OVERDRAW } : { maxHeight: maxHeight + OVERDRAW }, { paddingBottom: insets.bottom + space.md + OVERDRAW, marginBottom: -OVERDRAW }, sheetStyle]}
       >
-        {dragAnywhere
-          ? <GestureDetector gesture={pan}><View collapsable={false}><View style={styles.handle} />{grip}{content}</View></GestureDetector>
-          : <>
-            <GestureDetector gesture={pan}><View collapsable={false} style={styles.grip}><View style={styles.handle} />{grip}</View></GestureDetector>
-            {content}
-          </>}
+        {FROSTED && <BlurView pointerEvents="none" tint="dark" intensity={60} style={[StyleSheet.absoluteFill, styles.material]} />}
+        <SettledContext.Provider value={settled}><SheetScroll.Provider value={scrollContext}><ScrollbarBlocks.Provider value={pan}>
+          <GestureDetector gesture={pan}><View collapsable={false} style={styles.body}><View style={styles.grip} onLayout={event => { gripHeight.current = event.nativeEvent.layout.height; }}><View style={styles.handle} />{grip}</View>{content}</View></GestureDetector>
+        </ScrollbarBlocks.Provider></SheetScroll.Provider></SettledContext.Provider>
       </Animated.View>
     </View>
   );
@@ -138,15 +261,23 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: colors.black,
+    backgroundColor: FROSTED ? glass.sheet : glass.solid,
     borderTopLeftRadius: radius.sheet,
     borderTopRightRadius: radius.sheet,
     borderCurve: "continuous",
     borderWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: 0,
-    borderColor: colors.line,
+    borderColor: fill.edge,
     paddingHorizontal: space.lg,
+    overflow: "hidden",
+    // Android draws a soft shadow from elevation where iOS lets the dimmed app show the edge.
+    elevation: 24,
   },
+  material: { borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet },
+  // Sizes as the ScrollView alone would: grows into room it's given, shrinks under a capped sheet.
+  scrollArea: { flexGrow: 1, flexShrink: 1 },
+  // Lets a tall sheet's list fill the room left under the grip.
+  body: { flexShrink: 1, flexGrow: 1 },
   grip: { paddingBottom: 2 },
-  handle: { width: 38, height: 5, borderRadius: 3, backgroundColor: "#3a3a3a", alignSelf: "center", marginTop: 8, marginBottom: 8 },
+  handle: { width: 38, height: 5, borderRadius: 3, backgroundColor: fill.edge, alignSelf: "center", marginTop: 8, marginBottom: 8 },
 });

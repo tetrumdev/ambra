@@ -314,5 +314,16 @@ fn tidal_playlist(value: &Value, user_id: u64) -> ProviderResult<ServicePlaylist
             .to_owned(),
         editable: value["creator"]["id"].as_u64() == Some(user_id),
         track_count: value["numberOfTracks"].as_u64().unwrap_or(0),
+        // Only the square image has the sizes the thumbnail cache asks for.
+        artwork: value["squareImage"]
+            .as_str()
+            .filter(|image| !image.is_empty())
+            .map(|image| {
+                vec![format!(
+                    "https://resources.tidal.com/images/{}/640x640.jpg",
+                    image.replace('-', "/")
+                )]
+            })
+            .unwrap_or_default(),
     })
 }

@@ -840,7 +840,7 @@ fn spotify_oauth_client(client_id: &str, open_in_browser: bool) -> ProviderResul
     let mut builder = OAuthClientBuilder::new(
         client_id,
         &format!("http://127.0.0.1:{port}/login"),
-        vec!["streaming", "user-read-private"],
+        vec!["streaming", "user-read-private", "ugc-image-upload", "playlist-modify-public", "playlist-modify-private"],
     )
     .with_custom_message(
         "Spotify authorization received. Return to Ambra to check connection status.",

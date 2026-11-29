@@ -100,7 +100,8 @@ impl SpotifyLogin {
             ("client_id", client_id.as_str()),
             ("redirect_uri", redirect.as_str()),
             ("response_type", "code"),
-            ("scope", "streaming user-read-private"),
+            // Covers: changing a playlist's picture goes through Spotify's Web API, which asks for these.
+            ("scope", "streaming user-read-private ugc-image-upload playlist-modify-public playlist-modify-private"),
             ("state", state.as_str()),
             ("code_challenge_method", "S256"),
             (

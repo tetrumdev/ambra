@@ -1,5 +1,4 @@
-import { colors } from "./theme";
-import * as Haptics from "expo-haptics";
+import { colors, haptic, textSize } from "./theme";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
@@ -121,7 +120,7 @@ export function Progress({
         edge: 0,
       };
       pressed.set(withSpring(1, grow));
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft);
+      haptic.soft();
     },
     onUpdate: (event) => {
       const raw = drag.current.start + event.translationX / width.current;
@@ -132,12 +131,12 @@ export function Progress({
       const now = Date.now();
       if (Math.abs(event.absoluteX - texture.current.x) >= 2.5 && now - texture.current.at >= 22) {
         texture.current = { x: event.absoluteX, at: now };
-        void Haptics.selectionAsync();
+        haptic.tick();
       }
       // A firmer tap at either end, once per arrival.
       const edge = raw <= 0 ? -1 : raw >= 1 ? 1 : 0;
       if (edge !== 0 && edge !== drag.current.edge)
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Rigid);
+        haptic.hold();
       drag.current.edge = edge;
       drag.current.value = next;
       if (drag.current.moved) setScrub(next);
@@ -149,7 +148,7 @@ export function Progress({
       const { duration, revision, onSeek } = latest.current;
       setHeld({ fraction: drag.current.value, revision });
       onSeek(drag.current.value * duration);
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      haptic.tap();
     },
   });
 
@@ -216,7 +215,7 @@ export function Progress({
         <Pressable
           onPress={() => {
             setShowRemaining(current => !current);
-            void Haptics.selectionAsync();
+            haptic.tick();
           }}
           disabled={disabled}
           hitSlop={12}
@@ -246,7 +245,7 @@ const styles = StyleSheet.create({
   time: {
     color: colors.text,
     fontFamily: "Stack Sans Text",
-    fontSize: 11,
+    fontSize: textSize.micro,
     fontWeight: "500",
     fontVariant: ["tabular-nums"],
   },

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ActivityIndicator, Animated, FlatList, Platform, RefreshControl, StyleSheet, Text, View, useAnimatedValue, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import type { Track } from "../../../desktop/src/types/music";
 import { changeQueue, command, currentTrack, sessionView, thumbnailArtwork, type QueueItem } from "../client";
@@ -9,12 +9,14 @@ import { serviceAllowed, servicePreferences, subscribeServicePreferences } from 
 import { openMenu, type MenuAction } from "../shell/ContextMenu";
 import { colors, fonts, haptic, radius, space, textSize } from "../theme";
 import { Touchable, anchorOf, type Frame } from "../Touchable";
-import { ROW_HEIGHT, TrackRow } from "../TrackRow";
+import { ROW_HEIGHT, TrackRow, type Bound } from "../TrackRow";
 import { ListScrollbar } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { boundRows } from "../TrackBrowser";
 import { useTrackMenus, type RemoveAction } from "../TrackMenus";
-import { ReorderRow, moved, useReorder } from "../reorder";
+import { ReorderRow, moved, useReorder, type RowReorder } from "../reorder";
+import type { SwipeAction } from "../shell/SwipeRow";
+import { useSettled } from "../shell/chrome";
 import { CardArt } from "./Cards";
 
 const AnimatedFlatList = Animated.createAnimatedComponent(FlatList<Track>);
@@ -36,6 +38,8 @@ export function CollectionArt({ tracks, image, round = false, size = 200 }: { tr
  * title, Play, Shuffle and the collection's ⋯ menu, then its songs. Pull down and the cover
  * swells; scroll and the title settles into the bar at the top.
  */
+const noop = () => {};
+
 export function TrackListScreen({ title, subtitle, art, tracks, source, packages, loading = false, error, onRefresh, remove, collectionActions, empty, header, onReorder }: {
   title: string;
   subtitle?: string;
@@ -80,7 +84,9 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   const [frame, setFrame] = useState({ header: 0, viewport: 0 });
   const insets = useSafeAreaInsets();
   const front = useFrontPageScroll(list);
+  const settled = useSettled();
   const reorder = useReorder({
+    data: shown,
     list: list as never,
     count: shown.length,
     onMove: (from, to) => {
@@ -88,12 +94,15 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
       setDropped({ base: tracks, ids });
       run(() => onReorder!(ids), undefined, false);
     },
-    renderLifted: index => shown[index] ? <TrackRow track={shown[index]} index={index} active={nowId === shown[index].globalId} playing={playing} onPress={() => {}} /> : null,
+    renderLifted: index => shown[index] ? <TrackRow track={shown[index]} index={index} active={nowId === shown[index].globalId} playing={playing} bound={bound.get(shown[index].globalId)} onPress={noop} onMenu={noop} /> : null,
   });
 
+  // What a row needs of the reorder never changes, so rows can skip redrawing.
+  const { from, to, controller } = reorder;
+  const rowReorder = useMemo(() => ({ from, to, controller }), [from, to, controller]);
   // Rows keep stable handlers, so a session update only redraws the rows whose state changed.
-  const latest = useRef({ entries, shown });
-  useLayoutEffect(() => { latest.current = { entries, shown }; });
+  const latest = useRef({ entries, shown, bound });
+  useLayoutEffect(() => { latest.current = { entries, shown, bound }; });
   const onPress = useCallback((index: number) => {
     const { entries, shown } = latest.current;
     const view = sessionView();
@@ -104,7 +113,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     const view = sessionView();
     const track = shown[index];
     if (!track) return;
-    const row = <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} onPress={() => {}} />;
+    // The lifted copy matches the row exactly, so it can stand in for it without a visible change.
+    const row = <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} bound={latest.current.bound.get(track.globalId)} onPress={noop} onMenu={noop} />;
     openSong(index, entries, shown, frame, row);
   }, [openSong]);
   const swipes = useCallback((index: number) => ({
@@ -129,7 +139,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
       </View>
       <View style={styles.actions}>
         <Touchable accessibilityRole="button" accessibilityLabel={`Play ${title}`} disabled={!shown.length} haptic="firm" hapticOnPressIn scale={0.93} onPress={() => play(false)} style={styles.play}>
-          <Icon name="play" size={14} color={colors.black} /><Text style={styles.playLabel}>Play</Text>
+          <Icon name="play" size={14} color={colors.base} /><Text style={styles.playLabel}>Play</Text>
         </Touchable>
         <Touchable accessibilityRole="button" accessibilityLabel={`Shuffle ${title}`} disabled={!shown.length} haptic="firm" hapticOnPressIn scale={0.93} onPress={() => play(true)} style={styles.shuffle}>
           <Icon name="shuffle" size={18} /><Text style={styles.shuffleLabel}>Shuffle</Text>
@@ -163,27 +173,27 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: frame.header + ROW_HEIGHT * index, index })}
         extraData={`${nowId}:${playing}`}
         initialNumToRender={12}
-        maxToRenderPerBatch={8}
-        windowSize={5}
+        maxToRenderPerBatch={16}
+        // A screenful while the page slides in, then far ahead, so a fast scroll never outruns the rows.
+        windowSize={settled ? 31 : 1}
         removeClippedSubviews={Platform.OS === "android"}
-        refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => { haptic.tap(); setRefreshing(true); Promise.resolve(onRefresh()).finally(() => setRefreshing(false)); }} tintColor="white" /> : undefined}
+        refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => { haptic.tap(); setRefreshing(true); Promise.resolve(onRefresh()).finally(() => setRefreshing(false)); }} tintColor={colors.text} colors={[colors.text]} progressBackgroundColor={colors.raised} /> : undefined}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={!loading && !error && empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
         renderItem={({ item, index }) => {
-          const swipe = swipes(index);
-          const row = <TrackRow track={item} index={index} active={nowId === item.globalId} playing={playing} bound={bound.get(item.globalId)}
-            onPress={onPress} onMenu={onMenu} swipeStart={swipe.start} swipeEnd={swipe.end} />;
-          return <ReorderRow index={index} reorder={onReorder ? reorder : undefined} onHold={onMenu}>{row}</ReorderRow>;
+          const active = nowId === item.globalId;
+          return <PlaylistRow track={item} index={index} active={active} playing={active && playing} bound={bound.get(item.globalId)}
+            reorder={onReorder ? rowReorder : undefined} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
         }}
       />
-      <ListScrollbar scroll={scroll} content={frame.header + shown.length * ROW_HEIGHT + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
+      <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
       {reorder.overlay}
       <CompactBar title={title} scroll={scroll} threshold={300} right={shown.length > 0 && <>
         <Touchable accessibilityRole="button" accessibilityLabel={`Shuffle ${title}`} haptic="firm" hapticOnPressIn scale={0.88} onPress={() => play(true)} style={styles.compactShuffle}>
           <Icon name="shuffle" size={16} />
         </Touchable>
         <Touchable accessibilityRole="button" accessibilityLabel={`Play ${title}`} haptic="firm" hapticOnPressIn scale={0.88} onPress={() => play(false)} style={styles.compactPlay}>
-          <Icon name="play" size={13} color={colors.black} />
+          <Icon name="play" size={13} color={colors.base} />
         </Touchable>
       </>} />
     </View>
@@ -191,7 +201,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.black },
+  screen: { flex: 1, backgroundColor: colors.base },
   content: { paddingHorizontal: 12 },
   hero: { alignItems: "center", gap: space.sm, paddingHorizontal: 12, paddingBottom: 20 },
   title: { color: colors.text, fontFamily: fonts.serif, fontSize: 34, lineHeight: 40, fontWeight: "500", textAlign: "center", marginTop: 14 },
@@ -203,9 +213,24 @@ const styles = StyleSheet.create({
   compactPlay: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.text, paddingLeft: 2 },
   compactShuffle: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.35)" },
   more: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
-  playLabel: { color: colors.black, fontFamily: fonts.sans, fontWeight: "600", fontSize: 15 },
-  shuffleLabel: { color: colors.text, fontFamily: fonts.sans, fontWeight: "600", fontSize: 15 },
+  playLabel: { color: colors.base, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.row },
+  shuffleLabel: { color: colors.text, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.row },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 20, paddingHorizontal: 8, paddingVertical: 6 },
   loading: { paddingVertical: 32 },
   empty: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: 20, paddingVertical: 24, paddingHorizontal: 8, textAlign: "center" },
+});
+
+/**
+ * One song in the list, redrawn only when something about it changes: playing a song redraws two
+ * rows, not every row in a long playlist.
+ */
+const PlaylistRow = memo(function PlaylistRow({ track, index, active, playing, bound, reorder, onPress, onMenu, swipes }: {
+  track: Track; index: number; active: boolean; playing: boolean; bound?: Bound; reorder?: RowReorder;
+  onPress: (index: number) => void; onMenu: (index: number, frame: Frame) => void;
+  swipes: (index: number) => { start: SwipeAction; end: SwipeAction };
+}) {
+  const swipe = swipes(index);
+  return <ReorderRow index={index} reorder={reorder} onHold={onMenu}>
+    <TrackRow track={track} index={index} active={active} playing={playing} bound={bound} onPress={onPress} onMenu={onMenu} swipeStart={swipe.start} swipeEnd={swipe.end} />
+  </ReorderRow>;
 });

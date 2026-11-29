@@ -26,7 +26,7 @@ export function Artwork({
         height: size,
         borderRadius: Math.round(size / 8),
         borderCurve: "continuous",
-        backgroundColor: "#0a0a0a",
+        backgroundColor: colors.base,
         // The placeholder is black on black; a hairline keeps it reading as a tile.
         ...(!source && { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }),
       }}

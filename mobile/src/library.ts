@@ -245,6 +245,17 @@ export async function removeFromServicePlaylist(provider: Service, playlistId: s
   });
 }
 
+/**
+ * Sets a service playlist's cover from a Base64 JPEG or PNG, or with `null` puts the service's own
+ * back: on Spotify itself, otherwise kept by the server.
+ */
+export async function setServicePlaylistCover(provider: Service, playlistId: string, base64: string | null) {
+  await request(`/api/providers/${provider}/playlists/${encodeURIComponent(playlistId)}/cover`, base64
+    ? { method: "PUT", body: JSON.stringify({ image: base64 }), timeoutMs: 60_000 }
+    : { method: "DELETE", timeoutMs: 60_000 });
+  await refreshLibrary();
+}
+
 export async function renameServicePlaylist(provider: Service, playlistId: string, name: string) {
   await request(`/api/providers/${provider}/playlists/${encodeURIComponent(playlistId)}`, {
     method: "POST", body: JSON.stringify({ action: "rename", name: name.trim() }), timeoutMs: 60_000,

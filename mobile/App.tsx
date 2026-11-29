@@ -131,7 +131,7 @@ export default function App() {
   }, [paired]);
 
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.black }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.base }}>
       <SafeAreaProvider style={{ flex: 1 }}>
         <StatusBar style="light" />
         {!saved || (!fontsLoaded && !fontError) ? <View style={{ flex: 1 }} /> : paired
