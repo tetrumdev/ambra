@@ -28,7 +28,7 @@ export type Route =
   | { kind: "downloads"; collection?: string };
 
 export type Tab = "Home" | "Search" | "Library";
-export const tabs: Tab[] = ["Home", "Search", "Library"];
+export const tabs: Tab[] = ["Home", "Library", "Search"];
 type Entry = { id: number; route: Route };
 let nextEntry = 3;
 const roots: Record<Tab, Entry[]> = { Home: [{ id: 0, route: { kind: "home" } }], Search: [{ id: 1, route: { kind: "search" } }], Library: [{ id: 2, route: { kind: "library" } }] };
@@ -259,7 +259,9 @@ function TabColumn({ index, page, width, active, children }: { index: number; pa
   // makes the GPU redraw it offscreen every frame, which is what stuttered between tabs.
   const shade = useAnimatedStyle(() => ({ opacity: Math.min(1, Math.abs(index - page.get())) * 0.5 }));
   return (
-    <Animated.View pointerEvents={active ? "auto" : "none"} accessibilityElementsHidden={!active} importantForAccessibility={active ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, styles.tabColumn, style]}>
+    // Every column takes touches: the chosen tab only changes once a slide settles, and the page
+    // sliding in must scroll before then. Columns off screen are out of reach anyway.
+    <Animated.View accessibilityElementsHidden={!active} importantForAccessibility={active ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, styles.tabColumn, style]}>
       {children}
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, shade]} />
     </Animated.View>
