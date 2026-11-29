@@ -3,7 +3,7 @@ import Constants from "expo-constants";
 import { AppState, Platform } from "react-native";
 import { configureAudioSession } from "./audioSession";
 import * as SecureStore from "expo-secure-store";
-import { type SessionView, Unpaired, clientId, command, currentTrack, endpointRequest, phoneMediaUrl, phonePlaybackSource, playingOutputs, prefetchMedia, refreshSession, sampleSyncClock, sessionView, setLocalControl, setLocalPlayback, subscribe, syncClockOffset } from "./client";
+import { type SessionView, Unpaired, clientId, command, offlineActive, currentTrack, endpointRequest, phoneMediaUrl, phonePlaybackSource, playingOutputs, prefetchMedia, refreshSession, sampleSyncClock, sessionView, setLocalControl, setLocalPlayback, subscribe, syncClockOffset } from "./client";
 import { PHONE_DEVICE_ID, PhonePlayback } from "./phonePlayback";
 import { diag } from "./diagnostics";
 import { flacOnServer, phonePlayableDownload, phoneUrlForSource } from "./downloads";
@@ -80,6 +80,18 @@ export function followPhoneOutput() {
     let reportAgain = false;
     let signature = "";
     let owned = false;
+    /** Opened, or back in front: once the server has heard from this phone, it takes the output. */
+    let claim = true;
+    let heard = false;
+    // The phone in hand is where a paused session plays next, not an output left from before
+    // (speakers at home the phone just left). Something already playing stays where it is.
+    // Tried as soon as the session arrives too, not only on the next presence report.
+    const takeOutput = () => {
+      const view = sessionView();
+      if (!claim || !heard || !view || offlineActive()) return;
+      claim = false;
+      if (!view.playing && !ownsOutput()) void command("output", { output: { endpointId: id, deviceId: PHONE_DEVICE_ID, endpointName: name, deviceName: name } }).catch(() => {});
+    };
     publish({ ...descriptor, ready: false, error: null });
     // One of the outputs the session plays on: leading it, or following in step (a synced group).
     const ownsOutput = () => playingOutputs(sessionView()).some(output => output.endpointId === id);
@@ -100,6 +112,8 @@ export function followPhoneOutput() {
         if (!abort.signal.aborted) {
           lastContact = Date.now();
           if (!info?.ready) publish({ ...descriptor, ready: true, error: null });
+          heard = true;
+          takeOutput();
         }
       } catch (reason) {
         diag("endpoint.report_failed", { error: String(reason) });
@@ -220,11 +234,12 @@ export function followPhoneOutput() {
       }
       if (next) player?.updateMetadata();
       showLocal();
+      takeOutput();
     };
     unsubscribe = subscribe(sync);
     sync();
     foreground = AppState.addEventListener("change", state => {
-      if (state === "active") { void report(); void refreshSession(abort.signal).catch(() => {}); }
+      if (state === "active") { claim = true; void report(); void refreshSession(abort.signal).catch(() => {}); }
     });
     let quiet = false;
     const beat = () => {

@@ -1,6 +1,6 @@
 import { GLView, type ExpoWebGLRenderingContext } from "expo-gl";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, AppState, PixelRatio, StyleSheet, View, useWindowDimensions } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { AccessibilityInfo, Animated, AppState, Easing, PixelRatio, StyleSheet, View, useWindowDimensions } from "react-native";
 import { swirlPalette } from "../../desktop/src/utils/artworkPalette";
 import { colors as theme } from "./theme";
 import {
@@ -9,9 +9,7 @@ import {
   SWIRL_NOISE_SEED,
   createNoiseTexture,
   createShader,
-  easedProgress,
   fragmentShaderSource,
-  mixPalette,
   paletteComponents,
   vertexShaderSource,
   type SwirlGL,
@@ -27,6 +25,12 @@ const RENDER_HEIGHT = 720;
 const MIN_FRAME_INTERVAL_MS = 1000 / 30 - 2;
 const black = { colors: [theme.pure, theme.pure, theme.pure, theme.pure], weights: [1, 0, 0, 0] };
 const mobileFragmentShader = fragmentShaderSource.replace("void main()", "void swirlMain()") + backdropShader;
+/** Desktop's eased color mix (smoothstep) as a curve. */
+const fadeEasing = Easing.bezier(1 / 3, 0, 2 / 3, 1);
+
+type Motion = { playing: boolean; reduced: boolean };
+type Journey = { seed: number | null; seconds: number; speed: number; updatedAt: number };
+type Waker = { wake: () => void; halt: () => void };
 
 /** The desktop bigscreen's swirl (desktop/src/utils/swirlShader.ts), colored from the cover. */
 export function Swirl({ track, playing, darkened = false }: {
@@ -35,9 +39,6 @@ export function Swirl({ track, playing, darkened = false }: {
   /** Lays the backdrop over the field, so white controls read against any cover. */
   darkened?: boolean;
 }) {
-  const { width, height } = useWindowDimensions();
-  const scale = Math.max(1, (height * PixelRatio.get()) / RENDER_HEIGHT);
-
   const [palette, setPalette] = useState<Palette>(black);
   const provider = track?.provider;
   const nativeCover = track?.nativeCover;
@@ -55,24 +56,76 @@ export function Swirl({ track, playing, darkened = false }: {
   const colors = provider ? palette : black;
   const alphas = useMemo(() => darkened ? backdropAlphas(colors.colors, colors.weights) : [0, 0, 0, 0], [colors, darkened]);
   const target = useMemo(() => [...paletteComponents(colors.colors, colors.weights), ...alphas], [colors, alphas]);
-  const transition = useRef({ from: target, to: target, startedAt: 0 });
-  const motion = useRef({ playing: playing && !!track, reduced: false, wake: () => {}, halt: () => {} });
-  useEffect(() => {
-    const now = performance.now();
-    const previous = transition.current;
-    const current = mixPalette(previous.from, previous.to, easedProgress((now - previous.startedAt) / COLOR_TRANSITION_MS));
-    transition.current = { from: current, to: target, startedAt: now };
-    motion.current.wake();
-  }, [target]);
+
+  const motion = useRef<Motion>({ playing: playing && !!track, reduced: false });
+  const journey = useRef<Journey>({ seed: null, seconds: 0, speed: playing && track ? 1 : 0, updatedAt: 0 });
+  const [layers] = useState(() => new Set<Waker>());
   useEffect(() => {
     motion.current.playing = playing && !!track;
-    motion.current.wake();
-  }, [playing, track, darkened]);
+    layers.forEach(layer => layer.wake());
+  }, [playing, track, darkened, layers]);
 
-  const frame = useRef(0);
+  // A new palette is drawn on the hidden one of two fields, which the native driver then fades in.
+  // A song change keeps the JS thread busy, and mixing the colors frame by frame there stuttered.
+  const [fade, setFade] = useState(() => ({ faces: [target, target], drawn: [null, null] as (number[] | null)[], front: 0, fading: false }));
+  const [opacity] = useState(() => new Animated.Value(0));
+  if (!fade.fading && fade.faces[fade.front] !== target) {
+    const back = 1 - fade.front;
+    if (fade.faces[back] !== target) setFade({ ...fade, faces: fade.faces.map((face, index) => index === back ? target : face) });
+    else if (fade.drawn[back] === target) setFade({ ...fade, fading: true });
+  }
+  const shown = useCallback((index: number, drawn: number[]) => {
+    setFade(state => state.drawn[index] === drawn ? state : { ...state, drawn: state.drawn.map((face, at) => at === index ? drawn : face) });
+  }, []);
+  useEffect(() => {
+    if (!fade.fading) return;
+    const back = 1 - fade.front;
+    const animation = Animated.timing(opacity, { toValue: back, duration: COLOR_TRANSITION_MS, easing: fadeEasing, useNativeDriver: true });
+    animation.start(({ finished }) => { if (finished) setFade(state => ({ ...state, front: back, fading: false })); });
+    return () => animation.stop();
+  }, [fade.fading, fade.front, opacity]);
+
+  useEffect(() => {
+    void AccessibilityInfo.isReduceMotionEnabled().then(reduced => { motion.current.reduced = reduced; });
+    const reduceMotion = AccessibilityInfo.addEventListener("reduceMotionChanged", reduced => { motion.current.reduced = reduced; });
+    const appState = AppState.addEventListener("change", state => {
+      layers.forEach(layer => state === "active" ? layer.wake() : layer.halt());
+    });
+    return () => {
+      reduceMotion.remove();
+      appState.remove();
+    };
+  }, [layers]);
+
+  const layer = (index: number) => <SwirlLayer index={index} colors={fade.faces[index]} live={fade.fading || fade.front === index} {...{ motion, journey, layers, shown }} />;
+  return (
+    <View collapsable={false} style={[StyleSheet.absoluteFill, { backgroundColor: theme.base }]} pointerEvents="none">
+      {layer(0)}
+      <Animated.View style={[StyleSheet.absoluteFill, { opacity }]}>{layer(1)}</Animated.View>
+    </View>
+  );
+}
+
+/** One field drawn in fixed colors; it keeps drawing only while it can be seen. */
+function SwirlLayer({ index, colors, live, motion, journey, layers, shown }: {
+  index: number; colors: number[]; live: boolean;
+  motion: RefObject<Motion>; journey: RefObject<Journey>; layers: Set<Waker>;
+  shown: (index: number, colors: number[]) => void;
+}) {
+  const { width, height } = useWindowDimensions();
+  const scale = Math.max(1, (height * PixelRatio.get()) / RENDER_HEIGHT);
+  const props = useRef({ colors, live });
+  const handle = useRef<Waker>({ wake: () => {}, halt: () => {} });
   const stop = useRef(() => {});
-  const journey = useRef({ seed: null as number | null, seconds: 0, speed: playing && track ? 1 : 0, updatedAt: 0 });
-  useEffect(() => () => stop.current(), []);
+  useEffect(() => {
+    props.current = { colors, live };
+    handle.current.wake();
+  }, [colors, live]);
+  useEffect(() => {
+    const layer = { wake: () => handle.current.wake(), halt: () => handle.current.halt() };
+    layers.add(layer);
+    return () => { layers.delete(layer); stop.current(); };
+  }, [layers]);
 
   const onContextCreate = (gl: ExpoWebGLRenderingContext) => {
     stop.current();
@@ -97,8 +150,9 @@ export function Swirl({ track, playing, darkened = false }: {
     const position = gl.getAttribLocation(program, "a_position");
     gl.enableVertexAttribArray(position);
     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
-    journey.current.seed ??= SWIRL_NOISE_SEED;
-    createNoiseTexture(context, journey.current.seed);
+    const travel = journey.current;
+    travel.seed ??= SWIRL_NOISE_SEED;
+    createNoiseTexture(context, travel.seed);
     const uniform = (name: string) => gl.getUniformLocation(program, name);
     const u = {
       resolution: uniform("u_resolution"),
@@ -112,10 +166,10 @@ export function Swirl({ track, playing, darkened = false }: {
 
     const bufferWidth = gl.drawingBufferWidth;
     const bufferHeight = gl.drawingBufferHeight;
-    const travel = journey.current;
-    travel.updatedAt = performance.now();
     let disposed = false;
     let lastDrawnAt = -Infinity;
+    let drawn: number[] | null = null;
+    let frame = 0;
     // Reused every frame. The frame's state is all set again each time: expo-gl's presenting a
     // frame isn't promised to leave it alone, and these few calls cost nothing beside the draw.
     const colorsArray = new Float32Array(12);
@@ -126,36 +180,35 @@ export function Swirl({ track, playing, darkened = false }: {
     // Sleeps until the next frame is due, rather than waking the JS thread at every display refresh.
     const next = () => {
       const delay = MIN_FRAME_INTERVAL_MS - (performance.now() - lastDrawnAt);
-      if (delay <= 4) { frame.current = requestAnimationFrame(draw); return; }
-      frame.current = -1;
-      wait = setTimeout(() => { wait = undefined; frame.current = requestAnimationFrame(draw); }, delay);
+      if (delay <= 4) { frame = requestAnimationFrame(draw); return; }
+      frame = -1;
+      wait = setTimeout(() => { wait = undefined; frame = requestAnimationFrame(draw); }, delay);
     };
     const halt = () => {
       clearTimeout(wait);
       wait = undefined;
-      cancelAnimationFrame(frame.current);
-      frame.current = 0;
+      cancelAnimationFrame(frame);
+      frame = 0;
     };
     const draw = () => {
-      frame.current = 0;
+      frame = 0;
       // iOS forbids submitting GPU work while the app is inactive or locked.
       if (disposed || AppState.currentState !== "active") return;
       const now = performance.now();
+      const { colors: palette, live: visible } = props.current;
       const swirlTarget = motion.current.playing ? 1 : 0;
-      const moving = travel.speed > 0 || swirlTarget > 0;
-      if (moving && now - lastDrawnAt < MIN_FRAME_INTERVAL_MS) {
+      const moving = visible && (travel.speed > 0 || swirlTarget > 0);
+      if (drawn === palette && !moving) return;
+      if (drawn === palette && now - lastDrawnAt < MIN_FRAME_INTERVAL_MS) {
         next();
         return;
       }
       lastDrawnAt = now;
 
-      const { from, to, startedAt } = transition.current;
-      const progress = easedProgress((now - startedAt) / COLOR_TRANSITION_MS);
-      const palette = mixPalette(from, to, progress);
-      for (let index = 0; index < 12; index++) colorsArray[index] = palette[index];
-      for (let index = 0; index < 4; index++) {
-        biasArray[index] = palette[12 + index];
-        backdropArray[index] = palette[palette.length - 4 + index];
+      for (let at = 0; at < 12; at++) colorsArray[at] = palette[at];
+      for (let at = 0; at < 4; at++) {
+        biasArray[at] = palette[12 + at];
+        backdropArray[at] = palette[palette.length - 4 + at];
       }
       gl.viewport(0, 0, bufferWidth, bufferHeight);
       gl.uniform2f(u.resolution, bufferWidth, bufferHeight);
@@ -164,6 +217,7 @@ export function Swirl({ track, playing, darkened = false }: {
       gl.uniform4fv(u.backdrop, backdropArray);
 
       // The swirl drifts to a stop on pause and gathers pace again on play, never freezing mid-motion.
+      // Both fields advance one shared journey by the time since either last did.
       const elapsed = Math.min(0.1, Math.max(0, (now - travel.updatedAt) / 1000));
       travel.updatedAt = now;
       if (motion.current.reduced) travel.speed = swirlTarget;
@@ -175,50 +229,42 @@ export function Swirl({ track, playing, darkened = false }: {
       gl.uniform1f(u.time, travel.seconds);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.endFrameEXP();
+      if (drawn !== palette) {
+        drawn = palette;
+        shown(index, palette);
+      }
 
-      if (AppState.currentState === "active" && (travel.speed > 0 || swirlTarget > 0 || progress < 1)) next();
+      if (moving || drawn !== props.current.colors) next();
     };
-    motion.current.wake = () => {
-      if (disposed || frame.current) return;
-      travel.updatedAt = performance.now();
-      frame.current = requestAnimationFrame(draw);
+    handle.current = {
+      wake: () => {
+        if (disposed || frame) return;
+        // After a rest, the journey picks up from now rather than counting the idle time.
+        if (performance.now() - travel.updatedAt > 100) travel.updatedAt = performance.now();
+        frame = requestAnimationFrame(draw);
+      },
+      halt,
     };
-    motion.current.halt = halt;
     stop.current = () => {
       disposed = true;
       halt();
     };
-    motion.current.wake();
+    handle.current.wake();
   };
 
-  useEffect(() => {
-    void AccessibilityInfo.isReduceMotionEnabled().then(reduced => { motion.current.reduced = reduced; });
-    const reduceMotion = AccessibilityInfo.addEventListener("reduceMotionChanged", reduced => { motion.current.reduced = reduced; });
-    const appState = AppState.addEventListener("change", state => {
-      if (state === "active") motion.current.wake();
-      else motion.current.halt();
-    });
-    return () => {
-      reduceMotion.remove();
-      appState.remove();
-    };
-  }, []);
-
   return (
-    <View collapsable={false} style={[StyleSheet.absoluteFill, { backgroundColor: theme.base }]} pointerEvents="none">
-      <GLView
-        key={`${width}x${height}`}
-        msaaSamples={0}
-        onContextCreate={onContextCreate}
-        style={{
-          position: "absolute",
-          width: width / scale,
-          height: height / scale,
-          left: (width - width / scale) / 2,
-          top: (height - height / scale) / 2,
-          transform: [{ scale }],
-        }}
-      />
-    </View>
+    <GLView
+      key={`${width}x${height}`}
+      msaaSamples={0}
+      onContextCreate={onContextCreate}
+      style={{
+        position: "absolute",
+        width: width / scale,
+        height: height / scale,
+        left: (width - width / scale) / 2,
+        top: (height - height / scale) / 2,
+        transform: [{ scale }],
+      }}
+    />
   );
 }
