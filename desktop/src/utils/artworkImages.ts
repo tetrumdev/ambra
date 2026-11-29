@@ -1,4 +1,4 @@
-import { highestQualityArtwork } from "../api/server";
+import { highestQualityArtwork, thumbnailArtwork } from "../api/server";
 import type { Track } from "../types/music";
 
 // Retain decoded, recently used covers across view unmounts. Large artwork has
@@ -177,8 +177,10 @@ export function preloadBigscreenArtwork(track: Track, background = false) {
 export async function preloadUpcomingBigscreenArtwork(
   entries: readonly { track: Track }[],
 ): Promise<void> {
-  await Promise.all(
-    entries.slice(0, UPCOMING_BIGSCREEN_ARTWORK_COUNT)
-      .map(({ track }) => preloadBigscreenArtwork(track, true)),
-  );
+  const upcoming = entries.slice(0, UPCOMING_BIGSCREEN_ARTWORK_COUNT);
+  await Promise.all([
+    ...upcoming.map(({ track }) => preloadBigscreenArtwork(track, true)),
+    // The now playing bar's copy too, so a skip from another device doesn't wait on it.
+    ...upcoming.map(({ track }) => preloadArtwork(thumbnailArtwork(track), false, { background: true }).catch(() => {})),
+  ]);
 }

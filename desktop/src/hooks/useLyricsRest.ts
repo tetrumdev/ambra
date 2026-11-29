@@ -16,14 +16,12 @@ const VOCAL_SETTLE_MS = 3_000;
 /** A measured ending outside the last line, give or take this, belongs to some other passage. */
 const VOCAL_END_BEFORE_MS = 2_000;
 const VOCAL_END_AFTER_MS = 5_000;
-/** Only an instrumental ending at least this long hands the stage to the cover. */
-const MIN_OUTRO_MS = 60_000;
-/** A heard ending outranks a last line timed lazily through the outro, so a shorter one is enough. */
-const MIN_HEARD_OUTRO_MS = 20_000;
 /** The lyrics rest only if at least this much of the song is still left when they would leave. */
 const MIN_REST_LEFT_MS = 30_000;
-/** Pointer or key activity brings the lyrics back for this long before they rest again. */
+/** Pointer activity on the stage, or a key, brings the lyrics back for this long before they rest again. */
 const WAKE_MS = 5_000;
+/** Woken this close to the song's end, the lyrics stay: resting again would still be moving when the next song arrives. */
+const NO_REST_AGAIN_SECONDS = 10;
 
 /** Playback seconds at which the lyrics may rest, or Infinity when the song's ending is short. */
 function restingFrom(track: Track | undefined, lyrics: TrackLyrics | undefined, detected: DetectedOffset | undefined): number {
@@ -50,7 +48,6 @@ function restingFrom(track: Track | undefined, lyrics: TrackLyrics | undefined, 
     && vocalEndMs >= lastStartPlaybackMs - VOCAL_END_BEFORE_MS
     && vocalEndMs <= lastSungMs - lyrics.offsetMs - correctionMs + VOCAL_END_AFTER_MS;
   const endSeconds = (heard ? vocalEndMs : lastPlaybackMs) / 1000;
-  if (track.durationSeconds - endSeconds < (heard ? MIN_HEARD_OUTRO_MS : MIN_OUTRO_MS) / 1000) return Infinity;
   const restSeconds = endSeconds + (heard ? VOCAL_SETTLE_MS : SETTLE_MS) / 1000;
   if (track.durationSeconds - restSeconds < MIN_REST_LEFT_MS / 1000) return Infinity;
   return restSeconds;
@@ -107,7 +104,11 @@ export function useLyricsRest(track: Track | undefined, clock: PlaybackClock, en
       clearTimeout(timer);
       timer = setTimeout(() => setAwake(false), milliseconds);
     };
-    const wake = () => {
+    const wake = (event: Event) => {
+      // The pointer over the now playing bar is not looking at the stage; the lyrics keep resting.
+      // By position: the stage paints over the bar's own box, so the event's target can be the stage.
+      const bar = document.getElementById("bottomInfoBar");
+      if (event instanceof MouseEvent && bar && event.clientY >= bar.getBoundingClientRect().top) return;
       lastActivity.current = performance.now();
       if (!outro) return;
       setAwake(true);
@@ -129,7 +130,8 @@ export function useLyricsRest(track: Track | undefined, clock: PlaybackClock, en
   // In the song's last seconds the lyrics stay where they are, leaving the stage to the next song's arrival.
   const ending = useSongEnding(clock, track?.durationSeconds) && enabled;
   const held = useRef(false);
-  if (!ending) held.current = outro && !awake;
+  const late = usePlaybackTime(clock, (time) => !!track && track.durationSeconds - time <= NO_REST_AGAIN_SECONDS) && enabled;
+  if (!ending) held.current = outro && !awake && (held.current || !late);
   const resting = held.current;
   // Read during render, so the moves this render starts already take the drifting timing.
   const settle = useRef({ resting, until: 0 });

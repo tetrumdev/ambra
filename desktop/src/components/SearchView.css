@@ -189,13 +189,14 @@
     text-underline-offset: 2px;
 }
 
-/* The top result's play button sits on its cover, so the cover lines up with the details under it. */
-.searchResult[data-variant="featured"] .searchResultLeading {
+/* The top result's play button sits on its cover, so the cover lines up with the details under it.
+   Only when Tracks leads; in the half-width column the first song is a row like the rest. */
+.searchTrackSection[data-primary="true"] .searchResult[data-variant="featured"] .searchResultLeading {
     position: relative;
     width: var(--art-size);
 }
 
-.searchResult[data-variant="featured"] .trackPlayButton {
+.searchTrackSection[data-primary="true"] .searchResult[data-variant="featured"] .trackPlayButton {
     position: absolute;
     right: 8px;
     bottom: 8px;
@@ -208,7 +209,7 @@
     opacity: 1;
 }
 
-.searchResult[data-variant="featured"] .trackPlayButton img {
+.searchTrackSection[data-primary="true"] .searchResult[data-variant="featured"] .trackPlayButton img {
     width: 14px;
     height: 14px;
     filter: invert(1);
@@ -223,6 +224,17 @@
 
 .searchResultAlbum {
     color: var(--ink-muted);
+}
+
+/* The album name truncates itself; inline, the whole button would give way to "On …". */
+.searchResultAlbum {
+    display: flex;
+    gap: 0.3em;
+}
+
+.searchResultAlbum > .entityLink {
+    min-width: 0;
+    white-space: nowrap;
 }
 
 .searchResultMeta {

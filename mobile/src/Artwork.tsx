@@ -1,4 +1,6 @@
 import { Image } from "expo-image";
+import { StyleSheet } from "react-native";
+import { colors } from "./theme";
 import { thumbnailArtwork, type Track } from "./client";
 
 const placeholder = require("../assets/ambra.png");
@@ -25,6 +27,8 @@ export function Artwork({
         borderRadius: Math.round(size / 8),
         borderCurve: "continuous",
         backgroundColor: "#0a0a0a",
+        // The placeholder is black on black; a hairline keeps it reading as a tile.
+        ...(!source && { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line }),
       }}
     />
   );

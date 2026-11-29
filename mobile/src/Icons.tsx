@@ -1,4 +1,5 @@
 import { Image } from "expo-image";
+import { View } from "react-native";
 import { colors, sizes } from "./theme";
 
 // These are the original app assets, shared directly with desktop.
@@ -38,7 +39,30 @@ const assets = {
 
 export type IconName = keyof typeof assets;
 
-export function Icon({ name, size = sizes.icon, color = colors.text, rotation = 0 }: { name: IconName; size?: number; color?: string; rotation?: number }) {
+/** Each drawing's width over its height (its SVG viewBox), for sizing them by eye. */
+const aspect: Partial<Record<IconName, number>> = {
+  play: 639 / 737, pause: 130 / 183, skip: 430 / 276, shuffle: 136 / 89, queue: 142 / 83, lyrics: 117 / 96,
+  playNext: 148 / 87, addToQueue: 148 / 96, output: 235 / 213, download: 101 / 110, credits: 132 / 117,
+  playlistAdd: 172 / 99, volumeMid: 195 / 213, volumeMuted: 231 / 213, tidal: 124 / 83,
+};
+
+/**
+ * `optical`: the drawings are cropped tight, so fitting each into the same square makes wide ones
+ * look small and full squares look big. Optical sizing gives every icon the same area instead,
+ * centred in the same box, so a column or row of different icons reads as one size.
+ */
+export function Icon({ name, size = sizes.icon, color = colors.text, rotation = 0, optical = false }: { name: IconName; size?: number; color?: string; rotation?: number; optical?: boolean }) {
+  if (optical) {
+    const ratio = aspect[name] ?? 1;
+    const side = size * 0.84;
+    const width = Math.min(size * 1.3, side * Math.sqrt(ratio));
+    const height = Math.min(size * 1.1, side / Math.sqrt(ratio));
+    return (
+      <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center", overflow: "visible" }}>
+        <Image source={assets[name]} style={{ width, height, transform: [{ rotate: `${rotation}deg` }] }} contentFit="contain" tintColor={color} transition={0} accessible={false} />
+      </View>
+    );
+  }
   return (
     <Image
       source={assets[name]}

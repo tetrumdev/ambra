@@ -260,7 +260,8 @@ const styles = StyleSheet.create({
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent },
   dotOn: { backgroundColor: colors.black },
   card: { borderRadius: radius.lg, borderCurve: "continuous", paddingHorizontal: 6, paddingBottom: 2, borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
-  cardOn: { backgroundColor: colors.raised, borderColor: glass.border, paddingHorizontal: 12, paddingBottom: 6 },
+  // Same inset as the plain rows, so selecting an output does not shift its icon and name.
+  cardOn: { backgroundColor: colors.raised, borderColor: glass.border, paddingBottom: 6 },
   rowLine: { flexDirection: "row", alignItems: "center" },
   row: { flex: 1, minHeight: 60, flexDirection: "row", alignItems: "center", gap: space.md, borderRadius: radius.md },
   deviceIcon: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: "#151515" },

@@ -30,6 +30,11 @@ if (perfEnabled()) {
 }
 
 document.documentElement.dataset.platform = desktopPlatform();
+// WebKit stops backdrop blur in a background window, leaving glass see-through; CSS firms it up meanwhile.
+const syncWindowFocus = () => document.documentElement.toggleAttribute("data-window-inactive", !document.hasFocus());
+window.addEventListener("focus", syncWindowFocus);
+window.addEventListener("blur", syncWindowFocus);
+syncWindowFocus();
 installWindowDragRegions();
 
 installTooltips();
