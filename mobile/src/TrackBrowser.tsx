@@ -52,7 +52,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
   const onMore = useCallback((index: number, frame: Frame) => {
     const track = byId.get(latest.current?.queue.upcoming[index]?.globalTrackId ?? "");
     if (!track) return;
-    openMenu({ lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={() => {}} /> }, actions: [
+    openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={() => {}} /> }, actions: [
       { label: "Play from Here", icon: "skip", run: () => edit(index, "play") },
       { label: "Remove from Queue", icon: "remove", destructive: true, run: () => edit(index, "remove") },
     ] });
@@ -111,7 +111,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
           ListHeaderComponent={<View onLayout={event => reorder.onRowsLayout(event.nativeEvent.layout.height)}>
             <Text style={styles.section}>Now Playing</Text>
             {now
-              ? <TrackRow track={now} index={-1} active playing={playing} onPress={toggle} />
+              ? <TrackRow track={now} index={-1} active playing={playing} onPress={toggle} menuSpace />
               : <Text style={styles.empty}>Nothing playing</Text>}
             <Text style={styles.section}>Up Next{upcoming.length ? `  ·  ${upcoming.length}` : ""}</Text>
           </View>}

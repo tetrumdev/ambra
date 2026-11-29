@@ -48,6 +48,8 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
   const goal = useSharedValue<LyricScrollGoal>({ offset: 0, focus: -1, origin: -1, epoch: 0, snap: true });
   const motion = useSharedValue<LyricScrollMotion>({ offset: 0, ripples: blocks.map(lyricRipple) });
   const appliedEpoch = useSharedValue(-1);
+  /** Whether the list has been put at the sung line once. */
+  const aligned = useSharedValue(false);
   const followingUI = useSharedValue(following && !plain);
   const measure = useRef(new Map<number, { top: number; height: number }>());
   const content = useRef(0);
@@ -100,8 +102,9 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
     if (appliedEpoch.get() !== next.epoch) {
       scrollTo(list, 0, motion.get().offset, false);
       appliedEpoch.set(next.epoch);
+      if (!aligned.get()) aligned.set(true);
     }
-  }, [goal, nativeOffset, followingUI, motion, appliedEpoch, reduced, list]), false);
+  }, [goal, nativeOffset, followingUI, motion, appliedEpoch, reduced, list, aligned]), false);
   useEffect(() => { frame.setActive(running && !plain); return () => frame.setActive(false); }, [frame, running, plain]);
 
   const align = useCallback(() => {
@@ -171,5 +174,5 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
   }, [align]);
   /** A tapped line is moved to from where the list was scrolled, not jumped to. */
   const glide = useCallback(() => { target.current.force = false; }, []);
-  return { list, motion, followingUI, record, recordWord, contentSize, failed, realign, glide };
+  return { list, motion, followingUI, record, recordWord, contentSize, failed, realign, glide, aligned };
 }

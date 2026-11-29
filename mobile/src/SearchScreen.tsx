@@ -18,6 +18,7 @@ import { Icon } from "./Icons";
 import { Touchable, type Frame } from "./Touchable";
 import { ReorderRow } from "./reorder";
 import { colors, fonts, haptic, radius, space, textSize } from "./theme";
+import { LinearGradient } from "expo-linear-gradient";
 
 /** Songs shown before the sections that follow them, when the query is after songs. */
 const LEADING_SONGS = 5;
@@ -92,8 +93,8 @@ export function SearchScreen() {
   return <View style={styles.screen}>
     <AnimatedFlatList ref={list} scrollsToTop={front} data={results} keyExtractor={track => track.globalId} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
-      contentContainerStyle={{ paddingTop: insets.top + titleHeight + 132, paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
-      scrollIndicatorInsets={{ top: insets.top + titleHeight + 120, bottom: bottomInset }} extraData={`${nowId}:${playing}`} initialNumToRender={12} maxToRenderPerBatch={8}
+      contentContainerStyle={{ paddingTop: insets.top + titleHeight + 136, paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
+      scrollIndicatorInsets={{ top: insets.top + titleHeight + 124, bottom: bottomInset }} extraData={`${nowId}:${playing}`} initialNumToRender={12} maxToRenderPerBatch={8}
       renderItem={({ item, index }) => withSections(index, <ReorderRow index={index} onHold={menu}><TrackRow track={item} index={index} active={nowId === item.globalId} playing={playing} detail={musicProviderName(item.provider)}
         onPress={play} onMenu={menu}
         swipeStart={{ icon: "playNext", label: "Play Next", run: () => enqueue(index, latest.current.entries, latest.current.results, true) }}
@@ -104,10 +105,10 @@ export function SearchScreen() {
         {above}
         {results.length > 0 && <Text style={styles.songsHeading}>Songs</Text>}
       </View>}
-      ListEmptyComponent={!snapshot.isSearching && !snapshot.error ? <Text style={styles.empty}>{query.trim() ? "No results" : ""}</Text> : undefined}
+      ListEmptyComponent={!snapshot.isSearching && !snapshot.error ? <Text style={styles.empty}>{query.trim() ? "No results" : "Find songs, artists and albums across your library and services."}</Text> : undefined}
       ListFooterComponent={snapshot.isSearching ? <ActivityIndicator accessibilityLabel="Searching music services" color={colors.muted} style={styles.loading} /> : undefined} />
     {/* The header floats over the results; scrolling slides the title up behind the field. */}
-    <Animated.View style={[styles.header, { paddingTop: insets.top + 24, transform: [{ translateY: scroll.interpolate({ inputRange: [0, titleHeight], outputRange: [0, -titleHeight], extrapolate: "clamp" }) }] }]}>
+    <Animated.View style={[styles.header, { paddingTop: insets.top + 28, transform: [{ translateY: scroll.interpolate({ inputRange: [0, titleHeight], outputRange: [0, -titleHeight], extrapolate: "clamp" }) }] }]}>
       <Animated.Text accessibilityRole="header" style={[styles.title, { opacity: scroll.interpolate({ inputRange: [0, titleHeight * 0.7], outputRange: [1, 0], extrapolate: "clamp" }) }]}>Search</Animated.Text>
       <Animated.View style={[styles.searchBox, { transform: [{ scale: focus.interpolate({ inputRange: [0, 1], outputRange: [1, 1.02] }) }] }]}>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.searchRing, { opacity: focus }]} />
@@ -123,6 +124,8 @@ export function SearchScreen() {
         <Segmented<"all" | Service> label="Search in" value={provider} onChange={setProvider}
           items={[{ value: "all" as const, label: "AMBRA" }, ...services.filter(service => selected[service]).map(service => ({ value: service, label: musicProviderName(service) }))]} />
       </View>
+      {/* Results slide under the header; a short fade softens the edge they meet. */}
+      <LinearGradient pointerEvents="none" colors={[colors.black, "transparent"]} style={styles.headerFade} />
     </Animated.View>
   </View>;
 }
@@ -130,11 +133,12 @@ export function SearchScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.black },
   header: { position: "absolute", left: 0, right: 0, top: 0, backgroundColor: colors.black, paddingBottom: 8 },
-  title: { color: colors.text, fontFamily: fonts.serif, fontSize: textSize.page, height: 58, paddingHorizontal: 20 },
+  title: { color: colors.text, fontFamily: fonts.serif, fontSize: textSize.page, fontWeight: "500", height: 58, paddingHorizontal: 20 },
   searchBox: { flexDirection: "row", alignItems: "center", gap: space.md, marginHorizontal: 20, paddingHorizontal: 14, minHeight: 48, borderRadius: radius.pill, backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   searchRing: { borderRadius: radius.pill, borderWidth: 1, borderColor: colors.accent },
   input: { flex: 1, paddingVertical: 10, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body },
   clear: { width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: colors.muted },
+  headerFade: { position: "absolute", left: 0, right: 0, bottom: -16, height: 16 },
   filters: { marginTop: 12, marginHorizontal: 0 },
   empty: { color: colors.muted, fontFamily: fonts.sans, fontSize: 15, lineHeight: 23, padding: 24, textAlign: "center" },
   loading: { margin: 24 },

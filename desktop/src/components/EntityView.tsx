@@ -144,6 +144,7 @@ function AlbumView({
     </>}
     <TrackCollectionView
       className={`entityView albumView${multiArtist ? " multiArtistAlbum" : ""}`}
+      collapsibleHeader
       title={album.title}
       tracks={tracks}
       revealTrack={revealTrack}
@@ -229,6 +230,17 @@ function AlbumView({
           onAction={props.onAction}
           onAddTracks={props.onAddTracks}
           playlistOptions={props.playlistOptions}
+        />
+      }
+      compactActions={
+        <AlbumActions
+          title={album.title}
+          tracks={tracks}
+          savedTrackIds={savedTrackIds}
+          onAction={props.onAction}
+          onAddTracks={props.onAddTracks}
+          playlistOptions={props.playlistOptions}
+          className="libraryCompactBtn"
         />
       }
       playTrack={(id) => props.onAction("play", tracks, id)}

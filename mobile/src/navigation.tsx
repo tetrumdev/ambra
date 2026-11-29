@@ -11,6 +11,7 @@ import type { Service } from "./servicePreferences";
 import { PageGestureContext } from "./shell/gestures";
 import { colors, fonts, glass, haptic, radius, rubberBand, space, springs, textSize } from "./theme";
 import { Touchable } from "./Touchable";
+import { rememberPlace, restoredPlace } from "./place";
 
 /** Desktop's views, one stack per tab: pages open on top and Back returns, as in the sidebar's history. */
 export type Route =
@@ -30,6 +31,12 @@ export const tabs: Tab[] = ["Home", "Search", "Library"];
 type Entry = { id: number; route: Route };
 let nextEntry = 3;
 const roots: Record<Tab, Entry[]> = { Home: [{ id: 0, route: { kind: "home" } }], Search: [{ id: 1, route: { kind: "search" } }], Library: [{ id: 2, route: { kind: "library" } }] };
+/** The pages open when the app last ran, or each tab's root. */
+const restoredStacks = (): Record<Tab, Entry[]> => {
+  const saved = restoredPlace.stacks;
+  if (!saved) return roots;
+  return { Home: saved.Home.map(route => ({ id: nextEntry++, route })), Search: saved.Search.map(route => ({ id: nextEntry++, route })), Library: saved.Library.map(route => ({ id: nextEntry++, route })) };
+};
 /** Pages kept mounted under the top one, so going back returns to the same scroll position. */
 const KEPT = 8;
 const enterTiming = { duration: 300, easing: Easing.bezier(0.16, 1, 0.3, 1) };
@@ -95,11 +102,12 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
   render(route: Route): ReactNode;
 }) {
   const { width } = useWindowDimensions();
-  const [stacks, setStacks] = useState<Record<Tab, Entry[]>>(roots);
+  const [stacks, setStacks] = useState<Record<Tab, Entry[]>>(restoredStacks);
+  useEffect(() => { rememberPlace({ stacks: { Home: stacks.Home.map(entry => entry.route), Search: stacks.Search.map(entry => entry.route), Library: stacks.Library.map(entry => entry.route) } }); }, [stacks]);
   // Each tab's stack position: 2 shows its third page; 1.5 is halfway back to the second.
-  const homeDepth = useSharedValue(0);
-  const searchDepth = useSharedValue(0);
-  const libraryDepth = useSharedValue(0);
+  const homeDepth = useSharedValue(stacks.Home.length - 1);
+  const searchDepth = useSharedValue(stacks.Search.length - 1);
+  const libraryDepth = useSharedValue(stacks.Library.length - 1);
   const depths: Record<Tab, SharedValue<number>> = { Home: homeDepth, Search: searchDepth, Library: libraryDepth };
   const latest = useRef({ tab, stacks, width, onTab });
   useLayoutEffect(() => { latest.current = { tab, stacks, width, onTab }; });
@@ -233,7 +241,7 @@ function TabColumn({ index, page, width, active, children }: { index: number; pa
     };
   });
   return (
-    <Animated.View pointerEvents={active ? "auto" : "none"} accessibilityElementsHidden={!active} importantForAccessibility={active ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, style]}>
+    <Animated.View pointerEvents={active ? "auto" : "none"} accessibilityElementsHidden={!active} importantForAccessibility={active ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, styles.tabColumn, style]}>
       {children}
     </Animated.View>
   );
@@ -292,7 +300,7 @@ export function PageHeader({ title, subtitle, right, scroll, large = true }: {
 }
 
 /** The bar that settles over a scrolled page: Back, and the title once the large one has gone. */
-export function CompactBar({ title, scroll, threshold = 60 }: { title?: string; scroll: RNAnimated.Value; threshold?: number }) {
+export function CompactBar({ title, scroll, threshold = 60, right }: { title?: string; scroll: RNAnimated.Value; threshold?: number; /** Stays in reach once the page's own buttons scroll away, like desktop's stuck header. */ right?: ReactNode }) {
   const insets = useSafeAreaInsets();
   const { back } = useNavigation();
   const canGoBack = useContext(PageIndexContext) > 0;
@@ -300,8 +308,9 @@ export function CompactBar({ title, scroll, threshold = 60 }: { title?: string; 
   return (
     <View pointerEvents="box-none" style={[styles.compact, { height: insets.top + 48 }]}>
       <RNAnimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.compactFill, { opacity: shown }]} />
-      <RNAnimated.Text numberOfLines={1} style={[styles.compactTitle, { top: insets.top + 13, opacity: shown, transform: [{ translateY: shown.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>{title}</RNAnimated.Text>
+      <RNAnimated.Text numberOfLines={1} style={[styles.compactTitle, right ? styles.compactTitleNarrow : null, { top: insets.top + 13, opacity: shown, transform: [{ translateY: shown.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>{title}</RNAnimated.Text>
       {canGoBack && <BackButton onPress={back} top={insets.top + 2} />}
+      {right && <RNAnimated.View pointerEvents="box-none" style={[styles.compactRight, { top: insets.top + 4, opacity: shown, transform: [{ scale: shown.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) }] }]}>{right}</RNAnimated.View>}
     </View>
   );
 }
@@ -379,6 +388,8 @@ const styles = StyleSheet.create({
   pageEdge: { position: "absolute", left: -1, top: 0, bottom: 0, width: 1, backgroundColor: "rgba(255, 255, 255, 0.08)" },
   shade: { backgroundColor: colors.black },
   edge: { position: "absolute", left: 0, top: 0, bottom: 0, width: 22 },
+  // Pages under a pushed one sit off to the left; clipped, they can't show inside a neighbouring tab.
+  tabColumn: { overflow: "hidden" },
   header: { paddingHorizontal: 20 },
   back: { position: "absolute", left: 8, width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: radius.pill },
   headerRow: { flexDirection: "row", alignItems: "flex-end", gap: space.md, paddingBottom: 16 },
@@ -387,6 +398,9 @@ const styles = StyleSheet.create({
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail },
   compact: { position: "absolute", left: 0, right: 0, top: 0 },
   compactFill: { backgroundColor: colors.black, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
+  compactRight: { position: "absolute", right: 12, flexDirection: "row", gap: 8 },
+  // Kept centred, clear of the buttons on the right.
+  compactTitleNarrow: { left: 104, right: 104 },
   compactTitle: { position: "absolute", left: 60, right: 60, textAlign: "center", color: colors.text, fontFamily: fonts.sans, fontSize: 16, fontWeight: "600" },
   toast: { position: "absolute", alignSelf: "center", backgroundColor: glass.panel, borderColor: glass.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 10, maxWidth: "90%" },
   toastText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", textAlign: "center" },

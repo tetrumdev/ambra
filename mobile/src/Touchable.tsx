@@ -6,12 +6,12 @@ import { disabledOpacity, motion, PRESSED_ALPHA, haptic as feedback } from "./th
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const press = { duration: motion.press.duration, easing: Easing.bezier(...motion.press.curve) };
 /** Long enough that a resting thumb doesn't open menus, short enough to feel deliberate. */
-export const HOLD_MS = 380;
+export const HOLD_MS = 323;
 /**
  * How long a touch waits before it shows as a press, as iOS lists do: one that turns into a
  * scroll or a swipe meanwhile never sinks or buzzes. A quick tap still lands at once.
  */
-const PRESS_DELAY_MS = 140;
+export const PRESS_DELAY_MS = 119;
 
 /** Where a touch landed on screen, so menus can open from it. */
 export type Anchor = { x: number; y: number };

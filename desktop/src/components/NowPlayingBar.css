@@ -53,6 +53,11 @@
     -webkit-mask-image: linear-gradient(to bottom, transparent 150px, #000 150px);
 }
 
+/* Unblurred, the half-clear tint shows the rows behind it sharply (main.tsx). */
+:root[data-window-inactive] .bottomInfoBarSurface::before {
+    background-color: rgb(38 38 38 / 0.96);
+}
+
 /* The bar sits on the window's bottom edge, where there is nothing further to
    sample, so the blur repeats the last rows of whatever scrolls there. Painting
    a uniform strip beneath the blur layer gives it a steady edge instead. It is
