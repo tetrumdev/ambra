@@ -1,7 +1,7 @@
 import { getServerConnection, subscribeServerConnection, serverBaseUrl } from "../api/serverConnection";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { serviceAuthStatus, type StreamingProvider } from "../api/server";
-import { changeServicePlaylist, deleteServicePlaylist, servicePlaylistContents, servicePlaylists, type ServicePlaylist } from "../api/playlists";
+import { changeServicePlaylist, deleteServicePlaylist, servicePlaylistContents, servicePlaylists, setServicePlaylistCover, type ServicePlaylist } from "../api/playlists";
 import type { Playlist, Track } from "../types/music";
 import { musicProviderName } from "../utils/musicProviderName";
 import { loadServicePlaylistCache, outdatedContents, saveServicePlaylistCache, TRACK_DETAILS_VERSION, type CachedPlaylistContents } from "../utils/servicePlaylistCache";
@@ -33,9 +33,10 @@ function needsFetch(cached: CachedPlaylistContents | undefined, playlist: Playli
 }
 
 function samePlaylistListing(previous: Playlist[], next: ServicePlaylist[]) {
-  return previous.length === next.length && next.every(({ id, name, editable, trackCount }, index) => {
+  return previous.length === next.length && next.every(({ id, name, editable, trackCount, artwork }, index) => {
     const old = previous[index];
-    return old.remoteId === id && old.name === name && old.editable === editable && old.trackCount === trackCount;
+    return old.remoteId === id && old.name === name && old.editable === editable && old.trackCount === trackCount
+      && (old.artwork ?? []).join("\n") === (artwork ?? []).join("\n");
   });
 }
 
@@ -374,5 +375,41 @@ export function useServicePlaylists(
     }
   }
 
-  return { groups, playlists, tracks, statsTracks, contents, loading, busy, errors, error, refresh, load, rename: (id: string, name: string) => edit(id, name), deletePlaylist: (id: string) => edit(id), addTrack: (id: string, track: Track) => change(id, { action: "add", track }), removeTracks: (id: string, trackIds: string[]) => change(id, { action: "remove", trackIds }), reorderTracks: (id: string, trackIds: string[]) => change(id, { action: "reorder", trackIds }) };
+  /** Changes a playlist's cover (`null` puts the service's own back); see setServicePlaylistCover. */
+  async function setCover(id: string, image: Blob | null): Promise<boolean> {
+    const playlist = playlists.find(item => item.id === id);
+    if (!playlist?.provider || !playlist.remoteId || mutations.current.has(id)) return false;
+    // A Spotify cover is its owner's to change; AMBRA keeps its own for any Tidal or Qobuz playlist.
+    if (playlist.provider === "spotify" && !playlist.editable) return false;
+    mutations.current.add(id);
+    setBusy(new Set(mutations.current));
+    setError(null);
+    try {
+      await setServicePlaylistCover(playlist.provider, playlist.remoteId, image);
+      if (!alive.current) return true;
+      // Shown at once: Spotify takes a moment to make its own copy of a new cover.
+      if (image) {
+        const shown = [URL.createObjectURL(image)];
+        setGroups(current => {
+          const next = current.map(group => group.provider !== playlist.provider ? group : {
+            ...group,
+            playlists: group.playlists.map(item => item.id === id ? { ...item, artwork: shown } : item),
+          });
+          currentGroups.current = next;
+          return next;
+        });
+      }
+      if (playlist.provider === "spotify") setTimeout(() => { if (alive.current) void refresh(); }, 10_000);
+      else void refresh();
+      return true;
+    } catch (reason) {
+      setError(`${musicProviderName(playlist.provider)}: ${message(reason)}`);
+      return false;
+    } finally {
+      mutations.current.delete(id);
+      if (alive.current) setBusy(new Set(mutations.current));
+    }
+  }
+
+  return { setCover, groups, playlists, tracks, statsTracks, contents, loading, busy, errors, error, refresh, load, rename: (id: string, name: string) => edit(id, name), deletePlaylist: (id: string) => edit(id), addTrack: (id: string, track: Track) => change(id, { action: "add", track }), removeTracks: (id: string, trackIds: string[]) => change(id, { action: "remove", trackIds }), reorderTracks: (id: string, trackIds: string[]) => change(id, { action: "reorder", trackIds }) };
 }

@@ -1,11 +1,13 @@
-import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { FlatList, View, type FlatListProps } from "react-native";
 import Animated, { scrollTo, useAnimatedReaction, useAnimatedRef, useFrameCallback, useScrollOffset, useSharedValue, type FrameInfo, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import { advanceLyricScrollMotion, estimatedCell, lyricRipple, lyricScrollSettled, lyricScrollTarget, type LyricScrollGoal, type LyricScrollMotion } from "./lyricsAnimation";
+import { advanceLyricScrollMotion, estimatedCell, lyricRipple, openLyricPause, lyricScrollSettled, lyricScrollTarget, type LyricScrollGoal, type LyricScrollMotion } from "./lyricsAnimation";
 import type { LyricBlock } from "./lyricsModel";
 
 // Use RN's cell renderer API so measured content coordinates include wrapping and singer labels.
+/** The room an instrumental break's dots take while it plays. */
+export const PAUSE_SLOT = 56;
 export const LyricList = Animated.createAnimatedComponent(FlatList<LyricBlock>);
 const CellLayout = createContext<(index: number, top: number | null, height: number) => void>(() => {});
 type WordRecorder = (block: number, word: number, top: number, startMs: number | null, lineHeight: number) => void;
@@ -61,6 +63,10 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
   const wraps = useSharedValue<Record<number, WrapStep[]>>({});
   const focusUI = useSharedValue(focus);
   useEffect(() => { focusUI.set(focus); }, [focus, focusUI]);
+  const pauses = useMemo(() => blocks.map(block => block.kind === "pause"), [blocks]);
+  useAnimatedReaction(() => focusUI.get(), next => {
+    motion.modify(state => { openLyricPause(state, pauses, next, PAUSE_SLOT); return state; });
+  }, [pauses]);
   // Kept with the line it belongs to, so a line change never borrows the last line's offset.
   const [wrap, setWrap] = useState({ focus: -1, offset: 0 });
   const showWrap = useCallback((key: string) => {

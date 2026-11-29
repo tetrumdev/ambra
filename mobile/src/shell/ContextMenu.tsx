@@ -1,11 +1,13 @@
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { createContext, useCallback, useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import Animated, { FadeInDown, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Artwork } from "../Artwork";
 import type { Track } from "../client";
 import { Icon, type IconName } from "../Icons";
-import { Sheet } from "../Sheet";
-import { colors, fonts, haptic, space, textSize } from "../theme";
-import { PRESS_DELAY_MS, type Anchor, type Frame } from "../Touchable";
+import { Sheet, SheetScrollView, type SheetMotion } from "../Sheet";
+import { colors, fill, fonts, radius, sizes, space, springs, textSize } from "../theme";
+import { Touchable, type Anchor, type Frame } from "../Touchable";
 
 export type MenuAction = { label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => void; section?: boolean };
 export type MenuRequest = {
@@ -23,14 +25,44 @@ let current: (MenuRequest & { id: number }) | null = null;
 const listeners = new Set<() => void>();
 const publish = (next: typeof current) => { current = next; for (const listener of listeners) listener(); };
 let dismiss: (() => void) | null = null;
+/** The lifted row was torn away to be carried: its floating copy goes at once. */
+const handedOff = makeMutable(0);
+/** Where the lifted copy floats on screen (its top), or −1. */
+const floatTop = makeMutable(-1);
+/** The token of the row whose copy is floating, or 0. Set on the UI thread in the same frame the copy shows or hides. */
+const floatToken = makeMutable(0);
+let nextToken = 1;
 
 /** Opens a menu sheet over everything (one at a time). */
 export function openMenu(request: MenuRequest) {
   if (!request.actions.length) return;
+  handedOff.set(0);
   publish({ ...request, id: Date.now() });
 }
-/** Closes the open menu, as when a held row starts being dragged. */
-export function closeMenu() { dismiss?.(); }
+/** Closes the open menu as a held row starts being dragged: the row leaves with the finger. */
+export function closeMenu() { handedOff.set(1); dismiss?.(); }
+/** Where the held row's floating copy is on screen, so a drag can take it from there. */
+export function liftedTop() { const top = floatTop.get(); return current?.lifted && top >= 0 ? top : null; }
+/**
+ * For a row that can open a lifted menu: `mark` the frame passed to the menu, and the row hides
+ * (`hidden` goes to 1) while its copy floats above the menu, so it seems to have been picked up.
+ */
+export function useLiftSource() {
+  const mine = useSharedValue(0);
+  // Read on the UI thread, so the row and its copy trade places within one frame: never both, never neither.
+  const hidden = useDerivedValue(() => (mine.get() > 0 && floatToken.get() === mine.get() ? 1 : 0));
+  const mark = useCallback((frame: Frame) => {
+    const token = nextToken++;
+    mine.set(token);
+    return { ...frame, token };
+  }, [mine]);
+  return { hidden, mark };
+}
+/**
+ * A row's ⋯ button inside a ReorderRow marks the frame it opens the menu from, so the row can
+ * step out of the list while its lifted copy floats above the menu.
+ */
+export const LiftMark = createContext<((frame: Frame) => Frame) | null>(null);
 export const menuOpen = () => current !== null;
 export function subscribeMenu(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 
@@ -42,22 +74,79 @@ export function ContextMenuHost() {
 
 /**
  * A song's or collection's options, as a sheet from the bottom like the output picker: what it
- * is at the top, then its options as full-width rows in their groups. A long menu scrolls.
+ * is at the top (or the held song floating above), then its options as full-width rows in their
+ * groups. A long menu scrolls.
  */
 function MenuSheet({ request, onClosed }: { request: MenuRequest; onClosed: () => void }) {
   const { track } = request;
   const title = track?.name ?? request.title;
   const subtitle = track ? [track.artist, track.album].filter(Boolean).join("  ·  ") : request.subtitle;
+  const { lifted } = request;
   return (
-    <Sheet label={title ? `Options for ${title}` : "Options"} onClose={onClosed} grip={(title || request.lifted) ? <View style={styles.heading}>
-      {track ? <Artwork track={track} size={56} /> : null}
-      {title ? <View style={styles.headingText}>
-        <Text numberOfLines={2} style={styles.title}>{title.replace(/\s+/g, " ")}</Text>
-        {subtitle ? <Text numberOfLines={1} style={styles.subtitle}>{subtitle}</Text> : null}
-      </View> : <View style={styles.headingText}>{request.lifted?.node}</View>}
-    </View> : undefined}>
+    // A held song floats above its menu, so it is the heading; the sheet keeps room for it.
+    <Sheet label={title ? `Options for ${title}` : "Options"} onClose={onClosed} recede={!lifted}
+      behind={lifted ? motion => <LiftedRow frame={lifted.frame} motion={motion}>{lifted.node}</LiftedRow> : undefined}
+      reserve={lifted ? lifted.frame.height + space.lg + space.sm : 0}
+      grip={!lifted && title ? <View style={styles.heading}>
+        {track ? <Artwork track={track} size={56} /> : null}
+        <View style={styles.headingText}>
+          <Text numberOfLines={2} style={styles.title}>{title.replace(/\s+/g, " ")}</Text>
+          {subtitle ? <Text numberOfLines={1} style={styles.subtitle}>{subtitle}</Text> : null}
+        </View>
+      </View> : undefined}>
       {close => <MenuOptions actions={request.actions} close={close} />}
     </Sheet>
+  );
+}
+
+/**
+ * The held row, picked up out of its list: it rises off the page in place, then glides up just
+ * far enough to stay clear of the menu, and sinks back into its slot as the menu goes. It moves
+ * with the sheet, so dragging the menu down sets it down by the same amount.
+ */
+function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMotion; children: ReactNode }) {
+  const insets = useSafeAreaInsets();
+  const { height: screen } = useWindowDimensions();
+  const lift = useDerivedValue(() => {
+    const h = motion.height.get();
+    const shown = Math.min(1, Math.max(0, motion.shown.get()));
+    return shown * (1 - Math.min(1, Math.max(0, motion.drag.get()) / Math.max(1, h)));
+  });
+  const top = useDerivedValue(() => {
+    const h = motion.height.get();
+    // Until the sheet has measured itself, stay put rather than aim for the wrong place.
+    if (h >= screen) return frame.y;
+    const clear = Math.max(insets.top + space.sm, Math.min(frame.y, screen - h - frame.height - space.lg));
+    return frame.y + (clear - frame.y) * lift.get();
+  });
+  // Off the page, the copy stands exactly where the row is; it takes over only once it starts to rise.
+  const live = useDerivedValue(() => lift.get() > 0.004 && !handedOff.get());
+  useAnimatedReaction(() => [top.get(), live.get()] as const, ([at, floating]) => {
+    floatTop.set(at);
+    floatToken.set(floating ? frame.token ?? 0 : 0);
+  });
+  useEffect(() => () => { floatTop.set(-1); floatToken.set(0); }, []);
+  const outer = useAnimatedStyle(() => {
+    const l = lift.get();
+    return {
+      opacity: live.get() ? 1 : 0,
+      left: frame.x + 10 * l,
+      width: frame.width - 20 * l,
+      borderRadius: radius.md * l,
+      transform: [{ translateY: top.get() }, { scale: 1 + 0.03 * l }],
+      shadowOpacity: 0.6 * l,
+      elevation: Math.round(16 * l),
+    };
+  });
+  const card = useAnimatedStyle(() => ({ borderRadius: radius.md * lift.get(), borderColor: `rgba(255, 255, 255, ${Math.round(140 * lift.get()) / 1000})` }));
+  const wash = useAnimatedStyle(() => ({ opacity: lift.get() }));
+  return (
+    <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[styles.lifted, { height: frame.height }, outer]}>
+      <Animated.View style={[styles.liftedCard, card]}>
+        {children}
+        <Animated.View style={[StyleSheet.absoluteFill, styles.liftedWash, wash]} />
+      </Animated.View>
+    </Animated.View>
   );
 }
 
@@ -97,30 +186,33 @@ function MenuOptions({ actions, close }: { actions: MenuAction[]; close: () => v
   // The choice runs as the sheet falls, so its result (a sheet, a page) arrives right after.
   const choose = (action: MenuAction) => { close(); setTimeout(action.run, 90); };
   return (
-    <ScrollView style={styles.options} contentContainerStyle={styles.blocks} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
-      {blocks(actions).map((block, index) => block.kind === "tiles"
-        ? <View key={index} style={styles.tiles}>{block.actions.map((action, at) => <MenuTile key={action.label} action={action} wide={at === block.actions.length - 1 && block.actions.length % 2 === 1} onPress={() => choose(action)} />)}</View>
-        : <View key={index} style={styles.card}>{block.actions.map((action, at) => <MenuItem key={action.label} action={action} rule={at > 0} onPress={() => choose(action)} />)}</View>)}
-    </ScrollView>
+    <SheetScrollView style={styles.options} contentContainerStyle={styles.blocks} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
+      {/* Each block follows the sheet up a beat behind the last, so the menu settles rather than appears. */}
+      {blocks(actions).map((block, index) => <Animated.View key={index} entering={appear(index)} style={block.kind === "tiles" ? styles.tiles : styles.card}>
+        {block.kind === "tiles"
+          ? block.actions.map((action, at) => <MenuTile key={action.label} action={action} wide={at === block.actions.length - 1 && block.actions.length % 2 === 1} onPress={() => choose(action)} />)
+          : block.actions.map((action, at) => <MenuItem key={action.label} action={action} rule={at > 0} onPress={() => choose(action)} />)}
+      </Animated.View>)}
+    </SheetScrollView>
   );
 }
 
 /** A block in a two-column grid: its icon, then its name, for the choices people reach for most. */
 function MenuTile({ action, wide, onPress }: { action: MenuAction; wide: boolean; onPress: () => void }) {
   return (
-    <Pressable
+    <Touchable
       accessibilityRole="menuitem"
       accessibilityLabel={action.label}
       accessibilityState={{ disabled: action.disabled }}
       disabled={action.disabled}
-      unstable_pressDelay={PRESS_DELAY_MS}
-      onPressIn={() => haptic.tick()}
+      haptic="select"
+      scale={0.95}
       onPress={onPress}
-      style={({ pressed }) => [styles.tile, wide && styles.tileWide, pressed && styles.tilePressed, action.disabled && styles.disabled]}
+      style={[styles.tile, wide && styles.tileWide]}
     >
-      <Icon name={action.icon} size={20} color={colors.text} optical />
+      <Icon name={action.icon} size={sizes.icon} color={colors.text} optical />
       <Text style={styles.tileLabel} numberOfLines={1}>{action.label}</Text>
-    </Pressable>
+    </Touchable>
   );
 }
 
@@ -128,42 +220,45 @@ function MenuTile({ action, wide, onPress }: { action: MenuAction; wide: boolean
 function MenuItem({ action, rule, onPress }: { action: MenuAction; rule: boolean; onPress: () => void }) {
   const tint = action.destructive ? colors.error : colors.text;
   return (
-    <Pressable
+    <Touchable
       accessibilityRole="menuitem"
       accessibilityState={{ disabled: action.disabled }}
       disabled={action.disabled}
       // A long menu scrolls, so a press shows only once it isn't a scroll, as the app's rows do.
-      unstable_pressDelay={PRESS_DELAY_MS}
-      onPressIn={() => haptic.tick()}
+      highlight
+      haptic="select"
+      scale={0.985}
       onPress={onPress}
-      style={({ pressed }) => [styles.item, pressed && styles.pressed, action.disabled && styles.disabled]}
+      style={styles.item}
     >
       {rule && <View style={styles.rule} />}
-      <Icon name={action.icon} size={20} color={action.destructive ? colors.error : colors.text} optical />
+      <Icon name={action.icon} size={sizes.icon} color={tint} optical />
       <Text style={[styles.label, { color: tint }]} numberOfLines={1}>{action.label}</Text>
-    </Pressable>
+    </Touchable>
   );
 }
 
+const appear = (index: number) => FadeInDown.delay(40 + index * 45).springify().damping(springs.settle.damping).stiffness(springs.settle.stiffness).mass(springs.settle.mass);
+
 const styles = StyleSheet.create({
-  heading: { flexDirection: "row", alignItems: "center", gap: space.md + 2, paddingHorizontal: 4, paddingTop: 4, paddingBottom: 14 },
+  heading: { flexDirection: "row", alignItems: "center", gap: space.md + space.xs / 2, paddingHorizontal: space.xs, paddingTop: space.xs, paddingBottom: space.md + space.xs / 2 },
   headingText: { flex: 1, gap: 3 },
-  title: { color: colors.text, fontFamily: fonts.sans, fontSize: 17, fontWeight: "600" },
+  title: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.title, fontWeight: "600" },
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail },
   options: { flexShrink: 1 },
-  blocks: { gap: 12, paddingBottom: 4 },
-  tiles: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  blocks: { gap: space.md, paddingBottom: space.xs },
+  tiles: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
   // Two to a row; an odd last one takes the whole row.
-  tile: { flexBasis: "47%", flexGrow: 1, minHeight: 56, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, borderRadius: 14, borderCurve: "continuous", backgroundColor: "rgba(255, 255, 255, 0.07)" },
+  tile: { flexBasis: "47%", flexGrow: 1, minHeight: 56, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: 14, borderRadius: radius.md + 2, borderCurve: "continuous", backgroundColor: fill.card },
   tileWide: { flexBasis: "100%" },
-  tilePressed: { backgroundColor: "rgba(255, 255, 255, 0.13)", transform: [{ scale: 0.96 }] },
-  tileLabel: { flex: 1, color: colors.text, fontFamily: fonts.sans, fontSize: 15, fontWeight: "500" },
-  card: { borderRadius: 14, borderCurve: "continuous", overflow: "hidden", backgroundColor: "rgba(255, 255, 255, 0.07)" },
+  tileLabel: { flex: 1, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.row, fontWeight: "500" },
+  card: { borderRadius: radius.md + 2, borderCurve: "continuous", overflow: "hidden", backgroundColor: fill.card },
   // Icon and name sit where the tiles' do, so every block lines up down the sheet.
-  item: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 50, paddingHorizontal: 14 },
+  item: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 50, paddingHorizontal: 14 },
   // From the name's edge, as iOS insets a grouped list's separators.
-  rule: { position: "absolute", top: 0, left: 46, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: "rgba(255, 255, 255, 0.1)" },
-  pressed: { backgroundColor: "rgba(255, 255, 255, 0.08)" },
-  disabled: { opacity: 0.4 },
-  label: { flex: 1, fontFamily: fonts.sans, fontSize: 15, fontWeight: "500" },
+  rule: { position: "absolute", top: 0, left: 46, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: fill.hairline },
+  label: { flex: 1, fontFamily: fonts.sans, fontSize: textSize.row, fontWeight: "500" },
+  lifted: { position: "absolute", top: 0, borderCurve: "continuous", backgroundColor: colors.raised, shadowColor: colors.pure, shadowRadius: 26, shadowOffset: { width: 0, height: 12 } },
+  liftedCard: { flex: 1, overflow: "hidden", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
+  liftedWash: { backgroundColor: fill.faint },
 });

@@ -178,6 +178,13 @@
     );
 }
 
+.playlistCover {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
 .playlistArtworkGrid {
     display: grid;
     width: 100%;

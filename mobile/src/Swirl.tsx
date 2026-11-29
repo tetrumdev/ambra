@@ -25,7 +25,7 @@ const RENDER_HEIGHT = 720;
 // The field drifts slowly, so 30 frames a second looks the same as 120 on a ProMotion screen.
 // Its draw calls run on the JS thread, which also handles touches; half the frames, half the cost.
 const MIN_FRAME_INTERVAL_MS = 1000 / 30 - 2;
-const black = { colors: [theme.black, theme.black, theme.black, theme.black], weights: [1, 0, 0, 0] };
+const black = { colors: [theme.pure, theme.pure, theme.pure, theme.pure], weights: [1, 0, 0, 0] };
 const mobileFragmentShader = fragmentShaderSource.replace("void main()", "void swirlMain()") + backdropShader;
 
 /** The desktop bigscreen's swirl (desktop/src/utils/swirlShader.ts), colored from the cover. */
@@ -205,7 +205,7 @@ export function Swirl({ track, playing, darkened = false }: {
   }, []);
 
   return (
-    <View collapsable={false} style={[StyleSheet.absoluteFill, { backgroundColor: theme.black }]} pointerEvents="none">
+    <View collapsable={false} style={[StyleSheet.absoluteFill, { backgroundColor: theme.base }]} pointerEvents="none">
       <GLView
         key={`${width}x${height}`}
         msaaSamples={0}

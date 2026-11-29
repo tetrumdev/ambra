@@ -5,6 +5,9 @@ import { TrackCollectionView, type TrackCollectionViewProps } from "./TrackColle
 import { TrackArtwork } from "./TrackArtwork";
 import { PlaylistActions } from "./PlaylistActions";
 import { exportPlaylist } from "../utils/playlistExport";
+import { AlbumArtwork } from "./AlbumArtwork";
+import { playlistArtworkUrl } from "../api/playlists";
+import { PlaylistCover } from "./PlaylistCover";
 
 type PlaylistViewProps = Omit<
   TrackCollectionViewProps,
@@ -17,6 +20,8 @@ type PlaylistViewProps = Omit<
   onDelete?: (id: string) => boolean | Promise<boolean>;
   onDuplicate?: () => void;
   onImprove?: () => void;
+  /** Changes the cover to a chosen image, or with `null` puts the service's own back. */
+  onChangeCover?: (image: Blob | null) => void;
   /** The scan the user asked for, on any playlist. */
   improvementProgress: PlaylistImprovementProgress | null;
   improvementReport?: PlaylistImprovementReport;
@@ -39,6 +44,7 @@ export function PlaylistView({
   onDelete,
   onDuplicate,
   onImprove,
+  onChangeCover,
   improvementProgress,
   improvementReport,
   onExit,
@@ -73,6 +79,19 @@ export function PlaylistView({
       disabled: Boolean(improvementProgress) || artworkTracks.length === 0,
       onSelect: onImprove,
     }] : []),
+    ...(onChangeCover ? [{
+      label: "Change Cover…",
+      icon: "/edit.svg",
+      onSelect: () => {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = "image/jpeg,image/png";
+        input.onchange = () => { const file = input.files?.[0]; if (file) onChangeCover(file); };
+        input.click();
+      },
+    }] : []),
+    // A cover AMBRA keeps can be taken away again; Spotify's belongs to Spotify.
+    ...(onChangeCover && playlist.artwork?.[0]?.startsWith("/api/") ? [{ label: "Remove Cover", icon: "/x.svg", onSelect: () => onChangeCover(null) }] : []),
     {
       label: exporting ? "Exporting…" : "Export Playlist",
       icon: "/duplicate.svg",
@@ -128,7 +147,9 @@ export function PlaylistView({
           )}
         </>
       }
-      headerArtwork={headerArtwork ?? (
+      headerArtwork={headerArtwork ?? (playlist.artwork?.length === 1
+        ? <AlbumArtwork src={playlistArtworkUrl(playlist.artwork[0])} title={playlist.name} />
+        : playlist.artwork?.length ? <PlaylistCover artwork={playlist.artwork} /> : (
         <div className="playlistArtworkGrid" aria-hidden="true">
           {Array.from({ length: 4 }, (_, index) => {
             const track = artworkTracks[index];
@@ -143,7 +164,7 @@ export function PlaylistView({
             );
           })}
         </div>
-      )}
+      ))}
     />
   );
 }

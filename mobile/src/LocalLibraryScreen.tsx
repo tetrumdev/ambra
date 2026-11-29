@@ -1,6 +1,7 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
 import { createAudioPlayer } from "expo-audio";
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Animated, ScrollView, StyleSheet, Text, View, useAnimatedValue } from "react-native";
+import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { configureAudioSession } from "./audioSession";
 import { LocalMusic } from "./localLibrary";
@@ -40,6 +41,9 @@ function LocalLibraryView({ music }: { music: LocalMusic }) {
   const [error, setError] = useState<string | null>(null);
   const [showQueue, setShowQueue] = useState(false);
   const insets = useSafeAreaInsets();
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scroll = useAnimatedValue(0);
+  const bar = useScrollFrame();
   const playlist = library.playlists.find(item => item.id === playlistId);
   const ids = playlist?.trackIds ?? library.tracks.map(track => track.id);
   const tracks = ids.flatMap(id => library.tracks.find(track => track.id === id) ?? []);
@@ -47,7 +51,8 @@ function LocalLibraryView({ music }: { music: LocalMusic }) {
   const edit = (operation: Parameters<LocalMusic["edit"]>[0]) => run(music.edit(operation));
   const current = music.track();
   return <View style={[styles.screen, { paddingBottom: insets.bottom }]}>
-    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <View style={styles.list}><ScrollView ref={list} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+      scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange}>
       <Text style={styles.title}>Local music</Text>
       <Text style={styles.body}>Files, playlists, queue, and history stay on this phone. No server required.</Text>
       <Button title={busy ? "Importing…" : "Import music files"} disabled={busy} onPress={() => {
@@ -86,7 +91,7 @@ function LocalLibraryView({ music }: { music: LocalMusic }) {
         {index > library.index && <Button title="Remove queued song" onPress={() => edit(state => ({ ...state, queue: state.queue.filter((_, at) => at !== index) }))} />}</View>)}
       <Text style={styles.heading}>Recently played</Text>
       {[...library.history].reverse().slice(0, 20).map((entry, index) => <Text key={`${entry.playedAt}-${index}`} style={styles.body}>{library.tracks.find(track => track.id === entry.trackId)?.name}</Text>)}
-    </ScrollView>
+    </ScrollView><ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top} /></View>
     {current && <View style={styles.player}>
       <Text numberOfLines={1} style={styles.song}>{current.name}</Text>
       <Text style={styles.body}>{time(view.position)} / {time(view.duration)}{view.buffering ? " · Loading…" : ""}</Text>
@@ -103,7 +108,7 @@ function LocalLibraryView({ music }: { music: LocalMusic }) {
   </View>;
 }
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.black }, content: { padding: 24, gap: 14 },
+  screen: { flex: 1, backgroundColor: colors.base }, list: { flex: 1 }, content: { padding: 24, gap: 14 },
   title: { fontFamily: fonts.serif, fontSize: 36, color: colors.text }, heading: { fontFamily: fonts.sans, color: colors.text, fontSize: textSize.heading },
   body: { fontFamily: fonts.sans, color: colors.secondary, fontSize: textSize.small }, song: { fontFamily: fonts.sans, color: colors.text, fontSize: textSize.body },
   row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }, track: { paddingVertical: 10, gap: space.sm },

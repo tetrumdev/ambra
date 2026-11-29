@@ -4,7 +4,7 @@ import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming, type En
 import type { LyricSync } from "./lyricSync";
 import { Touchable } from "./Touchable";
 import { Icon } from "./Icons";
-import { fonts, colors, radius, space, textSize } from "./theme";
+import { colors, fonts, radius, space, textSize } from "./theme";
 
 /** Desktop's lyricsControlsFade and lyricsResumeAppear: a 250 ms fade, rising `rise` points as it comes. */
 const controlsAppear = (rise: number) => (_values: EntryAnimationsValues) => {
@@ -75,11 +75,11 @@ const styles = StyleSheet.create({
   small: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "500" },
   panel: { position: "absolute", bottom: 52, right: 14, width: 280, maxWidth: "94%", backgroundColor: "#181818", borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: "#484848", overflow: "hidden" },
   panelContent: { padding: 16, gap: space.md },
-  title: { color: colors.text, fontFamily: fonts.sans, fontSize: 17, fontWeight: "600" },
-  detail: { color: "#b3b3b3", fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 17 },
+  title: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.title, fontWeight: "600" },
+  detail: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 17 },
   label: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "500" },
   action: { minHeight: 44, justifyContent: "center", paddingHorizontal: 12, borderRadius: radius.field, backgroundColor: "#272727" },
   nudges: { flexDirection: "row", gap: 6 },
   nudge: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 9, backgroundColor: colors.selected },
-  failure: { color: "#ffb4b4", fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 17 },
+  failure: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 17 },
 });

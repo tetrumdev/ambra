@@ -13,6 +13,7 @@ import { HomeView, type RecommendationSource } from "./components/HomeView";
 import { Sidebar } from "./components/Sidebar";
 import { PlaybackSidebar } from "./components/PlaybackSidebar";
 import { AppScrollbar } from "./components/AppScrollbar";
+import { ScrollbarOverlay } from "./components/ScrollbarOverlay";
 import { NavigationSwipe } from "./components/NavigationSwipe";
 // Keep the stage's artwork rules in their original order relative to the playback bar.
 import "./components/BigscreenArtwork.css";
@@ -751,6 +752,8 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
             savedTrackIds={libraryTrackIds}
             addToLibrary={id => { const track = baseCollectionTracks.find(track => track.globalId === id); if (track) addEntityTrack(track); }}
             onImprove={selectedPlaylist.provider ? undefined : () => playlistImprovement.improve(selectedPlaylist.id)}
+            onChangeCover={selectedPlaylist.provider && !mix && (selectedPlaylist.provider !== "spotify" || selectedPlaylist.editable)
+              ? image => void servicePlaylistStore.setCover(selectedPlaylist.id, image) : undefined}
             improvementProgress={playlistImprovement.progress}
             improvementReport={playlistImprovement.reports[selectedPlaylist.id]}
             onExit={playlistImprovement.clear}
@@ -853,6 +856,7 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
       />}
 
       <AppScrollbar scrollElement={activeScrollElement} hidden={isPlayerView} />
+      <ScrollbarOverlay exclude={activeScrollElement} />
       <ShortcutToast />
       <MusicDropZone onImport={library.importFiles} />
       <NavigationSwipe canNavigate={canNavigate} navigate={navigate} screenRef={mainRef} contextKey={`${screen}:${viewKey}:${settingsTab}`} />

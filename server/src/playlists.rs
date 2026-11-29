@@ -11,6 +11,8 @@ pub struct ServicePlaylist {
     pub name: String,
     pub editable: bool,
     pub track_count: u64,
+    /// The playlist's cover: one image, or up to four that tile into one, best first.
+    pub artwork: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Hash)]
@@ -29,6 +31,44 @@ pub struct PlaylistContents {
     pub playlist: ServicePlaylist,
     pub entries: Vec<PlaylistEntry>,
     pub revision: String,
+}
+
+/// Where AMBRA keeps a cover chosen for a playlist whose service can't hold one.
+pub fn cover_path(provider: &str, id: &str) -> std::path::PathBuf {
+    crate::storage::data_path("playlist-covers").join(format!("{provider}-{id}.jpg"))
+}
+
+/// The address a cover AMBRA keeps is served at; it changes with the cover, so it can be cached.
+pub fn kept_cover(provider: &str, id: &str) -> Option<String> {
+    let changed = std::fs::metadata(cover_path(provider, id)).ok()?.modified().ok()?;
+    let version = changed.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+    Some(format!("/api/providers/{provider}/playlists/{id}/cover?v={version}"))
+}
+
+/// A chosen image as a playlist cover: cropped square, at most 640 px, as a JPEG small enough for
+/// Spotify (256 KB once Base64-encoded).
+pub fn cover_jpeg(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let image = image::load_from_memory(bytes).map_err(|_| "Choose a JPEG or PNG image.".to_owned())?;
+    let side = image.width().min(image.height());
+    if side < 64 {
+        return Err("That image is too small for a cover.".into());
+    }
+    let square = image.crop_imm((image.width() - side) / 2, (image.height() - side) / 2, side, side);
+    // A busy image can stay too large even at low quality; then it gets smaller instead.
+    for size in [640, 480, 320] {
+        let size = side.min(size);
+        let pixels = square.resize_exact(size, size, image::imageops::FilterType::Lanczos3).to_rgb8();
+        for quality in [88, 78, 66] {
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality)
+                .encode_image(&pixels)
+                .map_err(|error| error.to_string())?;
+            if jpeg.len() <= 190_000 {
+                return Ok(jpeg);
+            }
+        }
+    }
+    Err("That image couldn't be made small enough for a cover.".into())
 }
 
 pub fn revision(name: &str, entries: &[PlaylistEntry]) -> String {

@@ -583,7 +583,21 @@ export class PhonePlayback {
         if (next) this.host.prefetch(next);
         // Played or paused as this phone last left it, if that came after the core decided.
         const autoplay = holding ? false : this.overruled(args) ? this.control.playing : args.autoplay === true;
-        await this.load(args.source, Number(args.positionSeconds) || 0, autoplay, holding);
+        const position = Number(args.positionSeconds) || 0;
+        const player = this.player;
+        // Already on this song (this phone skipped to it before the core caught up): play on
+        // from where it is instead of loading it again from the start.
+        if (!holding && args.source === this.source && player && !this.loading && !this.error && !this.native?.error) {
+          this.skipping = false;
+          this.ended = false;
+          if (Math.abs(player.currentTime - position) > 2) await this.seek(player, position, "core");
+          this.intendedPlaying = autoplay;
+          if (autoplay) player.play(); else player.pause();
+          this.next = next;
+          this.host.changed();
+          return null;
+        }
+        await this.load(args.source, position, autoplay, holding);
         this.next = next;
         return null;
       }

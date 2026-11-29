@@ -1,13 +1,21 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FlatList, StyleSheet, Text, View } from "react-native";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import MaskedView from "@react-native-masked-view/masked-view";
+import { LinearGradient } from "expo-linear-gradient";
+import { Animated, type FlatList, Platform, StyleSheet, Text, View, useAnimatedValue, type ViewProps } from "react-native";
+import { ListScrollbar } from "./ListScrollbar";
+import { WhenSettled } from "./shell/chrome";
 import { changeQueue, command, currentTrack, type PlaylistContents, type SessionView } from "./client";
 import { editUpcoming } from "./queueModel";
 import { openMenu } from "./shell/ContextMenu";
-import { Sheet } from "./Sheet";
-import { colors, fonts, haptic, radius, space, textSize } from "./theme";
+import { Sheet, SheetFlatList } from "./Sheet";
+import { colors, fonts, glass, haptic, radius, space, textSize } from "./theme";
 import { Touchable, type Frame } from "./Touchable";
 import { TrackRow, ROW_HEIGHT, type Bound } from "./TrackRow";
 import { ReorderRow, moved, useReorder } from "./reorder";
+
+/** For the lifted copies of rows: they look like the rows, ⋯ included, but do nothing. */
+const noop = () => {};
 
 export { TrackRow };
 const message = (reason: unknown, fallback: string) => reason instanceof Error ? reason.message : fallback;
@@ -52,7 +60,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
   const onMore = useCallback((index: number, frame: Frame) => {
     const track = byId.get(latest.current?.queue.upcoming[index]?.globalTrackId ?? "");
     if (!track) return;
-    openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={() => {}} /> }, actions: [
+    openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: [
       { label: "Play from Here", icon: "skip", run: () => edit(index, "play") },
       { label: "Remove from Queue", icon: "remove", destructive: true, run: () => edit(index, "remove") },
     ] });
@@ -67,6 +75,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
   };
   const list = useRef<FlatList<unknown>>(null);
   const reorder = useReorder({
+    data: upcoming,
     list,
     count: upcoming.length,
     onMove: (from, to) => {
@@ -78,10 +87,17 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
     },
     renderLifted: index => {
       const track = byId.get(upcoming[index]?.globalTrackId ?? "");
-      return track ? <TrackRow track={track} index={index} active={false} playing={false} onPress={() => {}} /> : null;
+      return track ? <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> : null;
     },
   });
 
+  const scroll = useAnimatedValue(0);
+  const [viewport, setViewport] = useState(0);
+  const [header, setHeader] = useState(0);
+  const insets = useSafeAreaInsets();
+  /** The sheet's foot under the list, which the list runs on into. */
+  const foot = insets.bottom + space.md;
+  const content = header + upcoming.length * ROW_HEIGHT + foot;
   return (
     <Sheet
       label="Queue"
@@ -95,20 +111,29 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
         {upcoming.length > 0 && <Touchable accessibilityRole="button" accessibilityLabel="Clear upcoming songs" haptic="warning" scale={0.9} onPress={clear} style={styles.clear}><Text style={styles.clearLabel}>Clear</Text></Touchable>}
       </View>}
     >
-      {() => <View style={styles.list} {...reorder.containerProps}>
+      {() => <WhenSettled>{settled => <View style={[styles.list, { marginBottom: -foot }]} {...reorder.containerProps}>
         {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-        <FlatList
+        <EdgeFade scroll={scroll} range={content - viewport}>
+        <SheetFlatList
           ref={list as never}
           scrollsToTop={false}
           {...reorder.listProps}
+          onScroll={event => { reorder.listProps.onScroll(event); scroll.setValue(event.nativeEvent.contentOffset.y); }}
+          onLayout={event => setViewport(event.nativeEvent.layout.height)}
+          showsVerticalScrollIndicator={false}
+          // Runs on under the home indicator, so the last song can scroll clear of the fade.
+          contentContainerStyle={{ paddingBottom: foot }}
           style={styles.list}
           data={upcoming}
-          initialNumToRender={12}
-          maxToRenderPerBatch={8}
-          windowSize={5}
+          initialNumToRender={10}
+          maxToRenderPerBatch={16}
+          // A screenful while the sheet rises, then far ahead, so a fast scroll never outruns the rows.
+          windowSize={settled ? 31 : 1}
+          // Every row is the same height, so the list knows its whole length before drawing it.
+          getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: header + ROW_HEIGHT * index, index })}
           keyExtractor={(item, index) => `${item.globalTrackId}:${index}`}
           extraData={byId}
-          ListHeaderComponent={<View onLayout={event => reorder.onRowsLayout(event.nativeEvent.layout.height)}>
+          ListHeaderComponent={<View onLayout={event => { reorder.onRowsLayout(event.nativeEvent.layout.height); setHeader(event.nativeEvent.layout.height); }}>
             <Text style={styles.section}>Now Playing</Text>
             {now
               ? <TrackRow track={now} index={-1} active playing={playing} onPress={toggle} menuSpace />
@@ -127,9 +152,54 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
             </ReorderRow>;
           }}
         />
+        </EdgeFade>
+        <ListScrollbar scroll={scroll} list={list as never} content={content} viewport={viewport} top={TOP_FADE} bottom={foot} />
         {reorder.overlay}
-      </View>}
+      </View>}</WhenSettled>}
     </Sheet>
+  );
+}
+
+const FADE = 72;
+const TOP_FADE = 18;
+// MaskedView 0.3.2's constructor intersection loses React component props with TypeScript 6.
+const FadeMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
+/** Android's sheet is solid `glass.solid`, so there rows can fade into exactly that colour. */
+const SOLID_CLEAR = "rgba(20, 20, 20, 0)";
+
+/**
+ * Rows melt away at the list's edges instead of being cut off: under the heading, and at the
+ * sheet's foot. The foot's fade rides down with the content over the last stretch, so by the time
+ * the last song arrives it has gone and nothing covers it. iOS fades the rows themselves (a mask),
+ * so they dissolve into whatever the frosted sheet shows; Android's sheet is solid, so a gradient
+ * of its exact colour over the rows looks the same and costs far less.
+ */
+function EdgeFade({ scroll, range, children }: { scroll: Animated.Value; range: number; children: ReactNode }) {
+  // From covering the last FADE points to sliding off below them as the end comes into view.
+  const translateY = scroll.interpolate({ inputRange: [Math.max(0, range) - FADE, Math.max(0, range)], outputRange: [-FADE, 0], extrapolate: "clamp" });
+  if (Platform.OS === "ios") {
+    return (
+      <FadeMask style={styles.list} maskElement={<View style={StyleSheet.absoluteFill}>
+        <LinearGradient colors={["transparent", "black"]} style={styles.topFade} />
+        <View style={styles.maskBody} />
+        <Animated.View style={[styles.footFade, { transform: [{ translateY }] }]}>
+          <View style={[styles.maskSolid, styles.maskOpaque]} />
+          <LinearGradient colors={["black", "transparent"]} style={styles.maskSolid} />
+        </Animated.View>
+      </View>}>
+        {children}
+      </FadeMask>
+    );
+  }
+  return (
+    <View style={styles.list}>
+      {children}
+      <LinearGradient pointerEvents="none" colors={[glass.solid, SOLID_CLEAR]} style={styles.topFade} />
+      <Animated.View pointerEvents="none" style={[styles.footFade, { transform: [{ translateY }] }]}>
+        <View style={styles.maskSolid} />
+        <LinearGradient colors={[SOLID_CLEAR, glass.solid]} style={styles.maskSolid} />
+      </Animated.View>
+    </View>
   );
 }
 
@@ -140,7 +210,14 @@ const styles = StyleSheet.create({
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.caption },
   clear: { minHeight: 36, justifyContent: "center", paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   clearLabel: { color: colors.secondary, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.detail },
-  list: { flex: 1 },
+  list: { flex: 1, overflow: "hidden" },
+  topFade: { position: "absolute", left: 0, right: 0, top: 0, height: TOP_FADE },
+  // The mask's opaque middle, from under the top fade to where the foot's fade can reach.
+  maskBody: { position: "absolute", left: 0, right: 0, top: TOP_FADE, bottom: FADE, backgroundColor: "black" },
+  // Solid then fading, twice the fade tall, hanging below the bottom edge; it slides up to fade.
+  footFade: { position: "absolute", left: 0, right: 0, bottom: -FADE, height: FADE * 2 },
+  maskSolid: { height: FADE },
+  maskOpaque: { backgroundColor: "black" },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 20, paddingHorizontal: 8, paddingVertical: 6 },
   empty: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: 20, paddingVertical: 24, paddingHorizontal: 8 },
   unavailable: { height: ROW_HEIGHT, paddingVertical: 0, lineHeight: ROW_HEIGHT },

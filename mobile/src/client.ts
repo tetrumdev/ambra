@@ -262,6 +262,15 @@ export function serverUrl(path: string) {
   return `${baseUrl}${path}${path.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(directToken)}`;
 }
 
+/**
+ * A playlist cover (ServicePlaylist.artwork) for this phone: a cover the server keeps, or a
+ * service's image, through the server's bounded thumbnail unless `full` size is wanted.
+ */
+export function playlistArtwork(provider: string, url: string, full = false) {
+  if (url.startsWith("/api/")) return serverUrl(url);
+  return full ? url : serverUrl(`/api/artwork/thumbnail?${new URLSearchParams({ provider, url })}`);
+}
+
 /** Lists use the server's bounded thumbnail instead of decoding original album artwork. */
 export function thumbnailArtwork(track: Track | null | undefined) {
   if (!track || track.provider === "local" || !track.nativeCover?.startsWith("https://")) return track?.cover || null;
@@ -535,11 +544,32 @@ let localControl: ((action: string, details: Record<string, unknown>) => boolean
  */
 let skipQueue: SessionView["queue"] | null = null;
 let unansweredSkips = 0;
+/**
+ * A change this phone made by itself (a skip its own player took) that the server learns of only
+ * from the player's next report: shown until a view arrives with this song current, or a while.
+ */
+let awaiting: { trackId: string | null; timer: ReturnType<typeof setTimeout> } | null = null;
+const AWAIT_MS = 5000;
+
+/** Shows `queue` at once, ahead of the server, as desktop's useCoreQueue does for every change. */
+function lead(queue: SessionView["queue"]) {
+  skipQueue = queue;
+  show();
+}
+function caughtUp() {
+  if (awaiting) clearTimeout(awaiting.timer);
+  awaiting = null;
+  if (unansweredSkips === 0) skipQueue = null;
+}
 
 function show() {
   shown = view && local ? { ...view, playing: local.playing, buffering: local.buffering, positionSeconds: local.positionSeconds } : view;
-  // The old song's position and length don't belong to the new one, which starts from its beginning.
-  if (shown && skipQueue) shown = { ...shown, queue: skipQueue, positionSeconds: 0, duration: 0, playing: false };
+  if (shown && skipQueue) {
+    const moved = skipQueue.current?.globalTrackId !== shown.queue.current?.globalTrackId;
+    // A new song's position and length don't belong to the old one's; this phone's own player
+    // already reports the new song's. A change that keeps the song (a reorder) moves nothing.
+    shown = { ...shown, queue: skipQueue, ...(!moved ? {} : local ? { duration: 0 } : { positionSeconds: 0, duration: 0, playing: false }) };
+  }
   for (const listener of listeners) listener();
 }
 
@@ -672,6 +702,7 @@ function accept(next: ArrivingView) {
   }
   view = { ...rest, queue };
   diag("client.view", viewFields());
+  if (awaiting && (awaiting.trackId ?? null) === (queue.current?.globalTrackId ?? null)) caughtUp();
   show();
   return true;
 }
@@ -812,8 +843,20 @@ function inOrder<T>(work: () => Promise<T>): Promise<T> {
 
 export function command(action: string, details: Record<string, unknown> = {}) {
   if (offline) return offline.command(action, details);
+  const before = skipQueue ?? view?.queue;
   const handled = localControl?.(action, details);
-  if (handled === true) return Promise.resolve();
+  if (handled === true) {
+    // This phone's player moved on by itself: show the song it is now playing straight away.
+    if ((action === "next" || action === "previous") && before) {
+      const after = skipped(before, action, action === "previous");
+      if (after !== before) {
+        if (awaiting) clearTimeout(awaiting.timer);
+        awaiting = { trackId: after.current?.globalTrackId ?? null, timer: setTimeout(() => { caughtUp(); show(); }, AWAIT_MS) };
+        lead(after);
+      }
+    }
+    return Promise.resolve();
+  }
   const settle = typeof handled === "function" ? handled : null;
   const epoch = connectionEpoch;
   const skip = (action === "next" || action === "previous") && view ? action : null;
@@ -828,7 +871,7 @@ export function command(action: string, details: Record<string, unknown> = {}) {
     if (!skip) return;
     unansweredSkips -= 1;
     // The last answer is in: the server's queue now includes every skip.
-    if (unansweredSkips === 0) { skipQueue = null; show(); }
+    if (unansweredSkips === 0 && !awaiting) { skipQueue = null; show(); }
   };
   return inOrder(async () => {
     assertConnection(epoch);
@@ -908,6 +951,20 @@ export function changeQueue(change: (queue: QueueSnapshot, revision: number) => 
   const held = play ? localControl?.("startTrack", {}) : false;
   const settle = typeof held === "function" ? held : null;
   const epoch = connectionEpoch;
+  // Shown at once, as desktop does: the chosen song is on screen before the server has answered.
+  let previewed = false;
+  if (view) {
+    try {
+      lead(change(skipQueue ?? view.queue, view.queueRevision));
+      unansweredSkips += 1;
+      previewed = true;
+    } catch { /* A change that can't apply yet is shown once the server takes it. */ }
+  }
+  const answered = () => {
+    if (!previewed) return;
+    unansweredSkips -= 1;
+    if (unansweredSkips === 0 && !awaiting) { skipQueue = null; show(); }
+  };
   return inOrder(async () => {
     assertConnection(epoch);
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -929,7 +986,7 @@ export function changeQueue(change: (queue: QueueSnapshot, revision: number) => 
       }
     }
     throw new Error("The queue keeps changing on another device. Please try again.");
-  }).then(() => { settle?.(view); }, reason => { settle?.(null); return offlineInstead(reason, session => session.change(change, play)); });
+  }).then(() => { answered(); settle?.(view); }, reason => { answered(); settle?.(null); return offlineInstead(reason, session => session.change(change, play)); });
 }
 
 export type MobilePlaylist = { id: string; name: string; trackIds: string[]; packages?: string[][] };

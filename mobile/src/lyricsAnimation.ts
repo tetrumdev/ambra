@@ -1,6 +1,6 @@
 import { advanceSpring, DOT_EXIT_MS, letterSprings, letterVisuals, RIPPLE_MAX_LINES, RIPPLE_STAGGER_MS, rippleSpring, type LetterMotion, type Spring } from "../../desktop/src/utils/lyricsMotion";
 
-export const lyricFontSize = (width: number) => Math.min(48, Math.max(34, width * 0.1)) * 1.15 * 0.95;
+export const lyricFontSize = (width: number) => Math.min(48, Math.max(34, width * 0.1)) * 1.15 * 0.855;
 
 /** Small position reports correct the running clock without moving a sung letter backward. */
 export function lyricClockStep(current: number, sampled: number, seconds: number, playing: boolean) {
@@ -63,9 +63,25 @@ export function advanceNativeLetter(letter: NativeLetter, time: number, active: 
 }
 
 export type LyricScrollGoal = { offset: number; focus: number; origin: number; epoch: number; snap: boolean };
-export type LyricRipple = Spring & { goal: number; pending: number; releaseAt: number; epoch: number };
+/** `gap` is how far an open instrumental break above pushes the row down, drawn as a transform so the layout never moves. */
+export type LyricRipple = Spring & { goal: number; pending: number; releaseAt: number; epoch: number; gap: number };
 export type LyricScrollMotion = { offset: number; ripples: LyricRipple[] };
-export const lyricRipple = (): LyricRipple => ({ value: 0, velocity: 0, goal: 0, pending: 0, releaseAt: 0, epoch: -1 });
+export const lyricRipple = (): LyricRipple => ({ value: 0, velocity: 0, goal: 0, pending: 0, releaseAt: 0, epoch: -1, gap: 0 });
+
+/**
+ * Desktop's break slot: it opens and closes in one step, and each row below is first drawn where
+ * it was, then glides to its new place on its ripple spring.
+ */
+export function openLyricPause(state: LyricScrollMotion, pauses: boolean[], focus: number, slot: number) {
+  "worklet";
+  const open = pauses[focus] ? focus : -1;
+  for (let index = 0; index < state.ripples.length; index++) {
+    const ripple = state.ripples[index];
+    const gap = open >= 0 && index > open ? slot : 0;
+    ripple.value += gap - ripple.gap;
+    ripple.gap = gap;
+  }
+}
 
 /** Settled rows need no new shared snapshot or native view updates until the next target. */
 export function lyricScrollSettled(state: LyricScrollMotion, target: LyricScrollGoal) {
