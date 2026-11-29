@@ -51,6 +51,8 @@ export function SearchScreen() {
   const list = useRef<FlatList<Track>>(null);
   const bar = useScrollFrame();
   const front = useFrontPageScroll(list);
+  // Arriving at Search is arriving to type; leaving it puts the keyboard away.
+  useEffect(() => { if (front) input.current?.focus(); else input.current?.blur(); }, [front]);
   const focus = useAnimatedValue(0);
   useEffect(() => { Animated.spring(focus, { toValue: focused ? 1 : 0, damping: 22, stiffness: 260, mass: 0.7, useNativeDriver: true }).start(); }, [focused, focus]);
   const searchKey = JSON.stringify([query.trim(), selected, provider, attempt]);
@@ -73,7 +75,9 @@ export function SearchScreen() {
   const play = useCallback((index: number) => {
     const { entries, results } = latest.current;
     const view = sessionView();
-    run(() => currentTrack(view)?.globalId === results[index]?.globalId ? command(view?.playing ? "pause" : "play") : changeQueue(queue => playEntries(queue, entries.slice(index), results), true));
+    // Just this song, ahead of whatever was already up next: the results after it aren't a playlist.
+    run(() => currentTrack(view)?.globalId === results[index]?.globalId ? command(view?.playing ? "pause" : "play")
+      : changeQueue(queue => ({ ...playEntries(queue, entries.slice(index, index + 1), results), upcoming: queue.upcoming }), true));
   }, [run]);
   const menu = useCallback((index: number, frame: Frame) => {
     const { entries, results } = latest.current;
