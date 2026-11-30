@@ -1,5 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Animated as RNAnimated, BackHandler, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { BlurView } from "expo-blur";
+import { Animated as RNAnimated, BackHandler, Platform, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { FadeIn, FadeOut, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -364,6 +365,7 @@ export function ToastHost({ bottom }: { bottom: number }) {
   if (!current) return null;
   return (
     <Animated.View key={current.id} entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} pointerEvents="none" style={[styles.toast, { bottom }]}>
+      {Platform.OS === "ios" && <BlurView tint="dark" intensity={40} style={StyleSheet.absoluteFill} />}
       <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.toastText, current.error && { color: colors.error }]}>{current.text}</Text>
     </Animated.View>
   );
@@ -426,6 +428,6 @@ const styles = StyleSheet.create({
   // Kept centred, clear of the buttons on the right.
   compactTitleNarrow: { left: 104, right: 104 },
   compactTitle: { position: "absolute", left: 60, right: 60, textAlign: "center", color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "600" },
-  toast: { position: "absolute", alignSelf: "center", backgroundColor: glass.panel, borderColor: glass.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 10, maxWidth: "90%" },
+  toast: { position: "absolute", alignSelf: "center", backgroundColor: glass.panel, borderColor: glass.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 10, maxWidth: "90%", overflow: "hidden" },
   toastText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", textAlign: "center" },
 });

@@ -1392,7 +1392,7 @@ async fn set_outputs(core: &Core, outputs: Vec<Output>) {
 }
 
 /// What the session plays on once its output is gone for good (it left, or stayed out of reach
-/// past the grace a phone between networks gets): the rest of its group still online, else the
+/// while playing past the grace a phone between networks gets): the rest of its group still online, else the
 /// app that came online most recently and isn't playing for another session. So opening Ambra
 /// on a phone while the computer that played is off moves the session to the phone.
 async fn replacement_outputs(core: &Core, output: &Output) -> Option<Vec<Output>> {
@@ -1401,6 +1401,11 @@ async fn replacement_outputs(core: &Core, output: &Output) -> Option<Vec<Output>
     let unheard_since_start = endpoints.name(&output.endpoint_id).await.is_none()
         && sessions.opened_at.elapsed() < crate::endpoints::RECONNECT_GRACE;
     if unheard_since_start || endpoints.online(&output.endpoint_id).await || endpoints.reconnecting(&output.endpoint_id).await {
+        return None;
+    }
+    // A paused output that fell quiet is most likely a phone asleep in a pocket (iOS suspends an
+    // app with nothing playing): it keeps the session until it says it's leaving or another is chosen.
+    if !core.transport().playing && !endpoints.departed(&output.endpoint_id).await {
         return None;
     }
     let followers: Vec<Output> = core.transport().followers.iter().map(|follower| follower.output.clone()).collect();

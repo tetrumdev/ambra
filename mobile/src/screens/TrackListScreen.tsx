@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { boundRows } from "../TrackBrowser";
 import { useTrackMenus, type RemoveAction } from "../TrackMenus";
 import { ReorderRow, moved, rowKeys, useOptimisticOrder, useReorder, type RowReorder } from "../reorder";
-import type { SwipeAction } from "../shell/SwipeRow";
+import type { Swipes } from "../shell/SwipeRow";
 import { useSettled } from "../shell/chrome";
 import { CardArt } from "./Cards";
 
@@ -75,7 +75,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     : shown.map((track, index) => ({ globalTrackId: track.globalId, source: { kind: source.kind, id: source.id, entryId: index + 1 } })),
   [shown, packages, source.kind, source.id, title]);
   const bound = useMemo(() => boundRows(packages ? { playlist: { id: source.id, name: title, trackIds: shown.map(track => track.globalId), packages }, tracks: shown } : null), [packages, shown, source.id, title]);
-  const { openSong, enqueue } = useTrackMenus(remove);
+  const { openSong, swipes: songSwipes } = useTrackMenus(remove);
   const list = useRef<FlatList<Track>>(null);
   // Rows are one height, so the list's whole length is known before they're drawn.
   const [frame, setFrame] = useState({ header: 0, viewport: 0 });
@@ -114,10 +114,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     const row = <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} bound={latest.current.bound.get(track.globalId)} onPress={noop} onMenu={noop} />;
     openSong(index, entries, shown, frame, row);
   }, [openSong]);
-  const swipes = useCallback((index: number) => ({
-    start: { icon: "playNext" as const, label: "Play Next", run: () => enqueue(index, latest.current.entries, latest.current.shown, true) },
-    end: { icon: "addToQueue" as const, label: "Queue", run: () => enqueue(index, latest.current.entries, latest.current.shown, false) },
-  }), [enqueue]);
+  const swipes = useCallback((index: number) => songSwipes(index, latest.current.entries, latest.current.shown), [songSwipes]);
 
   const play = (shuffle: boolean) => {
     // Shuffled once, so a conflict retry keeps the same order.
@@ -224,10 +221,9 @@ const styles = StyleSheet.create({
 const PlaylistRow = memo(function PlaylistRow({ track, index, active, playing, bound, reorder, onPress, onMenu, swipes }: {
   track: Track; index: number; active: boolean; playing: boolean; bound?: Bound; reorder?: RowReorder;
   onPress: (index: number) => void; onMenu: (index: number, frame: Frame) => void;
-  swipes: (index: number) => { start: SwipeAction; end: SwipeAction };
+  swipes: (index: number) => Swipes;
 }) {
-  const swipe = swipes(index);
   return <ReorderRow index={index} reorder={reorder} onHold={onMenu}>
-    <TrackRow track={track} index={index} active={active} playing={playing} bound={bound} onPress={onPress} onMenu={onMenu} swipeStart={swipe.start} swipeEnd={swipe.end} />
+    <TrackRow track={track} index={index} active={active} playing={playing} bound={bound} onPress={onPress} onMenu={onMenu} swipes={() => swipes(index)} />
   </ReorderRow>;
 });

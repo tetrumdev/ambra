@@ -44,7 +44,7 @@ export function SearchScreen() {
   const provider = filter !== "all" && !selected[filter] ? "all" : filter;
   const [response, setResponse] = useState({ key: "", snapshot: empty });
   const [attempt, setAttempt] = useState(0);
-  const { openSong, enqueue } = useTrackMenus();
+  const { openSong, swipes } = useTrackMenus();
   const session = useRef<SearchSession | null>(null);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const scroll = useAnimatedValue(0);
@@ -106,8 +106,7 @@ export function SearchScreen() {
       extraData={`${nowId}:${playing}`} initialNumToRender={12} maxToRenderPerBatch={8}
       renderItem={({ item, index }) => withSections(index, <ReorderRow index={index} onHold={menu}><TrackRow track={item} index={index} active={nowId === item.globalId} playing={nowId === item.globalId && playing} detail={musicProviderName(item.provider)}
         onPress={play} onMenu={menu}
-        swipeStart={{ icon: "playNext", label: "Play Next", run: () => enqueue(index, latest.current.entries, latest.current.results, true) }}
-        swipeEnd={{ icon: "addToQueue", label: "Queue", run: () => enqueue(index, latest.current.entries, latest.current.results, false) }} /></ReorderRow>)}
+        swipes={() => swipes(index, latest.current.entries, latest.current.results)} /></ReorderRow>)}
       onEndReached={() => { if (snapshot.hasMore && !snapshot.isSearching) void session.current?.loadMore(); }} onEndReachedThreshold={0.5}
       ListHeaderComponent={<View>
         {snapshot.error ? <View style={styles.notice}><Text accessibilityRole="alert" style={styles.error}>{snapshot.error}</Text>{snapshot.canRetry && <Touchable accessibilityRole="button" onPress={() => setAttempt(value => value + 1)} style={styles.retry}><Text style={styles.retryText}>Retry search</Text></Touchable>}</View> : null}

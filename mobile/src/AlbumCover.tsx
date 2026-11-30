@@ -8,7 +8,8 @@ import Animated, {
   type AnimatedStyle,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import type { Track } from "./client";
+import { coverRim } from "../../desktop/src/utils/artworkPalette";
+import { coverPalette, type Track } from "./client";
 import {
   COVER_SCALE,
   COVER_TRAVEL,
@@ -83,6 +84,47 @@ function CoverLayer({
       </Animated.View>
     </Animated.View>
   );
+}
+
+const rgb = (tint: number[]) => tint.map(channel => Math.round(channel * 255)).join(", ");
+const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length);
+
+/**
+ * Desktop's rim glow (BigscreenArtwork.css, coverRim): a soft shadow under a cover lighter than
+ * the swirl, a soft halo around a darker one, tinted with the swirl's hue, so the cover always
+ * lifts off a field drawn from its own colors.
+ * shortcut: one strength per tone for the whole rim (desktop varies it by angle with a conic mask,
+ * which React Native can't draw); upgrade with per-side masked layers if mixed rims look off.
+ */
+function CoverGlow({ track, cornerStyle }: { track: Track | null; cornerStyle?: StyleProp<AnimatedStyle<ViewStyle>> }) {
+  const [rim, setRim] = useState<{ shadow: string; halo: string } | null>(null);
+  const shadow = useSharedValue(0);
+  const halo = useSharedValue(0);
+  const provider = track?.provider;
+  const nativeCover = track?.nativeCover;
+  const artwork = track?.cover;
+  useEffect(() => {
+    if (!provider) { shadow.set(withTiming(0, { duration: 600 })); halo.set(withTiming(0, { duration: 600 })); return; }
+    let cancelled = false;
+    void coverPalette(provider, nativeCover ?? null, artwork).then(palette => {
+      if (cancelled || !palette) return;
+      const next = coverRim(palette);
+      setRim({ shadow: rgb(next.shadowTint), halo: rgb(next.haloTint) });
+      shadow.set(withTiming(mean(next.shadow), { duration: 600 }));
+      halo.set(withTiming(mean(next.halo), { duration: 600 }));
+    });
+    return () => { cancelled = true; };
+  }, [provider, nativeCover, artwork, shadow, halo]);
+  const shadowStyle = useAnimatedStyle(() => ({ opacity: shadow.get() }));
+  const haloStyle = useAnimatedStyle(() => ({ opacity: halo.get() }));
+  if (!rim) return null;
+  return <>
+    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glow, cornerStyle, shadowStyle,
+      { boxShadow: `0 4px 16px rgba(${rim.shadow}, 0.3), 0 18px 60px rgba(${rim.shadow}, 0.42)` }]} />
+    {/* Wide and starting just inside the cover, so it never hugs the rim as a band. */}
+    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glow, cornerStyle, haloStyle,
+      { boxShadow: `0 0 48px -8px rgba(${rim.halo}, 0.2), 0 6px 100px -12px rgba(${rim.halo}, 0.16)` }]} />
+  </>;
 }
 
 /** One cover in both player sizes: directional slide for albums, fade for sharper copies. */
@@ -229,20 +271,20 @@ export function AlbumCover({
     }
   }, [layers]);
 
-  return layers.map((layer) => (
-    <CoverLayer key={layer.id} layer={layer} size={size} drop={drop} cornerStyle={cornerStyle} />
-  ));
+  return <>
+    <CoverGlow track={track} cornerStyle={cornerStyle} />
+    {layers.map((layer) => (
+      <CoverLayer key={layer.id} layer={layer} size={size} drop={drop} cornerStyle={cornerStyle} />
+    ))}
+  </>;
 }
 
 const styles = StyleSheet.create({
   shadow: {
     borderRadius: 15,
     backgroundColor: "black",
-    shadowColor: "black",
-    shadowOpacity: 0.35,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 12 },
   },
+  glow: { borderRadius: 15 },
   clip: {
     flex: 1,
     overflow: "hidden",
