@@ -1,4 +1,4 @@
-/* A sidebar's drag handle (SidebarResize.tsx), along its inner edge, lit while used. */
+/* A sidebar's drag handle (SidebarResize.tsx), along its inner edge; its divider lights while used. */
 .sidebarResize {
     position: absolute;
     top: 0;
@@ -19,26 +19,27 @@
 
 .sidebarResize::after {
     position: absolute;
-    top: calc(50% - 16px);
-    width: 3px;
-    height: 32px;
-    border-radius: var(--radius-pill);
+    top: 0;
+    bottom: 0;
+    width: 1px;
     background: transparent;
     content: "";
     pointer-events: none;
     transition: background-color var(--motion-feedback);
 }
 
+/* Lit over the sidebar's own divider, like a column's resize line (TrackColumnHeader.css). The
+   queue's border sits just outside the handle's box; the library sidebar's is its last pixel. */
 .sidebarResize[data-edge="left"]::after {
-    left: 3px;
+    left: -1px;
 }
 
 .sidebarResize[data-edge="right"]::after {
-    right: 3px;
+    right: 0;
 }
 
 .sidebarResize:is(:hover, :focus-visible, [data-resizing])::after {
-    background: var(--ink-secondary);
+    background: var(--border-control);
 }
 
 :root:has(.sidebarResize[data-resizing]) * {

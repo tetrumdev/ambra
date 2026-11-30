@@ -290,6 +290,22 @@
     align-items: center;
 }
 
+.playlistEditCover {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-bottom: 10px;
+}
+
+.playlistEditCover :is(img, .playlistEditCoverEmpty) {
+    flex: none;
+    width: 56px;
+    height: 56px;
+    border-radius: var(--radius-sm);
+    object-fit: cover;
+    background: var(--surface-field);
+}
+
 .playlistEditButtons {
     display: flex;
     gap: var(--space-2);
@@ -337,25 +353,9 @@
     opacity: 0.4;
 }
 
-.sidebarPlaylistRow[data-drop-position] {
-    position: relative;
-}
-
-.sidebarPlaylistRow[data-drop-position]::before {
-    position: absolute;
-    right: 12px;
-    left: 0;
-    height: 2px;
-    border-radius: 2px;
-    background: var(--ink);
-    content: "";
-    pointer-events: none;
-}
-
-.sidebarPlaylistRow[data-drop-position="before"]::before {
-    top: -1px;
-}
-
-.sidebarPlaylistRow[data-drop-position="after"]::before {
-    bottom: -1px;
+/* Its slot stays open while its copy (utils/dragGhost) is carried and set down; it can still be grabbed. */
+.sidebarPlaylistRow[data-carried="true"] {
+    opacity: 0;
+    /* Gone at once as its copy lifts off, not faded under it. */
+    transition: none;
 }

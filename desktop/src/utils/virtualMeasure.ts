@@ -22,6 +22,19 @@ function pixels(value: string) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/**
+ * Where an element's top is on screen without its transform: rows moved or swelled for a moment
+ * (a reorder making room, a set-down's ripple, a hover) must not change the list's geometry.
+ */
+function layoutTop(element: HTMLElement) {
+  const top = element.getBoundingClientRect().top;
+  const style = getComputedStyle(element);
+  if (!style.transform || style.transform === "none") return top;
+  const matrix = new DOMMatrixReadOnly(style.transform);
+  const originY = pixels(style.transformOrigin.split(" ")[1] ?? "0");
+  return top - matrix.f - (1 - matrix.d) * originY;
+}
+
 export const domMeasurer: Measurer = {
   findScroller(container) {
     for (let element: HTMLElement | null = container; element; element = element.parentElement) {
@@ -48,13 +61,12 @@ export const domMeasurer: Measurer = {
     const columns = style.display === "grid" ? countGridColumns(style.gridTemplateColumns) : 1;
     // `row-gap` is "normal" (NaN) for block and flex-column lists.
     const rowGap = pixels(style.rowGap);
-    const firstRect = first.getBoundingClientRect();
     // Prefer the real distance between two rows: it includes margins and borders
     // that a bare height would miss.
     const next = items[columns];
     const rowHeight = next
-      ? next.getBoundingClientRect().top - firstRect.top - rowGap
-      : firstRect.height;
+      ? layoutTop(next) - layoutTop(first) - rowGap
+      : first.offsetHeight;
 
     const scrollerTop = scroller instanceof Window ? 0 : scroller.getBoundingClientRect().top;
     const scrolled = scroller instanceof Window ? scroller.scrollY : scroller.scrollTop;
@@ -62,7 +74,7 @@ export const domMeasurer: Measurer = {
       rowHeight,
       rowGap,
       columns,
-      offset: listStart.getBoundingClientRect().top - scrollerTop + scrolled,
+      offset: layoutTop(listStart) - scrollerTop + scrolled,
     };
   },
 };

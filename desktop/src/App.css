@@ -329,6 +329,8 @@ button img {
 /* The library sidebar's drag handle (SidebarResize), on the column's edge, gone with the column. */
 .appScreen > .sidebarResize {
     right: auto;
+    /* Stops at the now-playing bar rather than crossing it. */
+    bottom: var(--player-height);
     left: calc(var(--library-sidebar-width, 230px) - 10px);
     z-index: 11;
 }
