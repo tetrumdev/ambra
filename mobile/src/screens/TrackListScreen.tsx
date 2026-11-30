@@ -65,14 +65,18 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   const enabled = useSyncExternalStore(subscribeServicePreferences, servicePreferences);
   const [refreshing, setRefreshing] = useState(false);
   const scroll = useAnimatedValue(0);
-  // A drop shows at once; the saved order replaces it when it arrives.
-  const [dropped, setDropped] = useState<{ base: Track[]; ids: string[] } | null>(null);
+  // A drop shows at once and holds until the saved order matches it, so a stale refresh in between never shows.
+  const [dropped, setDropped] = useState<string[] | null>(null);
+  const visible = useMemo(() => tracks.filter(track => serviceAllowed(track.provider, enabled)), [tracks, enabled]);
   const shown = useMemo(() => {
-    const visible = tracks.filter(track => serviceAllowed(track.provider, enabled));
-    if (dropped?.base !== tracks) return visible;
+    if (!dropped) return visible;
     const byId = new Map(visible.map(track => [track.globalId, track]));
-    return dropped.ids.flatMap(id => byId.get(id) ?? []);
-  }, [tracks, enabled, dropped]);
+    const held = dropped.flatMap(id => byId.get(id) ?? []);
+    // Songs added or removed meanwhile: the list's own order wins.
+    return held.length === visible.length && dropped.length === visible.length ? held : visible;
+  }, [visible, dropped]);
+  // Caught up: let go of the held order, so a later change from elsewhere shows.
+  if (dropped && shown.every((track, index) => track === visible[index])) setDropped(null);
   const entries = useMemo<QueueItem[]>(() => packages
     ? playlistEntries({ id: source.id, name: title, trackIds: shown.map(track => track.globalId), packages }, shown)
     : shown.map((track, index) => ({ globalTrackId: track.globalId, source: { kind: source.kind, id: source.id, entryId: index + 1 } })),
@@ -91,15 +95,15 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     count: shown.length,
     onMove: (from, to) => {
       const ids = moved(shown.map(track => track.globalId), from, to);
-      setDropped({ base: tracks, ids });
-      run(() => onReorder!(ids), undefined, false);
+      setDropped(ids);
+      run(() => onReorder!(ids).catch(error => { setDropped(current => current === ids ? null : current); throw error; }), undefined, false);
     },
     renderLifted: index => shown[index] ? <TrackRow track={shown[index]} index={index} active={nowId === shown[index].globalId} playing={playing} bound={bound.get(shown[index].globalId)} onPress={noop} onMenu={noop} /> : null,
   });
 
   // What a row needs of the reorder never changes, so rows can skip redrawing.
-  const { from, to, controller } = reorder;
-  const rowReorder = useMemo(() => ({ from, to, controller }), [from, to, controller]);
+  const { from, to, controller, ripple } = reorder;
+  const rowReorder = useMemo(() => ({ from, to, controller, ripple }), [from, to, controller, ripple]);
   // Rows keep stable handlers, so a session update only redraws the rows whose state changed.
   const latest = useRef({ entries, shown, bound });
   useLayoutEffect(() => { latest.current = { entries, shown, bound }; });

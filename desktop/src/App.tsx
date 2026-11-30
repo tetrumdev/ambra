@@ -1,3 +1,4 @@
+import { coverDataUrl } from "./utils/coverImage";
 import { isDownloadedOnServer, offlineSource, removeLocalDownloads, removeServerDownloads, useDownloadedTracks } from "./utils/offlineDownloads";
 import { isDeviceTrack } from "./utils/nativeAudioSource";
 import { DownloadDialog } from "./components/DownloadDialog";
@@ -434,6 +435,12 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
     if (id) selectPlaylist(id);
   };
   const isServicePlaylist = (id: string) => servicePlaylistStore.playlists.some(playlist => playlist.id === id);
+  // An image that can't be read leaves the cover as it was.
+  const changeAmbraCover = async (id: string, image: Blob | null) => {
+    const cover = image ? await coverDataUrl(image).catch(() => null) : null;
+    if (image && !cover) return false;
+    return playlistStore.setCover(id, cover);
+  };
   const renamePlaylist = (id: string, name: string) =>
     isServicePlaylist(id) ? servicePlaylistStore.rename(id, name) : playlistStore.rename(id, name);
   const deletePlaylist = async (id: string) => {
@@ -756,8 +763,10 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
             savedTrackIds={libraryTrackIds}
             addToLibrary={id => { const track = baseCollectionTracks.find(track => track.globalId === id); if (track) addEntityTrack(track); }}
             onImprove={selectedPlaylist.provider ? undefined : () => playlistImprovement.improve(selectedPlaylist.id)}
-            onChangeCover={selectedPlaylist.provider && !mix && (selectedPlaylist.provider !== "spotify" || selectedPlaylist.editable)
-              ? image => void servicePlaylistStore.setCover(selectedPlaylist.id, image) : undefined}
+            onChangeCover={mix ? undefined
+              : !selectedPlaylist.provider ? image => void changeAmbraCover(selectedPlaylist.id, image)
+              : selectedPlaylist.provider !== "spotify" || selectedPlaylist.editable
+                ? image => void servicePlaylistStore.setCover(selectedPlaylist.id, image) : undefined}
             improvementProgress={playlistImprovement.progress}
             improvementReport={playlistImprovement.reports[selectedPlaylist.id]}
             onExit={playlistImprovement.clear}

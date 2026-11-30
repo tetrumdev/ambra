@@ -1,8 +1,81 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { moveTrackId, type DropPosition } from "../utils/trackCollectionOrder";
 import { haptic } from "../utils/haptics";
+import { liftRow, type Ghost } from "../utils/dragGhost";
 
 type DropTarget = { trackId: string; position: DropPosition };
+
+/** If the list never takes a drop's order (it failed), the row goes back after this. */
+const DROP_TIMEOUT_MS = 4000;
+
+/**
+ * A set-down sends a ripple through the list: each row swells a touch and settles, a beat after
+ * the one nearer the drop, smaller the further out it is, until it fades away.
+ */
+function ripple(row: HTMLElement) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const rows = Array.from(row.parentElement?.children ?? []).filter((element): element is HTMLElement => element instanceof HTMLElement && "trackId" in element.dataset);
+  const origin = rows.indexOf(row);
+  rows.forEach((element, index) => {
+    const distance = Math.abs(index - origin);
+    const size = 0.014 * Math.exp(-distance / 2.5);
+    if (size < 0.0015) return;
+    element.animate([
+      { transform: "scale(1)" },
+      { transform: `scale(${1 + size})`, offset: 0.25 },
+      { transform: `scale(${1 - size * 0.35})`, offset: 0.6 },
+      { transform: "scale(1)" },
+    ], { duration: 620 + distance * 40, delay: distance * 45, easing: "cubic-bezier(0.33, 0, 0.2, 1)" });
+  });
+}
+
+/** How the other rows part to make room for the carried one, and close up again. */
+const SHIFT_TRANSITION = "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+/** How long an edit is shown before its list confirms it; past this the list's own order shows again. */
+const OPTIMISTIC_MS = 10000;
+
+/** Keeps a row hidden while its carried copy sets down over it, then shows it again. */
+function setDown(ghost: Ghost, row: HTMLElement | null, flying: Set<Ghost>) {
+  flying.add(ghost);
+  const done = () => {
+    flying.delete(ghost);
+    if (!row) return;
+    // Shown in the same frame the copy goes: the row's hover fade (interaction.css) mustn't fade it in.
+    row.style.transition = "none";
+    delete row.dataset.carried;
+    void row.offsetHeight;
+    row.style.transition = "";
+    ripple(row);
+  };
+  if (!row) { ghost.land(null, done); return; }
+  row.dataset.carried = "true";
+  haptic("levelChange");
+  ghost.land(row.getBoundingClientRect(), done);
+}
+
+/**
+ * `items` in the order last dropped, until the list itself catches up, so a drop shows at once and
+ * the next drag starts from it even while the edit is still being saved.
+ */
+export function useOptimisticOrder<T>(items: T[], idOf: (item: T) => string, reorder: ((ids: string[]) => void) | undefined) {
+  const [pending, setPending] = useState<string[] | null>(null);
+  const ordered = useMemo(() => {
+    if (!pending) return items;
+    const byId = new Map(items.map(item => [idOf(item), item]));
+    const held = pending.flatMap(id => byId.get(id) ?? []);
+    // Songs added or removed meanwhile: the list's own order wins.
+    return held.length === items.length && pending.length === items.length ? held : items;
+  }, [items, pending, idOf]);
+  // Caught up (or overtaken): let go, so later changes from elsewhere show.
+  if (pending && ordered.every((item, index) => item === items[index])) setPending(null);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => setPending(null), OPTIMISTIC_MS);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
+  const apply = useMemo(() => reorder && ((ids: string[]) => { setPending(ids); reorder(ids); }), [reorder]);
+  return [ordered, apply] as const;
+}
 
 /** Custom drop rules, such as packaged songs moving together; by default any row takes a drop. */
 export type ReorderRules = {
@@ -26,8 +99,43 @@ export function useTrackReorder(
   const cleanup = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
   const [draggedTrackId, setDraggedTrackId] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
-  useEffect(() => () => cleanup.current?.(), []);
+  /** A dropped row floating where it was let go, until the list takes its new order. */
+  const landing = useRef<{ ghost: Ghost; find: () => HTMLElement | null; timer: number } | null>(null);
+  /** The copy being carried, so it never outlives the list. */
+  const carried = useRef<Ghost | null>(null);
+  /** Copies still setting down; grabbing again ends them at once. */
+  const flying = useRef(new Set<Ghost>());
+  /** Rows moved aside for the carried one, and by how much. */
+  const shifted = useRef(new Map<HTMLElement, number>());
+  const clearShifts = useCallback((animate: boolean) => {
+    for (const row of shifted.current.keys()) {
+      row.style.transition = animate ? SHIFT_TRANSITION : "none";
+      row.style.transform = "";
+      if (animate) window.setTimeout(() => { if (!row.style.transform) row.style.transition = ""; }, 260);
+    }
+    if (!animate) {
+      void document.body.offsetHeight;
+      for (const row of shifted.current.keys()) row.style.transition = "";
+    }
+    shifted.current.clear();
+  }, []);
+  const land = useCallback(() => {
+    const pending = landing.current;
+    if (!pending) return;
+    landing.current = null;
+    window.clearTimeout(pending.timer);
+    // The rows already stand where the new order puts them; they drop their offsets as it's drawn.
+    clearShifts(false);
+    setDown(pending.ghost, pending.find(), flying.current);
+  }, [clearShifts]);
+  // The copy sets down in the same frame the list draws its new order, so nothing jumps.
+  useLayoutEffect(land, [trackIds, land]);
+  useEffect(() => () => {
+    cleanup.current?.();
+    landing.current = null;
+    carried.current?.remove();
+    for (const ghost of flying.current) ghost.finish();
+  }, []);
 
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>, index: number) => {
     suppressClick.current = false;
@@ -40,6 +148,8 @@ export function useTrackReorder(
     const sourceId = latest.current.trackIds[index];
     if (!container || !sourceId) return;
     cleanup.current?.();
+    land();
+    for (const ghost of [...flying.current]) ghost.finish();
     const scroller = latest.current.scrollRef?.current ?? container;
     const scope = latest.current.dropScopeRef?.current ?? container;
 
@@ -51,6 +161,7 @@ export function useTrackReorder(
     let dragging = false;
     let destination: DropTarget | null = null;
     let frame = 0;
+    let ghost: Ghost | null = null;
     const previousScrollBehavior = scroller.style.scrollBehavior;
 
     function scrollViewport() {
@@ -76,7 +187,31 @@ export function useTrackReorder(
       };
     }
 
-    // Where the drop line sits: after one row and before the next are the same line.
+    /** Moves the other rows to where `next` would put them, opening a gap where the carried row would land. */
+    function makeRoom(next: string[] | null) {
+      const height = row.offsetHeight;
+      const now = new Map(latest.current.trackIds.map((id, index) => [id, index]));
+      const then = next ? new Map(next.map((id, index) => [id, index])) : null;
+      for (const element of Array.from(container!.children) as HTMLElement[]) {
+        const id = element.dataset.trackId;
+        if (!id || element === row) continue;
+        const from = now.get(id);
+        const to = then?.get(id);
+        const shift = from === undefined || to === undefined ? 0 : (to - from) * height;
+        if (shift === (shifted.current.get(element) ?? 0)) continue;
+        element.style.transition = SHIFT_TRANSITION;
+        element.style.transform = shift ? `translateY(${shift}px)` : "";
+        if (shift) shifted.current.set(element, shift); else shifted.current.delete(element);
+      }
+    }
+
+    function orderFor(target: DropTarget | null) {
+      if (!target) return null;
+      const { trackIds, rules } = latest.current;
+      return rules ? rules.move(trackIds, sourceId, target) : moveTrackId(trackIds, sourceId, target.trackId, target.position);
+    }
+
+    // Where the carried row would go: after one row and before the next are the same place.
     function lineOf(target: DropTarget | null) {
       if (!target) return null;
       const index = latest.current.trackIds.indexOf(target.trackId);
@@ -90,21 +225,29 @@ export function useTrackReorder(
       const pointX = Math.min(Math.max(x, bounds.left + 1), bounds.right - 1);
       const pointY = Math.min(Math.max(y, bounds.top + 1), bounds.bottom - 1);
       const over = bounds.right > bounds.left && bounds.bottom > bounds.top
-        ? document.elementFromPoint(pointX, pointY)?.closest<HTMLElement>("[data-track-id]") : null;
+        ? document.elementFromPoint(pointX, pointY)?.closest<HTMLElement>("[data-track-id]") ?? null : null;
+      const rules = latest.current.rules;
       destination = null;
-      if (over && (scope === container ? over.parentElement === container : scope.contains(over)) && over.dataset.trackId !== sourceId) {
-        const rect = over.getBoundingClientRect();
-        destination = {
-          trackId: over.dataset.trackId!,
-          position: pointY < rect.top + rect.height / 2 ? "before" : "after",
-        };
-        const rules = latest.current.rules;
-        if (rules) destination = rules.resolve(sourceId, destination);
+      if (over && over.parentElement !== container) {
+        // Another list in scope: before or after the row under the pointer.
+        if (scope !== container && scope.contains(over) && over.dataset.trackId !== sourceId) {
+          const rect = over.getBoundingClientRect();
+          destination = { trackId: over.dataset.trackId!, position: pointY < rect.top + rect.height / 2 ? "before" : "after" };
+        }
+      } else {
+        // Its own list: the slot under the pointer, counted in row heights from the carried row's own
+        // slot (it never moves). Rows sliding aside, even mid-slide, can't change it, as on mobile.
+        const { trackIds } = latest.current;
+        const from = trackIds.indexOf(sourceId);
+        const own = row.getBoundingClientRect();
+        const to = Math.max(0, Math.min(trackIds.length - 1, from + Math.floor((pointY - own.top) / Math.max(1, own.height))));
+        if (from >= 0 && to !== from) destination = { trackId: trackIds[to], position: to > from ? "after" : "before" };
       }
-      const next = destination;
-      // A tick each time the line moves past a song.
-      if (next && lineOf(next) !== line) haptic();
-      setDropTarget(current => current?.trackId === next?.trackId && current?.position === next?.position ? current : next);
+      if (destination && rules) destination = rules.resolve(sourceId, destination);
+      // A tick each time the carried row passes a song.
+      if (destination && lineOf(destination) !== line) haptic();
+      // Every time, so rows scrolled into view stand aside too.
+      makeRoom(orderFor(destination));
     }
 
     function scrollAtEdge() {
@@ -133,8 +276,14 @@ export function useTrackReorder(
         document.documentElement.dataset.trackReordering = "true";
         setDraggedTrackId(sourceId);
         latest.current.onStart();
+        carried.current?.remove();
+        for (const element of Array.from(container!.children)) for (const animation of element.getAnimations()) animation.cancel();
+        ghost = carried.current = liftRow(row, startX, startY);
+        row.dataset.carried = "true";
+        haptic("generic");
         frame = requestAnimationFrame(scrollAtEdge);
       }
+      ghost?.follow(x, y);
       updateDestination();
     }
 
@@ -155,8 +304,13 @@ export function useTrackReorder(
     function stop() {
       dispose();
       setDraggedTrackId(null);
-      setDropTarget(null);
       // Keep the synthetic click suppressed until the next pointer press.
+    }
+
+    /** Back into its own slot, from wherever it was carried. */
+    function putBack() {
+      clearShifts(true);
+      if (ghost) setDown(ghost, row.isConnected ? row : null, flying.current);
     }
 
     function finish(upEvent: PointerEvent) {
@@ -166,19 +320,21 @@ export function useTrackReorder(
       if (dragging) updateDestination();
       const dropped = destination;
       stop();
-      if (dragging && dropped) {
-        const { trackIds, rules } = latest.current;
-        latest.current.reorderTracks?.(rules
-          ? rules.move(trackIds, sourceId, dropped)
-          : moveTrackId(trackIds, sourceId, dropped.trackId, dropped.position));
-      }
+      if (!dragging) return;
+      const { trackIds } = latest.current;
+      const next = orderFor(dropped);
+      if (!next || next.every((id, index) => id === trackIds[index])) { putBack(); return; }
+      // It waits where it was let go until the list redraws in the new order, then sets down there.
+      const id = CSS.escape(sourceId);
+      landing.current = { ghost: ghost!, find: () => scope.querySelector<HTMLElement>(`[data-track-id="${id}"]`) ?? (row.isConnected ? row : null), timer: window.setTimeout(land, DROP_TIMEOUT_MS) };
+      latest.current.reorderTracks?.(next);
     }
 
-    function cancel() { stop(); }
+    function cancel() { stop(); putBack(); }
     function keyDown(keyEvent: KeyboardEvent) {
       if (keyEvent.key === "Escape") {
         keyEvent.preventDefault();
-        stop();
+        cancel();
       }
     }
 
@@ -189,7 +345,7 @@ export function useTrackReorder(
     window.addEventListener("blur", cancel);
     row.addEventListener("lostpointercapture", cancel);
     cleanup.current = dispose;
-  }, []);
+  }, [land, clearShifts]);
 
-  return { draggedTrackId, dropTarget, suppressClick, onPointerDown };
+  return { draggedTrackId, suppressClick, onPointerDown };
 }

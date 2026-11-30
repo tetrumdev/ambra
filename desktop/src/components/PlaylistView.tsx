@@ -79,19 +79,6 @@ export function PlaylistView({
       disabled: Boolean(improvementProgress) || artworkTracks.length === 0,
       onSelect: onImprove,
     }] : []),
-    ...(onChangeCover ? [{
-      label: "Change Cover…",
-      icon: "/edit.svg",
-      onSelect: () => {
-        const input = document.createElement("input");
-        input.type = "file";
-        input.accept = "image/jpeg,image/png";
-        input.onchange = () => { const file = input.files?.[0]; if (file) onChangeCover(file); };
-        input.click();
-      },
-    }] : []),
-    // A cover AMBRA keeps can be taken away again; Spotify's belongs to Spotify.
-    ...(onChangeCover && playlist.artwork?.[0]?.startsWith("/api/") ? [{ label: "Remove Cover", icon: "/x.svg", onSelect: () => onChangeCover(null) }] : []),
     {
       label: exporting ? "Exporting…" : "Export Playlist",
       icon: "/duplicate.svg",
@@ -115,6 +102,7 @@ export function PlaylistView({
           className="libraryCompactBtn"
           onRename={onRename}
           onDelete={onDelete}
+          onChangeCover={onChangeCover}
           actions={menuActions}
           downloadTrackIds={artworkTracks.map(track => track.globalId)}
         >
@@ -128,6 +116,7 @@ export function PlaylistView({
             className="libraryMoreBtn"
             onRename={onRename}
             onDelete={onDelete}
+            onChangeCover={onChangeCover}
             actions={menuActions}
           downloadTrackIds={artworkTracks.map(track => track.globalId)}
           >
