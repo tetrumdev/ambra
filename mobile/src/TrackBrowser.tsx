@@ -12,7 +12,7 @@ import { Sheet, SheetFlatList } from "./Sheet";
 import { colors, fonts, glass, haptic, radius, space, textSize } from "./theme";
 import { Touchable, type Frame } from "./Touchable";
 import { TrackRow, ROW_HEIGHT, type Bound } from "./TrackRow";
-import { ReorderRow, moved, useReorder } from "./reorder";
+import { ReorderRow, moved, rowKeys, useReorder } from "./reorder";
 
 /** For the lifted copies of rows: they look like the rows, ⋯ included, but do nothing. */
 const noop = () => {};
@@ -41,7 +41,8 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
   const now = currentTrack(view);
   const playing = !!view?.playing;
   const byId = useMemo(() => new Map(view?.queue.tracks?.map(track => [track.globalId, track])), [view?.queue.tracks]);
-  const upcoming = view?.queue.upcoming ?? [];
+  const upcoming = useMemo(() => view?.queue.upcoming ?? [], [view?.queue.upcoming]);
+  const keys = useMemo(() => rowKeys(upcoming.map(item => item.globalTrackId)), [upcoming]);
   const latest = useRef(view);
   useLayoutEffect(() => { latest.current = view; });
 
@@ -131,7 +132,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
           windowSize={settled ? 31 : 1}
           // Every row is the same height, so the list knows its whole length before drawing it.
           getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: header + ROW_HEIGHT * index, index })}
-          keyExtractor={(item, index) => `${item.globalTrackId}:${index}`}
+          keyExtractor={(_, index) => keys[index]}
           extraData={byId}
           ListHeaderComponent={<View onLayout={event => { reorder.onRowsLayout(event.nativeEvent.layout.height); setHeader(event.nativeEvent.layout.height); }}>
             <Text style={styles.section}>Now Playing</Text>
