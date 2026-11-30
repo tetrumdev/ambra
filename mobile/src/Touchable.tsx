@@ -1,7 +1,7 @@
 import { useEffect, useMemo, type ReactNode } from "react";
-import { Animated, Easing, Pressable, useAnimatedValue, type GestureResponderEvent, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, Easing, Pressable, StyleSheet, useAnimatedValue, type GestureResponderEvent, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
-import { disabledOpacity, motion, PRESSED_ALPHA, springs, haptic as feedback } from "./theme";
+import { colors, disabledOpacity, motion, PRESSED_ALPHA, radius, springs, haptic as feedback } from "./theme";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const press = { duration: motion.press.duration, easing: Easing.bezier(...motion.press.curve) };
@@ -30,26 +30,37 @@ type Props = Omit<PressableProps, "style" | "children" | "onLongPress"> & {
   /** Buttons answer on touch; rows wait for the tap, so scrolling a list never buzzes. */
   hapticOnPressIn?: boolean;
   onLongPress?: (event: GestureResponderEvent) => void;
+  /**
+   * The part that lifts when held, for its shadow: `height` from the top and its corner radius
+   * (a card's art, not its caption). The whole control otherwise.
+   */
+  liftShape?: { height: number; radius: number };
 };
 
 /**
  * Touch controls give like something soft: they sink under a finger and flow back on release,
- * with haptic feedback. A hold keeps squeezing until the menu opens.
+ * with haptic feedback. One you can hold dips, then rises off the page as the hold builds,
+ * bigger and casting a shadow, and stays up until the finger lets go.
  */
-export function Touchable({ style, children, scale = 0.95, highlight = false, haptic = "tap", hapticOnPressIn = false, disabled, onPressIn, onPressOut, onPress, onLongPress, ...rest }: Props) {
+export function Touchable({ style, children, scale = 0.95, highlight = false, haptic = "tap", hapticOnPressIn = false, disabled, onPressIn, onPressOut, onPress, onLongPress, liftShape, ...rest }: Props) {
   const down = useAnimatedValue(0);
   const reduceMotion = useReducedMotion();
   // Virtualized rows can disappear during press feedback.
   useEffect(() => () => down.stopAnimation(), [down]);
   // Native Animated keeps press/recycle lifetimes out of the Worklets runtime.
   const animated = useMemo(() => ({
-    ...(!reduceMotion && scale !== 1 ? { transform: [{ scale: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: [1 + (1 - scale) * 0.4, 1, scale, scale - (1 - scale) * 0.6] }) }] } : {}),
+    ...(!reduceMotion && scale !== 1 ? { transform: [{ scale: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: [1 + (1 - scale) * 0.4, 1, scale, onLongPress ? (highlight ? HELD_SCALE_ROW : HELD_SCALE) : scale - (1 - scale) * 0.6] }) }] } : {}),
     ...(highlight ? { backgroundColor: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: ["rgba(255, 255, 255, 0)", "rgba(255, 255, 255, 0)", `rgba(255, 255, 255, ${PRESSED_ALPHA})`, `rgba(255, 255, 255, ${PRESSED_ALPHA * 1.6})`], extrapolate: "clamp" }) } : {}),
-  }), [down, scale, highlight, reduceMotion]);
+  }), [down, scale, highlight, reduceMotion, onLongPress]);
+  // Only the rise toward a hold casts it, and it fades with the element coming back down.
+  const shadow = useMemo(() => ({ opacity: down.interpolate({ inputRange: [-1, 1, 2], outputRange: [0, 0, 1], extrapolate: "clamp" }) }), [down]);
+  const liftable = !!onLongPress && scale !== 1;
+  const corner = liftShape?.radius ?? (StyleSheet.flatten(style)?.borderRadius as number | undefined) ?? radius.md;
   const release = () => {
     if (reduceMotion) down.setValue(0);
-    // Springs back to rest from wherever the press had got to, without rebounding past it.
-    else Animated.spring(down, { toValue: 0, ...springs.release, overshootClamping: true, useNativeDriver: true, isInteraction: false }).start();
+    // A button springs back like something soft, swelling a touch past rest and settling; a row
+    // (which only lights up) comes back without rebounding.
+    else Animated.spring(down, { toValue: 0, ...(scale !== 1 ? { damping: 12, stiffness: 320, mass: 0.6 } : { ...springs.release, overshootClamping: true }), useNativeDriver: true, isInteraction: false }).start();
   };
   return (
     <AnimatedPressable
@@ -81,12 +92,24 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, ha
       })}
       onLongPress={onLongPress && (event => {
         feedback.hold();
-        release();
+        // Held up until the finger lets go (onPressOut), not dropped as the menu opens.
         onLongPress(event);
       })}
       style={[style, animated, disabled && { opacity: disabledOpacity }]}
     >
+      {liftable && <Animated.View pointerEvents="none" style={[styles.shadow, liftShape ? { height: liftShape.height, bottom: undefined } : null, { borderRadius: corner }, highlight && styles.raised, shadow]} />}
       {children}
     </AnimatedPressable>
   );
 }
+
+/** How much bigger something held is, risen off the page; a full-width row less, to stay on screen. */
+const HELD_SCALE = 1.06;
+const HELD_SCALE_ROW = 1.03;
+
+const styles = StyleSheet.create({
+  // Black on black, so only its shadow shows, and only past the element's own edge.
+  shadow: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.base, borderCurve: "continuous", shadowColor: "#000", shadowOpacity: 0.85, shadowRadius: 22, shadowOffset: { width: 0, height: 14 }, elevation: 16 },
+  // A held row reads as a raised card, where its pressed shade would otherwise go.
+  raised: { backgroundColor: colors.raised },
+});

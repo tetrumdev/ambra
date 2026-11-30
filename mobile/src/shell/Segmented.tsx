@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { ScrollView } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import { morph, useFluid } from "./fluid";
 import { colors, fonts, haptic, radius, springs, textSize } from "../theme";
 import { Touchable } from "../Touchable";
 import { usePageGesture } from "./gestures";
@@ -28,7 +29,9 @@ export function Segmented<T extends string>({ items, value, onChange, label }: {
     left.set(withSpring(frame.x, forward ? springs.settle : springs.snappy));
     right.set(withSpring(end, forward ? springs.snappy : springs.settle));
   }, [frame, left, right]);
-  const pill = useAnimatedStyle(() => ({ left: left.get(), width: Math.max(0, right.get() - left.get()) }));
+  // Its edges already travel apart; it also leans into the move and settles round once there.
+  const speed = useFluid(left);
+  const pill = useAnimatedStyle(() => ({ left: left.get(), width: Math.max(0, right.get() - left.get()), ...morph(speed.get(), 36, 0.5, false) }));
   return (
     <ScrollView horizontal scrollsToTop={false} block={page ?? undefined} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row} accessibilityRole="radiogroup" accessibilityLabel={label}>
       <View>

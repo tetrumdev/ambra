@@ -112,62 +112,117 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
   const inset = cover ? (compactHeight - cover.height * GROW) / 2 : PAD;
   const titleLeft = cover ? inset + cover.width * GROW + GAP : inset;
   document.body.appendChild(root);
+  // The card shows just the cover and the name: the service mark fades and closes up after the
+  // name, so the card ends with its usual padding and nothing pops out of it.
+  const marks = title ? Array.from(title.el.querySelectorAll<HTMLElement>(".providerIcon")).map(el => {
+    const { width: markWidth } = el.getBoundingClientRect();
+    const gap = parseFloat(getComputedStyle(title.el).columnGap) || 0;
+    Object.assign(el.style, { flexShrink: "0", overflow: "hidden" });
+    return { el, width: markWidth, gap };
+  }) : [];
+  for (const mark of marks) mark.el.style.display = "none";
   const titleWidth = title ? Math.min(naturalWidth(title.el), TITLE_MAX) : 0;
+  for (const mark of marks) mark.el.style.display = "";
   const compactWidth = Math.min(width, titleLeft + titleWidth * GROW + Math.max(inset, PAD) + 4);
   const grabX = pointerX - rect.left;
   const grabY = pointerY - rect.top;
   // However it was grabbed, the card settles centred on the pointer.
   const compactGrabX = compactWidth / 2;
   const compactGrabY = compactHeight / 2;
-  /** Leans into fast sideways moves, like something with weight. */
-  let tilt = 0;
   let lastX = pointerX;
 
-  let shrink = 0;
+  /**
+   * The draw-in runs on springs, a touch under-damped, rather than a fixed curve: the width leads,
+   * the height catches up a beat later and overshoots, and the pieces trail the frame, so the row
+   * pours itself into the card like liquid rather than resizing.
+   */
+  const width_ = { at: 0, speed: 0 };
+  const height_ = { at: 0, speed: 0 };
+  const pieces_ = { at: 0, speed: 0 };
+  /** How hard it's being swept sideways (−1 to 1), followed with a jelly lag. */
+  const lean = { at: 0, speed: 0 };
+  /** How far the corners bulge, followed smoothly so they never snap as the motion changes. */
+  const bulge = { at: 0, speed: 0 };
+  /** How far along the draw-in is, only ever moving one way, so the pieces it hides only fade. */
+  let progress = 0;
   let x = rect.left;
   let y = rect.top;
   let pointer = { x: pointerX, y: pointerY };
   /** A brief swell as it's picked up and a give as it lands, so both moments land. */
   let pop = 1;
-  let landing: { from: { x: number; y: number }; to: DOMRect | null; shrink: number; start: number; done: () => void } | null = null;
+  let landing: { from: { x: number; y: number }; to: DOMRect | null; width: number; height: number; pieces: number; start: number; done: () => void } | null = null;
   const lifted = performance.now();
+  let last = lifted;
   let frame = 0;
 
+  function spring(value: { at: number; speed: number }, target: number, stiffness: number, damping: number, dt: number) {
+    value.speed += (stiffness * (target - value.at) - damping * value.speed) * dt;
+    value.at += value.speed * dt;
+  }
+
   function draw() {
-    const e = shrink;
-    const w = lerp(width, compactWidth, e);
+    const ew = width_.at;
+    const eh = height_.at;
+    const e = clamp(eh);
+    const w = lerp(width, compactWidth, ew);
+    const h = lerp(height, compactHeight, eh);
     root.style.width = `${w}px`;
-    root.style.height = `${lerp(height, compactHeight, e)}px`;
-    root.style.transform = `translate(${x}px, ${y}px) rotate(${tilt}deg) scale(${pop})`;
-    root.style.borderRadius = `${18 * e}px`;
+    root.style.height = `${h}px`;
+    // Swept fast, it stretches along the move and thins; its trailing corners draw in like a drop's tail.
+    const a = Math.max(-1, Math.min(1, lean.at));
+    const stretch = Math.abs(a);
+    root.style.transform = `translate(${x}px, ${y}px) scale(${pop * (1 + 0.1 * stretch)}, ${pop * (1 - 0.07 * stretch)})`;
+    // Corners bulge while the frame is still pouring in, elliptical and uneven, then settle round.
+    const base = 18 * e;
+    const pour = Math.min(h / 2, Math.max(0, bulge.at));
+    const tail = 1 - 0.5 * stretch;
+    const left = a > 0 ? tail : 1;
+    const right = a < 0 ? tail : 1;
+    const rx = (side: number, bulge: number) => `${Math.max(0, (base + bulge) * side).toFixed(1)}px`;
+    root.style.borderRadius = `${rx(left, pour * 0.4)} ${rx(right, pour)} ${rx(right, pour)} ${rx(left, pour * 0.4)} / ${rx(1, pour * 0.6)} ${rx(1, pour * 0.8)} ${rx(1, pour * 0.8)} ${rx(1, pour * 0.6)}`;
     // Frosted glass over the list rather than a solid block.
     root.style.backgroundColor = `color-mix(in srgb, rgb(34 34 34 / 0.5) ${Math.round(e * 100)}%, ${background})`;
     const frost = `blur(${18 * e}px) saturate(${1 + 0.4 * e})`;
     root.style.backdropFilter = frost;
     root.style.setProperty("-webkit-backdrop-filter", frost);
-    root.style.boxShadow = `0 ${14 * e}px ${36 * e}px rgb(0 0 0 / ${0.45 * e}), inset 0 0 0 1px rgb(255 255 255 / ${0.1 * e})`;
-    const scale = lerp(1, GROW, e);
+    // A close shadow under its edge and a wide, soft one below, so it reads as held up off the list.
+    root.style.boxShadow = `0 ${4 * e}px ${12 * e}px rgb(0 0 0 / ${0.35 * e}), 0 ${20 * e}px ${48 * e}px rgb(0 0 0 / ${0.55 * e}), inset 0 0 0 1px rgb(255 255 255 / ${0.1 * e})`;
+    const ep = pieces_.at;
+    const scale = lerp(1, GROW, ep);
     for (const piece of pieces) {
       if (piece.kind === "other") {
-        // Past the card's edge, a piece goes as the edge passes over it; inside it, early in the shrink (and late in the widening).
-        piece.el.style.opacity = String(piece.left < compactWidth
-          ? clamp(1 - e / EARLY)
-          : clamp((w - piece.left) / Math.max(1, piece.width)));
+        // Everything but the cover and name fades early in the draw-in (and late in the widening).
+        piece.el.style.opacity = String(clamp(1 - progress / EARLY));
         continue;
       }
-      const left = piece.kind === "cover" ? inset : titleLeft;
+      const pieceLeft = piece.kind === "cover" ? inset : titleLeft;
       const top = (compactHeight - piece.height * GROW) / 2;
-      piece.el.style.transform = `translate(${(left - piece.left) * e}px, ${(top - piece.top) * e}px) scale(${scale})`;
-      if (piece.kind === "title") piece.el.style.width = `${lerp(piece.width, titleWidth, e)}px`;
+      // The title trails the cover a little, as if carried along in the flow.
+      const t = piece.kind === "title" ? lerp(ep, clamp(ew), 0.35) : ep;
+      piece.el.style.transform = `translate(${(pieceLeft - piece.left) * t}px, ${(top - piece.top) * ep + (h - compactHeight) / 2 * e}px) scale(${scale})`;
+      if (piece.kind === "title") piece.el.style.width = `${lerp(piece.width, titleWidth, clamp(ep))}px`;
+    }
+    for (const mark of marks) {
+      mark.el.style.opacity = String(clamp(1 - progress / EARLY));
+      mark.el.style.width = `${mark.width * (1 - progress)}px`;
+      mark.el.style.marginLeft = `${-mark.gap * progress}px`;
     }
   }
 
   function tick(now: number) {
+    const dt = Math.min(0.034, (now - last) / 1000);
+    last = now;
     if (landing) {
       const t = clamp((now - landing.start) / LAND_MS);
       const k = ease(t);
-      shrink = landing.shrink * (1 - k);
-      tilt *= 0.8;
+      // Set down on a fixed curve, so it lands exactly over its slot when the row returns.
+      width_.at = landing.width * (1 - k);
+      height_.at = landing.height * (1 - k);
+      pieces_.at = landing.pieces * (1 - k);
+      width_.speed = height_.speed = 0;
+      progress = Math.min(progress, clamp(width_.at));
+      spring(lean, 0, 300, 24, dt);
+      spring(bulge, 0, 260, 26, dt);
       pop = 1 - 0.025 * Math.sin(Math.PI * t);
       const to = landing.to;
       if (to) {
@@ -178,12 +233,18 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
       if (t >= 1) { const { done } = landing; remove(); done(); return; }
     } else {
       const t = clamp((now - lifted) / LIFT_MS);
-      shrink = ease(t);
+      spring(width_, 1, 300, 26, dt);
+      spring(height_, 1, 170, 20, dt);
+      spring(pieces_, 1, 220, 24, dt);
+      progress = Math.max(progress, clamp(width_.at));
+      spring(bulge, Math.abs(width_.speed) * 5 + Math.abs(height_.speed) * 3, 260, 26, dt);
       pop = 1 + 0.05 * Math.sin(Math.PI * t);
-      tilt += (Math.max(-4, Math.min(4, (pointer.x - lastX) * 0.25)) - tilt) * 0.2;
+      const sweep = dt > 0 ? (pointer.x - lastX) / dt : 0;
+      spring(lean, Math.max(-1, Math.min(1, sweep / 2400)), 300, 24, dt);
       lastX = pointer.x;
-      x = pointer.x - lerp(grabX, compactGrabX, shrink);
-      y = pointer.y - lerp(grabY, compactGrabY, shrink);
+      const grab = clamp(width_.at);
+      x = pointer.x - lerp(grabX, compactGrabX, grab);
+      y = pointer.y - lerp(grabY, compactGrabY, clamp(height_.at));
       draw();
     }
     frame = requestAnimationFrame(tick);
@@ -199,7 +260,7 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
   return {
     follow(nextX, nextY) { pointer = { x: nextX, y: nextY }; },
     land(target, done) {
-      landing = { from: { x, y }, to: target, shrink, start: performance.now(), done };
+      landing = { from: { x, y }, to: target, width: width_.at, height: height_.at, pieces: pieces_.at, start: performance.now(), done };
     },
     finish() {
       remove();

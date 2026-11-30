@@ -6,6 +6,7 @@ import Animated, { cancelAnimation, Easing, useAnimatedReaction, useAnimatedStyl
 import { scheduleOnRN } from "react-native-worklets";
 import { colors, fill, haptic, radius, springs } from "./theme";
 import { HOLD_MS, PRESS_DELAY_MS, type Frame } from "./Touchable";
+import { morphY, useFluid } from "./shell/fluid";
 import { closeMenu, floatingToken, LiftMark, liftedTop, useLiftSource } from "./shell/ContextMenu";
 import { ROW_HEIGHT } from "./TrackRow";
 
@@ -22,7 +23,7 @@ const DROP_TIMEOUT_MS = 4000;
 const MENU_DELAY_MS = 260;
 /** How far in a lifted row's card stands from its row's sides, and how much it grows. */
 const INSET = 10;
-const GROW = 0.03;
+const GROW = 0.06;
 /** The set-down ripple: how long it runs, and how far out (in rows) it reaches before it's gone. */
 const RIPPLE_MS = 1200;
 const RIPPLE_ROWS = 6;
@@ -258,14 +259,16 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
   useEffect(() => () => { stopScrolling(); if (dropped.current) clearTimeout(dropped.current); }, [stopScrolling]);
 
   // The same card the menu lifts (ContextMenu's LiftedRow), so either can take over from the other.
+  // Carried quickly, the card draws out along its path a touch, and firms up when it stops.
+  const carried = useFluid(liftedY);
   const liftedStyle = useAnimatedStyle(() => {
     const l = Math.min(1, Math.max(0, lift.get()));
     const handed = handedTo.get() > 0 && floatingToken.get() === handedTo.get();
     return {
       opacity: handed ? 0 : 1,
-      transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: 1 + GROW * l }],
-      shadowOpacity: 0.6 * l,
-      elevation: Math.round(16 * l),
+      transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: 1 + GROW * l }, ...morphY(carried.get(), 0.35 * l)],
+      shadowOpacity: 0.8 * l,
+      elevation: Math.round(20 * l),
       // The card's fill fades as it lands, so the row it hands back to never pops out of a box.
       backgroundColor: `rgba(18, 18, 18, ${l})`,
       borderRadius: radius.md * l,
@@ -511,8 +514,8 @@ const styles = StyleSheet.create({
     height: ROW_HEIGHT,
     borderCurve: "continuous",
     shadowColor: colors.pure,
-    shadowRadius: 26,
-    shadowOffset: { width: 0, height: 12 },
+    shadowRadius: 32,
+    shadowOffset: { width: 0, height: 18 },
   },
   wash: { backgroundColor: fill.faint },
   // Behind the row, reaching past its sides to the screen's edges at first.

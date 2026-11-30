@@ -83,11 +83,11 @@ export function useTrackMenus(remove?: RemoveAction) {
     const addable = !offline && isDownloadable(track.globalId) && !inLibrary(track.globalId);
     return {
       start: [
-        { icon: "addToQueue", label: "Add to Queue", tone: "queue", run: () => enqueue(index, entries, tracks, false) },
-        { icon: "playNext", label: "Play Next", tone: "next", run: () => enqueue(index, entries, tracks, true) },
+        { icon: "addToQueue", label: "Add to Queue", tone: "primary", run: () => enqueue(index, entries, tracks, false) },
+        { icon: "playNext", label: "Play Next", tone: "secondary", run: () => enqueue(index, entries, tracks, true) },
       ],
       end: [
-        ...(addable ? [{ icon: "add" as const, label: "Add to Library", tone: "library" as const, run: () => run(() => addToLibrary(track), "Added to library", false) }] : []),
+        ...(addable ? [{ icon: "add" as const, label: "Add to Library", tone: "primary" as const, run: () => run(() => addToLibrary(track), "Added to library", false) }] : []),
         ...(remove && !offline ? [{ icon: "remove" as const, label: remove.label, tone: "remove" as const, run: () => run(() => remove.run(track), undefined, false) }] : []),
       ],
     };
