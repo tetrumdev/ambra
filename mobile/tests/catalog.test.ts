@@ -60,7 +60,7 @@ test("Ambra search merges recordings across connected services and skips disable
   for (let attempt = 0; attempt < 40 && (!latest.value || latest.value.isSearching); attempt++) await Bun.sleep(5);
   expect(requested.sort()).toEqual(["qobuz", "tidal"]);
   expect(latest.value!.results).toHaveLength(1);
-  expect(latest.value!.allResults).toHaveLength(2);
+  expect(latest.value!.candidates).toHaveLength(2);
   expect(latest.value!.results[0].audio).toStartWith("http://phone.test/capability/api/providers/");
   expect(latest.value!.results[0].artist).toBe("Same Artist");
   abort.abort();

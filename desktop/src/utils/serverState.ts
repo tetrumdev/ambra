@@ -1,4 +1,5 @@
-import { flushPersistentState } from "./persistentStorage";
+import { flushPersistentState, getPersistentItem, setPersistentItem } from "./persistentStorage";
+import { subscribeLocalStorage } from "./storageEvents";
 import { serverBaseUrl, subscribeServerConnection } from "../api/serverConnection";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -166,7 +167,8 @@ function applyChanges(changes: unknown, atRevision: unknown, patches?: unknown) 
   return true;
 }
 
-// Shared state is loaded only after optional connection succeeds. Never upload device state.
+// Shared state is loaded only after optional connection succeeds. Only lyric timing and the
+// settings phones read go up from this device (shareLyricTiming).
 export function hydrateServerState(): Promise<void> {
   const session = stateSession.signal;
   hydration ??= (async () => {
@@ -176,6 +178,7 @@ export function hydrateServerState(): Promise<void> {
     for (const [key, value] of Object.entries(saved.values)) values.set(key, value);
     revision = saved.revision;
     publish({ ready: true, error: null, conflict: false });
+    shareLyricTiming();
     if (pending.size > 0) scheduleSave(0);
     followServerState();
   })().catch(error => {
@@ -189,6 +192,48 @@ export function hydrateServerState(): Promise<void> {
 
 let stateSession = new AbortController();
 subscribeServerConnection(resetServerState);
+
+// Lyric timing lives in this device's storage and is shared through the server, so phones time
+// each song as this app does (mobile/src/lyricSync.ts). Each value is a record per song.
+const sharedSongKeys = ["ambra.lyrics-sync.v1", "ambra.lyrics-autosync.v2", "ambra.lyrics-autosync-samples.v1"];
+// Phones read the lyric offset and auto-sync setting from here; settings only go out, so another
+// device never replaces this one's.
+const sharedSettingsKey = "ambra.ui-preferences.v1";
+
+function shareLocal(key: string) {
+  const value = getPersistentItem(key);
+  if (value === null || !status.ready || status.conflict || switching) return;
+  try { setServerItem(key, value); } catch { /* Shared again with the next change or connection. */ }
+}
+
+function songRecord(text: string | null): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(text ?? "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  } catch { return {}; }
+}
+
+/** Joins this device's lyric timing with what other devices shared; this device's wins per song. */
+function shareLyricTiming() {
+  for (const key of sharedSongKeys) {
+    const local = getPersistentItem(key);
+    const shared = getServerItem(key);
+    if (local === null && shared === null) continue;
+    const merged = JSON.stringify({ ...songRecord(shared), ...songRecord(local) });
+    if (merged !== local) setPersistentItem(key, merged);
+    shareLocal(key);
+  }
+  shareLocal(sharedSettingsKey);
+}
+
+subscribeLocalStorage(key => { if (sharedSongKeys.includes(key) || key === sharedSettingsKey) shareLocal(key); });
+// Another device's edit was made on top of what this one shared, so it is taken whole.
+subscribeRemoteChanges(keys => {
+  for (const key of sharedSongKeys) {
+    const value = getServerItem(key);
+    if (keys.has(key) && value !== null) setPersistentItem(key, value);
+  }
+});
 
 /** End this server's polling and revisions before exposing another server's state. */
 export function resetServerState() {

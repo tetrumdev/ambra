@@ -86,13 +86,17 @@ export function useTrackReorder(
     function updateDestination() {
       const line = lineOf(destination);
       const bounds = viewport();
-      const over = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-track-id]");
+      // Anywhere on screen counts: past the list's visible edges, the nearest row inside them is the target.
+      const pointX = Math.min(Math.max(x, bounds.left + 1), bounds.right - 1);
+      const pointY = Math.min(Math.max(y, bounds.top + 1), bounds.bottom - 1);
+      const over = bounds.right > bounds.left && bounds.bottom > bounds.top
+        ? document.elementFromPoint(pointX, pointY)?.closest<HTMLElement>("[data-track-id]") : null;
       destination = null;
-      if (x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom && over && (scope === container ? over.parentElement === container : scope.contains(over)) && over.dataset.trackId !== sourceId) {
+      if (over && (scope === container ? over.parentElement === container : scope.contains(over)) && over.dataset.trackId !== sourceId) {
         const rect = over.getBoundingClientRect();
         destination = {
           trackId: over.dataset.trackId!,
-          position: y < rect.top + rect.height / 2 ? "before" : "after",
+          position: pointY < rect.top + rect.height / 2 ? "before" : "after",
         };
         const rules = latest.current.rules;
         if (rules) destination = rules.resolve(sourceId, destination);
@@ -104,17 +108,13 @@ export function useTrackReorder(
     }
 
     function scrollAtEdge() {
-      // Section bounds constrain drops; scrolling follows the visible scroller edges.
+      // Section bounds constrain drops; scrolling follows the visible scroller edges, at any x, and
+      // keeps speeding up past them (over the header's fade or the player) the further the pointer goes.
       const bounds = scrollViewport();
-      if (x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom) {
-        const edge = Math.min(48, (bounds.bottom - bounds.top) / 3);
-        const speed = y < bounds.top + edge
-          ? -12 * (1 - (y - bounds.top) / edge)
-          : y > bounds.bottom - edge
-            ? 12 * (1 - (bounds.bottom - y) / edge)
-            : 0;
-        if (speed) scroller.scrollTop += speed;
-      }
+      const edge = Math.min(48, (bounds.bottom - bounds.top) / 3);
+      const into = (bounds.top + edge - y) > 0 ? -(bounds.top + edge - y) : Math.max(0, y - (bounds.bottom - edge));
+      const speed = Math.sign(into) * Math.min(80, 12 * Math.abs(into) / edge);
+      if (speed) scroller.scrollTop += speed;
       updateDestination();
       frame = requestAnimationFrame(scrollAtEdge);
     }

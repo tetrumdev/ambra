@@ -2,7 +2,6 @@ import "./TrackMenus.css";
 import { ProviderIcon } from "./ProviderIcon";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Playlist, Track } from "../types/music";
-import { isUnmodifiedKey } from "../utils/keyboard";
 import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import { DropdownChevron } from "../design-system/DropdownChevron";
 import { TrackMenuBackdrop } from "./TrackMenuBackdrop";
@@ -127,9 +126,7 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
   }, [returnFocusTo]);
   const width = choosingPlaylist ? 260 : fitContent ? "max-content" : MENU_WIDTH;
   return (
-    <TrackMenuBackdrop song={Boolean(trackId)} onClose={onClose} onKeyDown={event => {
-      if (isUnmodifiedKey(event, "Escape")) { event.preventDefault(); event.stopPropagation(); onClose(); }
-    }}>
+    <TrackMenuBackdrop song={Boolean(trackId)} onClose={onClose}>
       <div ref={panel} id="trackCollectionMenu" className="uiMenu uiMenuPopup" tabIndex={-1} style={{
         left: position.left, top: position.top, transformOrigin: position.above ? "left bottom" : "left top",
         width, maxWidth: "calc(100vw - 8px)", maxHeight: "calc(100vh - 8px)",

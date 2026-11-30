@@ -106,6 +106,7 @@ export function PlaylistView({
       tracks={canShow && showingUpgrades ? tracks.filter(track => upgradedIds.has(track.globalId)) : tracks}
       title={playlist.name}
       showProviderIcon
+      showRank
       removalLabel="Remove from Playlist"
       collapsibleHeader
       compactActions={

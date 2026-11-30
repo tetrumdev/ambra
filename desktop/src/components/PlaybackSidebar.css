@@ -3,7 +3,7 @@
    full queue used. Beside the library it is a column of the page, divided off like the
    library sidebar; over the player it floats as the player's glass (AppChrome.css). */
 .playbackSidebar {
-    --sidebar-divider: var(--border-control);
+    --sidebar-divider: var(--border-subtle);
     --sidebar-surface: var(--surface-black);
     --sidebar-hover: var(--surface-field);
     position: absolute;
@@ -301,7 +301,6 @@
     --library-columns: 86px minmax(0, 1fr) 40px;
     height: 64px;
     gap: var(--space-3);
-    border-bottom-color: var(--sidebar-divider);
     background-color: var(--sidebar-surface);
 }
 
@@ -353,7 +352,6 @@
 .playbackSidebar .playbackSidebarRow:not([data-selecting="true"]) .trackCollectionMenuTrigger:hover,
 .playbackSidebar .trackCollectionMenuTrigger[data-collection-menu-open="true"] {
     background-color: var(--sidebar-surface);
-    border-left-color: var(--sidebar-divider);
 }
 
 /* Already played: still there to replay, but set back from what's coming. */
