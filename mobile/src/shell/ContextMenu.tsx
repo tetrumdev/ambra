@@ -144,9 +144,10 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
       left: frame.x + 10 * l,
       width: frame.width - 20 * l,
       borderRadius: radius.md * l,
-      transform: [{ translateY: top.get() }, { scale: 1 + 0.03 * l }],
-      shadowOpacity: 0.6 * l,
-      elevation: Math.round(16 * l),
+      // Matches the carried row (reorder.tsx GROW and shadow), so either can take over from the other.
+      transform: [{ translateY: top.get() }, { scale: 1 + 0.06 * l }],
+      shadowOpacity: 0.8 * l,
+      elevation: Math.round(20 * l),
       // The card's fill sets down with it, so the row it hands back to never pops out of a box.
       backgroundColor: `rgba(18, 18, 18, ${l})`,
     };
@@ -239,7 +240,7 @@ function MenuItem({ action, rule, onPress }: { action: MenuAction; rule: boolean
       disabled={action.disabled}
       // A long menu scrolls, so a press shows only once it isn't a scroll, as the app's rows do.
       highlight
-      haptic="select"
+      haptic={action.destructive ? "remove" : "select"}
       scale={0.985}
       onPress={onPress}
       style={styles.item}
@@ -271,7 +272,7 @@ const styles = StyleSheet.create({
   // From the name's edge, as iOS insets a grouped list's separators.
   rule: { position: "absolute", top: 0, left: 46, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: fill.hairline },
   label: { flex: 1, fontFamily: fonts.sans, fontSize: textSize.row, fontWeight: "500" },
-  lifted: { position: "absolute", top: 0, borderCurve: "continuous", shadowColor: colors.pure, shadowRadius: 26, shadowOffset: { width: 0, height: 12 } },
+  lifted: { position: "absolute", top: 0, borderCurve: "continuous", shadowColor: colors.pure, shadowRadius: 32, shadowOffset: { width: 0, height: 18 } },
   liftedCard: { flex: 1, overflow: "hidden", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
   liftedWash: { backgroundColor: fill.faint },
 });
