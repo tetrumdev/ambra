@@ -18,7 +18,7 @@
 }
 
 .libraryTitlebar[data-content-layout="library"] {
-    --titlebar-content-left: 230px;
+    --titlebar-content-left: var(--library-sidebar-width, 230px);
 }
 
 .libraryTitlebar::after {
