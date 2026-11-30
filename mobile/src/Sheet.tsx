@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useMemo, use
 import { BlurView } from "expo-blur";
 import { BackHandler, Platform, Pressable, StyleSheet, View, useAnimatedValue, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { FlatList, GestureDetector, ScrollView, usePanGesture, type PanGesture } from "react-native-gesture-handler";
-import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
+import Animated, { cancelAnimation, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
+import { morphSheet, useFluid } from "./shell/fluid";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { ListScrollbar, ScrollbarBlocks, useScrollFrame } from "./ListScrollbar";
@@ -214,15 +215,25 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
   const scrollContext = useMemo(() => ({ pan, onScrolled: (offset: number) => { scrolled.current = offset; } }), [pan]);
 
   // Dragged away, the sheet travels from where the finger left it to fully hidden.
+  const top = useDerivedValue(() => (height.get() + OVERDRAW) * (1 - shown.get()) + drag.get() * shown.get());
+  // Rising, falling or dragged, the sheet's edge gives with its motion and settles when it stops.
+  const speed = useFluid(top);
   const sheetStyle = useAnimatedStyle(() => {
     const pull = drag.get();
+    const { corner, scaleX } = morphSheet(speed.get(), radius.sheet);
     return {
+      borderTopLeftRadius: corner,
+      borderTopRightRadius: corner,
       transform: [
-        { translateY: (height.get() + OVERDRAW) * (1 - shown.get()) + pull * shown.get() },
+        { translateY: top.get() },
         // Pulled up past its height, it swells a touch, as if stretched.
-        { scaleX: pull < 0 ? 1 - pull / 2400 : 1 },
+        { scaleX: (pull < 0 ? 1 - pull / 2400 : 1) * scaleX },
       ],
     };
+  });
+  const materialStyle = useAnimatedStyle(() => {
+    const { corner } = morphSheet(speed.get(), radius.sheet);
+    return { borderTopLeftRadius: corner, borderTopRightRadius: corner };
   });
   const backdropStyle = useAnimatedStyle(() => ({
     opacity: shown.get() * (1 - Math.min(1, Math.max(0, drag.get()) / Math.max(1, height.get()))),
@@ -245,7 +256,7 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
         onLayout={event => height.set(event.nativeEvent.layout.height - OVERDRAW)}
         style={[styles.sheet, tall ? { height: maxHeight + OVERDRAW } : { maxHeight: maxHeight + OVERDRAW }, { paddingBottom: insets.bottom + space.md + OVERDRAW, marginBottom: -OVERDRAW }, sheetStyle]}
       >
-        {FROSTED && <BlurView pointerEvents="none" tint="dark" intensity={60} style={[StyleSheet.absoluteFill, styles.material]} />}
+        {FROSTED && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.material, materialStyle]}><BlurView tint="dark" intensity={60} style={StyleSheet.absoluteFill} /></Animated.View>}
         <SettledContext.Provider value={settled}><SheetScroll.Provider value={scrollContext}><ScrollbarBlocks.Provider value={pan}>
           <GestureDetector gesture={pan}><View collapsable={false} style={styles.body}><View style={styles.grip} onLayout={event => { gripHeight.current = event.nativeEvent.layout.height; }}><View style={styles.handle} />{grip}</View>{content}</View></GestureDetector>
         </ScrollbarBlocks.Provider></SheetScroll.Provider></SettledContext.Provider>
@@ -273,7 +284,7 @@ const styles = StyleSheet.create({
     // Android draws a soft shadow from elevation where iOS lets the dimmed app show the edge.
     elevation: 24,
   },
-  material: { borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet },
+  material: { borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, overflow: "hidden" },
   // Sizes as the ScrollView alone would: grows into room it's given, shrinks under a capped sheet.
   scrollArea: { flexGrow: 1, flexShrink: 1 },
   // Lets a tall sheet's list fill the room left under the grip.

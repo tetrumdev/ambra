@@ -4,6 +4,7 @@ import { Platform, StyleSheet, View } from "react-native";
 import { GestureDetector, usePanGesture, useTapGesture, useExclusiveGestures } from "react-native-gesture-handler";
 import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { colors, fonts, glass, haptic, rubberBand, springs, textSize } from "../theme";
+import { morph, useFluid } from "./fluid";
 
 const HEIGHT = 46;
 const INSET = 4;
@@ -64,6 +65,8 @@ export function TabBar({ labels, index, page, onSelect, onReselect }: {
   });
   const gesture = useExclusiveGestures(pan, tap);
 
+  // Swept between tabs, the lens leans and draws its tail in like a drop, then settles round.
+  const speed = useFluid(page, segment);
   const lensStyle = useAnimatedStyle(() => {
     const value = page.get();
     const nearest = Math.round(value);
@@ -72,10 +75,13 @@ export function TabBar({ labels, index, page, onSelect, onReselect }: {
     const stretch = 1 + between * 0.9;
     const squeeze = 1 - between * 0.28;
     const grow = 1 + pressed.get() * 0.06;
+    const height = (HEIGHT - INSET * 2) * squeeze * grow;
+    const { transform: give, ...corners } = morph(speed.get(), height, 0.6, false);
     return {
       width: (segment - INSET * 2) * stretch * grow,
-      height: (HEIGHT - INSET * 2) * squeeze * grow,
-      transform: [{ translateX: value * segment + INSET - (segment - INSET * 2) * (stretch * grow - 1) / 2 }, { translateY: (HEIGHT - INSET * 2) * (1 - squeeze * grow) / 2 }],
+      height,
+      ...corners,
+      transform: [{ translateX: value * segment + INSET - (segment - INSET * 2) * (stretch * grow - 1) / 2 }, { translateY: (HEIGHT - INSET * 2) * (1 - squeeze * grow) / 2 }, ...give],
     };
   });
   const barStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 + pressed.get() * 0.02 }] }));

@@ -45,7 +45,8 @@ export function CardArt({ image, images, size, round = false, label, icon }: { i
 function CardView({ card, width }: { card: Card; width: number }) {
   return (
     <Touchable accessibilityRole="button" accessibilityLabel={[card.title, card.subtitle].filter(Boolean).join(", ")} scale={0.94} haptic="select"
-      onPress={card.onPress} onLongPress={card.onLongPress && (event => card.onLongPress!(anchorOf(event)))} style={{ width }}>
+      onPress={card.onPress} onLongPress={card.onLongPress && (event => card.onLongPress!(anchorOf(event)))} style={{ width }}
+      liftShape={{ height: width, radius: card.round ? width / 2 : Math.max(8, width / 14) }}>
       <CardArt image={card.image} images={card.images} size={width} round={card.round} label={card.title} icon={card.icon} />
       <Text numberOfLines={1} style={[styles.title, card.round && styles.centered]}>{card.title}</Text>
       {card.subtitle && <Text numberOfLines={1} style={[styles.subtitle, card.round && styles.centered]}>{card.subtitle}</Text>}
