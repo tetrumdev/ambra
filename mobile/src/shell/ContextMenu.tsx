@@ -131,7 +131,10 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
   });
   // Off the page, the copy stands exactly where the row is; it takes over only once it starts to rise.
   const live = useDerivedValue(() => lift.get() > 0.004 && !handedOff.get());
-  useAnimatedReaction(() => [top.get(), live.get()] as const, ([at, floating]) => {
+  // The row steps out a little after its copy appears and back a little before it goes, so for a
+  // frame or two both show, in the same place, rather than neither (a blank flicker).
+  const covering = useDerivedValue(() => lift.get() > 0.03 && !handedOff.get());
+  useAnimatedReaction(() => [top.get(), covering.get()] as const, ([at, floating]) => {
     floatTop.set(at);
     floatToken.set(floating ? frame.token ?? 0 : 0);
   });
@@ -139,8 +142,8 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
   const outer = useAnimatedStyle(() => {
     const l = lift.get();
     return {
-      // Shown by the same value that hides the row, so the two trade places in one frame.
-      opacity: (frame.token ? floatToken.get() === frame.token : live.get()) ? 1 : 0,
+      // Shown a little before the row hides and until a little after it's back (see `covering`).
+      opacity: live.get() ? 1 : 0,
       left: frame.x + 10 * l,
       width: frame.width - 20 * l,
       borderRadius: radius.md * l,
