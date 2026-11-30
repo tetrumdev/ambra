@@ -18,4 +18,14 @@ config.resolver.nodeModulesPaths = [
   ...(config.resolver.nodeModulesPaths ?? []),
 ];
 
+// The web preview fills in React Native APIs react-native-web lacks (web/).
+const webShim = path.resolve(__dirname, "web/react-native.js");
+const resolveRequest = config.resolver.resolveRequest;
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (platform === "web" && moduleName === "react-native" && context.originModulePath !== webShim) {
+    return { type: "sourceFile", filePath: webShim };
+  }
+  return (resolveRequest ?? context.resolveRequest)(context, moduleName, platform);
+};
+
 module.exports = config;

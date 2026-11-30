@@ -29,7 +29,7 @@ const OFFLINE_AFTER: Duration = Duration::from_secs(8);
 /// How long an offline output keeps its song. An output that comes back later with the same
 /// song still playing keeps it (`session.rs` restores its load instead of starting it again).
 #[cfg(not(test))]
-const RECONNECT_GRACE: Duration = Duration::from_secs(90);
+pub(crate) const RECONNECT_GRACE: Duration = Duration::from_secs(90);
 #[cfg(test)]
 pub(crate) const RECONNECT_GRACE: Duration = Duration::from_secs(12);
 /// How long an output's report timings are compared, to tell a delayed report from a prompt one.
@@ -88,6 +88,8 @@ struct Endpoint {
     /// Recent arrivals, each with this server's time less the output's at sampling (ms).
     clock_samples: VecDeque<(Instant, f64)>,
     seen: Instant,
+    /// When the app there last came online: opened, restarted, or back after being out of reach.
+    arrived: Instant,
     queue: VecDeque<QueuedCommand>,
     work: Arc<Notify>,
 }
@@ -241,16 +243,19 @@ async fn presence(State(shared): State<Shared>, Extension(caller): Extension<Cal
         status_sampled_at: Instant::now(),
         clock_samples: VecDeque::new(),
         seen: Instant::now(),
+        arrived: Instant::now(),
         queue: VecDeque::new(),
         work: Arc::new(Notify::new()),
     });
     if endpoint.departed && (report.instance_id.is_none() || report.instance_id == endpoint.instance_id) {
         return error(StatusCode::CONFLICT, "This output instance has departed");
     }
+    if !endpoint.online() { endpoint.arrived = Instant::now(); }
     endpoint.departed = false;
     endpoint.name = report.name.trim().to_owned();
     if let Some(instance) = report.instance_id {
         if endpoint.instance_id.as_ref().is_some_and(|previous| previous != &instance) {
+            endpoint.arrived = Instant::now();
             endpoint.queue.clear();
             endpoint.clock_samples.clear();
             shared.waiting.lock().unwrap_or_else(|p| p.into_inner()).retain(|_, waiting| waiting.endpoint_id != endpoint_id);
@@ -482,6 +487,29 @@ impl Endpoints {
 
     pub async fn online(&self, endpoint_id: &str) -> bool {
         self.endpoints.lock().await.get(endpoint_id).is_some_and(Endpoint::online)
+    }
+
+    /// The output of the app that came online most recently, other than on `taken` computers:
+    /// its chosen device, else its default, else its first.
+    pub async fn newest_output(&self, taken: &[String]) -> Option<crate::session::Output> {
+        let endpoints = self.endpoints.lock().await;
+        endpoints.iter()
+            .filter(|(id, endpoint)| endpoint.online() && !taken.contains(id))
+            .filter_map(|(id, endpoint)| {
+                let devices: Vec<&Value> = endpoint.devices.as_array()?.iter()
+                    .filter(|device| device["enabled"] != false && device["id"].is_string()).collect();
+                let device = devices.iter().find(|device| device["id"] == endpoint.selected_device_id)
+                    .or_else(|| devices.iter().find(|device| device["isDefault"] == true))
+                    .or_else(|| devices.first())?;
+                Some((endpoint.arrived, crate::session::Output {
+                    endpoint_id: id.clone(),
+                    device_id: device["id"].as_str()?.to_owned(),
+                    endpoint_name: endpoint.name.clone(),
+                    device_name: device["name"].as_str().unwrap_or(&endpoint.name).to_owned(),
+                }))
+            })
+            .max_by_key(|(arrived, _)| *arrived)
+            .map(|(_, output)| output)
     }
 
     pub async fn name(&self, endpoint_id: &str) -> Option<String> {

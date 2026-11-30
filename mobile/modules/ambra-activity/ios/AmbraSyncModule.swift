@@ -9,6 +9,11 @@ import ExpoModulesCore
 /// The player stays expo-audio's; only how it starts from a position is taken over.
 public class AmbraSyncModule: Module {
   private static let nanos: CMTimeScale = 1_000_000_000
+  /// Audio downloaded past the start before the player is ready: started with less, it ran dry
+  /// within a second and stopped, mid-song most of all, where nothing had been read ahead.
+  private static let bufferedAhead = 4.0
+  /// Not waited for longer than this; a slow connection then starts with what it has.
+  private static let bufferWaitLimit = 8.0
 
   public func definition() -> ModuleDefinition {
     Name("AmbraSync")
@@ -41,27 +46,54 @@ public class AmbraSyncModule: Module {
         av.automaticallyWaitsToMinimizeStalling = false
         av.setRate(Float(rate), time: CMTime(seconds: position + late, preferredTimescale: Self.nanos), atHostTime: at)
         let prepared = CMTimeGetSeconds(CMTimeSubtract(now, asked))
-        promise.resolve(["lateMs": late * 1000, "prepareMs": prepared * 1000, "startsInMs": CMTimeGetSeconds(CMTimeSubtract(at, now)) * 1000])
-        // Once playing it may wait out a stall again rather than play through a gap.
-        DispatchQueue.main.asyncAfter(deadline: .now() + CMTimeGetSeconds(CMTimeSubtract(at, now)) + 0.5) {
+        promise.resolve([
+          "lateMs": late * 1000, "prepareMs": prepared * 1000, "startsInMs": CMTimeGetSeconds(CMTimeSubtract(at, now)) * 1000,
+          "outputLatencyMs": Self.outputLatencyMs(),
+        ])
+        // Once it has started it waits out a stall again, rather than stopping.
+        DispatchQueue.main.asyncAfter(deadline: .now() + CMTimeGetSeconds(CMTimeSubtract(at, now)) + 0.05) {
           av.automaticallyWaitsToMinimizeStalling = true
         }
       }
       // Already prepared there (prepare above, or the last start): only the start is left.
       if av.rate == 0, abs(CMTimeGetSeconds(av.currentTime()) - position) < 0.005, av.currentItem?.status == .readyToPlay {
-        av.preroll(atRate: Float(rate)) { _ in start() }
+        Self.whenBuffered(av, from: position) { av.preroll(atRate: Float(rate)) { _ in DispatchQueue.main.async(execute: start) } }
         return
       }
       av.pause()
       Self.seekAndPreroll(av, to: position, rate: Float(rate), then: start)
     }.runOnQueue(.main)
+
+    // What the phone's audio route adds between the player and the ear (Bluetooth most of all).
+    Function("outputLatencyMs") { () -> Double in Self.outputLatencyMs() }
+  }
+
+  private static func outputLatencyMs() -> Double {
+    let session = AVAudioSession.sharedInstance()
+    return (session.outputLatency + session.ioBufferDuration) * 1000
+  }
+
+  /// Calls `done` once `bufferedAhead` seconds from `position` (or the rest of the song) are loaded.
+  private static func whenBuffered(_ av: AVPlayer, from position: Double, then done: @escaping () -> Void) {
+    let deadline = Date().addingTimeInterval(bufferWaitLimit)
+    func check() {
+      guard let item = av.currentItem else { done(); return }
+      let duration = CMTimeGetSeconds(item.duration)
+      let wanted = min(position + bufferedAhead, duration.isFinite ? duration : .infinity)
+      let loaded = item.loadedTimeRanges.map(\.timeRangeValue).contains { range in
+        CMTimeGetSeconds(range.start) <= position + 0.05 && CMTimeGetSeconds(CMTimeRangeGetEnd(range)) >= wanted - 0.05
+      }
+      if loaded || item.isPlaybackBufferFull || Date() >= deadline { done(); return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: check)
+    }
+    check()
   }
 
   private static func seekAndPreroll(_ av: AVPlayer, to position: Double, rate: Float = 1, then done: @escaping () -> Void) {
     av.seek(to: CMTime(seconds: max(0, position), preferredTimescale: nanos), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
       DispatchQueue.main.async {
         guard av.currentItem?.status == .readyToPlay, av.rate == 0 else { done(); return }
-        av.preroll(atRate: rate) { _ in DispatchQueue.main.async(execute: done) }
+        whenBuffered(av, from: position) { av.preroll(atRate: rate) { _ in DispatchQueue.main.async(execute: done) } }
       }
     }
   }
