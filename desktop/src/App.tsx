@@ -698,7 +698,6 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
             query={searchQuery}
             provider={searchProvider}
             tracks={search.results}
-            allTracks={search.allResults}
             order={search.order}
             isSearching={search.isSearching}
             artists={search.artists}

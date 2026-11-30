@@ -28,7 +28,6 @@ import { useDiscover } from "../hooks/useDiscover";
 import { useRecommendationRequest } from "../hooks/useRecommendationRequest";
 import type { BrowseEntity } from "../utils/browse";
 import { reducedMotion } from "../utils/reducedMotion";
-import { TrackTitleLink } from "./TrackTitleLink";
 
 const monthMs = 30 * 24 * 60 * 60 * 1000;
 const rowLimit = 12;
@@ -176,7 +175,7 @@ function SongCards({
           >
             <MenuDotsIcon />
           </button>
-          <TrackTitleLink track={track} onOpenEntity={onOpenEntity} className="homeCardTitle" />
+          <span className="homeCardTitle" data-tooltip={track.name} data-tooltip-overflow="">{track.name}</span>
           <div className="homeCardDetail homeCardArtists">
             <ArtistLinks track={track} onOpenEntity={onOpenEntity} />
           </div>

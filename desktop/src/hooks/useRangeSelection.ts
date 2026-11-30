@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { isUnmodifiedKey } from "../utils/keyboard";
+import { matchesShortcut } from "../utils/shortcuts";
 
 type SelectionState<Id> = {
   selectedIds: Set<Id>;
@@ -46,7 +46,7 @@ export function useRangeSelection<Id>(ids: readonly Id[]) {
   useEffect(() => {
     if (!selecting) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isUnmodifiedKey(event, "Escape")) return;
+      if (!matchesShortcut(event, "clearSelection")) return;
       // Escape ends selecting and nothing else, so it doesn't also close the screen (such as the queue).
       event.preventDefault();
       clear();

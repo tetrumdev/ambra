@@ -18,7 +18,6 @@ import { showTrackCredits } from "../utils/trackCredits";
 import { TrackArtwork } from "./TrackArtwork";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { ArtistLinks } from "./ArtistLinks";
-import { TrackTitleLink } from "./TrackTitleLink";
 import { trackArtistNames } from "../utils/trackArtists";
 import { PerfProfiler } from "./PerfProfiler";
 import { TrackColumnHeader } from "./TrackColumnHeader";
@@ -390,7 +389,7 @@ export function TrackList({
               label: "Go to Artist", icon: "/artist.svg", onSelect: () => onOpenEntity({ kind: "artist", artist: artistForTrack(menuTrack) }),
             }] : []),
             ...(onOpenEntity && menuTrack && isTrackAvailable(menuTrack, connected) && hiddenColumns.includes("album") ? [{
-              label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuTrack) }),
+              label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuTrack), revealTrack: { trackId: menuTrack.globalId } }),
             }] : []),
             ...(openMenu.kind === "collection" ? [{ label: "Credits", icon: "/credits.svg", onSelect: () => showTrackCredits(menuTrack ?? null) }] : []),
           ]}
@@ -523,11 +522,13 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
       onDragStart={(event) => event.preventDefault()}
     >
       <div className="trackLeading" inert={!available}>
-        <button type="button" className="trackPlayButton" aria-label={`${nowPlaying === "playing" ? "Pause" : "Play"} ${track.name}`}
+        {/* The number holds the play button's place until the row is hovered or playing. */}
+        <button type="button" className="trackPlayButton" data-numbered={showRank || showTrackNumbers ? "" : undefined} aria-label={`${nowPlaying === "playing" ? "Pause" : "Play"} ${track.name}`}
           disabled={!available}
           onClick={event => { event.stopPropagation(); onAction("play", event, index); }}
           onMouseEnter={nowPlaying ? undefined : event => onAction("warm", event, index)}
           onMouseLeave={nowPlaying ? undefined : event => onAction("cancelWarm", event, index)}>
+          {(showRank || showTrackNumbers) && <span className="trackNumber" aria-hidden="true">{showRank ? position + 1 : <>{showDiscNumbers ? `${track.discNumber ?? 1}.` : ""}{track.trackNumber ?? position + 1}</>}</span>}
           <img src={nowPlaying === "playing" ? "/pause.svg" : "/play.svg"} alt="" aria-hidden="true" />
         </button>
         {showArtwork && (
@@ -543,10 +544,7 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
         data-playback-menu-trigger
       >
         <span className="trackTitleText trackTitleWithDetails">
-          {(showRank || showTrackNumbers) && <small className="trackNumber">{showRank ? position + 1 : <>{showDiscNumbers ? `${track.discNumber ?? 1}.` : ""}{track.trackNumber ?? position + 1}</>}</small>}
-          {onOpenEntity && !selecting
-            ? <TrackTitleLink track={track} onOpenEntity={onOpenEntity} />
-            : <span className="trackTitleText">{track.name}</span>}
+          <span className="trackTitleText" data-tooltip={track.name} data-tooltip-overflow="">{track.name}</span>
           {saved && (
             <svg className="savedTrackBadge" viewBox="0 0 16 16" role="img" aria-label="In your library">
               <title>In your library</title>
@@ -560,7 +558,7 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
         )}
       </span>
       <span className="artistName trackDescriptor">{onOpenEntity ? <ArtistLinks track={track} onOpenEntity={onOpenEntity} /> : trackArtistNames(track)}</span>
-      <span className="albumName trackDescriptor">{onOpenEntity ? <button type="button" className="entityLink" onClick={event => { event.stopPropagation(); onOpenEntity({ kind: "album", album: albumForTrack(track) }); }}>{track.album}</button> : track.album}</span>
+      <span className="albumName trackDescriptor">{onOpenEntity ? <button type="button" className="entityLink" onClick={event => { event.stopPropagation(); onOpenEntity({ kind: "album", album: albumForTrack(track), revealTrack: { trackId: track.globalId } }); }}>{track.album}</button> : track.album}</span>
       <TrackExtraCells track={track} />
       <span
         className="trackDuration trackDescriptor"
