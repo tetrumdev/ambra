@@ -202,14 +202,17 @@ export function useCorePlayer(queue: QueueController): AudioPlayer {
   // Play and pause show at once. On this device's own output they act on its engine alone, which
   // the server takes on from the engine's next report; elsewhere the server is asked.
   const [pendingPlaying, setPendingPlaying] = useState<{ playing: boolean; at: number } | null>(null);
+  // What shows once the pending state lets go. The engine reports only ten times a second, so the
+  // server can confirm first; letting go then would flash the engine's stale state for a moment.
+  const settledPlaying = (followsEngine() ? enginePlaying : null) ?? view?.playing;
   useEffect(() => {
     if (!pendingPlaying) return;
-    if (view?.playing === pendingPlaying.playing) { setPendingPlaying(null); return; }
+    if (settledPlaying === pendingPlaying.playing) { setPendingPlaying(null); return; }
     const timer = setTimeout(() => setPendingPlaying(null), Math.max(0, pendingPlaying.at + PENDING_MS - performance.now()));
     return () => clearTimeout(timer);
-  }, [pendingPlaying, view?.playing]);
+  }, [pendingPlaying, settledPlaying]);
   const playingNow = useRef(false);
-  playingNow.current = pendingPlaying?.playing ?? (followsEngine() ? enginePlaying : null) ?? view?.playing ?? false;
+  playingNow.current = pendingPlaying?.playing ?? settledPlaying ?? false;
   /**
    * Plays, pauses or seeks with this device's engine, when it's the one playing the server's
    * song: the listener here has full control, however slow the way to the server is. Otherwise,
