@@ -11,6 +11,7 @@ import { entityKey, type BrowseEntity } from "./utils/browse";
 import { LibraryView } from "./components/LibraryView";
 import { HomeView, type RecommendationSource } from "./components/HomeView";
 import { Sidebar } from "./components/Sidebar";
+import { SidebarResize } from "./components/SidebarResize";
 import { PlaybackSidebar } from "./components/PlaybackSidebar";
 import { AppScrollbar } from "./components/AppScrollbar";
 import { ScrollbarOverlay } from "./components/ScrollbarOverlay";
@@ -285,6 +286,7 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
     screen, isPlayerView, isSettingsView, isHomeView, isSearchView,
     browseEntity, librarySection, setLibrarySection, settingsTab, setSettingsTab,
     sidebarView, setPlaybackSidebarView, closePlaybackSidebar, sidebarWidth, setSidebarWidth,
+    librarySidebarWidth, setLibrarySidebarWidth,
     sessionPreferences, canNavigate, navigate, canGoBack, canGoForward, closeCurrentScreen, changeScreen,
     openEntity: openBrowseEntity, openHome, openLibrarySection, selectPlaylist, openSettings, toggleQueue,
     openPlayer, playerOpenedByKeyRef, hasSearchPage, searchSummon, searchFocus, changeSearchQuery,
@@ -639,6 +641,9 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
           onLeave={dismissSearch}
         />}
         {!isSettingsView && playlistStore.error && <p role="alert">{playlistStore.error}</p>}
+        {/* One handle for the library and settings sidebars, which share the column. */}
+        <SidebarResize edge="right" property="--library-sidebar-width" label="Sidebar width"
+          min={180} max={420} defaultWidth={() => 230} preferredWidth={librarySidebarWidth} onResize={setLibrarySidebarWidth} />
         {isSettingsView ? <SettingsSidebar tab={settingsTab} onSelect={setSettingsTab} /> : <Sidebar
           isHomeActive={isHomeView}
           onOpenHome={openHome}

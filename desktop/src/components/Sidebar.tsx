@@ -227,7 +227,7 @@ export function Sidebar({
             {/* While filtering, every group with a match stays open, without changing what's remembered. */}
             {ambraPlaylists.length > 0 && <details className="sidebarPlaylistGroup playlistDropdown" open={query ? true : playlistGroups.ambra}
               onToggle={event => { if (!query) onTogglePlaylistGroup("ambra", event.currentTarget.open); }}>
-              <summary onClick={slideDetails}><DropdownChevron />AMBRA ({playlists.length})</summary>
+              <summary onClick={slideDetails}><DropdownChevron /><ProviderIcon provider="local" label="AMBRA" /> ({playlists.length})</summary>
               <PlaylistRows label="AMBRA playlists" playlists={ambraPlaylists} activePlaylistId={activePlaylistId} onSelectPlaylist={onSelectPlaylist}
                 onReorder={query ? undefined : ids => onReorderPlaylists("ambra", ids)} scrollRef={scrollRef}
                 actions={playlist => <PlaylistActions

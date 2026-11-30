@@ -1,6 +1,7 @@
 import { LinearGradient } from "expo-linear-gradient";
-import { memo, useContext, useRef, type ComponentRef } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import MaskedView from "@react-native-masked-view/masked-view";
+import { memo, useContext, useRef, type ComponentRef, type ComponentType, type ReactElement } from "react";
+import { ActivityIndicator, StyleSheet, Text, View, type ViewProps } from "react-native";
 import { Artwork } from "./Artwork";
 import type { Track } from "./client";
 import { useDownloadMark } from "./downloads";
@@ -11,6 +12,19 @@ import { colors, fill, fonts, space, textSize } from "./theme";
 import { Touchable, type Frame } from "./Touchable";
 
 export const ROW_HEIGHT = 64;
+
+// MaskedView 0.3.2's constructor intersection loses React component props with TypeScript 6.
+const FadeMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
+
+/** The amber wash across bound songs, fading in down the first and out down the last (desktop's .libraryItem[data-package]). */
+function BoundWash({ bound }: { bound: Bound }) {
+  const wash = <LinearGradient pointerEvents="none" colors={["rgba(92, 56, 0, 0.6)", "transparent"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />;
+  if (bound === "middle") return wash;
+  return <FadeMask pointerEvents="none" style={StyleSheet.absoluteFill}
+    maskElement={<LinearGradient colors={bound === "first" ? ["transparent", "#000"] : ["#000", "transparent"]} style={StyleSheet.absoluteFill} />}>
+    {wash}
+  </FadeMask>;
+}
 export type Bound = "first" | "middle" | "last";
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
@@ -62,7 +76,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
         onPress={() => onPress(index)}
         style={[styles.row, active && styles.nowPlaying]}
       >
-        {bound && <LinearGradient pointerEvents="none" colors={["rgba(92, 56, 0, 0.6)", "transparent"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />}
+        {bound && <BoundWash bound={bound} />}
         <Artwork track={track} />
         <View style={styles.text}>
           <Text numberOfLines={1} style={[styles.name, active && styles.activeName]}>{track.name.replace(/\s+/g, " ")}</Text>

@@ -51,6 +51,7 @@ export function useAppNavigation({
     return { library: saved?.library ?? null, player: saved?.player ?? null };
   });
   const [sidebarWidth, setSidebarWidth] = useState(() => preferences.ui.navigation?.sidebar?.width ?? null);
+  const [librarySidebarWidth, setLibrarySidebarWidth] = useState(() => preferences.ui.navigation?.librarySidebarWidth ?? null);
   const sidebarView = isPlayerView ? sidebarViews.player : sidebarViews.library;
   const setPlaybackSidebarView = useStableCallback((view: PlaybackSidebarView | null) => {
     setSidebarViews(current => ({ ...current, [isPlayerView ? "player" : "library"]: view }));
@@ -92,9 +93,10 @@ export function useAppNavigation({
         section: librarySection,
         settingsTab,
         sidebar: { ...sidebarViews, width: sidebarWidth },
+        librarySidebarWidth,
       },
     },
-  }), [preferences, localOnly, browseEntity, selectedPlaylistId, librarySection, settingsTab, sidebarViews, sidebarWidth]);
+  }), [preferences, localOnly, browseEntity, selectedPlaylistId, librarySection, settingsTab, sidebarViews, sidebarWidth, librarySidebarWidth]);
 
   const changeScreen = useStableCallback((nextScreen: AppScreen) => {
     if (isPlayerScreen(nextScreen) && !isPlayerView && !hasCurrentTrack) return;
@@ -400,6 +402,7 @@ export function useAppNavigation({
     screen, isPlayerView, isSettingsView, isHomeView, isSearchView,
     browseEntity, librarySection, setLibrarySection, settingsTab, setSettingsTab,
     sidebarView, setPlaybackSidebarView, closePlaybackSidebar, sidebarWidth, setSidebarWidth,
+    librarySidebarWidth, setLibrarySidebarWidth,
     sessionPreferences, canNavigate, navigate, closeCurrentScreen, changeScreen,
     canGoBack: isSettingsView || isPlayerView || backAvailable,
     canGoForward: !isPlayerView && forwardAvailable,

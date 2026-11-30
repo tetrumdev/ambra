@@ -1,0 +1,46 @@
+/* A sidebar's drag handle (SidebarResize.tsx), along its inner edge, lit while used. */
+.sidebarResize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 4;
+    width: 10px;
+    cursor: col-resize;
+    touch-action: none;
+}
+
+.sidebarResize[data-edge="left"] {
+    left: 0;
+}
+
+.sidebarResize[data-edge="right"] {
+    right: 0;
+}
+
+.sidebarResize::after {
+    position: absolute;
+    top: calc(50% - 16px);
+    width: 3px;
+    height: 32px;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    content: "";
+    pointer-events: none;
+    transition: background-color var(--motion-feedback);
+}
+
+.sidebarResize[data-edge="left"]::after {
+    left: 3px;
+}
+
+.sidebarResize[data-edge="right"]::after {
+    right: 3px;
+}
+
+.sidebarResize:is(:hover, :focus-visible, [data-resizing])::after {
+    background: var(--ink-secondary);
+}
+
+:root:has(.sidebarResize[data-resizing]) * {
+    cursor: col-resize !important;
+}
