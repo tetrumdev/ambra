@@ -1391,6 +1391,32 @@ async fn set_outputs(core: &Core, outputs: Vec<Output>) {
     core.changed();
 }
 
+/// What the session plays on once its output is gone for good (it left, or stayed out of reach
+/// past the grace a phone between networks gets): the rest of its group still online, else the
+/// app that came online most recently and isn't playing for another session. So opening Ambra
+/// on a phone while the computer that played is off moves the session to the phone.
+async fn replacement_outputs(core: &Core, output: &Output) -> Option<Vec<Output>> {
+    let endpoints = &core.endpoints;
+    let sessions = core.sessions.upgrade()?;
+    let unheard_since_start = endpoints.name(&output.endpoint_id).await.is_none()
+        && sessions.opened_at.elapsed() < crate::endpoints::RECONNECT_GRACE;
+    if unheard_since_start || endpoints.online(&output.endpoint_id).await || endpoints.reconnecting(&output.endpoint_id).await {
+        return None;
+    }
+    let followers: Vec<Output> = core.transport().followers.iter().map(|follower| follower.output.clone()).collect();
+    let mut group = Vec::new();
+    for follower in followers {
+        if endpoints.online(&follower.endpoint_id).await { group.push(follower); }
+    }
+    if !group.is_empty() { return Some(group); }
+    let taken: Vec<String> = sessions.cores().into_iter()
+        .filter(|other| other.id != core.id)
+        .flat_map(|other| other.transport().outputs())
+        .map(|output| output.endpoint_id)
+        .collect();
+    endpoints.newest_output(&taken).await.map(|output| vec![output])
+}
+
 /// Next: the queue moves on and the new song plays from its start.
 async fn skip(core: &Core, forward: bool) -> Result<(), String> {
     let advanced = core.step_queue(if forward { QueueStep::Advance } else { QueueStep::Rewind }).await?.is_some();
@@ -1508,6 +1534,15 @@ async fn step(core: &Core) -> Result<(), String> {
         return Ok(());
     };
     let endpoint = output.endpoint_id.clone();
+    if let Some(replacement) = replacement_outputs(core, &output).await {
+        // Paused, as when an output leaves: the next one plays only when asked.
+        core.pause_disconnected_output();
+        stop_soloist!();
+        pause_followers(core, &mut io, false).await?;
+        drop(io);
+        set_outputs(core, replacement).await;
+        return Ok(());
+    }
     // Outputs following this one play in step with it, each starting with the others.
     let synced = core.transport().synced();
 
@@ -2201,6 +2236,8 @@ pub struct Sessions {
     soloist_owner: SyncMutex<Option<String>>,
     sessions: SyncMutex<Vec<(SessionInfo, Shared)>>,
     path: std::path::PathBuf,
+    /// Outputs not yet heard from since then may still be on their way back after a restart.
+    opened_at: Instant,
 }
 
 fn valid_session_id(id: &str) -> bool {
@@ -2232,6 +2269,7 @@ impl Sessions {
             soloist_owner: SyncMutex::new(None),
             sessions: SyncMutex::new(Vec::new()),
             path,
+            opened_at: Instant::now(),
         });
         let opened = saved.into_iter().map(|info| { let core = Core::open(&info.id, &sessions); (info, core) }).collect();
         *sessions.list() = opened;
@@ -3165,6 +3203,24 @@ mod driver_tests {
         assert_eq!(harness.core.transport().generation, generation);
         assert_eq!(harness.queue().await, queue);
         assert_eq!(harness.history().await, history);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_departed_output_hands_the_session_to_the_newest_app_paused() {
+        let mut harness = Harness::playing_output().await;
+        harness.post("/api/endpoints/phone/presence", json!({
+            "name": "Phone", "instanceId": "phone-process", "status": {},
+            "devices": [{ "id": "this-phone", "name": "This phone", "isDefault": true }], "selectedDeviceId": "this-phone",
+        })).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(harness.core.transport().output.as_ref().unwrap().endpoint_id, "desk", "an online output is kept");
+        harness.stop_workers().await;
+        harness.post("/api/endpoints/desk/departure", json!({ "instanceId": "first-process" })).await;
+        eventually!("the session to move to the phone", harness.core.transport().output.as_ref().is_some_and(|output| output.endpoint_id == "phone"));
+        let transport = harness.core.transport();
+        assert_eq!(transport.output.as_ref().unwrap().device_id, "this-phone");
+        assert!(!transport.playing);
+        assert_eq!(transport.position, 42.0);
     }
 
     #[tokio::test(flavor = "multi_thread")]

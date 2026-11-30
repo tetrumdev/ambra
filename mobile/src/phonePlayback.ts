@@ -30,7 +30,7 @@ type Host = {
    */
   exactStart?: {
     prepare(player: PhonePlayer, position: number): Promise<void>;
-    startAt(player: PhonePlayer, position: number, delayMs: number, rate: number): Promise<{ lateMs: number; prepareMs: number; startsInMs: number }>;
+    startAt(player: PhonePlayer, position: number, delayMs: number, rate: number): Promise<{ lateMs: number; prepareMs: number; startsInMs: number; outputLatencyMs: number }>;
   };
   /** How long sound takes from the player to the ear: the listener's setting for this phone. */
   outputLatencyMs?(): number;
@@ -212,7 +212,7 @@ export class PhonePlayback {
       const ahead = atMs - latency - performance.now();
       sync.startTimer = setTimeout(begin, Math.max(0, ahead) + 1000);
       void exact.startAt(player, position, ahead, 1).then(started => {
-        this.diag("sync_exact_start", { lateMs: Math.round(started.lateMs), prepareMs: Math.round(started.prepareMs), startsInMs: Math.round(started.startsInMs) });
+        this.diag("sync_exact_start", { lateMs: Math.round(started.lateMs), prepareMs: Math.round(started.prepareMs), startsInMs: Math.round(started.startsInMs), outputLatencyMs: Math.round(started.outputLatencyMs), settingMs: latency });
         if (this.sync !== sync || this.player !== player || !sync.startTimer) return;
         clearTimeout(sync.startTimer);
         sync.startTimer = setTimeout(begin, Math.max(0, started.startsInMs) + 30);

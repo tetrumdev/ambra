@@ -39,7 +39,7 @@ export const playerSync = requireOptionalNativeModule<{
   /** Seeks exactly to `position` and prepares to play there, paused. */
   prepare(player: object, position: number): Promise<void>;
   /** Song position `position` is heard `delayMs` from now, playing at `rate`; later and further on if getting there takes longer. */
-  startAt(player: object, position: number, delayMs: number, rate: number): Promise<{ lateMs: number; prepareMs: number; startsInMs: number }>;
+  startAt(player: object, position: number, delayMs: number, rate: number): Promise<{ lateMs: number; prepareMs: number; startsInMs: number; outputLatencyMs: number }>;
 }>("AmbraSync");
 
 /**
