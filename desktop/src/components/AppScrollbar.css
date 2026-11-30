@@ -4,20 +4,14 @@
     top: var(--library-titlebar-height);
     right: var(--playback-sidebar-width, 0px);
     bottom: var(--player-height);
-    width: var(--scrollbar-column-width);
-    background: var(--surface-black);
+    /* Over the page's right edge, as every other scroll area's (ScrollbarOverlay.css). */
+    width: 14px;
     z-index: 9;
     touch-action: none;
-    border-left: 1px solid var(--border-subtle);
 }
 
-/* With nothing to scroll the rail hides and its column is given back, unless that width makes the
-   page scroll after all (AppScrollbar keeps the column for that page then). */
 .appScrollbar:has(> .appScrollbarThumb[hidden]) {
     visibility: hidden;
-}
-:root:has(.appScrollbar[data-collapsed="true"]) {
-    --scrollbar-column-width: 0px;
 }
 
 .appScrollbarThumb {
@@ -33,15 +27,19 @@
 .appScrollbarThumb::before {
     content: "";
     position: absolute;
-    inset: 3px auto 3px calc(50% - 2px); /* centred between the column's divider and the edge or sidebar beyond it */
+    inset: 3px auto 3px 5px; /* where every other scroll area's thumb sits (ScrollbarOverlay.css) */
     width: 4px; /* Visible thumb remains narrow */
     border-radius: var(--radius-pill);
-    background: rgb(255 255 255 / 25%);
-    transition: background-color 140ms ease;
+    background: rgb(255 255 255 / 45%);
+    /* Out of the way until the page scrolls or the pointer finds it. */
+    opacity: 0;
+    transition: background-color 140ms ease, opacity 400ms ease;
 }
 
-.appScrollbar[data-active] .appScrollbarThumb::before {
-    background: rgb(255 255 255 / 45%);
+.appScrollbar:is([data-active], :hover) .appScrollbarThumb::before,
+.appScrollbarThumb[data-dragging="true"]::before {
+    opacity: 1;
+    transition-duration: 140ms, 120ms;
 }
 
 .appScrollbar:hover .appScrollbarThumb::before,
