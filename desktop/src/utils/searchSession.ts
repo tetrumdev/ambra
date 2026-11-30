@@ -233,7 +233,11 @@ export class SearchSession {
     const credits = (group: RecordingGroup) => artistCredits(group.alternatives.flatMap(copy => [copy.artist, ...copy.artists.map(artist => artist.name)]));
     const lead = strong[0] ? credits(strong[0]) : new Set<string>();
     const leaders = strong.filter((group, index) => index === 0 || [...credits(group)].some(name => lead.has(name)));
-    for (const [index, group] of leaders.entries()) {
+    // Every other song the query names is only taken from an album a service already returned
+    // for it, never searched for: so a song and its album's card come from the same service.
+    for (const group of strong) {
+      const index = leaders.indexOf(group);
+      const leader = index >= 0;
       const song = `${searchText(group.track.artist)}|${searchText(group.track.name)}`;
       const explicit = explicitAudio(group.alternatives);
       // The explicit edit is the one meant. A service showing only its clean edit holds the
@@ -246,16 +250,17 @@ export class SearchSession {
         const key = `${provider}|${song}${onlyClean ? "|explicit" : ""}`;
         // A service still out may yet return the song itself.
         if (!source.answered || source.error || this.completions.has(key) || (held.length > 0 && !onlyClean)) continue;
-        this.completions.add(key);
-        this.completing++;
-        const improves = !LOSSY.has(provider);
-        if (improves) this.improving++;
         const tried = new Set(held.map(copy => copy.albumId?.split(":").pop()));
         const releases = albums.filter(album => album.provider === provider && this.releases(album, group)
           && !(onlyClean && tried.has(album.id.split(":").pop())))
           // An album marked explicit first: it is where the explicit edit is.
           .sort((a, b) => Number(b.explicit ?? false) - Number(a.explicit ?? false));
-        void this.findCopies(provider, group, releases, index < ALBUM_SEARCHED_GROUPS, onlyClean)
+        if (!leader && !releases.length) continue;
+        this.completions.add(key);
+        this.completing++;
+        const improves = !LOSSY.has(provider);
+        if (improves) this.improving++;
+        void this.findCopies(provider, group, releases, leader && index < ALBUM_SEARCHED_GROUPS, onlyClean, !leader)
           .then(({ copies, album }) => {
             for (const track of copies) source.tracks.set(track.globalId, track);
             // Its album was found here too: the album's card can now open this service's copy.
@@ -272,7 +277,7 @@ export class SearchSession {
    * else from a search for just that song. With `searchAlbums`, its album is then searched
    * for too: a service can hold a song it will not return by name, on an album it will.
    */
-  private async findCopies(provider: StreamingProvider, group: RecordingGroup, releases: CatalogAlbum[], searchAlbums: boolean, explicitOnly = false): Promise<{ copies: Track[]; album?: CatalogAlbum }> {
+  private async findCopies(provider: StreamingProvider, group: RecordingGroup, releases: CatalogAlbum[], searchAlbums: boolean, explicitOnly = false, albumOnly = false): Promise<{ copies: Track[]; album?: CatalogAlbum }> {
     const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(this.options.timeoutMs ?? 8000)]);
     // `explicitOnly`: the service's clean edit is already known; only its explicit one is news.
     const matching = (tracks: Track[]) => tracks.filter(track => track.provider === provider
@@ -289,7 +294,7 @@ export class SearchSession {
     const released = (page: SearchPage | null) => (page?.albums ?? []).filter(album => album.provider === provider && this.releases(album, group))
       .sort((a, b) => Number(b.explicit ?? false) - Number(a.explicit ?? false));
     const known = await onAlbum(releases);
-    if (known.copies.length) return { copies: known.copies };
+    if (known.copies.length || albumOnly) return { copies: known.copies };
     const song = group.track;
     const search = (text: string) => this.options.fetchPage(text, provider, signal, 0, 10).catch(() => null);
     // The album the song is on, rather than a single named after it, which the song search covers.

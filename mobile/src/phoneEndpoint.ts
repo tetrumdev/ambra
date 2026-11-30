@@ -83,6 +83,7 @@ export function followPhoneOutput() {
     let lastContact = Date.now();
     let reporting = false;
     let reportAgain = false;
+    const roundTrips: number[] = [];
     let signature = "";
     let owned = false;
     /** Opened, or back in front: once the server has heard from this phone, it takes the output. */
@@ -110,10 +111,16 @@ export function followPhoneOutput() {
       if (reporting) { reportAgain = true; return; }
       reporting = true;
       try {
+        // As desktop's remote_endpoint.rs: half the quickest round trip, and when the position
+        // was read, so the core places it when it was true rather than when it arrived.
+        const latencyMs = roundTrips.length ? Math.min(...roundTrips) / 2 : undefined;
+        const started = performance.now();
         await endpointRequest(id, "presence", {
           method: "POST", signal: abort.signal,
-          body: JSON.stringify({ name, instanceId: instance, devices: [{ id: PHONE_DEVICE_ID, name, isDefault: true }], selectedDeviceId: PHONE_DEVICE_ID, status: player!.status() }),
+          body: JSON.stringify({ name, instanceId: instance, devices: [{ id: PHONE_DEVICE_ID, name, isDefault: true }], selectedDeviceId: PHONE_DEVICE_ID, status: player!.status(), latencyMs, sampledAtMs: started }),
         });
+        roundTrips.push(performance.now() - started);
+        if (roundTrips.length > 8) roundTrips.shift();
         if (!abort.signal.aborted) {
           lastContact = Date.now();
           if (!info?.ready) publish({ ...descriptor, ready: true, error: null });

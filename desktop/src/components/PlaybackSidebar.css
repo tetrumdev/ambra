@@ -21,44 +21,6 @@
     text-align: left;
 }
 
-.playbackSidebar[data-floating] {
-    --sidebar-divider: rgba(122, 122, 122, 0.35);
-    --sidebar-surface: transparent;
-    --sidebar-hover: rgb(255 255 255 / 6%);
-    /* Spans the same height as the centred cover (BigscreenArtwork.css), so the two line up. */
-    inset: calc((100vh - 150px) / 2 - 35vmin) 40px auto auto;
-    height: 70vmin;
-    /* Floating, it keeps a margin from the window edge, so it gives that back from its width. */
-    width: calc(var(--playback-sidebar-width) - 40px);
-    z-index: 11;
-    overflow: hidden;
-    border: 1px solid rgba(100, 100, 100, 0.4);
-    border-radius: 20px;
-    background: var(--glass-control);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
-    box-shadow: 0 0 25px 0 rgba(255, 255, 255, 0.1);
-    transition: opacity 0.25s ease, visibility 0.25s;
-}
-
-/* Fades in with the player's other controls. */
-@starting-style {
-    .playbackSidebar[data-floating] {
-        opacity: 0;
-    }
-}
-
-/* Over a resting player it fades with the other controls, unless it is in use. */
-:root[data-bigscreen-idle="true"] .playbackSidebar[data-floating]:not(:hover, :focus-within) {
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-}
-
-:root:is([data-graphics="low"], [data-window-inactive]) .playbackSidebar[data-floating] {
-    background: rgba(22, 22, 22, 0.86);
-}
-
 /* Resizing */
 
 /* Header: the library's section tabs and the queue's close x. */
@@ -229,12 +191,6 @@
     background: var(--sidebar-surface);
 }
 
-.playbackSidebar[data-floating] .playbackSidebarHistoryBar:has(.playbackSidebarHistoryToggle[aria-expanded="true"]) {
-    background: rgb(22 22 22 / 0.75);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
-}
-
 .playbackSidebarHistoryToggle {
     display: flex;
     align-items: center;
@@ -329,19 +285,10 @@
     opacity: 0.55;
 }
 
-/* The playing song's shade (LibraryView.css), see-through over the player's glass. */
-.playbackSidebar[data-floating] .playbackSidebarRow[data-now-playing] {
-    background-color: rgb(255 255 255 / 9%);
-}
-
-.playbackSidebar[data-floating] .playbackSidebarRow[data-now-playing]:hover {
-    background-color: rgb(255 255 255 / 12%);
-}
-
-.playbackSidebar:not([data-floating]) .playbackSidebarRow[data-now-playing] {
+.playbackSidebar .playbackSidebarRow[data-now-playing] {
     background-color: #191919;
 }
 
-.playbackSidebar:not([data-floating]) .playbackSidebarRow[data-now-playing]:hover {
+.playbackSidebar .playbackSidebarRow[data-now-playing]:hover {
     background-color: #1f1f1f;
 }
