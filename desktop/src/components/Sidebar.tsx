@@ -16,7 +16,7 @@ import type { StreamingProvider } from "../api/server";
 import { matchesShortcut } from "../utils/shortcuts";
 import { moveSidebar } from "../utils/keyboardNav";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { useTrackReorder } from "../hooks/useTrackReorder";
+import { useOptimisticOrder, useTrackReorder } from "../hooks/useTrackReorder";
 
 const noop = () => {};
 
@@ -32,15 +32,17 @@ type PlaylistRowsProps = {
   children?: ReactNode;
 };
 
+const playlistId = (playlist: Playlist) => playlist.id;
+
 /** A group's playlists; dragging a name moves it instead of opening it. */
-function PlaylistRows({ label, playlists, activePlaylistId, onSelectPlaylist, onReorder, scrollRef, actions, children }: PlaylistRowsProps) {
+function PlaylistRows({ label, playlists: givenPlaylists, activePlaylistId, onSelectPlaylist, onReorder, scrollRef, actions, children }: PlaylistRowsProps) {
+  const [playlists, reorder] = useOptimisticOrder(givenPlaylists, playlistId, onReorder);
   const ids = useMemo(() => playlists.map(playlist => playlist.id), [playlists]);
-  const { draggedTrackId, dropTarget, suppressClick, onPointerDown } = useTrackReorder(ids, onReorder, noop, scrollRef);
+  const { draggedTrackId, suppressClick, onPointerDown } = useTrackReorder(ids, reorder, noop, scrollRef);
   return <nav className="sidebarLibrarySections sidebarPlaylistItems" aria-label={label}>
     {playlists.map((playlist, index) => (
       <div key={playlist.id} className="sidebarPlaylistRow" data-track-id={playlist.id}
         data-dragging={draggedTrackId === playlist.id ? "true" : undefined}
-        data-drop-position={dropTarget?.trackId === playlist.id ? dropTarget.position : undefined}
         onPointerDown={event => onPointerDown(event, index)}>
         <button
           type="button"

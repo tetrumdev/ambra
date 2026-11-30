@@ -6,7 +6,7 @@ import { coreView, subscribeCore, warmCoreTrack } from "../api/core";
 import { ProviderIcon } from "./ProviderIcon";
 import type { GlobalTrackId, Track } from "../types/music";
 import { useRangeSelection } from "../hooks/useRangeSelection";
-import { useTrackReorder, type ReorderRules } from "../hooks/useTrackReorder";
+import { useOptimisticOrder, useTrackReorder, type ReorderRules } from "../hooks/useTrackReorder";
 import { movePackaged, packageDrop, packageIndex } from "../utils/playlistPackages";
 import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
@@ -28,10 +28,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { nowPlayingState, useNowPlaying, type NowPlayingState } from "../hooks/useNowPlaying";
 import { revealListItem } from "../utils/revealListItem";
 import { useNavActions } from "../utils/keyboardNav";
-import {
-  type DropPosition,
-  type TrackSort,
-} from "../utils/trackCollectionOrder";
+import { type TrackSort } from "../utils/trackCollectionOrder";
 
 type OpenMenu =
   | {
@@ -92,8 +89,10 @@ function formatTime(time: number) {
     : `${minutes}:${seconds}`;
 }
 
+const trackId = (track: Track) => track.globalId;
+
 export function TrackList({
-  tracks: allTracks,
+  tracks: givenTracks,
   revealTrack,
   onOpenEntity, savedTrackIds, showTrackNumbers = false, showRank = false, showArtwork = true,
   playTrack,
@@ -105,13 +104,15 @@ export function TrackList({
   addToLibrary,
   playlistOptions,
   showProviderIcon = false,
-  reorderTracks: reorderAllTracks,
+  reorderTracks: reorderGivenTracks,
   packages,
   bindTracks,
   unbindTracks,
   sort = null,
   onSortChange,
 }: TrackListProps) {
+  // A drop shows at once, and the next drag starts from it, while the edit is still being saved.
+  const [allTracks, reorderAllTracks] = useOptimisticOrder(givenTracks, trackId, reorderGivenTracks);
   const combinedMenu = useContext(SongContextMenu);
   const connected = useServiceAvailability();
   const { hidden: hiddenColumns } = useTrackColumns();
@@ -156,7 +157,7 @@ export function TrackList({
   }, [firstTrack, connected, outputId]);
   const warmTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(warmTimer.current), []);
-  const { draggedTrackId, dropTarget, suppressClick, onPointerDown } = useTrackReorder(
+  const { draggedTrackId, suppressClick, onPointerDown } = useTrackReorder(
     trackIds,
     reorderTracks,
     () => {
@@ -442,11 +443,6 @@ export function TrackList({
             dragging={draggedTrackId === track.globalId || Boolean(draggedPackage?.includes(track.globalId))}
             packageIndex={pack?.indexOf(track.globalId)}
             packageSize={pack?.length}
-            dropPosition={
-              dropTarget?.trackId === track.globalId
-                ? dropTarget.position
-                : null
-            }
             revealed={reveal.highlighted && reveal.target === track.globalId}
             nowPlaying={nowPlayingState(nowPlaying, track.globalId)}
             onAction={onRowAction}
@@ -461,7 +457,7 @@ export function TrackList({
 }
 
 type RowAction = "select" | "playback" | "context" | "collection" | "combined" | "play" | "start" | "warm" | "cancelWarm";
-const TrackRow = memo(function TrackRow({ track, index, position, available, removable, onOpenEntity, saved, showTrackNumbers, showRank, showDiscNumbers, showArtwork, selected, selecting, combinedMenu, menuOpen, collectionMenuOpen, showProviderIcon, reorderable, dragging, packageIndex, packageSize, dropPosition, revealed, nowPlaying, onAction, onPointerDown }: {
+const TrackRow = memo(function TrackRow({ track, index, position, available, removable, onOpenEntity, saved, showTrackNumbers, showRank, showDiscNumbers, showArtwork, selected, selecting, combinedMenu, menuOpen, collectionMenuOpen, showProviderIcon, reorderable, dragging, packageIndex, packageSize, revealed, nowPlaying, onAction, onPointerDown }: {
   track: Track;
   available: boolean;
   removable: boolean;
@@ -485,7 +481,6 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
   /** Position within its package, when the song is bound to others. */
   packageIndex?: number;
   packageSize?: number;
-  dropPosition: DropPosition | null;
   /** Highlighted until the listener interacts with the page. */
   revealed: boolean;
   nowPlaying: NowPlayingState;
@@ -507,7 +502,6 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
       data-dragging={dragging ? "true" : undefined}
       data-package={packageIndex === undefined || packageSize === undefined ? undefined
         : packageIndex === 0 ? "first" : packageIndex === packageSize - 1 ? "last" : "middle"}
-      data-drop-position={dropPosition ?? undefined}
       data-revealed={revealed ? "true" : undefined}
       data-now-playing={nowPlaying}
       aria-current={nowPlaying ? "true" : undefined}

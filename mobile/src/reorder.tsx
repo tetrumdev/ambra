@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
-import { StyleSheet, View, type FlatList, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
+import { StyleSheet, View, useWindowDimensions, type FlatList, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { cancelAnimation, Easing, useAnimatedReaction, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { colors, fill, haptic, radius, springs } from "./theme";
 import { HOLD_MS, PRESS_DELAY_MS, type Frame } from "./Touchable";
-import { closeMenu, LiftMark, liftedTop, useLiftSource } from "./shell/ContextMenu";
+import { closeMenu, floatingToken, LiftMark, liftedTop, useLiftSource } from "./shell/ContextMenu";
 import { ROW_HEIGHT } from "./TrackRow";
 
 /** Rows are this tall (TrackRow), so a finger's position names the row under it. */
@@ -17,18 +18,31 @@ const SCROLL_STEP = 14;
 const STILL = 8;
 /** If the list's data never catches up with a drop (it failed), the rows go back after this. */
 const DROP_TIMEOUT_MS = 4000;
+/** After a hold lifts a row, how long it waits for a drag before its menu opens over the screen. */
+const MENU_DELAY_MS = 260;
+/** How far in a lifted row's card stands from its row's sides, and how much it grows. */
+const INSET = 10;
+const GROW = 0.03;
+/** The set-down ripple: how long it runs, and how far out (in rows) it reaches before it's gone. */
+const RIPPLE_MS = 1200;
+const RIPPLE_ROWS = 6;
 
 
 type Controller = {
-  /** `continued`: the row is already lifted (under its menu), so it doesn't lift again. */
-  begin(index: number, absoluteY: number, rowTop: number, continued?: boolean): void;
+  /**
+   * `row`: where the row sits across the screen. `continued`: the row is already lifted (under
+   * its menu), so it doesn't lift again.
+   */
+  begin(index: number, absoluteY: number, rowTop: number, row: { x: number; width: number }, continued?: boolean): void;
   move(absoluteY: number): void;
+  /** The lifted row's menu is opening: its floating copy (marked `token`) takes the row's place. */
+  handOff(token: number): void;
   end(moved: boolean): void;
   cancel(): void;
 };
 
 /** What a row needs of its list's reorder; all of it stays the same for the list's life. */
-export type RowReorder = Pick<Reorder, "from" | "to" | "controller">;
+export type RowReorder = Pick<Reorder, "from" | "to" | "controller" | "ripple">;
 
 export type Reorder = {
   /** Which row is lifted, or null. */
@@ -36,6 +50,8 @@ export type Reorder = {
   controller: RefObject<Controller>;
   from: SharedValue<number>;
   to: SharedValue<number>;
+  /** Where the last drop set down (a row index, or −1), and how far its ripple has run, in ms. */
+  ripple: { at: SharedValue<number>; clock: SharedValue<number> };
   /** Props for the FlatList whose rows move. */
   listProps: {
     onScroll(event: NativeSyntheticEvent<NativeScrollEvent>): void;
@@ -68,11 +84,23 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
   /** Eases the lifted row from where the menu held it to under the finger. */
   const catchUp = useSharedValue(0);
   const lift = useSharedValue(0);
+  const rippleAt = useSharedValue(-1);
+  const rippleClock = useSharedValue(RIPPLE_MS);
+  const ripple = useMemo(() => ({ at: rippleAt, clock: rippleClock }), [rippleAt, rippleClock]);
+  /** The row's sides in the list, so the lifted card sets down exactly over it. */
+  const rowLeft = useSharedValue(0);
+  const rowWidth = useSharedValue(0);
+  /** The menu copy that takes over from the lifted row, or 0. */
+  const handedTo = useSharedValue(0);
+  /** Springs still running in a landing; the drop is handed over once both settle. */
+  const settling = useRef(0);
+  /** The row lifted, but not yet carried: the first move eases it under the finger. */
+  const following = useRef(false);
   /** A drop waiting for the list's data to reorder. */
   const dropped = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [dragging, setDragging] = useState<number | null>(null);
   const container = useRef<ComponentRef<typeof View> | null>(null);
-  const frame = useRef({ top: 0, height: 0 });
+  const frame = useRef({ top: 0, left: 0, height: 0 });
   const scroll = useRef(0);
   const rowsTop = useRef(0);
   const touch = useRef({ grab: 0, y: 0, index: -1 });
@@ -98,6 +126,8 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
     if (dropped.current) clearTimeout(dropped.current);
     dropped.current = null;
     cancelAnimation(liftedY);
+    cancelAnimation(lift);
+    settling.current = 0;
     lift.set(0);
     catchUp.set(0);
     from.set(-1);
@@ -105,31 +135,47 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
     touch.current.index = -1;
     setDragging(null);
   }, [from, lift, liftedY, catchUp, stopScrolling, to]);
+  // Once the menu's copy floats where the lifted row is, the row is the menu's to put back.
+  useAnimatedReaction(() => handedTo.get() > 0 && floatingToken.get() === handedTo.get(), (taken, before) => { if (taken && !before) scheduleOnRN(finish); });
+  useLayoutEffect(() => { if (dragging !== null) from.set(dragging); }, [dragging, from]);
   // The rows come back to rest in the same commit as the reordered data, so nothing jumps.
   useLayoutEffect(() => { if (dropped.current) finish(); }, [data, finish]);
   /** Landed: hand the move to the list, holding the rows where they are until its data catches up. */
   const landed = useCallback((start: number, end: number) => {
-    if (start === end) { finish(); return; }
+    if (--settling.current > 0) return;
     haptic.soft();
+    // Setting it down sends a ripple out through the rows around it.
+    rippleAt.set(end);
+    rippleClock.set(0);
+    rippleClock.set(withTiming(RIPPLE_MS, { duration: RIPPLE_MS, easing: Easing.linear }));
+    if (start === end) { finish(); return; }
     dropped.current = setTimeout(finish, DROP_TIMEOUT_MS);
     latest.current.onMove(start, end);
-  }, [finish]);
+  }, [finish, rippleAt, rippleClock]);
 
   const controller = useRef<Controller>({
     begin: () => {},
     move: () => {},
+    handOff: () => {},
     end: () => {},
     cancel: () => {},
   });
   useLayoutEffect(() => {
     controller.current = {
-      begin(index, absoluteY, rowTop, continued = false) {
+      begin(index, absoluteY, rowTop, row, continued = false) {
         if (dropped.current) finish();
-        container.current?.measureInWindow((_, top, __, height) => { frame.current = { top, height }; });
+        settling.current = 0;
+        handedTo.set(0);
+        following.current = !continued;
+        container.current?.measureInWindow((left, top, __, height) => { frame.current = { top, left, height }; });
         touch.current = { grab: Math.max(0, Math.min(ROW_HEIGHT, rowTop)), y: absoluteY, index };
-        from.set(index);
+        rowLeft.set(row.x - frame.current.left);
+        rowWidth.set(row.width);
+        // The row steps out once its lifted card is drawn (below), so there's never a frame of neither.
         to.set(index);
         const y = absoluteY - frame.current.top - touch.current.grab;
+        cancelAnimation(liftedY);
+        cancelAnimation(lift);
         liftedY.set(y);
         // Torn from the menu, the row glides from where it floated to under the finger.
         const floated = continued ? liftedTop() : null;
@@ -140,7 +186,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
         }
         lift.set(continued ? 1 : withSpring(1, springs.lift));
         setDragging(index);
-        if (continued) haptic.drag(); else haptic.hold();
+        if (continued) haptic.drag();
         // Near an edge the list scrolls under the finger, and the row under it follows.
         stopScrolling();
         timer.current = setInterval(() => {
@@ -157,7 +203,18 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
       move(absoluteY) {
         if (touch.current.index < 0) return;
         touch.current.y = absoluteY;
+        const before = liftedY.get() + catchUp.get();
         place();
+        if (!following.current) return;
+        // Lifted in place, it glides the few points to under the finger rather than snapping there.
+        following.current = false;
+        catchUp.set(before - liftedY.get());
+        catchUp.set(withSpring(0, springs.lift));
+      },
+      handOff(token) {
+        stopScrolling();
+        touch.current.index = -1;
+        handedTo.set(token);
       },
       end(moved) {
         const start = from.get();
@@ -168,8 +225,10 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
         if (!moved) to.set(start);
         // The row flies into its slot and settles there, rather than vanishing where it was let go.
         const slot = rowsTop.current + Math.max(0, end) * ROW_HEIGHT - scroll.current;
+        // It shrinks back to the row's size as it lands, and only then is the row put back.
+        settling.current = 2;
         catchUp.set(withSpring(0, springs.land));
-        lift.set(withSpring(0, springs.land));
+        lift.set(withSpring(0, springs.land, done => { if (done) scheduleOnRN(landed, start, end); }));
         liftedY.set(withSpring(slot, springs.land, done => { if (done) scheduleOnRN(landed, start, end); }));
       },
       cancel() { controller.current.end(false); },
@@ -177,15 +236,18 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
   });
   useEffect(() => () => { stopScrolling(); if (dropped.current) clearTimeout(dropped.current); }, [stopScrolling]);
 
+  // The same card the menu lifts (ContextMenu's LiftedRow), so either can take over from the other.
   const liftedStyle = useAnimatedStyle(() => {
-    const l = Math.max(0, lift.get());
+    const l = Math.min(1, Math.max(0, lift.get()));
+    const handed = handedTo.get() > 0 && floatingToken.get() === handedTo.get();
     return {
-      transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: 1 + 0.035 * lift.get() }],
-      shadowOpacity: 0.55 * l,
-      elevation: Math.round(14 * Math.min(1, l)),
-      borderRadius: radius.md * Math.min(1, l),
-      left: 10 * Math.min(1, l),
-      right: 10 * Math.min(1, l),
+      opacity: handed ? 0 : 1,
+      transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: 1 + GROW * l }],
+      shadowOpacity: 0.6 * l,
+      elevation: Math.round(16 * l),
+      borderRadius: radius.md * l,
+      left: rowLeft.get() + INSET * l,
+      width: rowWidth.get() - 2 * INSET * l,
     };
   });
   // The shadow lives on the outer view; this one clips the row to the lifted card's corners.
@@ -204,10 +266,11 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
     controller,
     from,
     to,
+    ripple,
     listProps,
     containerProps: {
       ref: container,
-      onLayout: () => container.current?.measureInWindow((_, top, __, height) => { frame.current = { top, height }; }),
+      onLayout: () => container.current?.measureInWindow((left, top, __, height) => { frame.current = { top, left, height }; }),
       collapsable: false,
     },
     onRowsLayout: top => { rowsTop.current = top; },
@@ -216,9 +279,10 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
 }
 
 /**
- * A row you hold: it lifts and its menu opens beside it (`onHold`, with where the row is).
- * Letting go keeps the menu. In a list that can be reordered, moving the finger instead closes
- * the menu and carries the row: the others slide out of its way.
+ * A row you hold: a highlight spans the screen, then draws in to the row with a glow and a few
+ * light taps, and the row lifts. In a list that can be reordered, the menu waits a beat so a drag
+ * can start first; letting go, or holding still, opens it beside the row (`onHold`, with where the
+ * row is). Moving the finger while the menu is up closes it and carries the row.
  */
 export function ReorderRow({ index, reorder, enabled = true, onHold, children }: {
   index: number;
@@ -231,63 +295,143 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
   const unused = useSharedValue(-1);
   const from = reorder?.from ?? unused;
   const to = reorder?.to ?? unused;
+  // Read as plain shared values, so the row's style follows them.
+  const rippleAt = reorder?.ripple.at ?? unused;
+  const rippleClock = reorder?.ripple.clock ?? unused;
+  const { width: screen } = useWindowDimensions();
   const size = useRef({ width: 0, height: ROW_HEIGHT });
-  const touch = useRef({ x: 0, y: 0, grab: 0, dragging: false });
+  const touch = useRef({ x: 0, y: 0, grab: 0, frame: { x: 0, y: 0, width: 0, height: ROW_HEIGHT } as Frame, held: false, dragging: false, waiting: false });
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const lifting = useLiftSource();
-  /** Pressure building through the hold, so the lift it ends in feels earned. */
-  const squeeze = useSharedValue(0);
+  /** The hold building, 0 to 1: the highlight draws in from the screen's edges to the row's. */
+  const charge = useSharedValue(0);
+  /** Where the row's left edge is on screen, and how wide it is. */
+  const edge = useSharedValue(0);
+  const width = useSharedValue(0);
+  const clearTimers = () => { for (const timer of timers.current) clearTimeout(timer); timers.current = []; };
+  useEffect(() => clearTimers, []);
+  /** The menu opens over the lifted row, its copy taking the row's place. */
+  const openHeld = () => {
+    clearTimers();
+    if (!touch.current.waiting) return;
+    touch.current.waiting = false;
+    const frame = lifting.mark({ ...touch.current.frame, raised: true });
+    reorder?.controller.current.handOff(frame.token ?? 0);
+    onHold?.(index, frame);
+  };
   const pan = usePanGesture({
     runOnJS: true,
     enabled: enabled && (!!onHold || !!reorder),
     activateAfterLongPress: HOLD_MS,
-    // Waits as a press does, so a touch that turns into a scroll never squeezes.
-    onBegin: () => { squeeze.set(withDelay(PRESS_DELAY_MS, withTiming(1, { duration: HOLD_MS - PRESS_DELAY_MS, easing: Easing.in(Easing.quad) }))); },
+    onBegin: event => {
+      touch.current.held = false;
+      edge.set(event.absoluteX - event.x);
+      // Waits as a press does, so a touch that turns into a scroll never lights up.
+      charge.set(withDelay(PRESS_DELAY_MS, withTiming(1, { duration: HOLD_MS - PRESS_DELAY_MS, easing: Easing.inOut(Easing.quad) })));
+      clearTimers();
+      for (const at of [0.35, 0.7]) timers.current.push(setTimeout(haptic.tick, PRESS_DELAY_MS + at * (HOLD_MS - PRESS_DELAY_MS)));
+    },
     onActivate: event => {
-      touch.current = { x: event.absoluteX, y: event.absoluteY, grab: event.y, dragging: false };
-      squeeze.set(withSpring(0, springs.lift));
+      clearTimers();
+      const frame = { x: event.absoluteX - event.x, y: event.absoluteY - event.y, width: size.current.width, height: size.current.height };
+      touch.current = { x: event.absoluteX, y: event.absoluteY, grab: event.y, frame, held: true, dragging: false, waiting: false };
       haptic.hold();
-      onHold?.(index, lifting.mark({ x: event.absoluteX - event.x, y: event.absoluteY - event.y, width: size.current.width, height: size.current.height }));
+      // The lifted card (or the menu's copy) covers the row by now; the highlight goes unseen.
+      charge.set(withDelay(150, withTiming(0, { duration: 0 })));
+      if (!reorder) { onHold?.(index, lifting.mark(frame)); return; }
+      reorder.controller.current.begin(index, event.absoluteY, event.y, frame);
+      if (!onHold) return;
+      touch.current.waiting = true;
+      timers.current.push(setTimeout(openHeld, MENU_DELAY_MS));
     },
     onUpdate: event => {
-      if (!reorder) return;
-      if (!touch.current.dragging) {
-        if (Math.hypot(event.absoluteX - touch.current.x, event.absoluteY - touch.current.y) <= STILL) return;
-        touch.current.dragging = true;
+      if (!reorder || touch.current.dragging) { if (touch.current.dragging) reorder?.controller.current.move(event.absoluteY); return; }
+      if (Math.hypot(event.absoluteX - touch.current.x, event.absoluteY - touch.current.y) <= STILL) return;
+      touch.current.dragging = true;
+      if (touch.current.waiting) {
+        // Moved before the menu came: the lifted row just goes with the finger.
+        clearTimers();
+        touch.current.waiting = false;
+      } else {
         closeMenu();
-        reorder.controller.current.begin(index, event.absoluteY, touch.current.grab, true);
+        reorder.controller.current.begin(index, event.absoluteY, touch.current.grab, touch.current.frame, true);
       }
       reorder.controller.current.move(event.absoluteY);
     },
     onDeactivate: event => {
       if (touch.current.dragging) reorder?.controller.current.end(!event.canceled);
+      else if (touch.current.waiting) {
+        // Let go without moving: the menu needn't wait any longer.
+        if (event.canceled) { clearTimers(); touch.current.waiting = false; reorder?.controller.current.end(false); }
+        else openHeld();
+      }
       touch.current.dragging = false;
     },
     onFinalize: event => {
       if (event.canceled && touch.current.dragging) reorder?.controller.current.cancel();
       touch.current.dragging = false;
-      // Always: a squeeze still waiting out its delay reads as 0 here, and would otherwise stick.
-      squeeze.set(withSpring(0, springs.release));
+      if (touch.current.held) return;
+      // Let go (or scrolled) before it lifted: the highlight lets go too.
+      clearTimers();
+      charge.set(withSpring(0, springs.release));
     },
   });
   const style = useAnimatedStyle(() => {
     const start = from.get();
     const end = to.get();
     const hidden = lifting.hidden.get();
-    const pressure = 1 - 0.018 * squeeze.get();
-    if (start < 0) return { opacity: 1 - hidden, transform: [{ translateY: withTiming(0, { duration: 0 }) }, { scale: pressure }] };
+    const swell = rippleScale(index, rippleAt.get(), rippleClock.get());
+    if (start < 0) return { opacity: 1 - hidden, transform: [{ translateY: withTiming(0, { duration: 0 }) }, { scale: swell }] };
     const shift = index === start ? 0
       : start < end && index > start && index <= end ? -ROW_HEIGHT
       : start > end && index >= end && index < start ? ROW_HEIGHT : 0;
     // Rows part like water around the carried one: a spring, so a quick sweep never queues up steps.
-    return { opacity: index === start ? 0 : 1 - hidden, transform: [{ translateY: withSpring(shift, springs.snappy) }, { scale: pressure }] };
+    return { opacity: index === start ? 0 : 1 - hidden, transform: [{ translateY: withSpring(shift, springs.snappy) }, { scale: swell }] };
+  });
+  // Full width when the hold starts, drawn in to the row as it builds; it shows early, then firms up and glows.
+  const highlight = useAnimatedStyle(() => {
+    const c = Math.min(1, Math.max(0, charge.get()));
+    const open = 1 - c;
+    return {
+      opacity: Math.min(1, c * 4),
+      left: -edge.get() * open,
+      right: -(screen - edge.get() - width.get()) * open,
+    };
+  });
+  const corners = useAnimatedStyle(() => ({ borderRadius: radius.md * Math.min(1, Math.max(0, charge.get())) }));
+  const firm = useAnimatedStyle(() => {
+    const c = Math.min(1, Math.max(0, charge.get()));
+    return { opacity: c * c, shadowOpacity: 0.22 * c, borderRadius: radius.md * c };
   });
   return (
     <GestureDetector gesture={pan}>
-      <Animated.View collapsable={false} onLayout={event => { size.current = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }; }} style={style}>
+      <Animated.View collapsable={false} onLayout={event => { size.current = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }; width.set(event.nativeEvent.layout.width); }} style={style}>
+        <Animated.View pointerEvents="none" style={[styles.highlight, highlight]}>
+          <Animated.View style={[StyleSheet.absoluteFill, styles.glow, firm]} />
+          <Animated.View style={[StyleSheet.absoluteFill, styles.band, corners]}>
+            <LinearGradient colors={["transparent", colors.raised, colors.raised, "transparent"]} locations={[0, 0.25, 0.75, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
+          </Animated.View>
+        </Animated.View>
         <LiftMark.Provider value={lifting.mark}>{children}</LiftMark.Provider>
       </Animated.View>
     </GestureDetector>
   );
+}
+
+/**
+ * A row's size as a drop's ripple passes: it swells a touch and settles, a beat after the row
+ * nearer the drop and smaller the further out it is, until the ripple fades away.
+ */
+function rippleScale(index: number, at: number, clock: number) {
+  "worklet";
+  const distance = Math.abs(index - at);
+  if (at < 0 || distance > RIPPLE_ROWS) return 1;
+  const t = Math.min(1, Math.max(0, (clock - distance * 45) / (620 + distance * 40)));
+  const size = 0.014 * Math.exp(-distance / 2.5);
+  const smooth = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * x);
+  if (t < 0.25) return 1 + size * smooth(t / 0.25);
+  if (t < 0.6) return 1 + size - 1.35 * size * smooth((t - 0.25) / 0.35);
+  return 1 - 0.35 * size + 0.35 * size * smooth((t - 0.6) / 0.4);
 }
 
 /** `ids` with the item at `from` moved to `to`. */
@@ -306,10 +450,14 @@ const styles = StyleSheet.create({
     borderCurve: "continuous",
     backgroundColor: colors.raised,
     shadowColor: colors.pure,
-    shadowRadius: 22,
-    shadowOffset: { width: 0, height: 10 },
+    shadowRadius: 26,
+    shadowOffset: { width: 0, height: 12 },
   },
   wash: { backgroundColor: fill.faint },
+  // Behind the row, reaching past its sides to the screen's edges at first.
+  highlight: { position: "absolute", top: 0, bottom: 0 },
+  glow: { backgroundColor: colors.raised, borderCurve: "continuous", shadowColor: colors.text, shadowRadius: 14, shadowOffset: { width: 0, height: 0 } },
+  band: { overflow: "hidden", borderCurve: "continuous" },
   card: { flex: 1, overflow: "hidden", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge },
 });
 

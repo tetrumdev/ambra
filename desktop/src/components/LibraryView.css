@@ -851,30 +851,11 @@
     opacity: 0.4;
 }
 
-.libraryItem[data-drop-position] {
-    position: relative;
-    /* Above its neighbours, so a bound row's stacking context can't cover the line's overhang. */
-    z-index: 3;
-}
-
-.libraryItem[data-drop-position]::before {
-    position: absolute;
-    right: 15px;
-    left: 15px;
-    z-index: 2;
-    height: 2px;
-    border-radius: 2px;
-    background: var(--ink);
-    content: "";
-    pointer-events: none;
-}
-
-.libraryItem[data-drop-position="before"]::before {
-    top: -1px;
-}
-
-.libraryItem[data-drop-position="after"]::before {
-    bottom: -1px;
+/* Its slot stays open while its copy (utils/dragGhost) is carried and set down; it can still be grabbed. */
+.libraryItem[data-carried="true"] {
+    opacity: 0;
+    /* Gone at once as its copy lifts off, not faded under it. */
+    transition: none;
 }
 
 .libraryItem[data-menu-open="true"] {

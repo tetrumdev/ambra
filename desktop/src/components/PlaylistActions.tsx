@@ -6,12 +6,15 @@ import { TrackCollectionMenu, type TrackCollectionAction } from "./TrackCollecti
 import { closeDialog, openDialog } from "../utils/dialogs";
 import { MenuDotsIcon } from "./MenuDotsIcon";
 import { isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
+import { playlistArtworkUrl } from "../api/playlists";
 
 type Props = {
   playlist: Playlist;
   onRename?: (id: string, name: string) => boolean | Promise<boolean>;
   onDelete?: (id: string) => boolean | Promise<boolean>;
-  /** Listed between Rename and Delete. */
+  /** Changes the cover to a chosen image, or with `null` puts the service's own back; offered in Edit. */
+  onChangeCover?: (image: Blob | null) => void;
+  /** Listed between Edit and Delete. */
   actions?: TrackCollectionAction[];
   /** Every song in the playlist, when more are known than `playlist.trackIds`. */
   downloadTrackIds?: string[];
@@ -19,11 +22,14 @@ type Props = {
   children?: ReactNode;
 };
 
-export function PlaylistActions({ playlist, onRename, onDelete, actions = [], downloadTrackIds, className = "sidebarPlaylistActions", children }: Props) {
+export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, actions = [], downloadTrackIds, className = "sidebarPlaylistActions", children }: Props) {
   const downloadIds = downloadTrackIds ?? playlist.trackIds;
   const [menu, setMenu] = useState<{ x: number; y: number; flipY: number } | null>(null);
-  const [action, setAction] = useState<"rename" | "delete" | null>(null);
+  const [action, setAction] = useState<"edit" | "delete" | null>(null);
   const [name, setName] = useState(playlist.name);
+  // A cover picked in Edit, applied on Save: an image, `null` to remove it, or undefined to leave it.
+  const [cover, setCover] = useState<Blob | null | undefined>(undefined);
+  const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [error, setError] = useState(false);
   const [saving, setSaving] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -34,16 +40,37 @@ export function PlaylistActions({ playlist, onRename, onDelete, actions = [], do
     else closeDialog(dialog.current);
   }, [action]);
 
+  useEffect(() => {
+    if (!cover) { setCoverPreview(null); return; }
+    const url = URL.createObjectURL(cover);
+    setCoverPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [cover]);
+
   function close() {
     setAction(null);
     trigger.current?.focus();
   }
 
-  function edit(next: "rename" | "delete") {
+  function edit(next: "edit" | "delete") {
     setName(playlist.name);
+    setCover(undefined);
     setError(false);
     setAction(next);
   }
+
+  function chooseCover() {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/jpeg,image/png";
+    input.onchange = () => { const file = input.files?.[0]; if (file) setCover(file); };
+    input.click();
+  }
+
+  // A cover AMBRA keeps (on the server, or in an AMBRA playlist) can be taken away again; Spotify's belongs to Spotify.
+  const currentCover = playlist.artwork?.length === 1 ? playlist.artwork[0] : null;
+  const shownCover = cover === undefined ? currentCover && playlistArtworkUrl(currentCover) : coverPreview;
+  const coverRemovable = cover ? true : cover === undefined && Boolean(currentCover?.startsWith("/api/") || currentCover?.startsWith("data:"));
 
   return (
     <>
@@ -73,7 +100,7 @@ export function PlaylistActions({ playlist, onRename, onDelete, actions = [], do
             trigger.current?.focus();
           }}
           actions={[
-            ...(onRename ? [{ label: "Rename Playlist", icon: "/edit.svg", onSelect: () => edit("rename") }] : []),
+            ...(onRename || onChangeCover ? [{ label: "Edit Playlist", icon: "/edit.svg", onSelect: () => edit("edit") }] : []),
             ...actions,
             {
               label: "Download Playlist",
@@ -89,7 +116,7 @@ export function PlaylistActions({ playlist, onRename, onDelete, actions = [], do
       <Dialog
         ref={dialog}
         className="playlistEditDialog"
-        aria-label={action === "rename" ? "Rename playlist" : "Delete playlist"}
+        aria-label={action === "edit" ? "Edit playlist" : "Delete playlist"}
         onDismiss={close}
         onKeyDown={(event) => event.stopPropagation()}
       >
@@ -105,9 +132,10 @@ export function PlaylistActions({ playlist, onRename, onDelete, actions = [], do
           onSubmit={async (event) => {
             event.preventDefault();
             setSaving(true);
-            const saved = await (action === "rename"
-              ? onRename?.(playlist.id, name)
-              : onDelete?.(playlist.id));
+            const saved = action === "edit"
+              ? (!onRename || name === playlist.name || await onRename(playlist.id, name))
+              : await onDelete?.(playlist.id);
+            if (saved && action === "edit" && cover !== undefined) onChangeCover?.(cover);
             setSaving(false);
             if (saved) close();
             else setError(true);
@@ -115,9 +143,18 @@ export function PlaylistActions({ playlist, onRename, onDelete, actions = [], do
         >
           <div className="uiDialogContent">
             <h2>
-              {action === "rename" ? "Rename playlist" : "Delete playlist?"}
+              {action === "edit" ? "Edit playlist" : "Delete playlist?"}
             </h2>
-            {action === "rename" ? (
+            {action === "edit" && onChangeCover && (
+              <div className="playlistEditCover">
+                {shownCover
+                  ? <img src={shownCover} alt="" />
+                  : <span className="playlistEditCoverEmpty" aria-hidden="true" />}
+                <button type="button" className="uiButton" onClick={chooseCover}>Choose Image…</button>
+                {coverRemovable && <button type="button" className="settingsLink" onClick={() => setCover(cover ? undefined : null)}>Remove</button>}
+              </div>
+            )}
+            {action === "edit" ? onRename && (
               <input className="uiField"
                 spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
                 autoFocus
@@ -137,9 +174,9 @@ export function PlaylistActions({ playlist, onRename, onDelete, actions = [], do
             <button
               className="uiButton uiButtonPrimary"
               type="submit"
-              disabled={saving || (action === "rename" && !name.trim())}
+              disabled={saving || (action === "edit" && Boolean(onRename) && !name.trim())}
             >
-              {action === "rename" ? "Save" : "Delete"}
+              {action === "edit" ? "Save" : "Delete"}
             </button>
           </div>
         </form>
