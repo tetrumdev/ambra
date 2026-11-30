@@ -8,6 +8,8 @@ export type PhonePlayer = Pick<AudioPlayer, "playing" | "isLoaded" | "volume" | 
   setPlaybackRate?: AudioPlayer["setPlaybackRate"];
   /** Swaps the song in place; without it every song gets a new player. */
   replace?: AudioPlayer["replace"];
+  /** Queues the next song in the native player, which moves on to it without a gap (null clears it). */
+  queueNext?: AudioPlayer["queueNext"];
   addListener<Event extends "playbackStatusUpdate" | "remoteCommand">(event: Event, callback: AudioEvents[Event]): { remove(): void };
 };
 type Host = {
@@ -77,6 +79,8 @@ export class PhonePlayback {
   private source: string | null = null;
   /** The song the core queued after this one; played straight away if this one ends. */
   private next: string | null = null;
+  /** The song queued inside the native player itself, so it follows the current one without a gap. */
+  private queued: string | null = null;
   private error: string | null = null;
   private ended = false;
   private busy = false;
@@ -379,6 +383,50 @@ export class PhonePlayback {
     return true;
   }
 
+  /** Sets the song after this one, queueing it in the native player where it can follow seamlessly. */
+  private setNext(next: string | null) {
+    this.next = next;
+    this.queueNative();
+  }
+
+  /**
+   * Hands `next` to the native player (AVQueuePlayer, ExoPlayer's playlist), which plays it on the
+   * sample after the current song ends, as desktop's engine does. Without one (web, a song only on
+   * the computer) the song still follows from `didJustFinish`, with a load between.
+   */
+  private queueNative() {
+    const player = this.player;
+    if (!player?.queueNext || this.loading || this.error) return;
+    const next = this.next && this.next !== this.source && this.host.ownsOutput() ? this.next : null;
+    if (next === this.queued) return;
+    let url: string | null = null;
+    try { url = next ? this.host.mediaUrl(next) : null; } catch { url = null; }
+    player.queueNext(url ? { uri: url } : null);
+    this.queued = url ? next : null;
+    this.diag("queued", { next: this.queued?.replace(/[?#].*$/, "").slice(-80) ?? null });
+  }
+
+  /** The native player moved on to the queued song by itself, still playing: it is the current song now. */
+  private advanced(player: PhonePlayer, status: AudioStatus) {
+    const source = this.queued!;
+    this.diag("advanced", { to: source.replace(/[?#].*$/, "").slice(-80) });
+    const sync = this.sync;
+    if (sync?.anchor) {
+      // The timeline runs on unbroken; only the song under it changed.
+      sync.anchor = carriedOver(sync.anchor, this.native?.duration || status.duration || 0);
+      sync.trim.reset();
+    }
+    this.queued = null;
+    this.next = null;
+    this.source = source;
+    this.ended = false;
+    this.skipping = false;
+    this.previous = null;
+    this.native = status;
+    this.metadataSignature = "";
+    this.host.changed();
+  }
+
   /** Where the current song is, in seconds. */
   position() { return this.player?.currentTime ?? 0; }
 
@@ -436,6 +484,7 @@ export class PhonePlayback {
   private observe(player: PhonePlayer, status: AudioStatus) {
     if (this.player !== player) return;
     this.diag("status", { status: { currentTime: status.currentTime, duration: status.duration, playing: status.playing, isLoaded: status.isLoaded, isBuffering: status.isBuffering, didJustFinish: status.didJustFinish, playbackState: (status as { playbackState?: unknown }).playbackState, timeControlStatus: (status as { timeControlStatus?: unknown }).timeControlStatus, reasonForWaitingToPlay: (status as { reasonForWaitingToPlay?: unknown }).reasonForWaitingToPlay, error: status.error ?? null }, ended: this.ended, busy: this.busy, syncing: !!this.sync });
+    if (status.didAdvance && this.queued) { this.advanced(player, status); return; }
     const previous = this.previous;
     const at = Date.now();
     this.native = status;
@@ -503,6 +552,8 @@ export class PhonePlayback {
     const loadStarted = Date.now();
     this.loading = controller;
     this.source = source;
+    // Replacing the song drops whatever was queued natively behind the old one.
+    this.queued = null;
     this.diag("load", { position, autoplay, keepSync, reused: !!kept });
     this.busy = true;
     this.intendedPlaying = autoplay;
@@ -593,12 +644,12 @@ export class PhonePlayback {
           if (Math.abs(player.currentTime - position) > 2) await this.seek(player, position, "core");
           this.intendedPlaying = autoplay;
           if (autoplay) player.play(); else player.pause();
-          this.next = next;
+          this.setNext(next);
           this.host.changed();
           return null;
         }
         await this.load(args.source, position, autoplay, holding);
-        this.next = next;
+        this.setNext(next);
         return null;
       }
       case "play_native_audio":
@@ -630,7 +681,7 @@ export class PhonePlayback {
         return null;
       }
       case "queue_native_audio":
-        this.next = typeof args.source === "string" ? args.source : null;
+        this.setNext(typeof args.source === "string" ? args.source : null);
         if (this.next) this.host.prefetch(this.next);
         return null;
       case "warm_native_audio":
@@ -674,6 +725,7 @@ export class PhonePlayback {
     this.player = null;
     this.source = null;
     this.next = null;
+    this.queued = null;
     this.native = null;
     this.error = null;
     this.ended = false;

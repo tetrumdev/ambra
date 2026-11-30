@@ -110,6 +110,8 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
       title={title}
       subtitle={provider ? musicProviderName(provider) : "AMBRA playlist"}
       art={picked ? <CollectionArt image={picked} />
+        // An AMBRA playlist's own cover, chosen on desktop.
+        : ambra?.artwork?.[0] ? <CollectionArt image={ambra.artwork[0]} />
         : provider && artwork?.length ? <CardArt image={artwork.length < 4 ? playlistArtwork(provider, artwork[0], true) : null} images={artwork.map(url => playlistArtwork(provider, url))} size={200} />
         : <CollectionArt tracks={tracks} />}
       tracks={tracks}
@@ -381,7 +383,7 @@ export function LibraryScreen() {
         <Text style={styles.group}>Playlists</Text>
         {library.loading && !library.loadedAt && <ActivityIndicator color={colors.muted} style={styles.loading} />}
         {library.playlists.map(playlist => <Row key={playlist.id} title={playlist.name} detail={`AMBRA · ${songs(playlist.trackIds.length)}`}
-          art={<CardArt image={null} images={covers(playlist.trackIds)} size={48} />}
+          art={<CardArt image={playlist.artwork?.[0] ?? null} images={covers(playlist.trackIds)} size={48} />}
           onPress={() => push({ kind: "playlist", id: playlist.id, name: playlist.name })} />)}
         {services.map(service => library.servicePlaylists[service].length > 0 && <View key={service}>
           <Text style={styles.group}>{musicProviderName(service)}</Text>
@@ -478,7 +480,7 @@ export function HomeScreen() {
           : shownSource !== "ambra" ? <ProviderHome key={shownSource} provider={shownSource} /> : <>
             <CardRow title="Recently Played" cards={trackCards(recent, "recent")} />
             <CardRow title="Your Playlists" cards={[
-              ...library.playlists.map(playlist => ({ key: playlist.id, title: playlist.name, subtitle: songs(playlist.trackIds.length), image: null, images: covers(playlist.trackIds), onPress: () => push({ kind: "playlist", id: playlist.id, name: playlist.name }) })),
+              ...library.playlists.map(playlist => ({ key: playlist.id, title: playlist.name, subtitle: songs(playlist.trackIds.length), image: playlist.artwork?.[0] ?? null, images: covers(playlist.trackIds), onPress: () => push({ kind: "playlist", id: playlist.id, name: playlist.name }) })),
               ...services.flatMap(service => library.servicePlaylists[service].map(playlist => ({ key: `${service}:${playlist.id}`, title: playlist.name, subtitle: musicProviderName(service), image: null, images: playlist.artwork?.map(url => playlistArtwork(service, url)), icon: service, onPress: () => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name }) }))),
             ]} />
             {older.length > 0 && <CardRow title="Haven’t Played in a While" cards={trackCards(older, "older")} />}

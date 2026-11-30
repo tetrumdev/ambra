@@ -108,6 +108,15 @@ function usePlaylistStore(remote: boolean) {
     removeTracks: (id: string, ids: string[]) => commit({ ...current.current, playlists: removePlaylistTracks(current.current.playlists, id, ids) }),
     bindTracks: (id: string, ids: string[]) => ids.length >= 2 && commit({ ...current.current, playlists: bindPlaylistTracks(current.current.playlists, id, ids) }),
     unbindTracks: (id: string, ids: string[]) => commit({ ...current.current, playlists: unbindPlaylistTracks(current.current.playlists, id, ids) }),
+    /** A cover for the playlist (a data URL from coverDataUrl), or `null` to go back to its songs' covers. */
+    setCover: (id: string, cover: string | null) => commit({
+      ...current.current,
+      playlists: current.current.playlists.map(playlist => {
+        if (playlist.id !== id) return playlist;
+        const { artwork: _previous, ...rest } = playlist;
+        return cover ? { ...rest, artwork: [cover] } : rest;
+      }),
+    }),
     reorderTracks: (id: string, orderedTrackIds: string[]) => commit({
       ...current.current,
       playlists: reorderPlaylistTracks(

@@ -1,8 +1,36 @@
+diff --git a/node_modules/expo-audio/.bun-tag-1573fc557e2e05d9 b/.bun-tag-1573fc557e2e05d9
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/android/src/main/java/expo/modules/audio/AudioModule.kt b/android/src/main/java/expo/modules/audio/AudioModule.kt
+index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..c937d28e43e607610af53e832019865efb50d1cd 100644
+--- a/android/src/main/java/expo/modules/audio/AudioModule.kt
++++ b/android/src/main/java/expo/modules/audio/AudioModule.kt
+@@ -685,6 +685,12 @@ class AudioModule : Module() {
+         }
+       }
+ 
++      Function("queueNext") { player: AudioPlayer, source: AudioSource? ->
++        runOnMain {
++          player.queueNext(createMediaItem(source))
++        }
++      }
++
+       Function("replace") { player: AudioPlayer, source: AudioSource? ->
+         runOnMain {
+           if (player.ref.availableCommands.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS)) {
 diff --git a/android/src/main/java/expo/modules/audio/AudioPlayer.kt b/android/src/main/java/expo/modules/audio/AudioPlayer.kt
-index fb2d0b57fb8718df04e5c073b70837b2658f2c16..9cefe31cf59e7157a53a9d7a483195973eb9cb18 100644
+index fb2d0b57fb8718df04e5c073b70837b2658f2c16..31d18ec505c7e904c445cfd1891597408a2404ba 100644
 --- a/android/src/main/java/expo/modules/audio/AudioPlayer.kt
 +++ b/android/src/main/java/expo/modules/audio/AudioPlayer.kt
-@@ -68,6 +68,17 @@ class AudioPlayer(
+@@ -8,6 +8,7 @@ import android.util.Log
+ import androidx.core.content.ContextCompat
+ import androidx.media3.common.AudioAttributes
+ import androidx.media3.common.C
++import androidx.media3.common.MediaItem
+ import androidx.media3.common.PlaybackException
+ import androidx.media3.common.PlaybackParameters
+ import androidx.media3.common.Player
+@@ -68,6 +69,17 @@ class AudioPlayer(
    override var lockScreenOptions: AudioLockScreenOptions? = null
    override var mediaSession: MediaSession = buildBasicMediaSession(context, ref) { requestPlay() }
    override val serviceConnection = AudioPlaybackServiceConnection(WeakReference(this), appContext)
@@ -20,6 +48,32 @@ index fb2d0b57fb8718df04e5c073b70837b2658f2c16..9cefe31cf59e7157a53a9d7a48319597
  
    override val isLive: Boolean
      get() = ref.isCurrentMediaItemLive
+@@ -103,6 +115,25 @@ class AudioPlayer(
+     startUpdating()
+   }
+ 
++  /** Queues Ambra's next song behind the current one, which ExoPlayer moves on to without a gap (null clears it). */
++  fun queueNext(source: MediaSource?) {
++    val following = ref.currentMediaItemIndex + 1
++    if (ref.mediaItemCount > following) {
++      ref.removeMediaItems(following, ref.mediaItemCount)
++    }
++    source?.let { ref.addMediaSource(it) }
++  }
++
++  override fun onMediaItemChanged(mediaItem: MediaItem?, reason: Int) {
++    // Reached the queued song: drop the finished one and say the player moved on, still playing.
++    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && ref.currentMediaItemIndex > 0) {
++      ref.removeMediaItems(0, ref.currentMediaItemIndex)
++      sendStatusUpdate(mapOf("currentTime" to 0.0, "didAdvance" to true))
++      return
++    }
++    super.onMediaItemChanged(mediaItem, reason)
++  }
++
+   fun clearMediaSource() {
+     previousPlaybackState = Player.STATE_IDLE
+     ref.pause()
 diff --git a/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 index 53c36f7e3c0a0bcb8b4de1f5e6d2d3e214d3fbf2..266ae0ca8d50b4e3b8b099399f120f3e973b6fec 100644
 --- a/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
@@ -57,11 +111,35 @@ index 53c36f7e3c0a0bcb8b4de1f5e6d2d3e214d3fbf2..266ae0ca8d50b4e3b8b099399f120f3e
          if (isLive) {
            commands.remove(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
          }
+diff --git a/build/Audio.types.d.ts b/build/Audio.types.d.ts
+index 332b0c2f38310616c6bff64cb86fc8d5688d1280..04875e664a256a45f39cd516a5b47564de9324ed 100644
+--- a/build/Audio.types.d.ts
++++ b/build/Audio.types.d.ts
+@@ -222,6 +222,8 @@ export type AudioStatus = {
+     loop: boolean;
+     /** Whether the audio just finished playing. */
+     didJustFinish: boolean;
++    /** Ambra: the song queued with `queueNext` just took over, without a gap. */
++    didAdvance?: boolean;
+     /** Whether the player is currently buffering data. */
+     isBuffering: boolean;
+     /** Whether the audio has finished loading and is ready to play. */
 diff --git a/build/AudioModule.types.d.ts b/build/AudioModule.types.d.ts
-index 0d63c9b949cfae7a101902fc3bb70fcf46094f68..9a618100fc918297581be300a2003dfb810b47ec 100644
+index 0d63c9b949cfae7a101902fc3bb70fcf46094f68..0d718a39928d5d3f5c7d9d9b6e69050f80f5fd09 100644
 --- a/build/AudioModule.types.d.ts
 +++ b/build/AudioModule.types.d.ts
-@@ -218,6 +218,8 @@ export type AudioSampleChannel = {
+@@ -141,6 +141,10 @@ export declare class AudioPlayer extends SharedObject<AudioEvents> {
+      * Replaces the current audio source with a new one.
+      */
+     replace(source: AudioSource): void;
++    /**
++     * Ambra: queues a source to follow the current one without a gap (null clears it). Native only.
++     */
++    queueNext?(source: AudioSource | null): void;
+     /**
+      * Seeks the playback to a specific position in seconds.
+      * @param seconds The position to seek to.
+@@ -218,6 +222,8 @@ export type AudioSampleChannel = {
   * Use `player.addListener()` to subscribe to these events.
   */
  export type AudioEvents = {
@@ -71,7 +149,7 @@ index 0d63c9b949cfae7a101902fc3bb70fcf46094f68..9a618100fc918297581be300a2003dfb
      playbackStatusUpdate(status: AudioStatus): void;
      /** Fired when audio sampling is enabled and new sample data is available. */
 diff --git a/ios/AudioModule.swift b/ios/AudioModule.swift
-index 42ce9e8f213ebc243db25ef836456757b0daeb09..047da867cb3c8f3c3c7266dbf723ee0942f45666 100644
+index 42ce9e8f213ebc243db25ef836456757b0daeb09..359507fb16b6315080c66d6188205627c62be23c 100644
 --- a/ios/AudioModule.swift
 +++ b/ios/AudioModule.swift
 @@ -241,11 +241,12 @@ public class AudioModule: Module {
@@ -92,8 +170,19 @@ index 42ce9e8f213ebc243db25ef836456757b0daeb09..047da867cb3c8f3c3c7266dbf723ee09
          }
        }
  
+@@ -259,6 +260,10 @@ public class AudioModule: Module {
+         }
+       }
+ 
++      Function("queueNext") { (player, source: AudioSource?) in
++        player.queueNext(source: source)
++      }
++
+       Function("pause") { player in
+         player.ref.pause()
+         if !player.keepAudioSessionActive {
 diff --git a/ios/AudioPlayer.swift b/ios/AudioPlayer.swift
-index 0f68a52003416eb0e7be03d44dba1be76cd38116..7018388e9ee42f5accf75b8c1b61ed9df4821e0c 100644
+index 0f68a52003416eb0e7be03d44dba1be76cd38116..5dd343e304a1ff0d4ee6b2934bfe5e9d229ed936 100644
 --- a/ios/AudioPlayer.swift
 +++ b/ios/AudioPlayer.swift
 @@ -13,6 +13,18 @@ public class AudioPlayer: SharedRef<AVPlayer>, Playable, LockScreenPlayable {
@@ -115,6 +204,77 @@ index 0f68a52003416eb0e7be03d44dba1be76cd38116..7018388e9ee42f5accf75b8c1b61ed9d
    var currentRate: Float = 1.0 {
      didSet {
        currentRate = max(0, currentRate)
+@@ -52,6 +64,8 @@ public class AudioPlayer: SharedRef<AVPlayer>, Playable, LockScreenPlayable {
+   }
+ 
+   private var source: AudioSource?
++  /// Ambra's next song, queued behind the current one so AVQueuePlayer moves on without a gap.
++  private var queuedNext: AVPlayerItem?
+ 
+   // MARK: Observers
+   private var timeToken: Any?
+@@ -117,7 +131,7 @@ public class AudioPlayer: SharedRef<AVPlayer>, Playable, LockScreenPlayable {
+   }
+ 
+   func play(at rate: Float) {
+-    ref.actionAtItemEnd = isLooping ? .advance : .pause
++    ref.actionAtItemEnd = isLooping || queuedNext != nil ? .advance : .pause
+     if isLooping {
+       enqueueNextLoopItem()
+     }
+@@ -267,6 +281,27 @@ public class AudioPlayer: SharedRef<AVPlayer>, Playable, LockScreenPlayable {
+       .store(in: &cancellables)
+   }
+ 
++  /// Queues `source` to follow the current song seamlessly (nil clears it). On reaching it the
++  /// player reports `didAdvance` rather than `didJustFinish`.
++  func queueNext(source: AudioSource?) {
++    guard !isLooping, let queuePlayer = ref as? AVQueuePlayer else {
++      return
++    }
++    removeQueuedLoopItems()
++    guard let current = queuePlayer.currentItem, let item = AudioUtils.createAVPlayerItem(from: source) else {
++      ref.actionAtItemEnd = .pause
++      return
++    }
++    item.audioTimePitchAlgorithm = current.audioTimePitchAlgorithm
++    if preferredForwardBufferDuration > 0 {
++      item.preferredForwardBufferDuration = preferredForwardBufferDuration
++    }
++    queuePlayer.insert(item, after: current)
++    queuedNext = item
++    ref.actionAtItemEnd = .advance
++    addPlaybackEndNotification()
++  }
++
+   func replaceWithPreloadedItem(_ item: AVPlayerItem?) {
+     let wasPlaying = ref.timeControlStatus == .playing
+     let wasSamplingEnabled = samplingEnabled
+@@ -465,6 +500,7 @@ public class AudioPlayer: SharedRef<AVPlayer>, Playable, LockScreenPlayable {
+     for item in queuePlayer.items() where item != queuePlayer.currentItem {
+       queuePlayer.remove(item)
+     }
++    queuedNext = nil
+   }
+ 
+   private func addPlaybackEndNotification() {
+@@ -487,6 +523,16 @@ public class AudioPlayer: SharedRef<AVPlayer>, Playable, LockScreenPlayable {
+         return
+       }
+ 
++      // Ambra's queued song takes over in the same player, already playing.
++      if let next = self.queuedNext, next != finishedItem {
++        self.queuedNext = nil
++        self.ref.actionAtItemEnd = .pause
++        self.updateStatus(with: [
++          "currentTime": 0.0,
++          "didAdvance": true
++        ])
++        return
++      }
+       if !self.isLooping {
+         let currentTime = finishedItem.duration.seconds
+         self.updateStatus(with: [
 diff --git a/src/AudioModule.types.ts b/src/AudioModule.types.ts
 index 3194a8ebd1b91793d03a1692c563b5d2e83c2738..1416c3fd7aa1437f10af091987435d4053edac27 100644
 --- a/src/AudioModule.types.ts

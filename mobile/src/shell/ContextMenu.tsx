@@ -1,6 +1,6 @@
 import { createContext, useCallback, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import Animated, { FadeInDown, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue } from "react-native-reanimated";
+import Animated, { FadeInDown, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Artwork } from "../Artwork";
 import type { Track } from "../client";
@@ -43,6 +43,8 @@ export function openMenu(request: MenuRequest) {
 export function closeMenu() { handedOff.set(1); dismiss?.(); }
 /** Where the held row's floating copy is on screen, so a drag can take it from there. */
 export function liftedTop() { const top = floatTop.get(); return current?.lifted && top >= 0 ? top : null; }
+/** The token of the row whose menu copy is floating, or 0: what stood in for the row hides on it, in the same frame. */
+export const floatingToken = floatToken;
 /**
  * For a row that can open a lifted menu: `mark` the frame passed to the menu, and the row hides
  * (`hidden` goes to 1) while its copy floats above the menu, so it seems to have been picked up.
@@ -107,17 +109,25 @@ function MenuSheet({ request, onClosed }: { request: MenuRequest; onClosed: () =
 function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMotion; children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const { height: screen } = useWindowDimensions();
-  const lift = useDerivedValue(() => {
+  const rise = useDerivedValue(() => {
     const h = motion.height.get();
     const shown = Math.min(1, Math.max(0, motion.shown.get()));
     return shown * (1 - Math.min(1, Math.max(0, motion.drag.get()) / Math.max(1, h)));
   });
+  /** A row held up already starts lifted; once the sheet is up (or leaves early) the sheet alone decides. */
+  const held = useSharedValue(frame.raised ? 1 : 0);
+  useAnimatedReaction(() => rise.get(), (now, before) => {
+    if (held.get() !== 1) return;
+    if (now >= 0.98) held.set(0);
+    else if (before !== null && now < before) held.set(withTiming(0, { duration: 160 }));
+  });
+  const lift = useDerivedValue(() => Math.max(rise.get(), held.get()));
   const top = useDerivedValue(() => {
     const h = motion.height.get();
     // Until the sheet has measured itself, stay put rather than aim for the wrong place.
     if (h >= screen) return frame.y;
     const clear = Math.max(insets.top + space.sm, Math.min(frame.y, screen - h - frame.height - space.lg));
-    return frame.y + (clear - frame.y) * lift.get();
+    return frame.y + (clear - frame.y) * rise.get();
   });
   // Off the page, the copy stands exactly where the row is; it takes over only once it starts to rise.
   const live = useDerivedValue(() => lift.get() > 0.004 && !handedOff.get());
@@ -129,7 +139,8 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
   const outer = useAnimatedStyle(() => {
     const l = lift.get();
     return {
-      opacity: live.get() ? 1 : 0,
+      // Shown by the same value that hides the row, so the two trade places in one frame.
+      opacity: (frame.token ? floatToken.get() === frame.token : live.get()) ? 1 : 0,
       left: frame.x + 10 * l,
       width: frame.width - 20 * l,
       borderRadius: radius.md * l,

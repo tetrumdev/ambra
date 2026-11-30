@@ -16,7 +16,7 @@ export const PRESS_DELAY_MS = 119;
 /** Where a touch landed on screen, so menus can open from it. */
 export type Anchor = { x: number; y: number };
 /** Where something sits on screen, in window coordinates. */
-export type Frame = { x: number; y: number; width: number; height: number; /** Names the row a lifted menu came from. */ token?: number };
+export type Frame = { x: number; y: number; width: number; height: number; /** Names the row a lifted menu came from. */ token?: number; /** The row is already lifted (held), so its menu copy starts up off the page. */ raised?: boolean };
 export const anchorOf = (event: GestureResponderEvent): Anchor => ({ x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
 
 type Props = Omit<PressableProps, "style" | "children" | "onLongPress"> & {

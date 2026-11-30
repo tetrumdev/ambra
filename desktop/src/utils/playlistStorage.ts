@@ -36,7 +36,9 @@ export function parsePlaylistSnapshot(raw: string | null): PlaylistSnapshot {
     const storedPackages = Array.isArray(item.packages)
       ? item.packages.filter((pack): pack is string[] => Array.isArray(pack) && pack.every(id => typeof id === "string"))
       : [];
-    return withPackages({ id: item.id, name: item.name, trackIds }, storedPackages);
+    // A cover chosen for the playlist (coverDataUrl); anything else stored there is ignored.
+    const cover = Array.isArray(item.artwork) && typeof item.artwork[0] === "string" && item.artwork[0].startsWith("data:image/") ? item.artwork[0] : null;
+    return withPackages({ id: item.id, name: item.name, trackIds, ...(cover ? { artwork: [cover] } : {}) }, storedPackages);
   });
   if (!value.tracks.every(isSavedTrack)) throw new Error("Invalid saved playlist track");
   return { version: 1, playlists, tracks: value.tracks };

@@ -2,13 +2,12 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import type { ListeningEntry } from "../hooks/useListeningHistory";
 import { useRangeSelection } from "../hooks/useRangeSelection";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
-import { useTrackReorder } from "../hooks/useTrackReorder";
+import { useOptimisticOrder, useTrackReorder } from "../hooks/useTrackReorder";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
 import type { QueueEntry, QueueHistoryEntry, QueueId, Track } from "../types/music";
 import { albumForTrack, type BrowseEntity } from "../utils/browse";
 import { queueEntryKey } from "../utils/queueNavigation";
 import { formatTotalDuration } from "../utils/totalDuration";
-import type { DropPosition } from "../utils/trackCollectionOrder";
 import { showTrackCredits } from "../utils/trackCredits";
 import {
   isEntityLink, isKeyboardMenuClick, MENU_WIDTH, SongContextMenu, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
@@ -62,6 +61,8 @@ type PlaybackSidebarProps = SidebarTracksProps & {
   onClose: () => void;
   lyrics: ReactNode;
 };
+
+const entryId = (entry: SidebarEntry) => entry.id;
 
 export function PlaybackSidebar({
   view: chosenView, floating, preferredWidth, onResize, onChangeView, onClose, lyrics, ...tracks
@@ -124,9 +125,11 @@ function SidebarTracks({
   const current = useMemo<SidebarEntry | undefined>(() => currentTrack
     ? { id: `current:${currentTrack.globalId}`, track: currentTrack, current: true }
     : undefined, [currentTrack]);
-  const upcoming = useMemo<SidebarEntry[]>(
+  const queuedUpcoming = useMemo<SidebarEntry[]>(
     () => upcomingEntries.map(entry => ({ id: queueEntryKey(entry), track: entry.track, queueId: entry.queueId })),
     [upcomingEntries]);
+  // A drop shows at once, and the next drag starts from it, while the queue edit is still on its way.
+  const [upcoming, reorderUpcoming] = useOptimisticOrder(queuedUpcoming, entryId, reorder);
   const queueHistory = useMemo<SidebarEntry[]>(
     () => historyEntries.map(entry => ({ id: `history:${entry.historyId}`, track: entry.track, historyId: entry.historyId })),
     [historyEntries]);
@@ -170,8 +173,8 @@ function SidebarTracks({
   }
   const moveToFront = (entry: SidebarEntry) => reorder([entry.id, ...upcomingIds.filter(id => id !== entry.id)]);
 
-  const { draggedTrackId, dropTarget, suppressClick, onPointerDown } = useTrackReorder(
-    upcomingIds, reorder, () => setMenu(null), scroller,
+  const { draggedTrackId, suppressClick, onPointerDown } = useTrackReorder(
+    upcomingIds, reorderUpcoming, () => setMenu(null), scroller,
   );
 
   function removeEntries(entries: SidebarEntry[]) {
@@ -295,7 +298,7 @@ function SidebarTracks({
 
   const rowProps = {
     selecting: selection.isSelecting, selectedIds: selection.selectedIds, menuId, menuKind: menu?.kind,
-    combinedMenu, onAction, onOpenEntity, draggedId: draggedTrackId, dropTarget,
+    combinedMenu, onAction, onOpenEntity, draggedId: draggedTrackId,
   };
   const upcomingDuration = upcoming.reduce((total, entry) => total + entry.track.durationSeconds, 0);
   const menuEntrySelected = menuEntry !== undefined && selection.selectedIds.has(menuEntry.id);
@@ -394,11 +397,10 @@ type RowsProps = {
   onAction: EntryAction;
   onOpenEntity: (entity: BrowseEntity) => void;
   draggedId: string | null;
-  dropTarget: { trackId: string; position: DropPosition } | null;
   onPointerDown?: (event: React.PointerEvent<HTMLDivElement>, index: number) => void;
 };
 
-function SidebarRows({ id, label, entries, selectedIds, menuId, draggedId, dropTarget, ...props }: RowsProps & {
+function SidebarRows({ id, label, entries, selectedIds, menuId, draggedId, ...props }: RowsProps & {
   id?: string;
   label: string;
   entries: SidebarEntry[];
@@ -414,8 +416,7 @@ function SidebarRows({ id, label, entries, selectedIds, menuId, draggedId, dropT
       {virtual.topSpace > 0 && <VirtualSpacer position="top" height={virtual.topSpace} />}
       {entries.slice(virtual.start, virtual.end).map((entry, offset) => <SidebarRow
         key={entry.id} entry={entry} index={virtual.start + offset} {...props}
-        selected={selectedIds.has(entry.id)} menuOpen={menuId === entry.id} dragging={entry.id === draggedId}
-        dropPosition={dropTarget?.trackId === entry.id ? dropTarget.position : undefined} />)}
+        selected={selectedIds.has(entry.id)} menuOpen={menuId === entry.id} dragging={entry.id === draggedId} />)}
       {virtual.bottomSpace > 0 && <VirtualSpacer position="bottom" height={virtual.bottomSpace} />}
     </div>
   );
@@ -424,15 +425,14 @@ function SidebarRows({ id, label, entries, selectedIds, menuId, draggedId, dropT
 /** A song row with the same parts, classes and gestures as every other song list (TrackList.tsx). */
 const SidebarRow = memo(function SidebarRow({
   entry, index, selecting: selectionActive, selected, menuOpen, menuKind, combinedMenu, isPlaying = false, onAction, onOpenEntity,
-  onPointerDown, dragging, dropPosition,
-}: Omit<RowsProps, "selectedIds" | "menuId" | "draggedId" | "dropTarget"> & {
+  onPointerDown, dragging,
+}: Omit<RowsProps, "selectedIds" | "menuId" | "draggedId"> & {
   entry: SidebarEntry;
   index: number;
   selected: boolean;
   menuOpen: boolean;
   dragging: boolean;
   isPlaying?: boolean;
-  dropPosition?: DropPosition;
 }) {
   const connected = useServiceAvailability();
   const { track } = entry;
@@ -447,7 +447,7 @@ const SidebarRow = memo(function SidebarRow({
       aria-current={entry.current ? "true" : undefined}
       data-selecting={selecting ? "true" : undefined} data-selected={selected ? "true" : undefined}
       data-menu-open={menuOpen ? "true" : undefined} data-reorderable={onPointerDown && available ? "true" : undefined}
-      data-dragging={dragging ? "true" : undefined} data-drop-position={dropPosition}
+      data-dragging={dragging ? "true" : undefined}
       onPointerDown={onPointerDown && available ? event => onPointerDown(event, index) : undefined}
       onClickCapture={combinedMenu ? suppressSongClick : entry.current ? undefined : event => {
         if (selecting || ((event.shiftKey || event.metaKey || event.ctrlKey) && available && !isEntityLink(event.target))) onAction("select", event, entry);
