@@ -149,7 +149,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
               {track
                 ? <TrackRow track={track} index={index} active={false} playing={false} onPress={onPress} onMenu={onMore}
                   swipes={() => ({
-                    start: [{ icon: "playNext", label: "Play Next", tone: "next", run: () => edit(index, "next") }],
+                    start: [{ icon: "playNext", label: "Play Next", tone: "primary", run: () => edit(index, "next") }],
                     end: [{ icon: "remove", label: "Remove", tone: "remove", run: () => edit(index, "remove") }],
                   })} />
                 : <Text style={[styles.empty, styles.unavailable]}>Unavailable song</Text>}

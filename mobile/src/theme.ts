@@ -103,6 +103,7 @@ export const glass = {
 };
 
 const ignore = () => {};
+const twice = (tap: () => void) => () => { tap(); setTimeout(tap, 80); };
 const android = (type: Haptics.AndroidHaptics) => () => void Haptics.performAndroidHapticsAsync(type).catch(ignore);
 /**
  * One vocabulary of touch feedback for the whole app. Android plays its own system effects
@@ -120,6 +121,7 @@ export const haptic = Platform.OS === "android" ? {
   success: android(Haptics.AndroidHaptics.Confirm),
   warning: android(Haptics.AndroidHaptics.Reject),
   error: android(Haptics.AndroidHaptics.Reject),
+  remove: twice(android(Haptics.AndroidHaptics.Context_Click)),
 } : {
   /** A detent: crossing a tab, a row slot, a threshold you can still go back from. */
   tick: () => void Haptics.selectionAsync().catch(ignore),
@@ -138,4 +140,6 @@ export const haptic = Platform.OS === "android" ? {
   success: () => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(ignore),
   warning: () => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(ignore),
   error: () => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(ignore),
+  /** Deleting something: two quick taps, so it never feels like an ordinary action. */
+  remove: twice(() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(ignore)),
 };
