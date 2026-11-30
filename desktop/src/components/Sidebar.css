@@ -145,6 +145,17 @@
     color: var(--ink);
 }
 
+/* The service's mark lights up with the group's name and count, at the same pace (interaction.css). */
+.sidebarPlaylistGroup > summary .providerIcon {
+    transition: opacity calc(var(--motion-hover-duration) * 2) ease-out;
+}
+
+.sidebarPlaylistGroup > summary:hover .providerIcon {
+    opacity: 1;
+    transition-duration: var(--motion-hover-duration);
+    transition-timing-function: var(--motion-hover-ease);
+}
+
 .sidebarPlaylistGroup .sidebarPlaylistRow {
     padding-left: 0;
     padding-right: 0;
