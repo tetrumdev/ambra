@@ -71,6 +71,15 @@ export function lineHandoffs(lines: LyricLine[]): number[] {
   });
 }
 
+/**
+ * When a row hands its highlight on (`handoff`, from lineHandoffs). Only a held last word is cut
+ * short: a row with words still to come (a background vocal sung over the next line, say) is
+ * still being sung, so it runs to its own end.
+ */
+export function rowHandoff(line: LyricLine, handoff: number): number {
+  return line.segments.some(segment => segment.startMs !== null && segment.startMs >= handoff) ? Infinity : handoff;
+}
+
 export function focusLyric(lines: LyricLine[], timeMs: number): number {
   "worklet";
   // Prefer lead vocals; background-only activity still keeps its group in view.

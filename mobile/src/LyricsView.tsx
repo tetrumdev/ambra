@@ -228,7 +228,8 @@ const Row = memo(function Row({ row, time, fontSize, animate, past, plain, reduc
     letters.set(row.words.flatMap(word => word.letters.map(letter => nativeLetter(letter.motion))));
     last.set({ time: NaN, moving: true });
   }, [row.words, reduced, letters, last]);
-  const timing = useMemo(() => ({ startMs: row.line.startMs, endMs: row.line.endMs }), [row.line]);
+  // Lit until it hands on to the next line (desktop's rowHandoff), not past it beside that line.
+  const timing = useMemo(() => ({ startMs: row.line.startMs, endMs: row.until === Infinity ? row.line.endMs : Math.min(row.line.endMs ?? Infinity, row.until) }), [row.line, row.until]);
   const frame = useFrameCallback(useCallback((info: FrameInfo) => {
     "worklet";
     const at = time.get();

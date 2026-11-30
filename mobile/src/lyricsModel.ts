@@ -1,7 +1,7 @@
 import type { LyricAnnotation, LyricLine, TrackLyrics } from "../../desktop/src/utils/lyricsWire";
 import { lyricDisplayLine } from "../../desktop/src/utils/lyricTypography";
 import { letterMotion, type LetterMotion } from "../../desktop/src/utils/lyricsMotion";
-import { detailedLine, lyricActive, sweepSegments } from "../../desktop/src/utils/lyricsTiming";
+import { detailedLine, lineHandoffs, lyricActive, rowHandoff, sweepSegments } from "../../desktop/src/utils/lyricsTiming";
 import type { Track } from "./client";
 
 export type LyricWord = { text: string; letters: { text: string; motion: LetterMotion }[]; space: boolean };
@@ -36,7 +36,7 @@ export function hyphenPoint(letters: { text: string; motion: { segment: unknown 
   }
   return Math.max(1, limit);
 }
-export type LyricRow = { id: string; line: LyricLine; kind: "lead" | "background" | "romanization"; alternate: boolean; singer: string; words: LyricWord[] };
+export type LyricRow = { id: string; line: LyricLine; kind: "lead" | "background" | "romanization"; alternate: boolean; singer: string; words: LyricWord[]; until: number };
 export type LyricBlock = { kind: "lines"; id: string; line: number; rows: LyricRow[] } | { kind: "pause"; id: string; startMs: number; endMs: number };
 
 export function lyricsKey(track: Track) {
@@ -89,6 +89,7 @@ export function lyricBlocks(lyrics: TrackLyrics): LyricBlock[] {
   let leadVoices = "";
   let previousEnd = 0;
   const timed = lyrics.sync !== "none";
+  const handoffs = lineHandoffs(lyrics.lines);
   lyrics.lines.forEach((raw, index) => {
     // Line-only providers can omit ends. A later lead line must supersede that open-ended line.
     const nextStart = raw.endMs === null && raw.startMs !== null
@@ -103,7 +104,7 @@ export function lyricBlocks(lyrics: TrackLyrics): LyricBlock[] {
       const key = voices.join("\n");
       const singer = ids.length > 1 && key !== leadVoices && kind !== "romanization" ? voices.map(id => lyrics.singers.find(singer => singer.id === id)?.name ?? `Voice ${ids.indexOf(id) + 1}`).join(" / ") : "";
       if (kind === "lead") leadVoices = key;
-      rows.push({ id, line, kind, alternate: line.singer ? ids.indexOf(line.singer) % 2 === 1 : false, singer, words: lyricWords(line, lyrics.language) });
+      rows.push({ id, line, kind, alternate: line.singer ? ids.indexOf(line.singer) % 2 === 1 : false, singer, words: lyricWords(line, lyrics.language), until: rowHandoff(line, handoffs[index]) });
     };
     const annotations = (line: LyricLine, prefix: string) => line.romanization.forEach((annotation, index) => add(annotationLine(annotation, line), `${prefix}-romanization-${index}`, "romanization"));
     add(source, String(index), "lead");

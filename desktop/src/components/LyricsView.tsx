@@ -19,6 +19,7 @@ import {
 import {
   detailedLine,
   lineHandoffs,
+  rowHandoff,
   lyricActive,
   sweepSegments,
 } from "../utils/lyricsTiming";
@@ -502,7 +503,7 @@ function SyncedLyrics({
                     };
                   },
                 ),
-                until: handoffs[block.line],
+                until: rowHandoff(row.line, handoffs[block.line]),
                 active: false,
                 snap: true,
               };

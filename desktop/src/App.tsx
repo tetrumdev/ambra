@@ -14,6 +14,7 @@ import { HomeView, type RecommendationSource } from "./components/HomeView";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarResize } from "./components/SidebarResize";
 import { PlaybackSidebar } from "./components/PlaybackSidebar";
+import { BigscreenQueue } from "./components/Queue";
 import { AppScrollbar } from "./components/AppScrollbar";
 import { ScrollbarOverlay } from "./components/ScrollbarOverlay";
 import { NavigationSwipe } from "./components/NavigationSwipe";
@@ -836,9 +837,25 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
         direction={skipDirection}
       />
 
-      {sidebarView && <PlaybackSidebar
+      {/* Over the player, the queue is a page of its own that pushes the player aside. */}
+      {isPlayerView && <BigscreenQueue
+        open={sidebarView !== null}
+        currentEntry={queue.currentEntry}
+        upcomingEntries={queue.upcomingEntries}
+        historyEntries={queue.historyEntries}
+        jumpTo={jumpToQueueEntry}
+        replayHistory={replayQueueHistoryEntry}
+        reorderEntries={queue.reorderEntries}
+        deleteEntries={deleteQueueEntries}
+        deleteHistoryEntries={queue.removeHistoryEntries}
+        playlistOptions={playlistOptions}
+        savedTrackIds={libraryTrackIds}
+        addToLibrary={addEntityTrack}
+        onOpenEntity={openEntity}
+      />}
+
+      {sidebarView && !isPlayerView && <PlaybackSidebar
         view={sidebarView}
-        floating={isPlayerView}
         preferredWidth={sidebarWidth}
         onResize={setSidebarWidth}
         onChangeView={setPlaybackSidebarView}

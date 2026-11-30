@@ -52,7 +52,6 @@ type SidebarTracksProps = {
 type PlaybackSidebarProps = SidebarTracksProps & {
   view: PlaybackSidebarView;
   /** Over the player, the panel floats as glass and leaves the lyrics to the stage. */
-  floating: boolean;
   preferredWidth: number | null;
   /** The width the user settled on, after a drag ends or a key resizes it. */
   onResize: (width: number) => void;
@@ -64,20 +63,17 @@ type PlaybackSidebarProps = SidebarTracksProps & {
 const entryId = (entry: SidebarEntry) => entry.id;
 
 export function PlaybackSidebar({
-  view: chosenView, floating, preferredWidth, onResize, onChangeView, onClose, lyrics, ...tracks
+  view, preferredWidth, onResize, onChangeView, onClose, lyrics, ...tracks
 }: PlaybackSidebarProps) {
-  const shownViews = floating ? views.filter(({ id }) => id !== "lyrics") : views;
-  const view = floating && chosenView === "lyrics" ? "queue" : chosenView;
   return (
     <aside className="playbackSidebar" id="playbackSidebar" aria-label="Playback sidebar"
-      data-floating={floating || undefined}
       onKeyDown={event => { if (event.key === " " && event.target instanceof HTMLButtonElement) event.stopPropagation(); }}>
       <SidebarResize edge="left" property="--playback-sidebar-width" label="Playback sidebar width" controls="playbackSidebar"
         min={MIN_SIDEBAR_WIDTH} max={MAX_SIDEBAR_WIDTH} defaultWidth={windowWidth => Math.min(380, windowWidth * 0.28)}
         preferredWidth={preferredWidth} onResize={onResize} />
       <header className="playbackSidebarHeader">
         <div className="playbackSidebarTabs" role="tablist" aria-label="Playback sidebar view">
-          {shownViews.map(({ id, label }) => (
+          {views.map(({ id, label }) => (
             <button key={id} type="button" role="tab" aria-selected={view === id} aria-controls="playbackSidebarPanel"
               onClick={() => onChangeView(id)}>{label}</button>
           ))}

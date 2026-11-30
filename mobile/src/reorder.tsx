@@ -300,8 +300,8 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
 }
 
 /**
- * A row you hold: a highlight spans the screen, then draws in to the row with a glow and a few
- * light taps, and the row lifts. In a list that can be reordered, the menu waits a beat so a drag
+ * A row you hold: a highlight spans the screen, then draws in to the row with a glow, and the
+ * row lifts with one firm tap. In a list that can be reordered, the menu waits a beat so a drag
  * can start first; letting go, or holding still, opens it beside the row (`onHold`, with where the
  * row is). Moving the finger while the menu is up closes it and carries the row.
  */
@@ -351,7 +351,6 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
       // Waits as a press does, so a touch that turns into a scroll never lights up.
       charge.set(withDelay(PRESS_DELAY_MS, withTiming(1, { duration: HOLD_MS - PRESS_DELAY_MS, easing: Easing.inOut(Easing.quad) })));
       clearTimers();
-      for (const at of [0.35, 0.7]) timers.current.push(setTimeout(haptic.tick, PRESS_DELAY_MS + at * (HOLD_MS - PRESS_DELAY_MS)));
     },
     onActivate: event => {
       clearTimers();
@@ -454,6 +453,45 @@ function rippleScale(index: number, at: number, clock: number) {
   if (t < 0.25) return 1 + size * smooth(t / 0.25);
   if (t < 0.6) return 1 + size - 1.35 * size * smooth((t - 0.25) / 0.35);
   return 1 - 0.35 * size + 0.35 * size * smooth((t - 0.6) / 0.4);
+}
+
+/** How long a drop is shown before its list confirms it; past this the list's own order shows again. */
+const OPTIMISTIC_MS = 10000;
+
+/**
+ * `items` in the order last dropped, until the list itself catches up, so a drop shows at once and
+ * the next drag starts from it even while the edit is still being saved (desktop's useTrackReorder).
+ */
+export function useOptimisticOrder<T>(items: T[], idOf: (item: T) => string) {
+  const [pending, setPending] = useState<string[] | null>(null);
+  const ordered = useMemo(() => {
+    if (!pending) return items;
+    const byId = new Map(items.map(item => [idOf(item), item]));
+    const held = pending.flatMap(id => byId.get(id) ?? []);
+    // Songs added or removed meanwhile: the list's own order wins.
+    return held.length === items.length && pending.length === items.length ? held : items;
+  }, [items, pending, idOf]);
+  // Caught up (or overtaken): let go, so later changes from elsewhere show.
+  if (pending && ordered.every((item, index) => item === items[index])) setPending(null);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => setPending(null), OPTIMISTIC_MS);
+    return () => clearTimeout(timer);
+  }, [pending]);
+  return [ordered, setPending] as const;
+}
+
+/**
+ * Row keys that follow a song, not its place: a reordered row moves rather than being drawn
+ * anew, so its artwork never blinks. A song listed twice is told apart by which copy it is.
+ */
+export function rowKeys(ids: string[]) {
+  const seen = new Map<string, number>();
+  return ids.map(id => {
+    const copy = seen.get(id) ?? 0;
+    seen.set(id, copy + 1);
+    return `${id}#${copy}`;
+  });
 }
 
 /** `ids` with the item at `from` moved to `to`. */
