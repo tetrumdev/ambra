@@ -1,7 +1,7 @@
 import { albumBaseTitle, categoryOrder, rankArtists, rankAlbums, searchText, searchTrackTitle, type SearchCategory } from "./catalogRanking";
 import type { CatalogArtist, CatalogAlbum, SearchPage, StreamingProvider } from "../api/server";
 import type { Track } from "../types/music";
-import { albumTitleFamily, asksForClean, distinctFirst, everyCopy, explicitAudio, groupSearchResults, lossless, rankSearchGroups, sameSong, STRONG_MATCH, type RecordingGroup } from "./searchRanking";
+import { albumTitleFamily, asksForClean, distinctFirst, explicitAudio, groupSearchResults, lossless, rankSearchGroups, sameSong, STRONG_MATCH, type RecordingGroup } from "./searchRanking";
 import { artistCredits, matchTrack, queryVariants } from "./searchMatch";
 import { musicProviderName } from "./musicProviderName";
 import { albumOfTrack } from "./catalogSearch";
@@ -9,7 +9,6 @@ import { albumOfTrack } from "./catalogSearch";
 export type SearchSnapshot = {
   results: Track[];
   /** Every copy found, services and editions included, grouped by recording. */
-  allResults: Track[];
   artists: CatalogArtist[];
   albums: CatalogAlbum[];
   candidates: Track[];
@@ -135,7 +134,6 @@ export class SearchSession {
       albums,
       results,
       order,
-      allResults: everyCopy(groups),
       isSearching: sources.some(source => source.pending),
       hasMore: sources.some(source => source.nextOffset !== null && !source.error),
       error: this.sources.size === 0 ? "No music services are connected." : errors.length ? `Some services could not be searched: ${errors.join(", ")}. Please try again.` : null,
@@ -196,7 +194,7 @@ export class SearchSession {
       this.shown = next.results.slice(0, SHOWN).map(track => track.globalId);
       this.shownLead = next.order[0];
     }
-    this.options.onUpdate(this.initialResultsReleased ? next : { ...next, results: [], allResults: [], candidates: [], artists: [], albums: [] });
+    this.options.onUpdate(this.initialResultsReleased ? next : { ...next, results: [], candidates: [], artists: [], albums: [] });
   }
 
   /**

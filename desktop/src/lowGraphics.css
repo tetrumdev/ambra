@@ -26,7 +26,7 @@
    blur there is no kernel to feed, so the layer shrinks to the bar and needs no mask. */
 :root:is([data-graphics="low"], [data-window-inactive]) .bottomInfoBarSurface::before {
     inset: 0;
-    background-color: rgba(38, 38, 38, 0.97);
+    background-color: rgb(38, 38, 38);
     mask-image: none;
     -webkit-mask-image: none;
 }

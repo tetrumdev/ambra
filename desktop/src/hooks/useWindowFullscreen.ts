@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { isMac, matchesShortcut } from "../utils/shortcuts";
+import { matchesShortcut } from "../utils/shortcuts";
 import { pageNeedsFocusOnActivation } from "../utils/windowChrome";
 
 /** On Windows the style change takes keyboard focus from the page, so shortcuts like Space stop until it's clicked. */
@@ -96,8 +96,7 @@ export function useWindowFullscreen(isPlayerView: boolean, playing: boolean) {
   }, []);
 
   useEffect(() => {
-    // macOS owns its fullscreen command and the shortcut assigned to it.
-    if (!isTauri() || isMac) return;
+    if (!isTauri()) return;
     const handleKeyDown = async (event: KeyboardEvent) => {
       if (!matchesShortcut(event, "toggleFullscreen") || event.repeat) return;
 

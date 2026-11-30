@@ -15,7 +15,6 @@ import {
   pauseTrackAction, trackPlaybackActions,
 } from "../utils/trackMenu";
 import { ArtistLinks } from "./ArtistLinks";
-import { TrackTitleLink } from "./TrackTitleLink";
 import { DropdownChevron } from "../design-system/DropdownChevron";
 import { TrackArtwork } from "./TrackArtwork";
 import { TrackCollectionMenu, type PlaylistMenuOptions, type TrackCollectionAction } from "./TrackCollectionMenu";
@@ -382,7 +381,7 @@ function SidebarTracks({
           ...(menuEntry.track.provider !== "local" && !savedTrackIds.has(menuEntry.track.globalId)
             ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => addToLibrary(menuEntry.track) }] : []),
           ...(menu.kind === "collection" ? [
-            { label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuEntry.track) }) },
+            { label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuEntry.track), revealTrack: { trackId: menuEntry.track.globalId } }) },
             { label: "Credits", icon: "/credits.svg", onSelect: () => showTrackCredits(menuEntry.track) },
           ] : []),
           ...(menuEntry.current || menu.kind !== "combined" ? [] : [{
@@ -536,8 +535,7 @@ const SidebarRow = memo(function SidebarRow({
         </button>
       </div>
       <span className="trackName playbackSidebarTrackText" data-playback-menu-trigger inert={!available}>
-        {selecting ? <span className="trackTitleText" title={track.name}>{track.name}</span>
-          : <TrackTitleLink track={track} onOpenEntity={onOpenEntity} className="trackTitleText" />}
+        <span className="trackTitleText" data-tooltip={track.name} data-tooltip-overflow="">{track.name}</span>
         <small className="playbackSidebarArtists"><ArtistLinks track={track} onOpenEntity={onOpenEntity} /></small>
       </span>
       <button type="button" className="trackCollectionMenuTrigger"

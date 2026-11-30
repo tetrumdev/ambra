@@ -45,7 +45,7 @@ export function SongInfo({ track, onOpenEntity, menu }: SongInfoProps) {
       ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => menu.onAddToLibrary(track) }]
       : []),
     ...(!combinedMenu ? [
-      ...(menu.showAlbumLink ? [{ label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(track) }) }] : []),
+      ...(menu.showAlbumLink ? [{ label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(track), revealTrack: { trackId: track.globalId } }) }] : []),
       { label: "Credits", icon: "/credits.svg", onSelect: () => showTrackCredits(track) },
     ] : []),
   ] : [];
@@ -91,7 +91,7 @@ export function SongInfo({ track, onOpenEntity, menu }: SongInfoProps) {
         <>
           <span id="albumName">
             <span className="label">On </span>
-            <button type="button" className="entityLink value" onClick={() => onOpenEntity({ kind: "album", album: albumForTrack(track) })}>{track.album}</button>
+            <button type="button" className="entityLink value" onClick={() => onOpenEntity({ kind: "album", album: albumForTrack(track), revealTrack: { trackId: track.globalId } })}>{track.album}</button>
           </span>
           <span id="artistName">
             <span className="label">Performed by </span>

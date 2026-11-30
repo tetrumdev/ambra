@@ -6,7 +6,7 @@
   opacity: 0.38;
   pointer-events: none;
 }
-.libraryItem[data-unavailable="true"] .trackPlayButton {
+.libraryItem[data-unavailable="true"] .trackPlayButton img {
   visibility: hidden;
 }
 .libraryItem[data-unavailable="true"] .trackCollectionMenuTrigger:not(:disabled) {

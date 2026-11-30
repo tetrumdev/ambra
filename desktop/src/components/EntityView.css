@@ -53,6 +53,10 @@
     color: #aaa;
     font-size: var(--text-control);
 }
+/* Over a collapsing header the buttons' own margin already spaces them from the byline. */
+.playlistView .entityByline {
+    margin-bottom: 8px;
+}
 .entityBylineAction {
     margin-left: 14px;
     padding: 0;
@@ -126,7 +130,6 @@
     background: transparent;
     font: inherit;
 }
-.trackNumber,
 /* A song in the library: a small check beside its title rather than a word. */
 .savedTrackBadge {
     flex: none;
@@ -139,12 +142,6 @@
     stroke-width: 1.4;
     stroke-linecap: round;
     stroke-linejoin: round;
-}
-.trackNumber {
-    display: inline-block;
-    min-width: 16px;
-    margin-right: 8px;
-    font-variant-numeric: tabular-nums;
 }
 .savedTrackBadge {
     margin-left: 8px;

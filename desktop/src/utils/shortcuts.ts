@@ -17,8 +17,6 @@ type ShortcutDefinition = {
   defaults: ShortcutBinding[];
   /** Shown in Settings under the name. */
   hint?: string;
-  /** Left out where the app can't act on it (fullscreen on macOS belongs to the system). */
-  unavailable?: boolean;
 };
 
 const key = (code: string, modifiers: Omit<ShortcutBinding, "code"> = {}): ShortcutBinding => ({ code, ...modifiers });
@@ -51,7 +49,7 @@ export const shortcutDefinitions = {
     label: "Forward", category: "Screens",
     defaults: [key("ArrowRight", { alt: true }), key("BrowserForward"), ...(isMac ? [key("BracketRight", { mod: true })] : [])],
   },
-  toggleFullscreen: { label: "Fullscreen", category: "Screens", defaults: [key("F11")], unavailable: isMac },
+  toggleFullscreen: { label: "Fullscreen", category: "Screens", defaults: [isMac ? key("KeyF", { mod: true, ctrl: true }) : key("F11")] },
 
   listNext: { label: "Next item in list", category: "Lists", defaults: [key("ArrowDown")], hint: "Songs, search results, albums and cards" },
   listPrevious: { label: "Previous item in list", category: "Lists", defaults: [key("ArrowUp")] },
@@ -60,6 +58,7 @@ export const shortcutDefinitions = {
   playSelected: { label: "Play selected song", category: "Lists", defaults: [key("Enter")], hint: "Opens an album, artist or card" },
   addSelectedToQueue: { label: "Add selected song to queue", category: "Lists", defaults: [key("Enter", { shift: true })] },
   playSelectedNext: { label: "Play selected song next", category: "Lists", defaults: [key("Enter", { mod: true })] },
+  clearSelection: { label: "Stop selecting songs", category: "Lists", defaults: [key("Escape")], hint: "Clears the selection" },
 
   filterSidebar: { label: "Filter sidebar", category: "Sidebar", defaults: [key("KeyK", { mod: true })], hint: "Find a playlist or service" },
   sidebarNext: { label: "Next item in sidebar", category: "Sidebar", defaults: [key("ArrowDown", { alt: true })], hint: "Including the playlist dropdowns" },
@@ -146,7 +145,7 @@ export function matchingShortcut<Id extends ShortcutId>(event: KeyPress, ids: re
 
 /** Other shortcuts that already use a binding. */
 export function shortcutsUsing(binding: ShortcutBinding, from: ShortcutOverrides, except?: ShortcutId) {
-  return shortcutIds.filter(id => id !== except && !shortcutDefinition(id).unavailable
+  return shortcutIds.filter(id => id !== except
     && shortcutBindings(id, from).some(existing => sameBinding(existing, binding)));
 }
 

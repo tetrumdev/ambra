@@ -33,6 +33,7 @@ const COLLAPSE_PROPERTIES = [
   "--playlist-expanded-header-height",
   "--playlist-current-header-height",
   "--playlist-background-scale",
+  "--playlist-compact-reserve",
 ];
 
 type HeaderGeometry = {
@@ -111,6 +112,8 @@ export function TrackCollectionView({
   const scrollElementRef = useRef<HTMLDivElement | null>(null);
   const headerGeometryRef = useRef<HeaderGeometry | null>(null);
   const collapseFrameRef = useRef<number | null>(null);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastScrollTopRef = useRef(0);
 
   const updateCollapsibleHeader = useCallback((element: HTMLDivElement) => {
     const geometry = headerGeometryRef.current;
@@ -177,6 +180,20 @@ export function TrackCollectionView({
     const compact = actionsProgress >= 0.5;
     if (geometry.actions) geometry.actions.inert = compact;
     if (geometry.compactActions) geometry.compactActions.inert = !compact;
+    // Left halfway between the two, the fainter set fades out once scrolling stops, and back on the next
+    // scroll; the full set, once gone, stays gone until scrolling heads back up, rather than flash in and out.
+    const scrollingDown = element.scrollTop > lastScrollTopRef.current;
+    lastScrollTopRef.current = element.scrollTop;
+    if (!(scrollingDown && element.getAttribute("data-playlist-actions-settled") === "compact")) {
+      element.removeAttribute("data-playlist-actions-settled");
+    }
+    if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = actionsProgress > 0.001 && actionsProgress < 0.999
+      ? setTimeout(() => {
+        settleTimerRef.current = null;
+        element.setAttribute("data-playlist-actions-settled", compact ? "compact" : "full");
+      }, 160)
+      : null;
   }, [collapsibleHeader]);
 
   const scheduleCollapsibleHeader = useCallback((element: HTMLDivElement) => {
@@ -233,6 +250,8 @@ export function TrackCollectionView({
       element.style.setProperty("--playlist-expanded-header-height", `${expandedHeight}px`);
       // Untransformed, so the compact buttons can follow the title's end as it shrinks.
       if (titleText) element.style.setProperty("--playlist-title-text-width", `${titleText.offsetWidth}px`);
+      // The title gives way to the compact row, counts included, once it has room to show.
+      if (compactActions) element.style.setProperty("--playlist-compact-reserve", `${compactActions.offsetWidth + 16}px`);
       updateCollapsibleHeader(element);
     };
     const scheduleMeasure = () => {
@@ -242,6 +261,7 @@ export function TrackCollectionView({
     const resizeObserver = new ResizeObserver(scheduleMeasure);
     resizeObserver.observe(element);
     resizeObserver.observe(body);
+    if (compactActions) resizeObserver.observe(compactActions);
     // Native sticky positioning includes the top spacer and navigation automatically.
     for (let sibling = header.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
       resizeObserver.observe(sibling);
@@ -261,6 +281,9 @@ export function TrackCollectionView({
       window.removeEventListener("resize", scheduleMeasure);
       for (const property of COLLAPSE_PROPERTIES) element.style.removeProperty(property);
       element.removeAttribute("data-playlist-actions-hidden");
+      if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+      element.removeAttribute("data-playlist-actions-settled");
       if (actions) actions.inert = false;
       if (compactActions) compactActions.inert = false;
     };
@@ -298,6 +321,20 @@ export function TrackCollectionView({
     return () => window.removeEventListener("keydown", handleShortcut);
   }, [handleShortcut]);
 
+  const summaryCounts = <>
+    <span className="numOfTracks">
+      {formatUnit(summaryCount, summaryUnit)}
+    </span>
+    {showDuration && (
+      <>
+        <span className="separator">•</span>
+        <span className="playlistLength">
+          {formatTotalDuration(totalDurationSeconds)}
+        </span>
+      </>
+    )}
+  </>;
+
   return (
     <div
       className={`libraryView smoothScroll ${className}${collapsibleHeader ? " playlistView" : ""}`}
@@ -329,6 +366,7 @@ export function TrackCollectionView({
                 <img src="/shuffle.svg" alt="" aria-hidden="true" />
               </button>}
               {compactActions}
+              {summary !== null && <span className="libraryCompactInfo">{summaryCounts}</span>}
             </div>
           )}
           {collapsibleHeader && headerContent ? <div className="libraryHeaderExtra">{headerContent}</div> : headerContent}
@@ -356,17 +394,7 @@ export function TrackCollectionView({
             </div>
           )}
           {summary !== null && <div className="libraryInfo">
-            <span className="numOfTracks">
-              {formatUnit(summaryCount, summaryUnit)}
-            </span>
-            {showDuration && (
-              <>
-                <span className="separator">•</span>
-                <span className="playlistLength">
-                  {formatTotalDuration(totalDurationSeconds)}
-                </span>
-              </>
-            )}
+            {summaryCounts}
             {summaryDetail && (
               <>
                 <span className="separator">•</span>

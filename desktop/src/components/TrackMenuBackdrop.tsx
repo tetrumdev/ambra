@@ -1,16 +1,17 @@
-import { useContext, useEffect, useRef, type KeyboardEventHandler, type ReactNode } from "react";
+import { useContext, useEffect, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { SongContextMenu } from "../utils/trackMenu";
+import { useEscapeToClose } from "../hooks/useEscapeToClose";
 
-export function TrackMenuBackdrop({ children, song, onClose, onKeyDown }: {
+export function TrackMenuBackdrop({ children, song, onClose }: {
   children: ReactNode;
   song: boolean;
   onClose: () => void;
-  onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
 }) {
   const combinedMenu = useContext(SongContextMenu);
   const allowRightClick = song && combinedMenu;
   const backdrop = useRef<HTMLDivElement>(null);
+  useEscapeToClose(true, onClose);
 
   useEffect(() => {
     if (!allowRightClick) return;
@@ -40,5 +41,5 @@ export function TrackMenuBackdrop({ children, song, onClose, onKeyDown }: {
   }, [allowRightClick, onClose]);
 
   return <div ref={backdrop} id="trackMenuBackdrop" data-song-context-menu={allowRightClick || undefined}
-    onClick={onClose} onKeyDown={onKeyDown}>{children}</div>;
+    onClick={onClose}>{children}</div>;
 }
