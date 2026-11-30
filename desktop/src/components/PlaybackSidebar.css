@@ -61,36 +61,6 @@
 
 /* Resizing */
 
-.playbackSidebarResize {
-    position: absolute;
-    inset: 0 auto 0 0;
-    z-index: 4;
-    width: 10px;
-    cursor: col-resize;
-    touch-action: none;
-}
-
-.playbackSidebarResize::after {
-    position: absolute;
-    left: 3px;
-    top: calc(50% - 16px);
-    width: 3px;
-    height: 32px;
-    border-radius: var(--radius-pill);
-    background: transparent;
-    content: "";
-    pointer-events: none;
-    transition: background-color var(--motion-feedback);
-}
-
-.playbackSidebarResize:is(:hover, :focus-visible, [data-resizing])::after {
-    background: var(--ink-secondary);
-}
-
-:root:has(.playbackSidebarResize[data-resizing]) * {
-    cursor: col-resize !important;
-}
-
 /* Header: the library's section tabs and the queue's close x. */
 
 .playbackSidebarHeader {
