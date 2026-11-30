@@ -206,7 +206,8 @@ const styles = StyleSheet.create({
   shuffle: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, borderColor: "rgba(255, 255, 255, 0.35)", borderWidth: 1, borderRadius: radius.pill, height: 48 },
   compactPlay: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.text, paddingLeft: 2 },
   compactShuffle: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.35)" },
-  more: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
+  // Outlined as Shuffle beside it, so the two read as one set.
+  more: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.35)", alignItems: "center", justifyContent: "center" },
   playLabel: { color: colors.base, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.row },
   shuffleLabel: { color: colors.text, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.row },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 20, paddingHorizontal: 8, paddingVertical: 6 },
