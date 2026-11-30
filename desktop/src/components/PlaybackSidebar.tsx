@@ -15,6 +15,7 @@ import {
   pauseTrackAction, trackPlaybackActions,
 } from "../utils/trackMenu";
 import { ArtistLinks } from "./ArtistLinks";
+import { SidebarResize } from "./SidebarResize";
 import { DropdownChevron } from "../design-system/DropdownChevron";
 import { TrackArtwork } from "./TrackArtwork";
 import { TrackCollectionMenu, type PlaylistMenuOptions, type TrackCollectionAction } from "./TrackCollectionMenu";
@@ -71,7 +72,9 @@ export function PlaybackSidebar({
     <aside className="playbackSidebar" id="playbackSidebar" aria-label="Playback sidebar"
       data-floating={floating || undefined}
       onKeyDown={event => { if (event.key === " " && event.target instanceof HTMLButtonElement) event.stopPropagation(); }}>
-      <PlaybackSidebarResize preferredWidth={preferredWidth} onResize={onResize} />
+      <SidebarResize edge="left" property="--playback-sidebar-width" label="Playback sidebar width" controls="playbackSidebar"
+        min={MIN_SIDEBAR_WIDTH} max={MAX_SIDEBAR_WIDTH} defaultWidth={windowWidth => Math.min(380, windowWidth * 0.28)}
+        preferredWidth={preferredWidth} onResize={onResize} />
       <header className="playbackSidebarHeader">
         <div className="playbackSidebarTabs" role="tablist" aria-label="Playback sidebar view">
           {shownViews.map(({ id, label }) => (
@@ -93,74 +96,6 @@ export function PlaybackSidebar({
 
 const MIN_SIDEBAR_WIDTH = 320;
 const MAX_SIDEBAR_WIDTH = 520;
-const MIN_PAGE_WIDTH = 500;
-const SIDEBAR_WIDTH_PROPERTY = "--playback-sidebar-width";
-
-function PlaybackSidebarResize({ preferredWidth, onResize }: { preferredWidth: number | null; onResize: (width: number) => void }) {
-  const handle = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ pointerId: number; x: number; width: number } | null>(null);
-  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
-  const [requestedWidth, setRequestedWidth] = useState(preferredWidth);
-  const min = Math.min(MIN_SIDEBAR_WIDTH, windowWidth);
-  const max = Math.min(MAX_SIDEBAR_WIDTH, Math.max(min, windowWidth - MIN_PAGE_WIDTH));
-  const clampWidth = (width: number) => Math.min(max, Math.max(min, Math.round(width)));
-  const width = clampWidth(requestedWidth ?? Math.min(380, windowWidth * 0.28));
-
-  useLayoutEffect(() => {
-    const syncWindowWidth = () => setWindowWidth(window.innerWidth);
-    window.addEventListener("resize", syncWindowWidth);
-    return () => window.removeEventListener("resize", syncWindowWidth);
-  }, []);
-  useLayoutEffect(() => {
-    // The panel, page, scrollbar and page filter all use the same width.
-    const viewport = handle.current?.closest<HTMLElement>(".appViewport");
-    viewport?.style.setProperty(SIDEBAR_WIDTH_PROPERTY, `${width}px`);
-    return () => { viewport?.style.removeProperty(SIDEBAR_WIDTH_PROPERTY); };
-  }, [width]);
-
-  // Dragging saves once, where it stops.
-  function resize(next: number, settled = true) {
-    setRequestedWidth(clampWidth(next));
-    if (settled) onResize(clampWidth(next));
-  }
-
-  return (
-    <div className="playbackSidebarResize" ref={handle} role="separator" tabIndex={0}
-      aria-label="Playback sidebar width" aria-controls="playbackSidebar" aria-orientation="vertical"
-      aria-valuemin={min} aria-valuemax={max} aria-valuenow={width} aria-valuetext={`${width} pixels`}
-      onPointerDown={event => {
-        if (!event.isPrimary || event.button !== 0) return;
-        const target = event.currentTarget;
-        drag.current = { pointerId: event.pointerId, x: event.clientX, width };
-        target.setPointerCapture(event.pointerId);
-        target.setAttribute("data-resizing", "");
-      }}
-      onPointerMove={event => {
-        const start = drag.current;
-        if (start?.pointerId === event.pointerId) resize(start.width + start.x - event.clientX, false);
-      }}
-      onLostPointerCapture={event => {
-        if (drag.current?.pointerId !== event.pointerId) return;
-        drag.current = null;
-        event.currentTarget.removeAttribute("data-resizing");
-        onResize(width);
-      }}
-      onKeyDown={event => {
-        if (event.altKey || event.ctrlKey || event.metaKey) return;
-        const step = event.shiftKey ? 40 : 10;
-        switch (event.key) {
-          case "ArrowLeft": resize(width + step); break;
-          case "ArrowRight": resize(width - step); break;
-          case "Home": resize(min); break;
-          case "End": resize(max); break;
-          default: return;
-        }
-        event.preventDefault();
-        event.stopPropagation();
-      }}
-    />
-  );
-}
 
 const ROW_HEIGHT = 64;
 const VIRTUALIZE_AFTER_ROWS = 120;

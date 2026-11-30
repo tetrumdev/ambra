@@ -26,6 +26,8 @@ type NavigationPreferences = {
   settingsTab: SettingsTab;
   /** The playback sidebar, open or not, separately beside the library and over the player. */
   sidebar: { library: PlaybackSidebarView | null; player: PlaybackSidebarView | null; width: number | null };
+  /** The library sidebar's width, once the listener has dragged it. */
+  librarySidebarWidth: number | null;
 };
 
 function isSidebarView(value: unknown): value is PlaybackSidebarView {
@@ -171,6 +173,8 @@ function readNavigation(value: unknown): NavigationPreferences | undefined {
       width: isRecord(value.sidebar) && typeof value.sidebar.width === "number" && Number.isFinite(value.sidebar.width)
         ? value.sidebar.width : null,
     },
+    librarySidebarWidth: typeof value.librarySidebarWidth === "number" && Number.isFinite(value.librarySidebarWidth)
+      ? value.librarySidebarWidth : null,
   };
 }
 
