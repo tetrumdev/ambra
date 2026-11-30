@@ -266,6 +266,8 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
       transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: 1 + GROW * l }],
       shadowOpacity: 0.6 * l,
       elevation: Math.round(16 * l),
+      // The card's fill fades as it lands, so the row it hands back to never pops out of a box.
+      backgroundColor: `rgba(18, 18, 18, ${l})`,
       borderRadius: radius.md * l,
       left: rowLeft.get() + INSET * l,
       width: rowWidth.get() - 2 * INSET * l,
@@ -508,7 +510,6 @@ const styles = StyleSheet.create({
     top: 0,
     height: ROW_HEIGHT,
     borderCurve: "continuous",
-    backgroundColor: colors.raised,
     shadowColor: colors.pure,
     shadowRadius: 26,
     shadowOffset: { width: 0, height: 12 },

@@ -147,6 +147,8 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
       transform: [{ translateY: top.get() }, { scale: 1 + 0.03 * l }],
       shadowOpacity: 0.6 * l,
       elevation: Math.round(16 * l),
+      // The card's fill sets down with it, so the row it hands back to never pops out of a box.
+      backgroundColor: `rgba(18, 18, 18, ${l})`,
     };
   });
   const card = useAnimatedStyle(() => ({ borderRadius: radius.md * lift.get(), borderColor: `rgba(255, 255, 255, ${Math.round(140 * lift.get()) / 1000})` }));
@@ -269,7 +271,7 @@ const styles = StyleSheet.create({
   // From the name's edge, as iOS insets a grouped list's separators.
   rule: { position: "absolute", top: 0, left: 46, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: fill.hairline },
   label: { flex: 1, fontFamily: fonts.sans, fontSize: textSize.row, fontWeight: "500" },
-  lifted: { position: "absolute", top: 0, borderCurve: "continuous", backgroundColor: colors.raised, shadowColor: colors.pure, shadowRadius: 26, shadowOffset: { width: 0, height: 12 } },
+  lifted: { position: "absolute", top: 0, borderCurve: "continuous", shadowColor: colors.pure, shadowRadius: 26, shadowOffset: { width: 0, height: 12 } },
   liftedCard: { flex: 1, overflow: "hidden", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
   liftedWash: { backgroundColor: fill.faint },
 });

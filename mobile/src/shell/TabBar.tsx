@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { BlurView } from "expo-blur";
+import { Platform, StyleSheet, View } from "react-native";
 import { GestureDetector, usePanGesture, useTapGesture, useExclusiveGestures } from "react-native-gesture-handler";
 import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { colors, fonts, glass, haptic, rubberBand, springs, textSize } from "../theme";
@@ -82,6 +83,7 @@ export function TabBar({ labels, index, page, onSelect, onReselect }: {
   return (
     <GestureDetector gesture={gesture}>
       <Animated.View collapsable={false} accessibilityRole="tablist" onLayout={event => setWidth(event.nativeEvent.layout.width)} style={[styles.bar, barStyle]}>
+        {Platform.OS === "ios" && <BlurView pointerEvents="none" tint="dark" intensity={40} style={StyleSheet.absoluteFill} />}
         <Animated.View pointerEvents="none" style={[styles.lens, lensStyle]} />
         {labels.map((label, at) => <Label key={label} label={label} at={at} page={page} selected={at === index} />)}
       </Animated.View>

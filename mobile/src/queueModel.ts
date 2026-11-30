@@ -81,11 +81,12 @@ export function enqueueEntries(queue: QueueSnapshot, entries: QueueItem[], track
 }
 
 /** Positions are only safe against the revision the person actually saw (duplicates are valid). */
-export function editUpcoming(queue: QueueSnapshot, revision: number, expected: number, index: number, action: "play" | "remove"): QueueSnapshot {
+export function editUpcoming(queue: QueueSnapshot, revision: number, expected: number, index: number, action: "play" | "next" | "remove"): QueueSnapshot {
   if (revision !== expected) throw new Error("The queue changed on another device. Please try again.");
   const entry = queue.upcoming[index];
   if (!entry) throw new Error("This song is no longer in the queue.");
   if (action === "remove") return { ...queue, upcoming: queue.upcoming.filter((_, at) => at !== index) };
+  if (action === "next") return { ...queue, upcoming: [entry, ...queue.upcoming.filter((_, at) => at !== index)] };
   return { ...queue, history: archive(queue), current: entry, upcoming: queue.upcoming.slice(index + 1) };
 }
 

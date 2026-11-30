@@ -38,6 +38,7 @@ import {
   type SessionView,
   type Track,
 } from "./client";
+import { phoneEndpointInfo } from "./phoneEndpoint";
 import { Controls, PlayPauseButton } from "./Controls";
 import { StatusDot } from "./StatusDot";
 import { AlbumCover } from "./AlbumCover";
@@ -584,7 +585,9 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   });
 
   // The connection's state is the corner dot's (StatusDot); this is playback's own.
-  const shownError = error ?? view?.error;
+  // The server waiting for this very phone to reconnect reads as nonsense here: the phone plays on.
+  const self = !!view?.output && view.output.endpointId === phoneEndpointInfo()?.id;
+  const shownError = error ?? (self && view?.error?.startsWith("Waiting for") ? "Reconnecting to the server…" : view?.error);
   const outputs = playingOutputs(view);
   const outputName = outputs.length > 1 ? `${outputs[0].deviceName} + ${outputs.length - 1}` : view?.output?.deviceName;
   const shownArtist = (!expanded && shownError) || (track?.artist ?? (expanded
@@ -712,6 +715,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
               </View>
             </Animated.View>
             <Animated.View pointerEvents="none" style={[styles.pullHint, { bottom: insets.bottom + 70 }, pullHintStyle]}>
+              {Platform.OS === "ios" && <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={45} />}
               <Icon name="queue" size={14} />
               <Text style={styles.pullHintText}>Release for Up Next{nextTrack ? `: ${nextTrack.name}` : ""}</Text>
             </Animated.View>
@@ -762,7 +766,7 @@ const styles = StyleSheet.create({
   footerButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   output: { flexShrink: 1, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600" },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 18, marginTop: 4, paddingHorizontal: 4 },
-  pullHint: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 8, maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: glass.panel, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge },
+  pullHint: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 8, maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: glass.panel, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge, overflow: "hidden" },
   pullHintText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", flexShrink: 1 },
   mini: { position: "absolute", left: 0, right: 0, top: 0, height: MINI_HEIGHT, flexDirection: "row", alignItems: "center", paddingRight: 4 },
   miniTrack: { flex: 1, height: MINI_HEIGHT },
