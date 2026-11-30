@@ -14,7 +14,7 @@ import { ListScrollbar } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { boundRows } from "../TrackBrowser";
 import { useTrackMenus, type RemoveAction } from "../TrackMenus";
-import { ReorderRow, moved, useReorder, type RowReorder } from "../reorder";
+import { ReorderRow, moved, rowKeys, useOptimisticOrder, useReorder, type RowReorder } from "../reorder";
 import type { SwipeAction } from "../shell/SwipeRow";
 import { useSettled } from "../shell/chrome";
 import { CardArt } from "./Cards";
@@ -39,6 +39,7 @@ export function CollectionArt({ tracks, image, round = false, size = 200 }: { tr
  * swells; scroll and the title settles into the bar at the top.
  */
 const noop = () => {};
+const trackId = (track: Track) => track.globalId;
 
 export function TrackListScreen({ title, subtitle, art, tracks, source, packages, loading = false, error, onRefresh, remove, collectionActions, empty, header, onReorder }: {
   title: string;
@@ -65,18 +66,10 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   const enabled = useSyncExternalStore(subscribeServicePreferences, servicePreferences);
   const [refreshing, setRefreshing] = useState(false);
   const scroll = useAnimatedValue(0);
-  // A drop shows at once and holds until the saved order matches it, so a stale refresh in between never shows.
-  const [dropped, setDropped] = useState<string[] | null>(null);
   const visible = useMemo(() => tracks.filter(track => serviceAllowed(track.provider, enabled)), [tracks, enabled]);
-  const shown = useMemo(() => {
-    if (!dropped) return visible;
-    const byId = new Map(visible.map(track => [track.globalId, track]));
-    const held = dropped.flatMap(id => byId.get(id) ?? []);
-    // Songs added or removed meanwhile: the list's own order wins.
-    return held.length === visible.length && dropped.length === visible.length ? held : visible;
-  }, [visible, dropped]);
-  // Caught up: let go of the held order, so a later change from elsewhere shows.
-  if (dropped && shown.every((track, index) => track === visible[index])) setDropped(null);
+  // A drop shows at once and holds until the saved order matches it, so a stale refresh in between never shows.
+  const [shown, setDropped] = useOptimisticOrder(visible, trackId);
+  const keys = useMemo(() => rowKeys(shown.map(trackId)), [shown]);
   const entries = useMemo<QueueItem[]>(() => packages
     ? playlistEntries({ id: source.id, name: title, trackIds: shown.map(track => track.globalId), packages }, shown)
     : shown.map((track, index) => ({ globalTrackId: track.globalId, source: { kind: source.kind, id: source.id, entryId: index + 1 } })),
@@ -171,7 +164,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
           listener: (event: NativeSyntheticEvent<NativeScrollEvent>) => reorder.listProps.onScroll(event),
         })}
         data={shown}
-        keyExtractor={(track, index) => `${track.globalId}:${index}`}
+        keyExtractor={(_, index) => keys[index]}
         contentContainerStyle={[styles.content, { paddingBottom: bottomInset + 16 }]}
         showsVerticalScrollIndicator={false}
         getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: frame.header + ROW_HEIGHT * index, index })}
