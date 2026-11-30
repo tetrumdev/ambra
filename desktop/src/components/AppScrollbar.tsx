@@ -12,8 +12,6 @@ type AppScrollbarProps = {
 const MINIMUM_THUMB_HEIGHT = 36;
 const clamp = (value: number, maximum: number) => Math.min(maximum, Math.max(0, value));
 
-/** Overflow this soon after the column collapsed was caused by the collapse. */
-const FLIP_MS = 600;
 
 export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProps) {
   const railRef = useRef<HTMLDivElement>(null);
@@ -99,8 +97,6 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
       }
     };
 
-    // The page and width the column last collapsed for, and one where collapsing made it scroll.
-    const collapse = { key: "", at: -Infinity, blocked: "" };
     const measure = () => {
       measureFrame = 0;
       const railHeight = rail.clientHeight;
@@ -110,23 +106,6 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
       thumbTravel = Math.max(0, railHeight - thumbHeight);
       thumb.style.height = `${thumbHeight}px`;
       thumb.hidden = maximumScroll === 0;
-      // With nothing to scroll the column gives its width back. If that width makes the page just
-      // tall enough to scroll (cards grow with it), the column comes back and stays for this page,
-      // rather than the two flipping back and forth.
-      const now = performance.now();
-      if (rail.dataset.collapsed === "true") {
-        if (maximumScroll > 0) {
-          if (now - collapse.at < FLIP_MS) collapse.blocked = collapse.key;
-          rail.dataset.collapsed = "false";
-        }
-      } else if (maximumScroll === 0) {
-        const key = `${scrollElement.clientWidth}:${scrollElement.scrollHeight}`;
-        if (key !== collapse.blocked) {
-          collapse.key = key;
-          collapse.at = now;
-          rail.dataset.collapsed = "true";
-        }
-      }
       updatePosition();
     };
 
