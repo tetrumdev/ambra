@@ -8,7 +8,7 @@ import {
 import { Icon } from "./Icons";
 import { phoneEndpointInfo, phoneLatencyMs, setPhoneLatencyMs, subscribePhoneEndpoint, subscribePhoneLatency } from "./phoneEndpoint";
 import { PHONE_DEVICE_ID } from "./phonePlayback";
-import { hideSystemVolumeOverlay, subscribeSystemVolume } from "../modules/ambra-activity/src";
+import { hideSystemVolumeOverlay, setSystemVolume, subscribeSystemVolume, systemVolume } from "../modules/ambra-activity/src";
 import { Sheet, SheetScrollView } from "./Sheet";
 import { VolumeSlider } from "./shell/Slider";
 import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
@@ -52,19 +52,33 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
     return () => { abort.abort(); clearInterval(timer); };
   }, [session]);
 
+  // Levels go out as the finger moves, at most every 80 ms per output.
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const levels = useRef(new Map<string, number>());
+  const sentAt = useRef(new Map<string, number>());
+  useEffect(() => () => { for (const timer of timers.current.values()) clearTimeout(timer); }, []);
+  // This phone's level is the system volume: its slider moves with the buttons as they're pressed.
+  // Not while the finger is on it, which would echo the slider's own changes back at it.
+  const touched = useRef(0);
+  const phoneKey = phone?.id ? key({ endpointId: phone.id, endpointName: phone.name, deviceId: PHONE_DEVICE_ID, deviceName: "This phone" }) : null;
   const playing = playingOutputs(view);
   const playingKey = playing.map(key).join("|");
   // Each output's own saved level, as desktop reads it (`native_audio_settings` there).
   useEffect(() => {
     let disposed = false;
-    for (const output of playing) {
+    // Re-read while open, so a level changed on another device (or by its buttons) shows here.
+    const read = () => { for (const output of playing) {
+      if (key(output) === phoneKey) continue;
       void endpointRequest<{ outputs?: { id: string; volume?: number }[] }>(output.endpointId, "command", { method: "POST", body: JSON.stringify({ command: "native_audio_settings", args: {} }) })
         .then(settings => {
           const level = settings.outputs?.find(entry => entry.id === output.deviceId)?.volume;
-          if (!disposed && level !== undefined) setVolumes(current => ({ ...current, [key(output)]: current[key(output)] ?? level }));
+          // Not while this picker is still sending its own level for it.
+          if (!disposed && level !== undefined && !timers.current.has(key(output)) && Date.now() - (sentAt.current.get(key(output)) ?? 0) > 1500) setVolumes(current => ({ ...current, [key(output)]: level }));
         }).catch(() => {});
-    }
-    return () => { disposed = true; };
+    } };
+    read();
+    const timer = setInterval(read, 2000);
+    return () => { disposed = true; clearInterval(timer); };
     // playingKey names the outputs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playingKey]);
@@ -122,14 +136,6 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
     const next = playing.some(same(output)) ? playing.filter(member => !same(output)(member)) : [...playing, output];
     if (next.length) void playGeneral(next);
   };
-  // Levels go out as the finger moves, at most every 80 ms per output.
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const levels = useRef(new Map<string, number>());
-  useEffect(() => () => { for (const timer of timers.current.values()) clearTimeout(timer); }, []);
-  // This phone's level is the system volume: its slider moves with the buttons as they're pressed.
-  // Not while the finger is on it, which would echo the slider's own changes back at it.
-  const touched = useRef(0);
-  const phoneKey = phone?.id ? key({ endpointId: phone.id, endpointName: phone.name, deviceId: PHONE_DEVICE_ID, deviceName: "This phone" }) : null;
   useEffect(() => {
     if (!phoneKey) return;
     return subscribeSystemVolume(level => {
@@ -142,9 +148,12 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
     if (id === phoneKey) touched.current = Date.now();
     levels.current.set(id, level);
     setVolumes(current => ({ ...current, [id]: level }));
+    // This phone's level is its own system volume, set here whether or not it's playing.
+    if (id === phoneKey && setSystemVolume) { setSystemVolume(level / 100); return; }
     if (timers.current.has(id)) return;
     timers.current.set(id, setTimeout(() => {
       timers.current.delete(id);
+      sentAt.current.set(id, Date.now());
       void command("volume", { volume: levels.current.get(id) ?? level, output }).catch(reason => setError(message(reason, "Couldn't set the volume.")));
     }, 80));
   };
@@ -168,7 +177,7 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
         {rows.map(row => {
           const on = playing.some(same(row.output));
           const waiting = pending?.split("|").includes(key(row.output)) ?? false;
-          const level = volumes[key(row.output)] ?? 100;
+          const level = volumes[key(row.output)] ?? (row.phone && systemVolume ? Math.round(systemVolume() * 100) : 100);
           return <View key={key(row.output)} style={[styles.card, on && styles.cardOn]}>
             <View style={styles.rowLine}>
               <Touchable
@@ -191,8 +200,8 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
               {<GroupToggle on={on} disabled={row.offline || pending !== null || !row.syncs || (on && playing.length === 1)}
                 label={row.syncs ? `Play on ${row.output.deviceName} too` : `Update Ambra on ${row.output.endpointName} to play in step`} onPress={() => toggle(row.output)} />}
             </View>
-            {on && !row.offline && <VolumeSlider value={level} label={`${row.output.deviceName} volume`} onChange={value => setVolume(row.output, value)} />}
-            {on && !row.offline && row.phone && <SystemVolumeOverlayHidden />}
+            {((on && !row.offline) || (row.phone && setSystemVolume)) && <VolumeSlider value={level} label={`${row.output.deviceName} volume`} onChange={value => setVolume(row.output, value)} />}
+            {row.phone && setSystemVolume && <SystemVolumeOverlayHidden />}
             {on && row.phone && playing.length > 1 && <PhoneDelay />}
           </View>;
         })}

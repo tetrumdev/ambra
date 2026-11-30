@@ -6,7 +6,7 @@ import { Artwork } from "./Artwork";
 import type { Track } from "./client";
 import { useDownloadMark } from "./downloads";
 import { Icon } from "./Icons";
-import { SwipeRow, type SwipeAction } from "./shell/SwipeRow";
+import { SwipeRow, type Swipes } from "./shell/SwipeRow";
 import { LiftMark } from "./shell/ContextMenu";
 import { colors, fill, fonts, space, textSize } from "./theme";
 import { Touchable, type Frame } from "./Touchable";
@@ -39,10 +39,10 @@ function DownloadMark({ id }: { id: string }) {
 }
 
 /**
- * A song in a list. Tap plays it; swipe right plays it next, left adds it to the queue. Holding
+ * A song in a list. Tap plays it; swipe it aside for quick actions (see `SwipeRow`). Holding
  * it (see `ReorderRow`) or tapping ⋯ lifts it and opens its menu beside it.
  */
-export const TrackRow = memo(function TrackRow({ track, index, active, playing, bound, detail, swipeStart, swipeEnd, onPress, onMenu, menuSpace }: {
+export const TrackRow = memo(function TrackRow({ track, index, active, playing, bound, detail, swipes, onPress, onMenu, menuSpace }: {
   track: Track;
   index: number;
   active: boolean;
@@ -51,8 +51,8 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
   bound?: Bound;
   /** A small note under the artist, like the song's service in search. */
   detail?: string;
-  swipeStart?: SwipeAction;
-  swipeEnd?: SwipeAction;
+  /** Quick actions behind the row, read when a swipe starts. */
+  swipes?: () => Swipes;
   onPress: (index: number) => void;
   /** Opens the song's menu beside the row, at `frame` on screen. */
   onMenu?: (index: number, frame: Frame) => void;
@@ -62,12 +62,12 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
   const row = useRef<ComponentRef<typeof View>>(null);
   const mark = useContext(LiftMark);
   return (
-    <SwipeRow start={swipeStart} end={swipeEnd}>
+    <SwipeRow swipes={swipes}>
       <View ref={row} collapsable={false}>
       <Touchable
         accessibilityRole="button"
         accessibilityLabel={`${active ? (playing ? "Pause" : "Resume") : "Play"} ${track.name}, ${track.artist}`}
-        accessibilityHint={[swipeStart && `Swipe right to ${swipeStart.label.toLowerCase()}.`, swipeEnd && `Swipe left to ${swipeEnd.label.toLowerCase()}.`, onMenu && "Hold for more options."].filter(Boolean).join(" ") || undefined}
+        accessibilityHint={[swipes && "Swipe sideways for quick actions.", onMenu && "Hold for more options."].filter(Boolean).join(" ") || undefined}
         accessibilityState={{ selected: active }}
         highlight
         // A scaled row's text is a stretched bitmap on iOS and turns soft; the row only lights up.

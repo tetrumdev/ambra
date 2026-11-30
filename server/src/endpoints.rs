@@ -485,6 +485,11 @@ impl Endpoints {
         })
     }
 
+    /// Said it was leaving (its app closed), rather than only falling quiet.
+    pub async fn departed(&self, endpoint_id: &str) -> bool {
+        self.endpoints.lock().await.get(endpoint_id).is_some_and(|endpoint| endpoint.departed)
+    }
+
     pub async fn online(&self, endpoint_id: &str) -> bool {
         self.endpoints.lock().await.get(endpoint_id).is_some_and(Endpoint::online)
     }

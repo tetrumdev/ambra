@@ -7,6 +7,7 @@ import { addToLibrary, inLibrary } from "./library";
 import { useNavigation, useRun, type Route } from "./navigation";
 import { enqueueEntries, playEntries } from "./queueModel";
 import { openMenu, type MenuAction } from "./shell/ContextMenu";
+import type { Swipes } from "./shell/SwipeRow";
 import { openCredits, openDownloadSheet, openPlaylistPicker } from "./Sheets";
 import type { Anchor, Frame } from "./Touchable";
 
@@ -72,5 +73,24 @@ export function useTrackMenus(remove?: RemoveAction) {
   /** Quick actions for a row's swipes. */
   const enqueue = useCallback((index: number, entries: QueueItem[], tracks: Track[], next: boolean) =>
     run(() => changeQueue(queue => enqueueEntries(queue, [entries[index]], [tracks[index]], next), queueEmpty()), next ? "Playing next" : "Added to queue"), [run]);
-  return { openPlayback, openEdit, openSong, enqueue };
+  /**
+   * A song's swipes, like Qobuz: right shows Add to Queue (outermost, the full swipe) and Play
+   * Next; left shows Add to Library (outermost) and the list's own Remove.
+   */
+  const swipes = useCallback((index: number, entries: QueueItem[], tracks: Track[]): Swipes => {
+    const track = tracks[index];
+    const offline = offlineActive();
+    const addable = !offline && isDownloadable(track.globalId) && !inLibrary(track.globalId);
+    return {
+      start: [
+        { icon: "addToQueue", label: "Add to Queue", tone: "queue", run: () => enqueue(index, entries, tracks, false) },
+        { icon: "playNext", label: "Play Next", tone: "next", run: () => enqueue(index, entries, tracks, true) },
+      ],
+      end: [
+        ...(addable ? [{ icon: "add" as const, label: "Add to Library", tone: "library" as const, run: () => run(() => addToLibrary(track), "Added to library", false) }] : []),
+        ...(remove && !offline ? [{ icon: "remove" as const, label: remove.label, tone: "remove" as const, run: () => run(() => remove.run(track), undefined, false) }] : []),
+      ],
+    };
+  }, [enqueue, run, remove]);
+  return { openPlayback, openEdit, openSong, enqueue, swipes };
 }

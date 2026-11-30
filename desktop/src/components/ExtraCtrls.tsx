@@ -165,7 +165,7 @@ export function ExtraCtrls({
   useEffect(() => {
     if (remoteMembers.length === 0) return;
     let disposed = false;
-    for (const member of remoteMembers) {
+    const read = () => { for (const member of remoteMembers) {
       // Each output's own saved level: `native_audio_volume` answers only for the app's own player
       // there, so every other output on that computer would show (and step from) its level.
       void invokeOn<AudioSettings>(member, "native_audio_settings")
@@ -174,6 +174,9 @@ export function ExtraCtrls({
             (output) => output.id === member.deviceId,
           );
           if (disposed) return;
+          // A level just set here wins over a read that may predate it.
+          const recent = recentLevels.current.get(outputKey(member));
+          if (recent && performance.now() - recent.at < 2500) return;
           setRemoteVolumes((current) => ({
             ...current,
             [outputKey(member)]: own?.volume ?? 100,
@@ -184,9 +187,13 @@ export function ExtraCtrls({
           }));
         })
         .catch(() => {});
-    }
+    } };
+    read();
+    // While the menu is open, levels changed elsewhere (a phone's buttons) show as they change.
+    const timer = audioMenuOpen ? setInterval(read, 2000) : undefined;
     return () => {
       disposed = true;
+      clearInterval(timer);
     };
   }, [remoteMembersKey, audioMenuOpen]);
   const localVolume = (deviceId: string) =>
