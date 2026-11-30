@@ -461,8 +461,3 @@ export function distinctFirst(groups: RecordingGroup[], query: string) {
 export function rankSearchResults(tracks: Track[], query: string) {
   return rankSearchGroups(tracks, query).map(group => group.track);
 }
-
-/** Every copy of every recording, each recording's chosen copy first, for "show all". */
-export function everyCopy(groups: RecordingGroup[]) {
-  return groups.flatMap(group => [group.track, ...group.alternatives.filter(copy => copy !== group.track)]);
-}

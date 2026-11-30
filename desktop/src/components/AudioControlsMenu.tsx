@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { isUnmodifiedKey } from "../utils/keyboard";
+import { useEscapeToClose } from "../hooks/useEscapeToClose";
 import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 
 type AudioControlsMenuProps = {
@@ -30,6 +30,7 @@ export function AudioControlsMenu({
 }: AudioControlsMenuProps) {
   const panel = useRef<HTMLDivElement>(null);
   useFadeOutOnUnmount(panel);
+  useEscapeToClose(true, onClose);
   const [layout, setLayout] = useState<{
     position: { left: number; bottom: number; maxHeight: number };
     backdropClip: string;
@@ -91,12 +92,6 @@ export function AudioControlsMenu({
     <div
       className="clickMenuBackdrop"
       data-click-menu-backdrop
-      onKeyDown={(event) => {
-        if (!isUnmodifiedKey(event, "Escape")) return;
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }}
     >
       <div className="clickMenuDismiss" style={{ clipPath: layout?.backdropClip }} onClick={onClose} />
       <div

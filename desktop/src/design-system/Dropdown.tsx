@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
+import { useEscapeToClose } from "../hooks/useEscapeToClose";
 import { DropdownChevron } from "./DropdownChevron";
 import "./controls.css";
 
@@ -75,6 +76,7 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
   };
+  useEscapeToClose(expanded, close);
 
   useLayoutEffect(() => {
     if (expanded && trigger.current && menu.current) positionMenu(trigger.current, menu.current);
@@ -107,11 +109,7 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
   return (
     <div className={className ? `dropdown ${className}` : "dropdown"} ref={control}
       onKeyDown={event => {
-        if (expanded && (event.key === "Escape" || event.key === "Tab")) {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-          }
+        if (expanded && event.key === "Tab") {
           close();
           return;
         }

@@ -105,15 +105,22 @@ export function rememberGeneralOutputs(sessionId: string, outputs: CoreOutput[])
   }
 }
 
+// The app's first connection since it opened; a reconnection later leaves the output alone.
+let opening = true;
+
 /**
  * Run on connecting: when General plays only on outputs out of reach (their computer away, or
  * the device unplugged), it moves to the ones last picked on this device that are in reach,
- * else to `fallback`. `localDevices` are this computer's connected outputs, "" included: the
+ * else to `fallback`. Just opened with nothing playing, it moves here even from outputs in
+ * reach, as the phone does: the one the server fell back to when this computer left isn't wanted. `localDevices` are this computer's connected outputs, "" included: the
  * server may not list this computer yet.
  */
 export async function restoreGeneralOutputs(localDevices: Set<string>, fallback: CoreOutput) {
   const sessionId = coreSession();
-  const playing = coreOutputs(coreView());
+  const view = coreView();
+  const playing = coreOutputs(view);
+  const opened = opening;
+  opening = false;
   // Nothing picked yet: playing starts on this computer's output anyway.
   if (playing.length === 0) return;
   const signal = serverConnectionSignal();
@@ -132,7 +139,8 @@ export async function restoreGeneralOutputs(localDevices: Set<string>, fallback:
     const endpoint = endpoints.find((other) => other.id === output.endpointId);
     return !!endpoint && (output.deviceId === "" || endpoint.devices.some((device) => device.id === output.deviceId));
   };
-  if (playing.some(inReach)) return;
+  const here = playing.every((output) => output.endpointId === fallback.endpointId && inReach(output));
+  if (opened && !view?.playing ? here : playing.some(inReach)) return;
   const picked = (pickedHere()[sessionId] ?? []).filter(inReach);
   const outputs = picked.length > 0 ? picked : [fallback];
   const general = { id: GENERAL_STAGE, name: "General", ...session.stages.find((stage) => stage.id === GENERAL_STAGE), outputs };

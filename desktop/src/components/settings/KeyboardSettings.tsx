@@ -66,7 +66,7 @@ export function KeyboardSettings({ overrides, onChange }: { overrides: ShortcutO
     {notice && <p className="settingsMuted" role="status">{notice}</p>}
     {shortcutCategories.map(category => <div className="settingsGroup" key={category}>
       <h2>{category}</h2>
-      {shortcutIds.filter(id => shortcutDefinition(id).category === category && !shortcutDefinition(id).unavailable).map(id => {
+      {shortcutIds.filter(id => shortcutDefinition(id).category === category).map(id => {
         const definition = shortcutDefinition(id);
         const bindings = shortcutBindings(id, overrides);
         const isRecording = (index: number | "new") => recording?.id === id && recording.index === index;

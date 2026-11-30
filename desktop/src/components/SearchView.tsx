@@ -33,8 +33,6 @@ type SearchViewProps = {
   query: string;
   provider: SearchProvider;
   tracks: Track[];
-  /** Every copy found, services and editions included, for a section's "show all". */
-  allTracks: Track[];
   /** The sections in the order to show them (the search's own reading of the query). */
   order: SearchCategory[];
   artists: CatalogArtist[];
@@ -262,7 +260,6 @@ export function SearchView({
   query,
   provider,
   tracks,
-  allTracks,
   order,
   artists,
   albums,
@@ -289,8 +286,7 @@ export function SearchView({
     root.current = element;
     registerScrollElement(element);
   }, [registerScrollElement]);
-  // Each section shows its five best until asked for all; for tracks, "all" is every copy
-  // found, so a particular service or edition can be picked without narrowing the search.
+  // Each section shows its five best until asked for all; tracks stay one per song.
   const [expanded, setExpanded] = useState<ReadonlySet<"tracks" | "artists" | "albums">>(new Set());
   useEffect(() => setExpanded(new Set()), [query, provider]);
   const toggleSection = (section: "tracks" | "artists" | "albums") => setExpanded(current => {
@@ -298,7 +294,7 @@ export function SearchView({
     if (!next.delete(section)) next.add(section);
     return next;
   });
-  const shownTracks = useMemo(() => expanded.has("tracks") ? allTracks : tracks.slice(0, 5), [expanded, allTracks, tracks]);
+  const shownTracks = useMemo(() => expanded.has("tracks") ? tracks : tracks.slice(0, 5), [expanded, tracks]);
   const shownArtists = useMemo(() => expanded.has("artists") ? artists : artists.slice(0, 5), [expanded, artists]);
   const shownAlbums = useMemo(() => expanded.has("albums") ? albums : albums.slice(0, 5), [expanded, albums]);
   const showAll = (section: "tracks" | "artists" | "albums", total: number) => (expanded.has(section) || total > 5) && (
@@ -453,7 +449,7 @@ export function SearchView({
       <div className="searchContent">
       <div className="searchSectionLayout">
       <section className="searchTrackSection" data-primary={order[0] === "tracks"} style={sectionStyle("tracks")} aria-labelledby="searchTracksHeading">
-      <h2 className="searchSectionTitle"><span id="searchTracksHeading">Tracks</span>{showAll("tracks", allTracks.length)}</h2>
+      <h2 className="searchSectionTitle"><span id="searchTracksHeading">Tracks</span>{showAll("tracks", tracks.length)}</h2>
       {!featuredTrack && <p className="searchSectionEmpty">{isSearching ? "Searching tracks…" : "No tracks found"}</p>}
       {featuredTrack && (
         <div id="searchResults">

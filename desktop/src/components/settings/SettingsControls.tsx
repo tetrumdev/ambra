@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useFadeOutOnUnmount } from "../../hooks/useFadeOutOnUnmount";
-import { isUnmodifiedKey } from "../../utils/keyboard";
+import { useEscapeToClose } from "../../hooks/useEscapeToClose";
 
 /**
  * One setting: its name on the left, its control on the right. `hint` is a short status shown
@@ -35,6 +35,7 @@ export function Help({ topic, children }: { topic: string; children: ReactNode }
 function HelpPopover({ anchor, topic, onClose, children }: { anchor: RefObject<HTMLButtonElement | null>; topic: string; onClose: () => void; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
   useFadeOutOnUnmount(panel);
+  useEscapeToClose(true, onClose);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   useLayoutEffect(() => {
     const mark = anchor.current;
@@ -55,12 +56,7 @@ function HelpPopover({ anchor, topic, onClose, children }: { anchor: RefObject<H
   }, [anchor]);
   useEffect(() => { panel.current?.focus(); }, []);
   return createPortal(
-    <div className="settingsHelpBackdrop" onClick={onClose} onKeyDown={event => {
-      if (!isUnmodifiedKey(event, "Escape")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    }}>
+    <div className="settingsHelpBackdrop" onClick={onClose}>
       <div ref={panel} className="settingsHelpPanel uiMenu" role="dialog" aria-label={topic} tabIndex={-1}
         style={{ left: position?.left ?? 0, top: position?.top ?? 0, visibility: position ? "visible" : "hidden" }}
         onClick={event => event.stopPropagation()}>

@@ -24,7 +24,7 @@ import { LinearGradient } from "expo-linear-gradient";
 /** Songs shown before the sections that follow them, when the query is after songs. */
 const LEADING_SONGS = 5;
 const AnimatedFlatList = Animated.createAnimatedComponent(FlatList<Track>);
-const empty: SearchSnapshot = { results: [], allResults: [], artists: [], albums: [], candidates: [], order: ["tracks", "artists", "albums"], isSearching: false, hasMore: false, error: null, canRetry: false };
+const empty: SearchSnapshot = { results: [], artists: [], albums: [], candidates: [], order: ["tracks", "artists", "albums"], isSearching: false, hasMore: false, error: null, canRetry: false };
 
 /**
  * One search across every service. The field sits at the top and stays there; the title above

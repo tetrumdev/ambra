@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Track } from "../types/music";
 import { downloadQualities, useDownloadJobs, type DownloadJob } from "../utils/offlineDownloads";
 import { DropdownChevron } from "../design-system/DropdownChevron";
+import { useEscapeToClose } from "../hooks/useEscapeToClose";
 import "./DownloadActivity.css";
 
 const jobKey = (job: DownloadJob) => `${job.createdAt}:${job.id}:${job.target}:${job.clientId ?? ""}`;
@@ -23,6 +24,7 @@ export function DownloadActivity({ tracks = [], hidden = false }: { tracks?: Pic
   }, [jobs]);
   const trackNames = useMemo(() => new Map(tracks.map(track => [track.globalId, `${track.name} · ${track.artist}`])), [tracks]);
   const visible = jobs.filter(job => !dismissed.has(jobKey(job)) && (!job.finished || observedActive.current.has(jobKey(job))));
+  useEscapeToClose(expanded && !hidden && visible.length > 0, () => { setExpanded(false); trigger.current?.focus(); });
   if (hidden || !visible.length) return null;
 
   const active = visible.filter(job => !job.finished);
@@ -33,13 +35,7 @@ export function DownloadActivity({ tracks = [], hidden = false }: { tracks?: Pic
   const summary = active.length ? "Downloading" : failures ? "Downloads finished with errors" : "Downloads complete";
   const collapse = () => { setExpanded(false); trigger.current?.focus(); };
 
-  return <aside className="downloadActivity" aria-label="Downloads"
-    onKeyDown={event => {
-      if (event.key !== "Escape" || !expanded) return;
-      event.preventDefault();
-      event.stopPropagation();
-      collapse();
-    }}>
+  return <aside className="downloadActivity" aria-label="Downloads">
     <section id={id} className="downloadActivityPanel uiMenu" aria-label="Download details" hidden={!expanded}>
       <header>
         <h2>Downloads</h2>
