@@ -27,7 +27,8 @@
     /* Native apps keep the arrow over controls and labels; only text links get the hand. */
     cursor: default;
     --player-height: 100px;
-    --scrollbar-column-width: 14px;
+    /* The page's scrollbar floats over it (AppScrollbar.css), so it keeps no column of its own. */
+    --scrollbar-column-width: 0px;
     --workspace-control-inset: calc(34px - var(--scrollbar-column-width));
     --library-titlebar-height: 0px;
     --content-top-spacer: 20px;

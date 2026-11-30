@@ -6,7 +6,6 @@ import { useOptimisticOrder, useTrackReorder } from "../hooks/useTrackReorder";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
 import type { QueueEntry, QueueHistoryEntry, QueueId, Track } from "../types/music";
 import { albumForTrack, type BrowseEntity } from "../utils/browse";
-import { queueEntryKey } from "../utils/queueNavigation";
 import { formatTotalDuration } from "../utils/totalDuration";
 import { showTrackCredits } from "../utils/trackCredits";
 import {
@@ -125,9 +124,17 @@ function SidebarTracks({
   const current = useMemo<SidebarEntry | undefined>(() => currentTrack
     ? { id: `current:${currentTrack.globalId}`, track: currentTrack, current: true }
     : undefined, [currentTrack]);
-  const queuedUpcoming = useMemo<SidebarEntry[]>(
-    () => upcomingEntries.map(entry => ({ id: queueEntryKey(entry), track: entry.track, queueId: entry.queueId })),
-    [upcomingEntries]);
+  const queuedUpcoming = useMemo<SidebarEntry[]>(() => {
+    // A queue id is the song's position, so it changes with every song played; keyed by it, every
+    // row would be rebuilt (and its cover reloaded) each time. The song and where it came from stay.
+    const seen = new Map<string, number>();
+    return upcomingEntries.map(entry => {
+      const key = `queue:${entry.track.globalId}:${entry.source.kind}:${entry.source.id}:${entry.source.entryId}`;
+      const repeat = seen.get(key) ?? 0;
+      seen.set(key, repeat + 1);
+      return { id: `${key}:${repeat}`, track: entry.track, queueId: entry.queueId };
+    });
+  }, [upcomingEntries]);
   // A drop shows at once, and the next drag starts from it, while the queue edit is still on its way.
   const [upcoming, reorderUpcoming] = useOptimisticOrder(queuedUpcoming, entryId, reorder);
   const queueHistory = useMemo<SidebarEntry[]>(
@@ -458,9 +465,12 @@ const SidebarRow = memo(function SidebarRow({
       onDoubleClick={combinedMenu ? event => playSongOnDoubleClick(event, () => onAction("start", event, entry)) : undefined}
       onDragStart={event => event.preventDefault()} draggable={false}>
       <div className="trackLeading" inert={!available && !entry.current}>
+        {/* Up next counts down the queue as a playlist counts its songs, until the row is hovered. */}
         <button type="button" className="trackPlayButton" disabled={!available && !entry.current}
+          data-numbered={entry.queueId !== undefined ? "" : undefined}
           aria-label={`${pausing ? "Pause" : entry.historyId !== undefined ? "Play again" : "Play"} ${track.name}`}
           onClick={event => onAction("play", event, entry)}>
+          {entry.queueId !== undefined && <span className="trackNumber" aria-hidden="true">{index + 1}</span>}
           <img src={pausing ? "/pause.svg" : "/play.svg"} alt="" aria-hidden="true" />
         </button>
         {/* Only the play button plays; the cover opens the song's playback options, like its title. */}

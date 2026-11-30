@@ -26,6 +26,8 @@ const GROW = 0.03;
 /** The set-down ripple: how long it runs, and how far out (in rows) it reaches before it's gone. */
 const RIPPLE_MS = 1200;
 const RIPPLE_ROWS = 6;
+/** How long a dropped row takes to fly into its slot and shrink back: quick, so a drop feels instant. */
+const LAND_MS = 200;
 
 
 type Controller = {
@@ -51,7 +53,7 @@ export type Reorder = {
   from: SharedValue<number>;
   to: SharedValue<number>;
   /** Where the last drop set down (a row index, or −1), and how far its ripple has run, in ms. */
-  ripple: { at: SharedValue<number>; clock: SharedValue<number> };
+  ripple: { at: SharedValue<number>; clock: SharedValue<number>; landing: SharedValue<number> };
   /** Props for the FlatList whose rows move. */
   listProps: {
     onScroll(event: NativeSyntheticEvent<NativeScrollEvent>): void;
@@ -86,14 +88,17 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
   const lift = useSharedValue(0);
   const rippleAt = useSharedValue(-1);
   const rippleClock = useSharedValue(RIPPLE_MS);
-  const ripple = useMemo(() => ({ at: rippleAt, clock: rippleClock }), [rippleAt, rippleClock]);
+  /** The row (in the list's new order) that the dropped card is still flying into, kept hidden until it lands, or −1. */
+  const landing = useSharedValue(-1);
+  const ripple = useMemo(() => ({ at: rippleAt, clock: rippleClock, landing }), [rippleAt, rippleClock, landing]);
+  /** The card is still flying into its slot; `landingAt` is the slot. */
+  const flying = useRef(false);
+  const landingAt = useRef(-1);
   /** The row's sides in the list, so the lifted card sets down exactly over it. */
   const rowLeft = useSharedValue(0);
   const rowWidth = useSharedValue(0);
   /** The menu copy that takes over from the lifted row, or 0. */
   const handedTo = useSharedValue(0);
-  /** Springs still running in a landing; the drop is handed over once both settle. */
-  const settling = useRef(0);
   /** The row lifted, but not yet carried: the first move eases it under the finger. */
   const following = useRef(false);
   /** A drop waiting for the list's data to reorder. */
@@ -127,30 +132,38 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
     dropped.current = null;
     cancelAnimation(liftedY);
     cancelAnimation(lift);
-    settling.current = 0;
+    flying.current = false;
+    landing.set(-1);
     lift.set(0);
     catchUp.set(0);
     from.set(-1);
     to.set(-1);
     touch.current.index = -1;
     setDragging(null);
-  }, [from, lift, liftedY, catchUp, stopScrolling, to]);
+  }, [from, lift, liftedY, catchUp, stopScrolling, to, landing]);
   // Once the menu's copy floats where the lifted row is, the row is the menu's to put back.
   useAnimatedReaction(() => handedTo.get() > 0 && floatingToken.get() === handedTo.get(), (taken, before) => { if (taken && !before) scheduleOnRN(finish); });
-  useLayoutEffect(() => { if (dragging !== null) from.set(dragging); }, [dragging, from]);
-  // The rows come back to rest in the same commit as the reordered data, so nothing jumps.
-  useLayoutEffect(() => { if (dropped.current) finish(); }, [data, finish]);
-  /** Landed: hand the move to the list, holding the rows where they are until its data catches up. */
-  const landed = useCallback((start: number, end: number) => {
-    if (--settling.current > 0) return;
-    haptic.soft();
-    // Setting it down sends a ripple out through the rows around it.
+  useLayoutEffect(() => { if (dragging !== null && !flying.current) from.set(dragging); }, [dragging, from]);
+  // The rows come back to rest in the same commit as the reordered data, so nothing jumps; a card
+  // still flying keeps its new row hidden until it lands there.
+  useLayoutEffect(() => {
+    if (!dropped.current) return;
+    clearTimeout(dropped.current);
+    dropped.current = null;
+    if (!flying.current) { finish(); return; }
+    landing.set(landingAt.current);
+    from.set(-1);
+    to.set(-1);
+    // The card shows the same song at its place in the new order.
+    setDragging(landingAt.current);
+  }, [data, finish, from, to, landing]);
+  /** The card is down: the row takes its place (once the list has the new order) and a ripple goes out. */
+  const landed = useCallback((end: number) => {
+    flying.current = false;
     rippleAt.set(end);
     rippleClock.set(0);
     rippleClock.set(withTiming(RIPPLE_MS, { duration: RIPPLE_MS, easing: Easing.linear }));
-    if (start === end) { finish(); return; }
-    dropped.current = setTimeout(finish, DROP_TIMEOUT_MS);
-    latest.current.onMove(start, end);
+    if (!dropped.current) finish();
   }, [finish, rippleAt, rippleClock]);
 
   const controller = useRef<Controller>({
@@ -163,8 +176,8 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
   useLayoutEffect(() => {
     controller.current = {
       begin(index, absoluteY, rowTop, row, continued = false) {
-        if (dropped.current) finish();
-        settling.current = 0;
+        // A drop still landing is done at once: a new hold starts from the list as it now is.
+        if (dropped.current || flying.current) finish();
         handedTo.set(0);
         following.current = !continued;
         container.current?.measureInWindow((left, top, __, height) => { frame.current = { top, left, height }; });
@@ -225,11 +238,19 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
         if (!moved) to.set(start);
         // The row flies into its slot and settles there, rather than vanishing where it was let go.
         const slot = rowsTop.current + Math.max(0, end) * ROW_HEIGHT - scroll.current;
-        // It shrinks back to the row's size as it lands, and only then is the row put back.
-        settling.current = 2;
-        catchUp.set(withSpring(0, springs.land));
-        lift.set(withSpring(0, springs.land, done => { if (done) scheduleOnRN(landed, start, end); }));
-        liftedY.set(withSpring(slot, springs.land, done => { if (done) scheduleOnRN(landed, start, end); }));
+        // The move goes to the list at once, so the drop registers instantly; the card shrinks back
+        // into its slot over the top, and the row takes its place when it's down.
+        haptic.soft();
+        flying.current = true;
+        landingAt.current = end;
+        if (start !== end) {
+          dropped.current = setTimeout(finish, DROP_TIMEOUT_MS);
+          latest.current.onMove(start, end);
+        }
+        const land = { duration: LAND_MS, easing: Easing.out(Easing.cubic) };
+        catchUp.set(withTiming(0, land));
+        lift.set(withTiming(0, land));
+        liftedY.set(withTiming(slot, land, done => { if (done) scheduleOnRN(landed, end); }));
       },
       cancel() { controller.current.end(false); },
     };
@@ -298,6 +319,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
   // Read as plain shared values, so the row's style follows them.
   const rippleAt = reorder?.ripple.at ?? unused;
   const rippleClock = reorder?.ripple.clock ?? unused;
+  const landing = reorder?.ripple.landing ?? unused;
   const { width: screen } = useWindowDimensions();
   const size = useRef({ width: 0, height: ROW_HEIGHT });
   const touch = useRef({ x: 0, y: 0, grab: 0, frame: { x: 0, y: 0, width: 0, height: ROW_HEIGHT } as Frame, held: false, dragging: false, waiting: false });
@@ -381,7 +403,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     const end = to.get();
     const hidden = lifting.hidden.get();
     const swell = rippleScale(index, rippleAt.get(), rippleClock.get());
-    if (start < 0) return { opacity: 1 - hidden, transform: [{ translateY: withTiming(0, { duration: 0 }) }, { scale: swell }] };
+    if (start < 0) return { opacity: index === landing.get() ? 0 : 1 - hidden, transform: [{ translateY: withTiming(0, { duration: 0 }) }, { scale: swell }] };
     const shift = index === start ? 0
       : start < end && index > start && index <= end ? -ROW_HEIGHT
       : start > end && index >= end && index < start ? ROW_HEIGHT : 0;
