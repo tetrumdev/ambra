@@ -34,7 +34,7 @@ export function boundRows(contents: Pick<PlaylistContents, "playlist" | "tracks"
 
 /**
  * The shared queue, laid out like desktop's: what's playing, then what's next. Swipe a song
- * left to remove it, right to play it now; hold and drag to move it.
+ * right to play it next, left to remove it; hold and drag to move it.
  */
 export function QueueSheet({ view, onClose }: { view: SessionView | null; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +53,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
       setError(message(reason, "Couldn't update the queue."));
     });
   }, []);
-  const edit = useCallback((index: number, action: "play" | "remove") => {
+  const edit = useCallback((index: number, action: "play" | "next" | "remove") => {
     const expected = latest.current?.queueRevision ?? 0;
     perform(() => changeQueue((queue, revision) => editUpcoming(queue, revision, expected, index, action), action === "play"));
   }, [perform]);
@@ -63,6 +63,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
     if (!track) return;
     openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: [
       { label: "Play from Here", icon: "skip", run: () => edit(index, "play") },
+      { label: "Play Next", icon: "playNext", run: () => edit(index, "next") },
       { label: "Remove from Queue", icon: "remove", destructive: true, run: () => edit(index, "remove") },
     ] });
   }, [byId, edit]);
@@ -147,8 +148,10 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
             return <ReorderRow index={index} reorder={reorder} onHold={onMore}>
               {track
                 ? <TrackRow track={track} index={index} active={false} playing={false} onPress={onPress} onMenu={onMore}
-                  swipeStart={{ icon: "play", label: "Play", run: () => edit(index, "play") }}
-                  swipeEnd={{ icon: "remove", label: "Remove", destructive: true, run: () => edit(index, "remove") }} />
+                  swipes={() => ({
+                    start: [{ icon: "playNext", label: "Play Next", tone: "next", run: () => edit(index, "next") }],
+                    end: [{ icon: "remove", label: "Remove", tone: "remove", run: () => edit(index, "remove") }],
+                  })} />
                 : <Text style={[styles.empty, styles.unavailable]}>Unavailable song</Text>}
             </ReorderRow>;
           }}

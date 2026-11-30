@@ -1003,12 +1003,17 @@ export function currentTrack(current: SessionView | null): Track | null {
 export type Palette = import("../../desktop/src/utils/artworkPalette").ArtworkPalette;
 
 /** The cover's colors as the server measures them, for the swirl. */
-export async function coverPalette(provider: string, url: string | null, cover?: string): Promise<Palette | null> {
+const palettes = new Map<string, Promise<Palette | null>>();
+export function coverPalette(provider: string, url: string | null, cover?: string): Promise<Palette | null> {
   const path = artworkPalettePath(provider, url, cover);
-  if (!path) return null;
-  try {
-    return parseArtworkPalette(await request<unknown>(path));
-  } catch { return null; }
+  if (!path) return Promise.resolve(null);
+  const known = palettes.get(path);
+  if (known) return known;
+  // Shared by the swirl and the cover's glow; a failure is forgotten so the next song retries.
+  const asked = request<unknown>(path).then(parseArtworkPalette).catch(() => { palettes.delete(path); return null; });
+  palettes.set(path, asked);
+  if (palettes.size > 64) palettes.delete(palettes.keys().next().value!);
+  return asked;
 }
 
 /** TEMPORARY diagnostics: sends phone events to the server's log, outside the reachability bookkeeping. */

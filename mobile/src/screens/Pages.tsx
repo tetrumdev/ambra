@@ -10,18 +10,18 @@ import { phoneTrack, removePhoneDownloads, useDownloads, type DownloadedCollecti
 import { Icon, type IconName } from "../Icons";
 import {
   albumTracks, artistAlbums, artistProfile, createPlaylist, deletePlaylist, deleteServicePlaylist, discover, duplicatePlaylist,
-  libraryAlbums, libraryArtists, playlistSongs, providerRecommendations, recommendationArtwork, recommendationMix, refreshLibrary, removeFromLibrary,
+  libraryAlbums, libraryArtists, librarySnapshot, playlistSongs, providerRecommendations, recommendationArtwork, recommendationMix, refreshLibrary, removeFromLibrary,
   removeFromPlaylist, removeFromServicePlaylist, renamePlaylist, renameServicePlaylist, reorderLibrary, setServicePlaylistCover, reorderPlaylist, servicePlaylistContents, useLibrary,
   type ArtistProfile, type Discover, type ProviderRecommendations, type RecommendationMix, type ServicePlaylistContents,
 } from "../library";
 import { CompactBar, PageHeader, reason, showToast, useFrontPageScroll, useNavigation, useRun, type Route } from "../navigation";
 import { playEntries } from "../queueModel";
 import { services, type Service } from "../servicePreferences";
-import type { MenuAction } from "../shell/ContextMenu";
+import { openMenu, type MenuAction } from "../shell/ContextMenu";
 import { Segmented } from "../shell/Segmented";
 import { PromptSheet, openDownloadSheet } from "../Sheets";
 import { colors, fonts, radius, textSize } from "../theme";
-import { Touchable } from "../Touchable";
+import { Touchable, anchorOf, type Anchor } from "../Touchable";
 import { useTrackMenus } from "../TrackMenus";
 import { ListScrollbar, useScrollFrame } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -317,9 +317,10 @@ export function DownloadsScreen({ collection: collectionKey }: { collection?: st
   />;
 }
 
-function Row({ title, detail, icon, art, onPress }: { title: string; detail?: string; icon?: IconName; art?: React.ReactNode; onPress(): void }) {
+function Row({ title, detail, icon, art, onPress, onLongPress }: { title: string; detail?: string; icon?: IconName; art?: React.ReactNode; onPress(): void; onLongPress?(anchor: Anchor): void }) {
   return (
-    <Touchable accessibilityRole="button" accessibilityLabel={[title, detail].filter(Boolean).join(", ")} highlight haptic="select" scale={0.98} onPress={onPress} style={styles.row}>
+    <Touchable accessibilityRole="button" accessibilityLabel={[title, detail].filter(Boolean).join(", ")} accessibilityHint={onLongPress ? "Hold for options." : undefined} highlight haptic="select" scale={0.98} onPress={onPress}
+      onLongPress={onLongPress && (event => onLongPress(anchorOf(event)))} style={styles.row}>
       {art ?? (icon && <View style={styles.rowIcon}><Icon name={icon} size={18} color={colors.secondary} /></View>)}
       <View style={styles.rowText}>
         <Text style={styles.rowTitle} numberOfLines={1}>{title}</Text>
@@ -334,9 +335,36 @@ function RoundButton({ icon, label, onPress }: { icon: IconName; label: string; 
   return <Touchable accessibilityRole="button" accessibilityLabel={label} haptic="tap" scale={0.82} onPress={onPress} style={styles.roundButton}><Icon name={icon} size={18} /></Touchable>;
 }
 
+type PlaylistTarget = { id: string; name: string; provider?: Service; editable: boolean };
+/**
+ * Desktop's playlist menu (PlaylistActions), for holding a playlist in a list: rename, duplicate,
+ * download and delete without opening it.
+ */
+function usePlaylistMenu() {
+  const [prompt, setPrompt] = useState<Omit<Parameters<typeof PromptSheet>[0], "onClose"> | null>(null);
+  const open = (playlist: PlaylistTarget, anchor: Anchor) => {
+    if (offlineActive()) return;
+    const { id, name, provider, editable } = playlist;
+    const ambra = provider ? undefined : librarySnapshot().playlists.find(item => item.id === id);
+    const tracks = ambra ? playlistSongs(ambra) : [];
+    openMenu({ anchor, title: name, subtitle: provider ? musicProviderName(provider) : "AMBRA playlist", actions: [
+      ...(editable ? [{ label: "Rename Playlist", icon: "edit" as const, run: () => setPrompt({ title: "Rename playlist", initial: name, confirmLabel: "Save",
+        onSubmit: (value: string) => (provider ? renameServicePlaylist(provider, id, value).then(refreshLibrary) : renamePlaylist(id, value)) }) }] : []),
+      ...(ambra ? [
+        { label: "Duplicate Playlist", icon: "duplicate" as const, run: () => void duplicatePlaylist(name, tracks).then(() => showToast("Playlist duplicated")).catch(failure => showToast(reason(failure, "Couldn't duplicate this playlist."), true)) },
+        { label: "Download Playlist", icon: "download" as const, disabled: !tracks.length, run: () => openDownloadSheet(tracks, name, { id, kind: "playlist" as const }) },
+      ] : []),
+      ...(editable ? [{ label: "Delete Playlist", icon: "remove" as const, destructive: true, run: () => setPrompt({ title: "Delete playlist?", message: `Delete “${name}”? This can't be undone.`, confirmLabel: "Delete", destructive: true,
+        onSubmit: () => (provider ? deleteServicePlaylist(provider, id).then(refreshLibrary) : deletePlaylist(id)) }) }] : []),
+    ] });
+  };
+  return { open, sheet: prompt && <PromptSheet {...prompt} onClose={() => setPrompt(null)} /> };
+}
+
 /** Desktop's library overview and sidebar playlists, together on one page. */
 export function LibraryScreen() {
   const library = useLibrary();
+  const playlistMenu = usePlaylistMenu();
   const { phone } = useDownloads();
   const { push, bottomInset } = useNavigation();
   const scroll = useAnimatedValue(0);
@@ -384,18 +412,21 @@ export function LibraryScreen() {
         {library.loading && !library.loadedAt && <ActivityIndicator color={colors.muted} style={styles.loading} />}
         {library.playlists.map(playlist => <Row key={playlist.id} title={playlist.name} detail={`AMBRA · ${songs(playlist.trackIds.length)}`}
           art={<CardArt image={playlist.artwork?.[0] ?? null} images={covers(playlist.trackIds)} size={48} />}
-          onPress={() => push({ kind: "playlist", id: playlist.id, name: playlist.name })} />)}
+          onPress={() => push({ kind: "playlist", id: playlist.id, name: playlist.name })}
+          onLongPress={anchor => playlistMenu.open({ id: playlist.id, name: playlist.name, editable: true }, anchor)} />)}
         {services.map(service => library.servicePlaylists[service].length > 0 && <View key={service}>
           <Text style={styles.group}>{musicProviderName(service)}</Text>
           {library.servicePlaylists[service].map(playlist => <Row key={playlist.id} title={playlist.name} detail={songs(playlist.trackCount)}
             art={<CardArt image={null} images={playlist.artwork?.map(url => playlistArtwork(service, url))} size={48} icon={service} />}
-            onPress={() => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name })} />)}
+            onPress={() => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name })}
+            onLongPress={anchor => playlistMenu.open({ id: playlist.id, name: playlist.name, provider: service, editable: playlist.editable }, anchor)} />)}
         </View>)}
       </>}
     </Animated.ScrollView>
     <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
     <CompactBar title="Library" scroll={scroll} />
     {prompt && <PromptSheet title="New playlist" initial="" confirmLabel="Create" onSubmit={value => createPlaylist(value)} onClose={() => setPrompt(false)} />}
+    {playlistMenu.sheet}
   </View>;
 }
 
@@ -434,6 +465,7 @@ function ProviderHome({ provider }: { provider: Service }) {
 /** Desktop's home: what you played, your playlists, what to discover; or a service's own home. */
 export function HomeScreen() {
   const library = useLibrary();
+  const playlistMenu = usePlaylistMenu();
   const { phone } = useDownloads();
   const { push, bottomInset } = useNavigation();
   const run = useRun();
@@ -480,8 +512,10 @@ export function HomeScreen() {
           : shownSource !== "ambra" ? <ProviderHome key={shownSource} provider={shownSource} /> : <>
             <CardRow title="Recently Played" cards={trackCards(recent, "recent")} />
             <CardRow title="Your Playlists" cards={[
-              ...library.playlists.map(playlist => ({ key: playlist.id, title: playlist.name, subtitle: songs(playlist.trackIds.length), image: playlist.artwork?.[0] ?? null, images: covers(playlist.trackIds), onPress: () => push({ kind: "playlist", id: playlist.id, name: playlist.name }) })),
-              ...services.flatMap(service => library.servicePlaylists[service].map(playlist => ({ key: `${service}:${playlist.id}`, title: playlist.name, subtitle: musicProviderName(service), image: null, images: playlist.artwork?.map(url => playlistArtwork(service, url)), icon: service, onPress: () => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name }) }))),
+              ...library.playlists.map(playlist => ({ key: playlist.id, title: playlist.name, subtitle: songs(playlist.trackIds.length), image: playlist.artwork?.[0] ?? null, images: covers(playlist.trackIds), onPress: () => push({ kind: "playlist", id: playlist.id, name: playlist.name }),
+                onLongPress: (anchor: Anchor) => playlistMenu.open({ id: playlist.id, name: playlist.name, editable: true }, anchor) })),
+              ...services.flatMap(service => library.servicePlaylists[service].map(playlist => ({ key: `${service}:${playlist.id}`, title: playlist.name, subtitle: musicProviderName(service), image: null, images: playlist.artwork?.map(url => playlistArtwork(service, url)), icon: service, onPress: () => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name }),
+                onLongPress: (anchor: Anchor) => playlistMenu.open({ id: playlist.id, name: playlist.name, provider: service, editable: playlist.editable }, anchor) }))),
             ]} />
             {older.length > 0 && <CardRow title="Haven’t Played in a While" cards={trackCards(older, "older")} />}
             {(!found || found.tracks.length > 0) && <CardRow title="Discover" cards={trackCards(found?.tracks ?? [], "discover")} empty={discoverError ?? (found ? undefined : "Finding music for you…")} />}
@@ -490,6 +524,7 @@ export function HomeScreen() {
       </Animated.ScrollView>
       <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
       <CompactBar title="Home" scroll={scroll} />
+      {playlistMenu.sheet}
     </View>
   );
 }
