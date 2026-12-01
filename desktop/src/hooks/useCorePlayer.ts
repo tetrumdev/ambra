@@ -8,7 +8,7 @@ import type { AudioDeckController, AudioPlayer } from "./useAudioPlayer";
 import type { QueueController } from "./useQueue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { acceptsPlaybackShortcut, isTypingTarget } from "../utils/keyboard";
+import { acceptsPlaybackShortcut, acceptsPlayPauseShortcut } from "../utils/keyboard";
 import { matchesShortcut } from "../utils/shortcuts";
 import { createOutputMediaControlHandler, ownsPlaybackOutput } from "../utils/outputMediaControls";
 import { serverAudioSource } from "../utils/nativeAudioSource";
@@ -299,7 +299,7 @@ export function useCorePlayer(queue: QueueController): AudioPlayer {
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       const current = shortcutState.current;
-      if (matchesShortcut(event, "playPause") && !isTypingTarget(event.target)) {
+      if (matchesShortcut(event, "playPause") && acceptsPlayPauseShortcut(event)) {
         event.preventDefault();
         if (!event.repeat) void transport.current.setPlaying(!playingNow.current).catch(() => {});
         return;

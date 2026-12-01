@@ -12,7 +12,7 @@ import { Root } from "./Root";
 import "./interaction.css";
 import "./scrollbars.css";
 import { installTooltips } from "./utils/tooltips";
-import { blockBrowserDefault, isBrowserFindShortcut, isBrowserShortcut, moveBetweenFields } from "./utils/keyboard";
+import { blockBrowserDefault, isBrowserFindShortcut, isBrowserShortcut, moveTabFocus } from "./utils/keyboard";
 import { mark, perfEnabled, setProcessOffset, startPerfTracing } from "./utils/perf";
 import { desktopPlatform, installWindowDragRegions } from "./utils/windowChrome";
 import { startDownloads } from "./utils/offlineDownloads";
@@ -45,7 +45,7 @@ installSmoothCaret();
 window.addEventListener("keydown", (event) => {
   if (isBrowserFindShortcut(event)) blockBrowserDefault(event);
 }, true);
-window.addEventListener("keydown", moveBetweenFields, true);
+window.addEventListener("keydown", moveTabFocus, true);
 // Development blocks them too; code changes still reload through Vite.
 window.addEventListener("keydown", (event) => {
   if (isBrowserShortcut(event)) blockBrowserDefault(event);
