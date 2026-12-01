@@ -2565,6 +2565,7 @@ fn prepare_source_with_control(
         return Err("Audio preparation cancelled".to_owned());
     }
     let network_source = is_network_source(&source);
+    let preload = preload && !decoder::is_live_source(&source);
     let mut decoder = DecodedSource::open_at(source, position_seconds)?;
     let spec = decoder.spec();
     let max_buffer_samples = max_buffer_samples(spec, network_source);

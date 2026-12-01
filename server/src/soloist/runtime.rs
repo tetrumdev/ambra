@@ -4,13 +4,16 @@ use super::{
     capture::Capture,
     config::{ApiKey, Quality},
     control::{self, PlaybackState},
+    flac::Encoder32,
     process::{Process, restart_delay},
 };
 use crate::live_pcm::{self, StreamInfo};
 use bytes::Bytes;
 use std::{
     fs::File,
-    path::PathBuf,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::{process::Command, sync::mpsc};
@@ -21,19 +24,19 @@ pub struct Runtime {
     capture: Option<Capture>,
     control_cancel: CancellationToken,
     client: Option<control::Client>,
-    _lease: File,
+    _lease: Arc<File>,
     audio_started: bool,
 }
 impl Runtime {
-    pub fn new(paths: &Paths) -> Result<Self, Error> {
-        Ok(Self {
+    pub fn new(lease: Arc<File>) -> Self {
+        Self {
             process: None,
             capture: None,
             control_cancel: CancellationToken::new(),
             client: None,
-            _lease: paths.lock()?,
+            _lease: lease,
             audio_started: false,
-        })
+        }
     }
     pub async fn close(&mut self) {
         self.control_cancel.cancel();
@@ -51,7 +54,7 @@ impl Runtime {
         paths: &Paths,
     ) -> Result<(), Error> {
         paths.clear_runtime()?;
-        let mut command = soloist_command(binary, key, paths);
+        let mut command = soloist_command(binary, key, paths, "512");
         command.arg("--pair");
         self.process = Some(Process::spawn(&mut command, Some(key))?);
         let status = tokio::time::timeout(Duration::from_secs(300), self.process.as_mut().unwrap().child.wait()).await
@@ -80,15 +83,21 @@ impl Runtime {
         build: &Build,
         key: &ApiKey,
         paths: &Paths,
+        staged: bool,
         quality: Quality,
         info: &StreamInfo,
+        encoder: &mut Option<Encoder32>,
         sender: &mpsc::Sender<Bytes>,
         changed: &impl Fn(State),
     ) -> Result<(), Error> {
-        paths.clear_runtime()?;
+        if staged {
+            paths.clear_endpoint()?;
+        } else {
+            paths.clear_runtime()?;
+        }
         super::prefs::write(&paths.session, &build.version, quality)?;
         self.capture = Some(Capture::start(&paths.capture).await?);
-        let mut command = soloist_command(&binary, key, paths);
+        let mut command = soloist_command(&binary, key, paths, if staged { "100" } else { "512" });
         command.args([
             "--single-track",
             &format!("spotify:track:{}", info.track_id),
@@ -193,7 +202,6 @@ impl Runtime {
         let mut suspended = false;
         let mut last_poll = Instant::now();
         loop {
-            self.capture.as_mut().unwrap().check_alive()?;
             if exited.is_none()
                 && let Some(status) = self
                     .process
@@ -203,6 +211,8 @@ impl Runtime {
                     .try_wait()
                     .map_err(Error::io)?
             {
+                #[cfg(target_os = "macos")]
+                self.capture.as_ref().unwrap().finish()?;
                 self.process.as_mut().unwrap().finish_logs().await;
                 if status.code() == Some(10) {
                     return Err(Error::expired());
@@ -214,6 +224,9 @@ impl Runtime {
                 }
                 check_exit(status.code())?;
                 exited = Some(Instant::now());
+            }
+            if exited.is_none() {
+                self.capture.as_mut().unwrap().check_alive()?;
             }
             if exited.is_some_and(|at| at.elapsed() >= Duration::from_millis(500)) {
                 break;
@@ -282,7 +295,7 @@ impl Runtime {
                 paced = 0;
                 continue;
             }
-            if suspended {
+            if suspended && exited.is_none() {
                 self.capture.as_ref().unwrap().suspend(false).await?;
                 suspended = false;
                 changed(State::Playing);
@@ -318,28 +331,26 @@ impl Runtime {
                 continue;
             }
             let length = aligned.min(live_pcm::MAX_CHUNK);
-            let frame = live_pcm::audio_frame(&partial[..length]).map_err(Error::io)?;
-            // A full downstream buffer stops the sink before waiting. Nothing is dropped.
-            let full = sender.capacity() == 0;
-            if full {
-                self.capture.as_ref().unwrap().suspend(true).await?;
-            }
             self.audio_started = true;
-            tokio::time::timeout(Duration::from_secs(10), sender.send(Bytes::from(frame)))
-                .await
-                .map_err(|_| {
-                    Error::new(
-                        ErrorCode::StreamInterrupted,
-                        "Selected output stopped consuming live audio",
-                    )
-                })?
-                .map_err(|_| Error::cancelled())?;
-            if full {
-                self.capture.as_ref().unwrap().suspend(false).await?;
-                pace = Instant::now();
-                paced = 0;
+            let pcm = partial.drain(..length);
+            let frame = if let Some(encoder) = encoder {
+                encoder.push(pcm.collect())?
+            } else {
+                Some(live_pcm::audio_frame(pcm.as_slice()).map_err(Error::io)?)
+            };
+            if let Some(frame) = frame {
+                // A full downstream buffer stops the sink before waiting. Nothing is dropped.
+                let full = sender.capacity() == 0 && exited.is_none();
+                if full {
+                    self.capture.as_ref().unwrap().suspend(true).await?;
+                }
+                send_packet(sender, frame).await?;
+                if full {
+                    self.capture.as_ref().unwrap().suspend(false).await?;
+                    pace = Instant::now();
+                    paced = 0;
+                }
             }
-            partial.drain(..length);
             delivered += length;
             paced += length;
             // The FIFO is reader-clocked. Bound its demand and avoid catch-up bursts after stalls.
@@ -362,6 +373,11 @@ impl Runtime {
                 ErrorCode::TrackUnavailable,
                 "Soloist ended before the requested track was fully delivered",
             ));
+        }
+        if let Some(encoder) = encoder
+            && let Some(packet) = encoder.finish()?
+        {
+            send_packet(sender, packet).await?;
         }
         Ok(())
     }
@@ -393,7 +409,19 @@ impl Runtime {
     }
 }
 
-fn soloist_command(binary: &std::path::Path, key: &ApiKey, paths: &Paths) -> Command {
+async fn send_packet(sender: &mpsc::Sender<Bytes>, packet: Vec<u8>) -> Result<(), Error> {
+    tokio::time::timeout(Duration::from_secs(10), sender.send(Bytes::from(packet)))
+        .await
+        .map_err(|_| {
+            Error::new(
+                ErrorCode::StreamInterrupted,
+                "Selected output stopped consuming live audio",
+            )
+        })?
+        .map_err(|_| Error::cancelled())
+}
+
+fn soloist_command(binary: &Path, key: &ApiKey, paths: &Paths, cache_mb: &str) -> Command {
     let mut command = Command::new(binary);
     command
         .args([
@@ -408,7 +436,7 @@ fn soloist_command(binary: &std::path::Path, key: &ApiKey, paths: &Paths) -> Com
         .arg(&paths.cache)
         .args([
             "--cache-size",
-            "512",
+            cache_mb,
             "--initial-volume",
             if cfg!(target_os = "linux") {
                 "100"
@@ -419,6 +447,94 @@ fn soloist_command(binary: &std::path::Path, key: &ApiKey, paths: &Paths) -> Com
             "127.0.0.1:0",
         ]);
     command
+}
+
+const PRELOAD_PROFILE_PREFIX: &str = "preload-profile-";
+const PRELOAD_PROFILE_ID_LENGTH: usize = 12;
+
+pub fn clean_preload_profiles(paths: &Paths) -> Result<(), Error> {
+    for entry in std::fs::read_dir(paths.session.parent().unwrap()).map_err(Error::io)? {
+        let entry = entry.map_err(Error::io)?;
+        if entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix(PRELOAD_PROFILE_PREFIX))
+            .is_some_and(|id| {
+                id.len() == PRELOAD_PROFILE_ID_LENGTH
+                    && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            })
+            && entry.file_type().map_err(Error::io)?.is_dir()
+        {
+            std::fs::remove_dir_all(entry.path()).map_err(Error::io)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn preload_profile(paths: &Paths) -> Result<(Paths, tempfile::TempDir), Error> {
+    // Soloist locks its data directory. Snapshot the paired settings into a private profile
+    // with separate renderer state, Connect identity, and bounded cache.
+    let profile = tempfile::Builder::new()
+        .prefix(PRELOAD_PROFILE_PREFIX)
+        .rand_bytes(PRELOAD_PROFILE_ID_LENGTH)
+        .tempdir_in(paths.session.parent().unwrap())
+        .map_err(Error::io)?;
+    let mut staged = paths.clone();
+    staged.session = profile.path().join("session");
+    staged.cache = profile.path().join("audio");
+    super::capture::private_directory(&staged.session)?;
+    super::capture::private_directory(&staged.cache)?;
+    let mut budget = 2 * 1024 * 1024;
+    for entry in std::fs::read_dir(&paths.session).map_err(Error::io)? {
+        let entry = entry.map_err(Error::io)?;
+        let name = entry.file_name();
+        if name == "settings"
+            || entry.file_type().map_err(Error::io)?.is_file()
+                && !matches!(
+                    name.to_str(),
+                    Some(".lock" | ".device_id" | "soloist.pid" | "ws.addr" | "ws.port")
+                )
+        {
+            copy_profile_entry(&entry, &staged.session, &mut budget, 0)?;
+        }
+    }
+    Ok((staged, profile))
+}
+
+fn copy_profile_entry(
+    entry: &std::fs::DirEntry,
+    target: &Path,
+    budget: &mut usize,
+    depth: usize,
+) -> Result<(), Error> {
+    let too_large = || {
+        Error::new(
+            ErrorCode::StorageFailed,
+            "Soloist paired settings exceed the preload profile limit",
+        )
+    };
+    *budget = budget.checked_sub(1024).ok_or_else(too_large)?;
+    if depth >= 12 {
+        return Err(too_large());
+    }
+    let target = target.join(entry.file_name());
+    let kind = entry.file_type().map_err(Error::io)?;
+    if kind.is_dir() {
+        super::capture::private_directory(&target)?;
+        for child in std::fs::read_dir(entry.path()).map_err(Error::io)? {
+            copy_profile_entry(&child.map_err(Error::io)?, &target, budget, depth + 1)?;
+        }
+    } else if kind.is_file() {
+        let mut bytes = Vec::new();
+        File::open(entry.path())
+            .map_err(Error::io)?
+            .take(*budget as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(Error::io)?;
+        *budget = budget.checked_sub(bytes.len()).ok_or_else(too_large)?;
+        crate::server_config::write_private(&target, &bytes).map_err(Error::storage)?;
+    }
+    Ok(())
 }
 fn check_exit(code: Option<i32>) -> Result<(), Error> {
     match code {
@@ -435,11 +551,14 @@ fn check_exit(code: Option<i32>) -> Result<(), Error> {
 #[allow(clippy::too_many_arguments)]
 pub async fn stream(
     paths: Paths,
+    lease: Arc<File>,
+    staged: bool,
     binary: PathBuf,
     build: Build,
     key: ApiKey,
     quality: Quality,
     info: StreamInfo,
+    mut encoder: Option<Encoder32>,
     sender: mpsc::Sender<Bytes>,
     cancel: CancellationToken,
     changed: impl Fn(State),
@@ -448,11 +567,11 @@ pub async fn stream(
         if cancel.is_cancelled() {
             return Err(Error::cancelled());
         }
-        let mut runtime = Runtime::new(&paths)?;
+        let mut runtime = Runtime::new(lease.clone());
 
         let result = tokio::select! {
             _ = cancel.cancelled() => Err(Error::cancelled()),
-            result = runtime.play(binary.clone(), &build, &key, &paths, quality, &info, &sender, &changed) => result,
+            result = runtime.play(binary.clone(), &build, &key, &paths, staged, quality, &info, &mut encoder, &sender, &changed) => result,
         };
         runtime.close().await;
         match result {
