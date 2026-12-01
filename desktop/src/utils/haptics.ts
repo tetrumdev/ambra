@@ -12,3 +12,12 @@ export type HapticPattern = "generic" | "alignment" | "levelChange";
 export function haptic(pattern: HapticPattern = "alignment") {
   if (MAC) void invoke("trackpad_haptic", { pattern }).catch(() => {});
 }
+
+/**
+ * Something set down in place, felt with its ripple: a firm tap as it bottoms out after `delay`,
+ * then a light one at the rebound (useTrackReorder's `ripple`; mobile's `haptic.settle`).
+ */
+export function settleHaptic(delay: number) {
+  window.setTimeout(() => haptic("levelChange"), delay);
+  window.setTimeout(() => haptic("alignment"), delay + 220);
+}
