@@ -1193,9 +1193,6 @@ enum Command {
 }
 
 async fn command(InSession(core): InSession, Query(query): Query<ReadQuery>, Json(command): Json<Command>) -> Response {
-    // TEMPORARY diagnostics: every session command, with where the core thought it was.
-    let before = { let transport = core.transport(); json!({ "positionNow": transport.position_now(), "playing": transport.playing, "buffering": transport.buffering }) };
-    crate::diagnostics::record("server", "session_command", json!({ "session": core.id, "command": format!("{command:?}"), "before": before }));
     let retry_live = matches!(&command, Command::Play | Command::Toggle | Command::Seek { .. }) && core.transport().error.is_some();
     let interrupts_live = retry_live || matches!(&command, Command::Pause | Command::Stop | Command::Seek { .. } | Command::Next | Command::Previous { .. } | Command::PlayTrack { .. } | Command::Output { .. } | Command::Outputs { .. })
         || matches!(&command, Command::Toggle) && core.transport().playing;
