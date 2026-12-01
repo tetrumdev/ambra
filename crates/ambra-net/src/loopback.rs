@@ -31,13 +31,12 @@ impl Listener {
         self.address
     }
 
-    async fn rebind(&mut self, why: &str) {
+    async fn rebind(&mut self) {
         // The old socket must let go of the port before it can be bound again.
         self.listener = None;
         loop {
             match TcpListener::bind(self.address).await {
                 Ok(listener) => {
-                    crate::diagnostics::record("loopback_rebind", serde_json::json!({ "port": self.address.port(), "why": why }));
                     self.listener = Some(listener);
                     return;
                 }
@@ -54,7 +53,7 @@ impl axum::serve::Listener for Listener {
     async fn accept(&mut self) -> (TcpStream, SocketAddr) {
         loop {
             let Some(listener) = &self.listener else {
-                self.rebind("unbound").await;
+                self.rebind().await;
                 continue;
             };
             let accept_failed = tokio::select! {
@@ -65,11 +64,11 @@ impl axum::serve::Listener for Listener {
                 () = RESUMED.notified() => false,
             };
             if accept_failed {
-                self.rebind("accept_failed").await;
+                self.rebind().await;
             } else if tokio::time::timeout(Duration::from_secs(1), TcpStream::connect(self.address)).await.map_or(true, |connected| connected.is_err()) {
                 // Refused: the system took the socket. A probe that connects is accepted
                 // next and closes at once, which the server ignores.
-                self.rebind("resumed").await;
+                self.rebind().await;
             }
         }
     }
