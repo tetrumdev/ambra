@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import "./ScrollbarOverlay.css";
-import { createSquish, overscrollOf } from "./scrollSquish";
+import { drawThumb, overscrollOf } from "./scrollSquish";
 
 /** Scroll areas that keep no scrollbar on purpose: lyrics and their credits roll. */
 const BARE = ".lyricsViewport, .creditsSource";
@@ -18,7 +18,7 @@ const scrollsVertically = (node: Element): node is HTMLElement =>
 /**
  * One overlay scrollbar for every scroll area but the page's own (AppScrollbar draws that one):
  * menus, panels, dialogs, settings. It shows over whichever area is scrolling or has the pointer at
- * its right edge, can be dragged, and presses into an end when a scroll pushes past it.
+ * its right edge, can be dragged, and presses into an end while the area rubber-bands past it.
  */
 export function ScrollbarOverlay({ exclude }: { exclude: HTMLElement | null }) {
   const thumbRef = useRef<HTMLDivElement>(null);
@@ -45,9 +45,8 @@ export function ScrollbarOverlay({ exclude }: { exclude: HTMLElement | null }) {
       thumb.style.left = `${rect.right - HITBOX}px`;
       thumb.style.top = `${rect.top + INSET}px`;
       thumb.style.height = `${height}px`;
-      squish.draw(thumb, scrolled * geometry.travel, height, overscrollOf(target, maximumScroll));
+      drawThumb(thumb, scrolled * geometry.travel, height, overscrollOf(target, maximumScroll));
     };
-    const squish = createSquish(place);
 
     const hide = () => {
       clearTimeout(idleTimer);
@@ -59,7 +58,6 @@ export function ScrollbarOverlay({ exclude }: { exclude: HTMLElement | null }) {
       idleTimer = setTimeout(() => { if (!hovered && !drag) delete thumb.dataset.active; }, IDLE_MS);
     };
     const show = (element: HTMLElement) => {
-      if (element !== target) squish.stop();
       target = element;
       thumb.dataset.active = "true";
       place();
@@ -84,10 +82,7 @@ export function ScrollbarOverlay({ exclude }: { exclude: HTMLElement | null }) {
       const element = scrollerOf(event.target);
       if (!element) return;
       const maximumScroll = element.scrollHeight - element.clientHeight;
-      if (event.deltaY > 0 ? element.scrollTop >= maximumScroll - 1 : element.scrollTop <= 0) {
-        show(element);
-        squish.push(event.deltaY);
-      }
+      if (event.deltaY > 0 ? element.scrollTop >= maximumScroll - 1 : element.scrollTop <= 0) show(element);
     };
     const onPointerMove = (event: PointerEvent) => {
       if (drag || pointerFrame || event.pointerType !== "mouse") return;
@@ -138,7 +133,6 @@ export function ScrollbarOverlay({ exclude }: { exclude: HTMLElement | null }) {
     thumb.addEventListener("pointerleave", onLeave);
     return () => {
       finishDrag();
-      squish.stop();
       hide();
       cancelAnimationFrame(pointerFrame);
       document.removeEventListener("scroll", onScroll, { capture: true });

@@ -36,7 +36,7 @@ type Controller = {
    * `row`: where the row sits across the screen. `continued`: the row is already lifted (under
    * its menu), so it doesn't lift again.
    */
-  begin(index: number, absoluteY: number, rowTop: number, row: { x: number; width: number }, continued?: boolean): void;
+  begin(index: number, absoluteY: number, rowTop: number, row: { x: number; y: number; width: number }, continued?: boolean): void;
   move(absoluteY: number): void;
   /** The lifted row's menu is opening: its floating copy (marked `token`) takes the row's place. */
   handOff(token: number): void;
@@ -100,6 +100,8 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
   const rowWidth = useSharedValue(0);
   /** The menu copy that takes over from the lifted row, or 0. */
   const handedTo = useSharedValue(0);
+  /** The card is drawn; cleared with the row's return, so the two swap on the same frame. */
+  const carding = useSharedValue(0);
   /** The row lifted, but not yet carried: the first move eases it under the finger. */
   const following = useRef(false);
   /** A drop waiting for the list's data to reorder. */
@@ -135,13 +137,14 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
     cancelAnimation(lift);
     flying.current = false;
     landing.set(-1);
+    carding.set(0);
     lift.set(0);
     catchUp.set(0);
     from.set(-1);
     to.set(-1);
     touch.current.index = -1;
     setDragging(null);
-  }, [from, lift, liftedY, catchUp, stopScrolling, to, landing]);
+  }, [from, lift, liftedY, catchUp, stopScrolling, to, landing, carding]);
   // Once the menu's copy floats where the lifted row is, the row is the menu's to put back.
   useAnimatedReaction(() => handedTo.get() > 0 && floatingToken.get() === handedTo.get(), (taken, before) => { if (taken && !before) scheduleOnRN(finish); });
   useLayoutEffect(() => { if (dragging !== null && !flying.current) from.set(dragging); }, [dragging, from]);
@@ -185,6 +188,8 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
         touch.current = { grab: Math.max(0, Math.min(ROW_HEIGHT, rowTop)), y: absoluteY, index };
         rowLeft.set(row.x - frame.current.left);
         rowWidth.set(row.width);
+        // Where the rows start, taken from the held row itself, so a drop lands exactly on its slot.
+        rowsTop.current = row.y - frame.current.top + scroll.current - index * ROW_HEIGHT;
         // The row steps out once its lifted card is drawn (below), so there's never a frame of neither.
         to.set(index);
         const y = absoluteY - frame.current.top - touch.current.grab;
@@ -199,6 +204,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
           catchUp.set(withSpring(0, springs.lift));
         }
         lift.set(continued ? 1 : withSpring(1, springs.lift));
+        carding.set(1);
         setDragging(index);
         if (continued) haptic.drag();
         // Near an edge the list scrolls under the finger, and the row under it follows.
@@ -265,7 +271,8 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
     const l = Math.min(1, Math.max(0, lift.get()));
     const handed = handedTo.get() > 0 && floatingToken.get() === handedTo.get();
     return {
-      opacity: handed ? 0 : 1,
+      // Gone with the row's return, not a render later, so the two never show at once.
+      opacity: handed || !carding.get() ? 0 : 1,
       transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: 1 + GROW * l }, ...morphY(carried.get(), 0.35 * l)],
       shadowOpacity: 0.8 * l,
       elevation: Math.round(20 * l),
