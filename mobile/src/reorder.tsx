@@ -325,7 +325,8 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
   const rippleAt = reorder?.ripple.at ?? unused;
   const rippleClock = reorder?.ripple.clock ?? unused;
   const landing = reorder?.ripple.landing ?? unused;
-  const { width: screen } = useWindowDimensions();
+  /** The hold's highlight is built on a row's first touch, not for every row in the list. */
+  const [touched, setTouched] = useState(false);
   const size = useRef({ width: 0, height: ROW_HEIGHT });
   const touch = useRef({ x: 0, y: 0, grab: 0, frame: { x: 0, y: 0, width: 0, height: ROW_HEIGHT } as Frame, held: false, dragging: false, waiting: false });
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -351,6 +352,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     enabled: enabled && (!!onHold || !!reorder),
     activateAfterLongPress: HOLD_MS,
     onBegin: event => {
+      setTouched(true);
       touch.current.held = false;
       edge.set(event.absoluteX - event.x);
       // Waits as a press does, so a touch that turns into a scroll never lights up.
@@ -414,14 +416,27 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     // Rows part like water around the carried one: a spring, so a quick sweep never queues up steps.
     return { opacity: index === start ? 0 : 1 - hidden, transform: [{ translateY: withSpring(shift, springs.snappy) }, { scale: swell }] };
   });
-  // Full width when the hold starts, drawn in to the row as it builds; it shows early, then firms up and glows.
+  return (
+    <GestureDetector gesture={pan}>
+      <Animated.View collapsable={false} onLayout={event => { size.current = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }; width.set(event.nativeEvent.layout.width); }} style={style}>
+        {touched && <HoldHighlight charge={charge} edge={edge} width={width} />}
+        <LiftMark.Provider value={lifting.mark}>{children}</LiftMark.Provider>
+      </Animated.View>
+    </GestureDetector>
+  );
+}
+
+/** Full width when the hold starts, drawn in to the row as it builds; it shows early, then firms up and glows. */
+function HoldHighlight({ charge, edge, width }: { charge: SharedValue<number>; edge: SharedValue<number>; width: SharedValue<number> }) {
+  const { width: screen } = useWindowDimensions();
+  // Stretched by a transform from the row's own bounds, so the hold never lays the list out again each frame.
   const highlight = useAnimatedStyle(() => {
     const c = Math.min(1, Math.max(0, charge.get()));
     const open = 1 - c;
+    const row = Math.max(1, width.get());
     return {
       opacity: Math.min(1, c * 4),
-      left: -edge.get() * open,
-      right: -(screen - edge.get() - width.get()) * open,
+      transform: [{ translateX: open * ((screen - row) / 2 - edge.get()) }, { scaleX: 1 + open * (screen - row) / row }],
     };
   });
   const corners = useAnimatedStyle(() => ({ borderRadius: radius.md * Math.min(1, Math.max(0, charge.get())) }));
@@ -429,19 +444,12 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     const c = Math.min(1, Math.max(0, charge.get()));
     return { opacity: c * c, shadowOpacity: 0.22 * c, borderRadius: radius.md * c };
   });
-  return (
-    <GestureDetector gesture={pan}>
-      <Animated.View collapsable={false} onLayout={event => { size.current = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }; width.set(event.nativeEvent.layout.width); }} style={style}>
-        <Animated.View pointerEvents="none" style={[styles.highlight, highlight]}>
-          <Animated.View style={[StyleSheet.absoluteFill, styles.glow, firm]} />
-          <Animated.View style={[StyleSheet.absoluteFill, styles.band, corners]}>
-            <LinearGradient colors={["transparent", colors.raised, colors.raised, "transparent"]} locations={[0, 0.25, 0.75, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
-          </Animated.View>
-        </Animated.View>
-        <LiftMark.Provider value={lifting.mark}>{children}</LiftMark.Provider>
-      </Animated.View>
-    </GestureDetector>
-  );
+  return <Animated.View pointerEvents="none" style={[styles.highlight, highlight]}>
+    <Animated.View style={[StyleSheet.absoluteFill, styles.glow, firm]} />
+    <Animated.View style={[StyleSheet.absoluteFill, styles.band, corners]}>
+      <LinearGradient colors={["transparent", colors.raised, colors.raised, "transparent"]} locations={[0, 0.25, 0.75, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
+    </Animated.View>
+  </Animated.View>;
 }
 
 /**
@@ -519,7 +527,7 @@ const styles = StyleSheet.create({
   },
   wash: { backgroundColor: fill.faint },
   // Behind the row, reaching past its sides to the screen's edges at first.
-  highlight: { position: "absolute", top: 0, bottom: 0 },
+  highlight: { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 },
   glow: { backgroundColor: colors.raised, borderCurve: "continuous", shadowColor: colors.text, shadowRadius: 14, shadowOffset: { width: 0, height: 0 } },
   band: { overflow: "hidden", borderCurve: "continuous" },
   card: { flex: 1, overflow: "hidden", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge },

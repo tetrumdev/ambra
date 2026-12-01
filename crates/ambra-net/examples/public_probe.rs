@@ -124,6 +124,7 @@ async fn main() -> ambra_net::Result<()> {
         }
         "stranger" => {
             // What a scanner or an unpaired device sees on the forwarded port.
+            #[cfg(target_os = "linux")]
             let device = args.iter().position(|a| a == "--device").and_then(|i| args.get(i + 1)).cloned();
             for endpoint in payload.public_tcp.clone() {
                 for (label, knock) in [("silent", None), ("unpaired knock", Some(ambra_net::gate::knock(&Identity::generate()?, payload.public_key))), ("garbage", Some([7u8; ambra_net::gate::KNOCK_LEN]))] {

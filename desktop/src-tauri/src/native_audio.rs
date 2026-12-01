@@ -2771,7 +2771,7 @@ mod tests {
         let server = thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
             let mut request = [0; 4096];
-            socket.read(&mut request).unwrap();
+            let _ = socket.read(&mut request).unwrap();
             let count = bytes.len().min(128 * 1024);
             write!(socket, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", count - 1, bytes.len(), count).unwrap();
             socket.flush().unwrap();

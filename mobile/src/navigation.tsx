@@ -39,6 +39,9 @@ const restoredStacks = (): Record<Tab, Entry[]> => {
   if (!saved) return roots;
   return { Home: saved.Home.map(route => ({ id: nextEntry++, route })), Search: saved.Search.map(route => ({ id: nextEntry++, route })), Library: saved.Library.map(route => ({ id: nextEntry++, route })) };
 };
+// Plain JS functions, so the UI-thread swipe can hand them back to JavaScript.
+const tickHaptic = () => haptic.tick();
+const tapHaptic = () => haptic.tap();
 /** Pages kept mounted under the top one, so going back returns to the same scroll position. */
 const KEPT = 8;
 /** How far the page underneath sits to the left while another covers it. */
@@ -165,66 +168,75 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
     return () => subscription.remove();
   }, [canGoBack, back]);
 
-  const drag = useRef({ mode: "tabs" as "tabs" | "back", start: 0, slot: 0, from: 0 });
+  // The swipe runs on the UI thread, so pages follow the finger even while JavaScript is busy
+  // (a list filling in, a session update). What it needs of React state is mirrored here.
+  const tabDepths = [depths[tabs[0]], depths[tabs[1]], depths[tabs[2]]];
+  const nav = useSharedValue({ tab: tabs.indexOf(tab), lengths: tabs.map(name => stacks[name].length), width });
+  useLayoutEffect(() => { nav.set({ tab: tabs.indexOf(tab), lengths: tabs.map(name => stacks[name].length), width }); }, [nav, tab, stacks, width]);
+  const selectTab = useCallback((index: number) => latest.current.onTab(tabs[index]), []);
+  const drag = useSharedValue({ back: false, start: 0, slot: 0, from: 0 });
   const begin = (edge: boolean) => {
-    const { tab: current, stacks: all } = latest.current;
-    const deep = all[current].length > 1;
+    "worklet";
+    const { tab: current, lengths } = nav.get();
+    const deep = lengths[current] > 1;
     // A drag that catches a page mid-animation carries on from where it is, not from its rest.
-    drag.current = deep || edge
-      ? { mode: "back", start: all[current].length - 1, slot: 0, from: depths[current].get() }
-      : { mode: "tabs", start: page.get(), slot: Math.round(page.get()), from: 0 };
+    drag.set(deep || edge
+      ? { back: true, start: lengths[current] - 1, slot: 0, from: tabDepths[current].get() }
+      : { back: false, start: page.get(), slot: Math.round(page.get()), from: 0 });
   };
   const move = (translationX: number) => {
-    const { tab: current, width: w } = latest.current;
-    if (drag.current.mode === "back") {
-      const { start, from } = drag.current;
+    "worklet";
+    const { tab: current, width: w } = nav.get();
+    const now = drag.get();
+    if (now.back) {
+      const { start, from } = now;
       const at = from - translationX / w;
       // Past the page's rest it gives a little, as before.
-      depths[current].set(Math.max(start - 1, at <= start ? at : Math.min(start + 0.04, start + rubberBand((at - start) * w, 30) / w)));
+      tabDepths[current].set(Math.max(start - 1, at <= start ? at : Math.min(start + 0.04, start + rubberBand((at - start) * w, 30) / w)));
       return;
     }
-    const raw = drag.current.start - translationX / w;
-    const last = tabs.length - 1;
+    const raw = now.start - translationX / w;
+    const last = tabDepths.length - 1;
     const value = raw < 0 ? rubberBand(raw * w, w * 0.4) / w : raw > last ? last + rubberBand((raw - last) * w, w * 0.4) / w : raw;
     page.set(value);
     const slot = Math.round(Math.min(last, Math.max(0, value)));
-    if (slot !== drag.current.slot) { drag.current.slot = slot; haptic.tick(); }
+    if (slot !== now.slot) { drag.set({ ...now, slot }); scheduleOnRN(tickHaptic); }
   };
   const end = (translationX: number, velocityX: number, canceled: boolean) => {
-    const { tab: current, width: w, stacks: all } = latest.current;
-    if (drag.current.mode === "back") {
-      const length = all[current].length;
-      if (length < 2) { depths[current].set(withSpring(0, springs.settle)); return; }
+    "worklet";
+    const { tab: current, width: w, lengths } = nav.get();
+    const now = drag.get();
+    if (now.back) {
+      const length = lengths[current];
+      if (length < 2) { tabDepths[current].set(withSpring(0, springs.settle)); return; }
       // Decided by where the page is, so one caught mid-way finishes the way it's nearest.
-      const backed = length - 1 - depths[current].get();
+      const backed = length - 1 - tabDepths[current].get();
       const going = !canceled && (velocityX > 500 || (backed > 0.4 && velocityX > -500));
-      if (going) { haptic.tap(); back(velocityX / w); }
-      else depths[current].set(withSpring(length - 1, { ...springs.settle, velocity: -velocityX / w }));
+      if (going) { scheduleOnRN(tapHaptic); scheduleOnRN(back, velocityX / w); }
+      else tabDepths[current].set(withSpring(length - 1, { ...springs.settle, velocity: -velocityX / w }));
       return;
     }
-    const start = Math.round(drag.current.start);
+    const start = Math.round(now.start);
     const projected = page.get() - (canceled ? 0 : velocityX / w * 0.25);
-    const target = Math.min(tabs.length - 1, Math.max(0, Math.min(start + 1, Math.max(start - 1, Math.round(projected)))));
+    const target = Math.min(tabDepths.length - 1, Math.max(0, Math.min(start + 1, Math.max(start - 1, Math.round(projected)))));
     page.set(withSpring(target, { ...springs.settle, velocity: -velocityX / w }));
-    if (tabs[target] !== current) latest.current.onTab(tabs[target]);
+    if (target !== current) scheduleOnRN(selectTab, target);
   };
   const pagePan = usePanGesture({
-    runOnJS: true,
     activeOffsetX: [-12, 12],
     failOffsetY: [-12, 12],
-    onActivate: () => begin(false),
-    onUpdate: event => move(event.translationX),
-    onDeactivate: event => end(event.translationX, event.velocityX, event.canceled),
+    onActivate: () => { "worklet"; begin(false); },
+    onUpdate: event => { "worklet"; move(event.translationX); },
+    onDeactivate: event => { "worklet"; end(event.translationX, event.velocityX, event.canceled); },
   });
   // Pushed pages can always be dragged back from the screen's left edge, even over swipeable rows.
   const edgePan = usePanGesture({
-    runOnJS: true,
     enabled: canGoBack,
     activeOffsetX: 6,
     failOffsetY: [-16, 16],
-    onActivate: () => begin(true),
-    onUpdate: event => move(event.translationX),
-    onDeactivate: event => end(event.translationX, event.velocityX, event.canceled),
+    onActivate: () => { "worklet"; begin(true); },
+    onUpdate: event => { "worklet"; move(event.translationX); },
+    onDeactivate: event => { "worklet"; end(event.translationX, event.velocityX, event.canceled); },
   });
 
   const value = useMemo(() => ({ push, back: () => back(), canGoBack, bottomInset }), [push, back, canGoBack, bottomInset]);

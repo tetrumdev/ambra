@@ -1,18 +1,19 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
 import { Animated, type FlatList, Platform, StyleSheet, Text, View, useAnimatedValue, type ViewProps } from "react-native";
 import { ListScrollbar } from "./ListScrollbar";
 import { WhenSettled } from "./shell/chrome";
-import { changeQueue, command, currentTrack, type PlaylistContents, type SessionView } from "./client";
+import { changeQueue, command, currentTrack, type PlaylistContents, type QueueItem, type SessionView, type Track } from "./client";
 import { editUpcoming } from "./queueModel";
 import { openMenu } from "./shell/ContextMenu";
 import { Sheet, SheetFlatList } from "./Sheet";
 import { colors, fonts, glass, haptic, radius, space, textSize } from "./theme";
 import { Touchable, type Frame } from "./Touchable";
 import { TrackRow, ROW_HEIGHT, type Bound } from "./TrackRow";
-import { ReorderRow, moved, rowKeys, useReorder } from "./reorder";
+import { ReorderRow, moved, rowKeys, useReorder, type RowReorder } from "./reorder";
+import type { Swipes } from "./shell/SwipeRow";
 
 /** For the lifted copies of rows: they look like the rows, ⋯ included, but do nothing. */
 const noop = () => {};
@@ -67,6 +68,10 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
       { label: "Remove from Queue", icon: "remove", destructive: true, run: () => edit(index, "remove") },
     ] });
   }, [byId, edit]);
+  const swipes = useCallback((index: number): Swipes => ({
+    start: [{ icon: "playNext", label: "Play Next", tone: "primary", run: () => edit(index, "next") }],
+    end: [{ icon: "remove", label: "Remove", tone: "remove", run: () => edit(index, "remove") }],
+  }), [edit]);
   const toggle = useCallback(() => perform(() => command(latest.current?.playing ? "pause" : "play")), [perform]);
   const clear = () => {
     const expected = view?.queueRevision;
@@ -92,6 +97,14 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
       return track ? <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> : null;
     },
   });
+
+  // What a row needs of the reorder never changes, so rows can skip redrawing.
+  const { from, to, controller, ripple } = reorder;
+  const rowReorder = useMemo(() => ({ from, to, controller, ripple }), [from, to, controller, ripple]);
+  // Stable, so a session update (a position report, many a second) redraws no rows at all.
+  const renderItem = useCallback(({ item, index }: { item: QueueItem; index: number }) =>
+    <QueueRow track={byId.get(item.globalTrackId)} index={index} reorder={rowReorder} onPress={onPress} onMenu={onMore} swipes={swipes} />,
+  [byId, rowReorder, onPress, onMore, swipes]);
 
   const scroll = useAnimatedValue(0);
   const [viewport, setViewport] = useState(0);
@@ -128,9 +141,9 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
           style={styles.list}
           data={upcoming}
           initialNumToRender={10}
-          maxToRenderPerBatch={16}
-          // A screenful while the sheet rises, then far ahead, so a fast scroll never outruns the rows.
-          windowSize={settled ? 31 : 1}
+          maxToRenderPerBatch={8}
+          // A screenful while the sheet rises, then a few ahead: building many rows at once stalls touches.
+          windowSize={settled ? 9 : 1}
           // Every row is the same height, so the list knows its whole length before drawing it.
           getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: header + ROW_HEIGHT * index, index })}
           keyExtractor={(_, index) => keys[index]}
@@ -143,18 +156,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
             <Text style={styles.section}>Up Next{upcoming.length ? `  ·  ${upcoming.length}` : ""}</Text>
           </View>}
           ListEmptyComponent={<Text style={styles.empty}>Nothing up next</Text>}
-          renderItem={({ item, index }) => {
-            const track = byId.get(item.globalTrackId);
-            return <ReorderRow index={index} reorder={reorder} onHold={onMore}>
-              {track
-                ? <TrackRow track={track} index={index} active={false} playing={false} onPress={onPress} onMenu={onMore}
-                  swipes={() => ({
-                    start: [{ icon: "playNext", label: "Play Next", tone: "primary", run: () => edit(index, "next") }],
-                    end: [{ icon: "remove", label: "Remove", tone: "remove", run: () => edit(index, "remove") }],
-                  })} />
-                : <Text style={[styles.empty, styles.unavailable]}>Unavailable song</Text>}
-            </ReorderRow>;
-          }}
+          renderItem={renderItem}
         />
         </EdgeFade>
         <ListScrollbar scroll={scroll} list={list as never} content={content} viewport={viewport} top={TOP_FADE} bottom={foot} />
@@ -163,6 +165,19 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
     </Sheet>
   );
 }
+
+/** One song in the queue, redrawn only when something about it changes. */
+const QueueRow = memo(function QueueRow({ track, index, reorder, onPress, onMenu, swipes }: {
+  track?: Track; index: number; reorder: RowReorder;
+  onPress: (index: number) => void; onMenu: (index: number, frame: Frame) => void;
+  swipes: (index: number) => Swipes;
+}) {
+  return <ReorderRow index={index} reorder={reorder} onHold={onMenu}>
+    {track
+      ? <TrackRow track={track} index={index} active={false} playing={false} onPress={onPress} onMenu={onMenu} swipes={() => swipes(index)} />
+      : <Text style={[styles.empty, styles.unavailable]}>Unavailable song</Text>}
+  </ReorderRow>;
+});
 
 const FADE = 72;
 const TOP_FADE = 18;
