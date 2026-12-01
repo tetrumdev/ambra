@@ -103,7 +103,7 @@ export function SearchScreen() {
       showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange}
       scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
       contentContainerStyle={{ paddingTop: insets.top + titleHeight + 136, paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
-      extraData={`${nowId}:${playing}`} initialNumToRender={12} maxToRenderPerBatch={8}
+      extraData={`${nowId}:${playing}`} initialNumToRender={12} maxToRenderPerBatch={8} windowSize={9}
       renderItem={({ item, index }) => withSections(index, <ReorderRow index={index} onHold={menu}><TrackRow track={item} index={index} active={nowId === item.globalId} playing={nowId === item.globalId && playing} detail={musicProviderName(item.provider)}
         onPress={play} onMenu={menu}
         swipes={() => swipes(index, latest.current.entries, latest.current.results)} /></ReorderRow>)}

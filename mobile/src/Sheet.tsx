@@ -17,6 +17,8 @@ import { fill, glass, haptic, motion, radius, rubberBand, space, springs } from 
 const FROSTED = Platform.OS === "ios";
 /** Material below the sheet, so pulling it up past its height never shows a gap. */
 const OVERDRAW = 240;
+/** A plain JS function, so the UI-thread drag can hand it back to JavaScript. */
+const tickHaptic = () => haptic.tick();
 
 /**
  * Where the sheet is, for something drawn with it above the dimmed app: `shown` runs 0 to 1 as
@@ -111,22 +113,26 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
   const height = useSharedValue(screenHeight);
   const shown = useSharedValue(0);
   const drag = useSharedValue(0);
-  const closing = useRef(false);
   /** Risen and at rest: lists inside fill in only now, so building rows never stutters the rise. */
   const [settled, setSettled] = useState(false);
-  const previewUncover = (progress: number) => { if (recede) previewAppUncover(progress); };
+  // The drag runs on the UI thread, so the sheet follows the finger even while JavaScript is busy
+  // (its list filling in, a session update); its state lives in shared values for that reason.
+  const closing = useSharedValue(false);
+  const previewUncover = (progress: number) => { "worklet"; if (recede) previewAppUncover(progress); };
   /** Closed by a swipe, a tap outside or Back, so a finger can still catch it on the way down. */
-  const catchable = useRef(false);
+  const catchable = useSharedValue(false);
   /** Where the sheet was when this drag caught it. */
-  const base = useRef(0);
-  const passed = useRef(false);
-  const scrolled = useRef(0);
+  const base = useSharedValue(0);
+  const passed = useSharedValue(false);
+  const scrolled = useSharedValue(0);
   /** The drag started on the header, which always moves the sheet, however far the list is scrolled. */
-  const fromGrip = useRef(false);
-  const gripHeight = useRef(0);
+  const fromGrip = useSharedValue(false);
+  const gripHeight = useSharedValue(0);
   /** This drag belongs to the list: it started scrolled down, or scrolled it. */
-  const scrolling = useRef(false);
+  const scrolling = useSharedValue(false);
   const uncover = useRef<() => void>(() => {});
+  const release = useCallback(() => uncover.current(), []);
+  const recover = useCallback(() => { uncover.current = recede ? coverWithSheet() : () => {}; }, [recede]);
 
   useEffect(() => {
     uncover.current = recede ? coverWithSheet() : () => {};
@@ -136,14 +142,15 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
   const finish = useCallback(() => { uncover.current(); onClose(); }, [onClose]);
   /** Falls away on a spring that keeps a flick's speed; `chosen` closes for a choice, which can't be caught back. */
   const fallAway = useCallback((velocity: number, chosen: boolean) => {
-    if (closing.current) return;
-    closing.current = true;
-    catchable.current = !chosen;
-    uncover.current();
+    "worklet";
+    if (closing.get()) return;
+    closing.set(true);
+    catchable.set(!chosen);
+    scheduleOnRN(release);
     // The sheet sits at travel·(1 − shown) + drag·shown, so the finger's speed in points becomes speed in `shown`.
     const span = Math.max(1, height.get() + OVERDRAW - drag.get());
     shown.set(withSpring(0, { ...motion.sheetOut, velocity: -Math.max(0, velocity) / span }, done => { if (done) scheduleOnRN(finish); }));
-  }, [height, drag, shown, finish]);
+  }, [closing, catchable, release, height, drag, shown, finish]);
   const close = useCallback(() => fallAway(0, true), [fallAway]);
   const dismiss = useCallback(() => fallAway(0, false), [fallAway]);
   useEffect(() => {
@@ -151,50 +158,52 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
     return () => back.remove();
   }, [dismiss]);
 
-  const threshold = () => Math.min(140, height.get() * 0.3);
+  const threshold = () => { "worklet"; return Math.min(140, height.get() * 0.3); };
   const pan = usePanGesture({
-    runOnJS: true,
     activeOffsetY: [-6, 6],
     failOffsetX: [-24, 24],
-    onBegin: event => { fromGrip.current = event.y <= gripHeight.current; },
+    onBegin: event => { "worklet"; fromGrip.set(event.y <= gripHeight.get()); },
     onActivate: () => {
-      base.current = 0;
+      "worklet";
+      base.set(0);
       // Caught on its way down: it stops under the finger and follows it again from there.
-      if (closing.current && catchable.current) {
+      if (closing.get() && catchable.get()) {
         const travel = height.get() + OVERDRAW;
         const at = travel * (1 - shown.get()) + drag.get() * shown.get();
         cancelAnimation(shown);
         cancelAnimation(drag);
-        closing.current = false;
-        uncover.current = recede ? coverWithSheet() : () => {};
+        closing.set(false);
+        scheduleOnRN(recover);
         shown.set(1);
         drag.set(at);
-        base.current = at;
-        passed.current = at > threshold();
-        haptic.tick();
+        base.set(at);
+        passed.set(at > threshold());
+        scheduleOnRN(tickHaptic);
       }
-      scrolling.current = !base.current && !fromGrip.current && scrolled.current > 0.5;
+      scrolling.set(!base.get() && !fromGrip.get() && scrolled.get() > 0.5);
     },
     onUpdate: event => {
-      if (closing.current) return;
-      if (scrolling.current || (!base.current && !fromGrip.current && scrolled.current > 0.5)) {
-        if (!scrolling.current) { scrolling.current = true; drag.set(0); previewUncover(0); }
+      "worklet";
+      if (closing.get()) return;
+      if (scrolling.get() || (!base.get() && !fromGrip.get() && scrolled.get() > 0.5)) {
+        if (!scrolling.get()) { scrolling.set(true); drag.set(0); previewUncover(0); }
         return;
       }
-      const y = base.current + event.translationY;
+      const y = base.get() + event.translationY;
       drag.set(y >= 0 ? y : rubberBand(y, 120));
       previewUncover(Math.max(0, y) / Math.max(1, height.get()));
       const past = y > threshold();
-      if (past !== passed.current) {
-        passed.current = past;
-        haptic.tick();
+      if (past !== passed.get()) {
+        passed.set(past);
+        scheduleOnRN(tickHaptic);
       }
     },
     onDeactivate: event => {
-      passed.current = false;
-      if (scrolling.current) { scrolling.current = false; return; }
-      if (closing.current) return;
-      const y = base.current + event.translationY;
+      "worklet";
+      passed.set(false);
+      if (scrolling.get()) { scrolling.set(false); return; }
+      if (closing.get()) return;
+      const y = base.get() + event.translationY;
       const flicked = event.translationY > 20 && event.velocityY > 650;
       // Caught and thrown back up, it returns even from far down.
       const thrownBack = event.velocityY < -500;
@@ -206,13 +215,14 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
       }
     },
     onFinalize: event => {
-      scrolling.current = false;
-      if (event.canceled && !closing.current) { previewUncover(0); drag.set(withSpring(0, springs.release)); }
+      "worklet";
+      scrolling.set(false);
+      if (event.canceled && !closing.get()) { previewUncover(0); drag.set(withSpring(0, springs.release)); }
     },
   });
 
   const sheetMotion = useMemo(() => ({ shown, drag, height }), [shown, drag, height]);
-  const scrollContext = useMemo(() => ({ pan, onScrolled: (offset: number) => { scrolled.current = offset; } }), [pan]);
+  const scrollContext = useMemo(() => ({ pan, onScrolled: (offset: number) => { scrolled.set(offset); } }), [pan, scrolled]);
 
   // Dragged away, the sheet travels from where the finger left it to fully hidden.
   const top = useDerivedValue(() => (height.get() + OVERDRAW) * (1 - shown.get()) + drag.get() * shown.get());
@@ -258,7 +268,7 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
       >
         {FROSTED && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.material, materialStyle]}><BlurView tint="dark" intensity={60} style={StyleSheet.absoluteFill} /></Animated.View>}
         <SettledContext.Provider value={settled}><SheetScroll.Provider value={scrollContext}><ScrollbarBlocks.Provider value={pan}>
-          <GestureDetector gesture={pan}><View collapsable={false} style={styles.body}><View style={styles.grip} onLayout={event => { gripHeight.current = event.nativeEvent.layout.height; }}><View style={styles.handle} />{grip}</View>{content}</View></GestureDetector>
+          <GestureDetector gesture={pan}><View collapsable={false} style={styles.body}><View style={styles.grip} onLayout={event => { gripHeight.set(event.nativeEvent.layout.height); }}><View style={styles.handle} />{grip}</View>{content}</View></GestureDetector>
         </ScrollbarBlocks.Provider></SheetScroll.Provider></SettledContext.Provider>
       </Animated.View>
     </View>

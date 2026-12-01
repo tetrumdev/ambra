@@ -167,9 +167,9 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: frame.header + ROW_HEIGHT * index, index })}
         extraData={`${nowId}:${playing}`}
         initialNumToRender={12}
-        maxToRenderPerBatch={16}
-        // A screenful while the page slides in, then far ahead, so a fast scroll never outruns the rows.
-        windowSize={settled ? 31 : 1}
+        maxToRenderPerBatch={8}
+        // A screenful while the page slides in, then a few ahead: building many rows at once stalls touches.
+        windowSize={settled ? 9 : 1}
         removeClippedSubviews={Platform.OS === "android"}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => { haptic.tap(); setRefreshing(true); Promise.resolve(onRefresh()).finally(() => setRefreshing(false)); }} tintColor={colors.text} colors={[colors.text]} progressBackgroundColor={colors.raised} /> : undefined}
         ListHeaderComponent={listHeader}

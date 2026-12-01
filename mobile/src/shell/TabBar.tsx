@@ -3,9 +3,13 @@ import { BlurView } from "expo-blur";
 import { Platform, StyleSheet, View } from "react-native";
 import { GestureDetector, usePanGesture, useTapGesture, useExclusiveGestures } from "react-native-gesture-handler";
 import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { colors, fonts, glass, haptic, rubberBand, springs, textSize } from "../theme";
 import { morph, useFluid } from "./fluid";
 
+/** Plain JS functions, so the UI-thread scrub can hand them back to JavaScript. */
+const tickHaptic = () => haptic.tick();
+const softHaptic = () => haptic.soft();
 const HEIGHT = 46;
 const INSET = 4;
 
@@ -25,7 +29,6 @@ export function TabBar({ labels, index, page, onSelect, onReselect }: {
   const [width, setWidth] = useState(1);
   const segment = width / labels.length;
   const pressed = useSharedValue(0);
-  const scrub = useRef({ slot: index });
   const latest = useRef({ index, segment, onSelect, onReselect });
   useLayoutEffect(() => { latest.current = { index, segment, onSelect, onReselect }; });
 
@@ -43,25 +46,32 @@ export function TabBar({ labels, index, page, onSelect, onReselect }: {
     },
     onFinalize: () => pressed.set(withSpring(0, springs.release)),
   });
+  // The scrub runs on the UI thread, so the lens and pages follow the finger even while JavaScript is busy.
+  const where = useSharedValue({ index, segment, slot: index });
+  useLayoutEffect(() => { where.set({ ...where.get(), index, segment }); }, [where, index, segment]);
+  const select = (slot: number) => latest.current.onSelect(slot);
+  const count = labels.length;
   const pan = usePanGesture({
-    runOnJS: true,
     activeOffsetX: [-6, 6],
-    onBegin: () => pressed.set(withSpring(1, springs.snappy)),
-    onActivate: () => { scrub.current.slot = latest.current.index; haptic.soft(); },
+    onBegin: () => { "worklet"; pressed.set(withSpring(1, springs.snappy)); },
+    onActivate: () => { "worklet"; where.set({ ...where.get(), slot: where.get().index }); scheduleOnRN(softHaptic); },
     onUpdate: event => {
-      const { segment: size } = latest.current;
+      "worklet";
+      const now = where.get();
+      const size = now.segment;
       const raw = event.x / size - 0.5;
-      const last = labels.length - 1;
+      const last = count - 1;
       page.set(raw < 0 ? rubberBand(raw * size, size) / size : raw > last ? last + rubberBand((raw - last) * size, size) / size : raw);
-      const slot = slotAt(event.x);
-      if (slot !== scrub.current.slot) { scrub.current.slot = slot; haptic.tick(); }
+      const slot = Math.min(last, Math.max(0, Math.floor(event.x / size)));
+      if (slot !== now.slot) { where.set({ ...now, slot }); scheduleOnRN(tickHaptic); }
     },
     onDeactivate: event => {
-      const slot = scrub.current.slot;
-      page.set(withSpring(slot, { ...springs.settle, velocity: event.velocityX / latest.current.segment }));
-      if (slot !== latest.current.index) latest.current.onSelect(slot);
+      "worklet";
+      const { slot, index: current, segment: size } = where.get();
+      page.set(withSpring(slot, { ...springs.settle, velocity: event.velocityX / size }));
+      if (slot !== current) scheduleOnRN(select, slot);
     },
-    onFinalize: () => pressed.set(withSpring(0, springs.release)),
+    onFinalize: () => { "worklet"; pressed.set(withSpring(0, springs.release)); },
   });
   const gesture = useExclusiveGestures(pan, tap);
 
