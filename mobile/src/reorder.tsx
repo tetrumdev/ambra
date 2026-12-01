@@ -36,9 +36,9 @@ const LAND_DIP = 0.02;
 type Controller = {
   /**
    * `row`: where the row sits across the screen. `continued`: the row is already lifted (under
-   * its menu), so it doesn't lift again.
+   * its menu), so it doesn't lift again. `view` is the row's own view.
    */
-  begin(index: number, absoluteY: number, rowTop: number, row: { x: number; y: number; width: number }, continued?: boolean): void;
+  begin(index: number, absoluteY: number, rowTop: number, row: { x: number; y: number; width: number }, view: ComponentRef<typeof View> | null, continued?: boolean): void;
   move(absoluteY: number): void;
   /** The lifted row's menu is opening: its floating copy (marked `token`) takes the row's place. */
   handOff(token: number): void;
@@ -112,7 +112,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
   const dropped = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [dragging, setDragging] = useState<number | null>(null);
   const container = useRef<ComponentRef<typeof View> | null>(null);
-  const frame = useRef({ top: 0, left: 0, height: 0 });
+  const frame = useRef({ top: 0, height: 0 });
   const scroll = useRef(0);
   const rowsTop = useRef(0);
   const touch = useRef({ grab: 0, y: 0, index: -1 });
@@ -181,17 +181,22 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
   });
   useLayoutEffect(() => {
     controller.current = {
-      begin(index, absoluteY, rowTop, row, continued = false) {
+      begin(index, absoluteY, rowTop, row, view, continued = false) {
         // A drop still landing is done at once: a new hold starts from the list as it now is.
         if (dropped.current || flying.current) finish();
         handedTo.set(0);
         following.current = !continued;
-        container.current?.measureInWindow((left, top, __, height) => { frame.current = { top, left, height }; });
+        // Where the list is on screen, from the held row: touches report where views really are, but
+        // measureInWindow reads the shadow tree, which misses the transforms Reanimated sets straight
+        // on views (the app receding behind a sheet), and the card would land off its slot.
+        frame.current.top = row.y - (rowsTop.current + index * ROW_HEIGHT - scroll.current);
         touch.current = { grab: Math.max(0, Math.min(ROW_HEIGHT, rowTop)), y: absoluteY, index };
-        rowLeft.set(row.x - frame.current.left);
+        // The row's side within the list, both measured in the shadow tree so what it misses cancels out.
+        let left = 0;
+        view?.measureInWindow(x => { left = x; });
+        container.current?.measureInWindow(x => { left -= x; });
+        rowLeft.set(left);
         rowWidth.set(row.width);
-        // Where the rows start, taken from the held row itself, so a drop lands exactly on its slot.
-        rowsTop.current = row.y - frame.current.top + scroll.current - index * ROW_HEIGHT;
         // The row steps out once its lifted card is drawn (below), so there's never a frame of neither.
         to.set(index);
         const y = absoluteY - frame.current.top - touch.current.grab;
@@ -285,7 +290,8 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
       shadowOpacity: 0.8 * l,
       elevation: Math.round(20 * l),
       // The card's fill fades as it lands, so the row it hands back to never pops out of a box.
-      backgroundColor: `rgba(18, 18, 18, ${l})`,
+      // Rounded: a tiny `l` prints as 1.2e-7, which isn't a valid color and crashes the native side.
+      backgroundColor: `rgba(18, 18, 18, ${Math.round(1000 * l) / 1000})`,
       borderRadius: radius.md * l,
       left: rowLeft.get() + INSET * l,
       width: rowWidth.get() - 2 * INSET * l,
@@ -311,7 +317,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
     listProps,
     containerProps: {
       ref: container,
-      onLayout: () => container.current?.measureInWindow((left, top, __, height) => { frame.current = { top, left, height }; }),
+      onLayout: event => { frame.current.height = event.nativeEvent.layout.height; },
       collapsable: false,
     },
     onRowsLayout: top => { rowsTop.current = top; },
@@ -346,6 +352,12 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
   const touch = useRef({ x: 0, y: 0, grab: 0, frame: { x: 0, y: 0, width: 0, height: ROW_HEIGHT } as Frame, held: false, dragging: false, waiting: false });
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const lifting = useLiftSource();
+  const view = useRef<ComponentRef<typeof View> | null>(null);
+  // The row's place, for its style: a drop renumbers the rows in the same commit that hides the
+  // landing one, but a style's own copy of `index` only catches up after paint, which let the moved
+  // row show under the card still flying in.
+  const place = useSharedValue(index);
+  useLayoutEffect(() => { place.set(index); }, [index, place]);
   /** The hold building, 0 to 1: the highlight draws in from the screen's edges to the row's. */
   const charge = useSharedValue(0);
   /** Where the row's left edge is on screen, and how wide it is. */
@@ -382,7 +394,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
       // The lifted card (or the menu's copy) covers the row by now; the highlight goes unseen.
       charge.set(withDelay(150, withTiming(0, { duration: 0 })));
       if (!reorder) { onHold?.(index, lifting.mark(frame)); return; }
-      reorder.controller.current.begin(index, event.absoluteY, event.y, frame);
+      reorder.controller.current.begin(index, event.absoluteY, event.y, frame, view.current);
       if (!onHold) return;
       touch.current.waiting = true;
       timers.current.push(setTimeout(openHeld, MENU_DELAY_MS));
@@ -397,7 +409,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
         touch.current.waiting = false;
       } else {
         closeMenu();
-        reorder.controller.current.begin(index, event.absoluteY, touch.current.grab, touch.current.frame, true);
+        reorder.controller.current.begin(index, event.absoluteY, touch.current.grab, touch.current.frame, view.current, true);
       }
       reorder.controller.current.move(event.absoluteY);
     },
@@ -420,6 +432,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     },
   });
   const style = useAnimatedStyle(() => {
+    const index = place.get();
     const start = from.get();
     const end = to.get();
     const hidden = lifting.hidden.get();
@@ -434,7 +447,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
   });
   return (
     <GestureDetector gesture={pan}>
-      <Animated.View collapsable={false} onLayout={event => { size.current = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }; width.set(event.nativeEvent.layout.width); }} style={style}>
+      <Animated.View ref={view} collapsable={false} onLayout={event => { size.current = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }; width.set(event.nativeEvent.layout.width); }} style={style}>
         {touched && <HoldHighlight charge={charge} edge={edge} width={width} />}
         <LiftMark.Provider value={lifting.mark}>{children}</LiftMark.Provider>
       </Animated.View>

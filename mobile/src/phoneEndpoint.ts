@@ -16,12 +16,8 @@ export type PhoneEndpointInfo = { id: string; name: string; ready: boolean; erro
  * with other outputs, the phone plays that much earlier.
  */
 const LATENCY_KEY = "ambra.phone.latencyMs";
-/**
- * Started exactly on the group's timeline, an iPhone's own speaker was heard ~30 ms before a
- * Mac's; set by ear, -30 ms made the two indistinguishable. A listener's own setting replaces it.
- */
-const DEFAULT_LATENCY_MS = -30;
-let latencyMs = DEFAULT_LATENCY_MS;
+/** None by default: outputs time themselves from their own clocks. A listener's own setting replaces it. */
+let latencyMs = 0;
 const latencyListeners = new Set<() => void>();
 void SecureStore.getItemAsync(LATENCY_KEY).then(saved => {
   const value = Number(saved);

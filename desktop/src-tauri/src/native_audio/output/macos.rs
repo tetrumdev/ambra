@@ -40,6 +40,8 @@ const GAIN_RAMP_MILLISECONDS: usize = 5;
 /// `kAudioUnitProperty_Latency`: the seconds an audio unit's own processing (a sample rate
 /// conversion, say) holds samples back.
 const AUDIO_UNIT_LATENCY: u32 = 12;
+/// `kAudioTimeStampHostTimeValid`.
+const HOST_TIME_VALID: u32 = 1 << 1;
 
 pub struct PlatformOutput {
     audio_unit: coreaudio::audio_unit::AudioUnit,
@@ -56,6 +58,43 @@ pub struct PlatformOutput {
     started: bool,
     owns_hog_mode: bool,
     presentation_latency: Duration,
+    /// What the device and its stream add after the moment the render callback's time stamp
+    /// names (that moment already includes the I/O buffer and safety offset).
+    after_output_time: Duration,
+    sample_rate: u32,
+    timing: Arc<OutputTiming>,
+}
+
+/// When the device will have played everything the render callback has taken so far, on the
+/// host clock (`mach_absolute_time`), from the callback's own time stamp. `sequence` is odd
+/// while the callback updates it, so a reader never pairs one callback's time with another's
+/// queue.
+#[derive(Default)]
+struct OutputTiming {
+    sequence: AtomicU64,
+    /// 0 until a callback has run since the unit last started.
+    taken_until: AtomicU64,
+}
+
+#[repr(C)]
+struct MachTimebaseInfo {
+    numer: u32,
+    denom: u32,
+}
+
+unsafe extern "C" {
+    fn mach_absolute_time() -> u64;
+    fn mach_timebase_info(info: *mut MachTimebaseInfo) -> i32;
+}
+
+/// Nanoseconds per host clock tick.
+fn host_tick_nanos() -> f64 {
+    static NANOS: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *NANOS.get_or_init(|| {
+        let mut info = MachTimebaseInfo { numer: 1, denom: 1 };
+        let status = unsafe { mach_timebase_info(&mut info) };
+        if status == 0 && info.denom > 0 { f64::from(info.numer) / f64::from(info.denom) } else { 1.0 }
+    })
 }
 
 /// One fixed-size property of a CoreAudio object, if it has it.
@@ -83,7 +122,8 @@ fn object_property<T: Copy + Default>(object_id: u32, selector: AudioObjectPrope
 /// How long the device takes to play a sample after the render callback hands it over: one
 /// I/O buffer, the safety offset CoreAudio keeps ahead of the hardware, and the latency the
 /// device and its output stream report (built-in speakers process their sound, for one).
-fn device_latency(device_id: AudioDeviceID, sample_rate: u32) -> Duration {
+/// Second, the part of that after the callback's output time: the device and stream latency.
+fn device_latency(device_id: AudioDeviceID, sample_rate: u32) -> (Duration, Duration) {
     let output = kAudioObjectPropertyScopeOutput;
     let frames = |selector| object_property::<u32>(device_id, selector, output).unwrap_or(0);
     let mut streams = [0_u32; 16];
@@ -107,15 +147,15 @@ fn device_latency(device_id: AudioDeviceID, sample_rate: u32) -> Duration {
         .then(|| object_property::<u32>(streams[0], kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal))
         .flatten()
         .unwrap_or(0);
-    let total = frames(kAudioDevicePropertyLatency)
+    let after_output_time = frames(kAudioDevicePropertyLatency) + stream_latency;
+    let total = after_output_time
         + frames(kAudioDevicePropertySafetyOffset)
-        + frames(kAudioDevicePropertyBufferFrameSize)
-        + stream_latency;
+        + frames(kAudioDevicePropertyBufferFrameSize);
     // The device counts in frames at its own rate, which may not be the song's.
     let rate = object_property::<f64>(device_id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal)
         .filter(|rate| rate.is_finite() && *rate > 0.0)
         .unwrap_or(f64::from(sample_rate));
-    Duration::from_secs_f64(f64::from(total) / rate)
+    (Duration::from_secs_f64(f64::from(total) / rate), Duration::from_secs_f64(f64::from(after_output_time) / rate))
 }
 
 /// Outputs by their current CoreAudio number.
@@ -231,6 +271,8 @@ impl AudioOutput for PlatformOutput {
 
     fn start(&mut self) -> Result<(), String> {
         if !self.started {
+            // A time from before the unit stopped says nothing about when it plays now.
+            self.timing.taken_until.store(0, Ordering::SeqCst);
             self.audio_unit.start().map_err(coreaudio_error)?;
             self.started = true;
         }
@@ -316,6 +358,33 @@ impl AudioOutput for PlatformOutput {
 
     fn presentation_latency(&self) -> Duration {
         self.presentation_latency
+    }
+
+    fn heard_in(&mut self) -> Option<Duration> {
+        if !self.started {
+            return None;
+        }
+        // Retried if a callback ran in between; a callback is short, so this rarely loops.
+        for _ in 0..4 {
+            let before = self.timing.sequence.load(Ordering::SeqCst);
+            if before % 2 == 1 {
+                std::hint::spin_loop();
+                continue;
+            }
+            let queued = self.queued_samples.load(Ordering::SeqCst) as usize / self.channels;
+            let taken_until = self.timing.taken_until.load(Ordering::SeqCst);
+            let now = unsafe { mach_absolute_time() };
+            if self.timing.sequence.load(Ordering::SeqCst) != before {
+                continue;
+            }
+            if taken_until == 0 {
+                return None;
+            }
+            let until_taken = (taken_until as f64 - now as f64) * host_tick_nanos() / 1e9;
+            let seconds = until_taken.max(0.0) + queued as f64 / f64::from(self.sample_rate);
+            return Some(Duration::from_secs_f64(seconds) + self.after_output_time);
+        }
+        None
     }
 
     fn is_drained(&mut self) -> Result<bool, String> {
@@ -409,6 +478,9 @@ impl PlatformOutput {
         let callback_queued_samples = queued_samples.clone();
         let gain_bits = Arc::new(AtomicU64::new(1.0_f64.to_bits()));
         let callback_gain_bits = gain_bits.clone();
+        let timing = Arc::new(OutputTiming::default());
+        let callback_timing = timing.clone();
+        let sample_rate = spec.sample_rate;
         for _ in 0..RENDER_BLOCKS {
             let _ = pool_tx.try_send(Vec::with_capacity(MAX_RENDER_BLOCK_FRAMES * spec.channels));
         }
@@ -425,6 +497,7 @@ impl PlatformOutput {
         type Args = render_callback::Args<data::Interleaved<i32>>;
         audio_unit
             .set_render_callback(move |args: Args| {
+                callback_timing.sequence.fetch_add(1, Ordering::SeqCst);
                 let output = args.data.buffer;
                 output.fill(0);
                 let requested_gain = f64::from_bits(callback_gain_bits.load(Ordering::Acquire));
@@ -501,6 +574,17 @@ impl PlatformOutput {
                     output_offset += count;
                 }
                 debug_assert_eq!(output.len() % channels, 0);
+                // This buffer's first frame is heard (less the device's own latency) at the
+                // time stamp; the queue's head follows straight after its last.
+                let stamp = args.time_stamp;
+                let taken_until = if stamp.mFlags.0 & HOST_TIME_VALID != 0 && stamp.mHostTime != 0 {
+                    let frames = (output.len() / channels) as f64;
+                    stamp.mHostTime + (frames / f64::from(sample_rate) * 1e9 / host_tick_nanos()).round() as u64
+                } else {
+                    0
+                };
+                callback_timing.taken_until.store(taken_until, Ordering::SeqCst);
+                callback_timing.sequence.fetch_add(1, Ordering::SeqCst);
                 Ok(())
             })
             .map_err(coreaudio_error)?;
@@ -510,7 +594,8 @@ impl PlatformOutput {
             .ok()
             .filter(|seconds| seconds.is_finite() && (0.0..1.0).contains(seconds))
             .map_or(Duration::ZERO, Duration::from_secs_f64);
-        let presentation_latency = device_latency(device_id, spec.sample_rate) + unit_latency;
+        let (device_delay, after_output_time) = device_latency(device_id, spec.sample_rate);
+        let presentation_latency = device_delay + unit_latency;
 
         Ok(Self {
             audio_unit,
@@ -526,6 +611,9 @@ impl PlatformOutput {
             started: false,
             owns_hog_mode,
             presentation_latency,
+            after_output_time: after_output_time + unit_latency,
+            sample_rate: spec.sample_rate,
+            timing,
         })
     }
 }

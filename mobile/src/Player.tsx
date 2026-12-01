@@ -733,8 +733,9 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
       </Animated.View>
       {queueOpen && <QueueSheet view={view} onClose={closeQueue} />}
       {outputOpen && <OutputPicker view={view} onClose={closeOutput} />}
-      <SheetHosts />
+      {/* Under the sheets a menu opens, so its row settling back goes beneath them. */}
       <ContextMenuHost />
+      <SheetHosts />
       <ToastHost bottom={expanded ? insets.bottom + 72 : dockHeight + 8} />
       <StatusDot message={connectionError} offline={offlineActive()} hidden={expanded} />
     </View>
