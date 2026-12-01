@@ -19,7 +19,7 @@ export function Artwork({
       recyclingKey={track?.globalId ?? "empty"}
       contentFit={source ? "cover" : "contain"}
       enforceEarlyResizing
-      cachePolicy="disk"
+      cachePolicy="memory-disk"
       transition={0}
       style={{
         width: size,

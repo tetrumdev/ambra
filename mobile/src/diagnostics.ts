@@ -5,9 +5,14 @@
  */
 const queue: Record<string, unknown>[] = [];
 const LIMIT = 5000;
+/** Bumped whenever `queue` changes, so an unchanged queue is never serialized again. */
+let changes = 0;
+/** How often unsent events are saved: serializing thousands of them each second hitched the app. */
+const PERSIST_MS = 5000;
 
 export function diag(event: string, fields: Record<string, unknown> = {}) {
   if (queue.length >= LIMIT) queue.splice(0, queue.length - LIMIT + 1);
+  changes += 1;
   queue.push({ event, phoneMs: Math.round(performance.now() * 10) / 10, phoneWallMs: Date.now(), ...fields });
 }
 
@@ -30,11 +35,17 @@ export function startDiagnostics(
   let stopped = false;
   let sending = false;
   let saved = "";
+  let savedChanges = -1;
+  let savedAt = 0;
   const restored = store?.load().then(text => {
     if (!text) return;
+    changes += 1;
     try { queue.unshift(...(JSON.parse(text) as Record<string, unknown>[]).map(event => ({ ...event, restored: true }))); } catch { /* unreadable: dropped */ }
   }).catch(() => {});
   const persist = async () => {
+    if (!store || changes === savedChanges || Date.now() - savedAt < PERSIST_MS) return;
+    savedChanges = changes;
+    savedAt = Date.now();
     const text = queue.length ? JSON.stringify(queue) : "";
     if (!store || text === saved) return;
     saved = text;
@@ -49,6 +60,7 @@ export function startDiagnostics(
       for (const event of bridge) queue.push({ ...event, event: `bridge.${String(event.event)}`, phoneMs: Math.round(performance.now() * 10) / 10 });
       if (!queue.length) return;
       const batch = queue.splice(0, 500);
+      changes += 1;
       try { await send(batch); } catch { queue.unshift(...batch); if (queue.length > LIMIT) queue.splice(0, queue.length - LIMIT); }
     } finally { await persist(); sending = false; }
   };

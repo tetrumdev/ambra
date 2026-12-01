@@ -53,8 +53,6 @@ export function SwipeRow({ swipes, children, enabled = true }: {
   const x = useSharedValue(0);
   const armed = useSharedValue(0);
   const rowWidth = useSharedValue(0);
-  /** How fast the row moves: the buttons give with it, and settle into their shapes when it stops. */
-  const speed = useFluid(x);
   // Read on the UI thread, so the row tracks the finger without waiting on JavaScript.
   const counts = useSharedValue({ start: -1, end: -1, startRemoves: false, endRemoves: false });
   const base = useSharedValue(0);
@@ -184,8 +182,7 @@ export function SwipeRow({ swipes, children, enabled = true }: {
   return (
     <GestureDetector gesture={pan}>
       <View collapsable={false} style={styles.frame} onLayout={event => rowWidth.set(event.nativeEvent.layout.width)}>
-        {actions?.start && <Side actions={actions.start} sign={1} x={x} speed={speed} armed={armed} rowWidth={rowWidth} run={run} />}
-        {actions?.end && <Side actions={actions.end} sign={-1} x={x} speed={speed} armed={armed} rowWidth={rowWidth} run={run} />}
+        {actions && <Sides actions={actions} x={x} armed={armed} rowWidth={rowWidth} run={run} />}
         <Animated.View style={rowStyle}>
           {children}
           {/* While open, touching the row closes it rather than playing the song. */}
@@ -197,6 +194,19 @@ export function SwipeRow({ swipes, children, enabled = true }: {
 }
 
 type SideProps = { actions: SwipeAction[]; sign: 1 | -1; x: SharedValue<number>; speed: SharedValue<number>; armed: SharedValue<number>; rowWidth: SharedValue<number>; run: (action: SwipeAction) => void };
+
+/**
+ * Both sides' buttons, built only while a swipe is on: a list holds many rows, and each tracking
+ * its speed all the time would cost every row, every frame, for nothing.
+ */
+function Sides({ actions, ...props }: Omit<SideProps, "actions" | "sign" | "speed"> & { actions: Swipes }) {
+  /** How fast the row moves: the buttons give with it, and settle into their shapes when it stops. */
+  const speed = useFluid(props.x);
+  return <>
+    {actions.start && <Side {...props} actions={actions.start} sign={1} speed={speed} />}
+    {actions.end && <Side {...props} actions={actions.end} sign={-1} speed={speed} />}
+  </>;
+}
 
 /** One side's buttons, outermost at the edge, laid out across the strip the row uncovers. */
 function Side(props: SideProps) {
