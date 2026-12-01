@@ -113,6 +113,7 @@ struct SessionInternal {
     token_provider: OnceLock<TokenProvider>,
     login5: OnceLock<Login5Manager>,
     cache: Option<Arc<Cache>>,
+    store_cache_credentials: bool,
 
     handle: tokio::runtime::Handle,
 }
@@ -131,6 +132,15 @@ pub struct Session(Arc<SessionInternal>);
 
 impl Session {
     pub fn new(config: SessionConfig, cache: Option<Cache>) -> Self {
+        Self::build(config, cache.map(Arc::new), true)
+    }
+
+    /// Reuse the audio cache without replacing the owning session's cached credentials.
+    pub fn with_shared_cache(config: SessionConfig, cache: Option<Arc<Cache>>) -> Self {
+        Self::build(config, cache, false)
+    }
+
+    fn build(config: SessionConfig, cache: Option<Arc<Cache>>, store_cache_credentials: bool) -> Self {
         let http_client = HttpClient::new(config.proxy.as_ref());
 
         debug!("new Session");
@@ -147,7 +157,8 @@ impl Session {
             data: RwLock::new(session_data),
             http_client,
             tx_connection: OnceLock::new(),
-            cache: cache.map(Arc::new),
+            cache,
+            store_cache_credentials,
             apresolver: OnceLock::new(),
             audio_key: OnceLock::new(),
             channel: OnceLock::new(),
@@ -247,7 +258,7 @@ impl Session {
         self.set_username(username);
         self.set_auth_data(&reusable_credentials.auth_data);
         if let Some(cache) = self.cache() {
-            if store_credentials {
+            if store_credentials && self.0.store_cache_credentials {
                 let cred_changed = cache
                     .credentials()
                     .map(|c| c != reusable_credentials)

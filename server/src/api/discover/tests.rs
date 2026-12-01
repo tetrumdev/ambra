@@ -313,6 +313,7 @@ pub(in crate::api) fn state(directory: &std::path::Path) -> AppState {
         spotify: Arc::new(SyncRwLock::new(None)),
         service_login: Arc::new(std::array::from_fn(|_| Mutex::new(()))),
         spotify_login: Arc::new(Mutex::new(())),
+        spotify_connect: Arc::default(),
         soloist: crate::soloist::tests::manager(directory, false),
         pending_tidal_login: Arc::new(Mutex::new(None)),
         pending_qobuz_login: Arc::new(Mutex::new(None)),

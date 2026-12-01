@@ -78,6 +78,7 @@ struct Loaded {
 
 #[derive(Default)]
 struct Transport {
+    connect_loaded: Option<ConnectOutput>,
     playing: bool,
     position: f64,
     position_at: Option<Instant>,
@@ -114,6 +115,20 @@ struct Transport {
     sync: SyncPhase,
     /// Counts synced starts, so each output knows which start a command belongs to.
     sync_epoch: u64,
+}
+
+#[derive(PartialEq)]
+struct ConnectOutput {
+    output: Output,
+    source: String,
+    instance: Option<String>,
+}
+
+pub(crate) struct SpotifyHandoff {
+    pub track_id: String,
+    pub position_ms: u32,
+    generation: u64,
+    queue_revision: u64,
 }
 
 /// An output playing in step with the session's own (`Transport::output`).
@@ -182,6 +197,13 @@ const FOLLOWER_RETRY: Duration = Duration::from_secs(5);
 const RESUME_IN_PLACE_SECONDS: f64 = 1.0;
 
 impl Transport {
+    fn pause_for_connect(&mut self) {
+        self.set_position(self.position_now());
+        self.playing = false;
+        self.buffering = false;
+        self.pending_play = Some(false);
+    }
+
     fn synced(&self) -> bool {
         !self.followers.is_empty()
     }
@@ -528,6 +550,57 @@ impl Core {
         });
         tokio::spawn(drive(core.clone()));
         core
+    }
+
+    fn connect(&self) -> Option<Arc<crate::connect::spotify::Connect>> {
+        if self.id != MAIN_SESSION { return None; }
+        self.sessions.upgrade()?.connect.get().cloned()
+    }
+
+    pub(crate) fn connect_changed(&self) {
+        self.commands.send_modify(|revision| *revision += 1);
+        self.wake.notify_one();
+    }
+
+    pub(crate) async fn connect_output_ready(&self) -> bool {
+        let output = self.transport().output.clone();
+        if let Some(output) = output {
+            return self.endpoints.status(&output.endpoint_id).await
+                .is_some_and(|(status, ..)| status["livePcmV1"] == true);
+        }
+        false
+    }
+
+    pub(crate) async fn spotify_handoff(&self) -> Option<SpotifyHandoff> {
+        let _operation = self.operation.lock().await;
+        let queue = self.queue().await;
+        let track = track_of(&queue, &queue["current"])?;
+        let track_id = track["providerTrackId"].as_str()?;
+        let transport = self.transport();
+        if !transport.playing || track["provider"] != "spotify" || track_id.len() != 22
+            || !track_id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        Some(SpotifyHandoff {
+            track_id: track_id.to_owned(),
+            position_ms: (transport.position_now() * 1000.0) as u32,
+            generation: transport.generation,
+            queue_revision: queue_revision(&queue),
+        })
+    }
+
+    pub(crate) async fn finish_spotify_handoff(&self, handoff: &SpotifyHandoff) {
+        let _operation = self.operation.lock().await;
+        if queue_revision(self.queue().await.as_ref()) == handoff.queue_revision {
+            let mut transport = self.transport();
+            if transport.playing && transport.generation == handoff.generation {
+                transport.pause_for_connect();
+                drop(transport);
+                self.connect_changed();
+                self.changed();
+            }
+        }
     }
 
     /// The Spotify renderer, while this session may use it. It renders one stream at a time:
@@ -1161,6 +1234,7 @@ async fn set_queue(InSession(core): InSession, Json(change): Json<QueueChange>) 
 async fn play_track(core: &Core, track_id: &str) {
     let queue = core.queue().await;
     let is_current = queue["current"]["globalTrackId"].as_str() == Some(track_id);
+    if is_current && let Some(connect) = core.connect() { connect.release_output(); }
     let mut transport = core.transport();
     if is_current {
         transport.generation += 1;
@@ -1217,12 +1291,13 @@ async fn command(InSession(core): InSession, Query(query): Query<ReadQuery>, Jso
             Ok(())
         }
         Command::Play | Command::Pause | Command::Toggle => {
-            let mut transport = core.transport();
             let playing = match command {
                 Command::Play => true,
                 Command::Pause => false,
-                _ => !transport.playing,
+                _ => !core.transport().playing,
             };
+            if playing && let Some(connect) = core.connect() { connect.release_output(); }
+            let mut transport = core.transport();
             let position = transport.position_now();
             transport.set_position(position);
             transport.playing = playing;
@@ -1531,6 +1606,13 @@ async fn step(core: &Core) -> Result<(), String> {
             if let Some(manager) = core.soloist(false) { provider!(manager.stop_playback()); manager.clear_effective_renderer(); }
             core.release_soloist();
         };
+    }
+    if let Some(connect) = core.connect() {
+        if connect.active_here() {
+            stop_soloist!();
+            return drive_connect(core, &mut io, &connect).await;
+        }
+        stop_connect_output(core, &mut io).await?;
     }
     let queue = core.queue().await;
     let (current, mut next) = current_and_next(&queue);
@@ -1993,6 +2075,94 @@ async fn step(core: &Core) -> Result<(), String> {
 
 /// Only an active native output can create a history entry. A warmed URL,
 /// failed output, or late completion report provides no proof of playback.
+async fn stop_connect_output(core: &Core, io: &mut OutputOperation<'_>) -> Result<(), String> {
+    let loaded = core.transport().connect_loaded.take();
+    if let Some(loaded) = loaded {
+        let _ = io.interruptible(core.endpoints.call(&loaded.output.endpoint_id, "pause_native_audio", json!({}))).await?;
+    }
+    Ok(())
+}
+
+async fn drive_connect(core: &Core, io: &mut OutputOperation<'_>, connect: &crate::connect::spotify::Connect) -> Result<(), String> {
+    let (normal, output, had_playing) = {
+        let mut transport = core.transport();
+        let playing = transport.playing;
+        if playing { transport.pause_for_connect(); }
+        transport.pending_play = None;
+        transport.pending_seek = None;
+        transport.queued_next = None;
+        transport.orphaned = None;
+        (transport.loaded.take(), transport.output.clone(), playing)
+    };
+    if had_playing { core.changed(); }
+    if let Some(normal) = normal {
+        let _ = io.interruptible(core.endpoints.call(&normal.endpoint_id, "pause_native_audio", json!({}))).await?;
+    }
+    pause_followers(core, io, true).await?;
+    let Some(source) = connect.audio_source() else {
+        return stop_connect_output(core, io).await;
+    };
+    let Some(output) = output else {
+        connect.pause_output("Choose an output in Ambra Devices for the main shared session".into());
+        return Ok(());
+    };
+    let endpoint = &output.endpoint_id;
+    let Some((status, .., instance)) = core.endpoints.status(endpoint).await else {
+        connect.pause_output(format!("Audio output {} is offline", output.endpoint_name));
+        return stop_connect_output(core, io).await;
+    };
+    if status["livePcmV1"] != true {
+        connect.pause_output("Choose a desktop output that supports live audio".into());
+        return stop_connect_output(core, io).await;
+    }
+    let url = source.url();
+    let previous_matches = core.transport().connect_loaded.as_ref().map(|loaded| {
+        (loaded.output == output && loaded.instance == instance, loaded.source == url)
+    });
+    match previous_matches {
+        Some((true, true)) => {
+            if status["currentSource"].as_str() == Some(url.as_str())
+                && (status["error"].is_string() || status["ended"] == true)
+            {
+                connect.pause_output("Spotify Connect audio was interrupted. Press Play to resume.".into());
+                stop_connect_output(core, io).await?;
+            }
+            return Ok(());
+        }
+        Some((false, true)) => {
+            stop_connect_output(core, io).await?;
+            connect.restart_output();
+            return Ok(());
+        }
+        Some((false, false)) => stop_connect_output(core, io).await?,
+        _ => {}
+    }
+    if !previous_matches.is_some_and(|(same_output, _)| same_output)
+        && let Err(error) = io.interruptible(core.endpoints.call(endpoint, "select_native_audio_device", json!({ "deviceId": output.device_id }))).await?
+    {
+        connect.pause_output(error);
+        return Ok(());
+    }
+    if !connect.allow_audio(&source, endpoint) {
+        if connect.audio_source().as_ref() == Some(&source) { connect.restart_output(); }
+        return Ok(());
+    }
+    // Record the target before sending the load so a superseding transfer can still pause it.
+    core.transport().connect_loaded = Some(ConnectOutput { output: output.clone(), source: url.clone(), instance });
+    match io.interruptible(core.endpoints.call(endpoint, "load_native_audio", json!({
+        "source": url,
+        "positionSeconds": source.position,
+        "autoplay": true,
+    }))).await? {
+        Ok(_) => connect.output_ready(),
+        Err(error) => {
+            connect.pause_output(error);
+            stop_connect_output(core, io).await?;
+        }
+    }
+    Ok(())
+}
+
 fn is_audible_report(status: &Value) -> bool {
     status["isPlaying"] == true
         && status["buffering"] != true
@@ -2305,6 +2475,7 @@ struct Stage {
 
 /// Every session this server runs. `main` always exists; the others are made and removed by apps.
 pub struct Sessions {
+    connect: OnceLock<Arc<crate::connect::spotify::Connect>>,
     state: Arc<UserState>,
     endpoints: Arc<Endpoints>,
     spotify_playback: Option<Arc<crate::soloist::Manager>>,
@@ -2343,6 +2514,7 @@ impl Sessions {
         let sessions = Arc::new(Self {
             state, endpoints, spotify_playback,
             soloist_owner: SyncMutex::new(None),
+            connect: OnceLock::new(),
             sessions: SyncMutex::new(Vec::new()),
             path,
             opened_at: Instant::now(),
@@ -2360,6 +2532,11 @@ impl Sessions {
             }
         }));
         sessions
+    }
+
+    pub(crate) fn attach_connect(&self, connect: Arc<crate::connect::spotify::Connect>) -> Arc<Core> {
+        let _ = self.connect.set(connect);
+        self.core(MAIN_SESSION).expect("main session")
     }
 
     fn list(&self) -> std::sync::MutexGuard<'_, Vec<(SessionInfo, Shared)>> {

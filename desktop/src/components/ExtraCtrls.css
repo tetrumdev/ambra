@@ -471,3 +471,31 @@
 
 .audioControlsError { color: var(--error-text); max-width: 260px; font-size: var(--text-caption); overflow-wrap: anywhere; }
 .audioControlsNote { color: #aaa; font-size: 11px; margin: 4px 8px; max-width: 260px; }
+
+.audioPanelSelector {
+    display: flex;
+    justify-content: center;
+    margin-bottom: var(--space-1);
+}
+
+.audioPanelSelector .settingsSegmented {
+    flex-wrap: nowrap;
+}
+
+.connectPlayback {
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-2) 8px 0;
+    border-top: 1px solid var(--border-subtle);
+    font-size: var(--text-control);
+}
+
+.connectPlayback .volumeSlider {
+    width: 100%;
+}
+
+.connectTransport {
+    display: flex;
+    justify-content: center;
+    gap: var(--space-2);
+}
