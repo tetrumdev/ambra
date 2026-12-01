@@ -136,9 +136,17 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
   const release = useCallback(() => { uncover.current(); setFalling(true); }, []);
   const recover = useCallback(() => { uncover.current = recede ? coverWithSheet() : () => {}; setFalling(false); }, [recede]);
 
+  // Rises once it knows its height: started earlier, it aims for the screen's height and jumps a
+  // frame later (and so does a row floating above it).
+  const risen = useRef(false);
+  const rise = () => {
+    // Closed before it ever measured: it stays down.
+    if (risen.current || closing.get()) return;
+    risen.current = true;
+    shown.set(withSpring(1, motion.sheetIn, done => { if (done) scheduleOnRN(setSettled, true); }));
+  };
   useEffect(() => {
     uncover.current = recede ? coverWithSheet() : () => {};
-    shown.set(withSpring(1, motion.sheetIn, done => { if (done) scheduleOnRN(setSettled, true); }));
     return () => { uncover.current(); cancelAnimation(shown); cancelAnimation(drag); };
   }, [shown, drag, recede]);
   const finish = useCallback(() => { uncover.current(); onClose(); }, [onClose]);
@@ -257,7 +265,8 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
   const content = useMemo(() => children(close), [children, close]);
   const maxHeight = screenHeight - insets.top - space.lg - reserve;
   return (
-    <View style={StyleSheet.absoluteFill}>
+    // Touches pass through wherever the sheet and its backdrop aren't, so a falling sheet never holds up the app.
+    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       <Animated.View pointerEvents={falling ? "none" : "auto"} style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]}>
         <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel={`Close ${label}`} onPress={dismiss} />
       </Animated.View>
@@ -266,7 +275,7 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
         accessibilityViewIsModal
         accessibilityLabel={label}
         onAccessibilityEscape={dismiss}
-        onLayout={event => height.set(event.nativeEvent.layout.height - OVERDRAW)}
+        onLayout={event => { height.set(event.nativeEvent.layout.height - OVERDRAW); rise(); }}
         style={[styles.sheet, tall ? { height: maxHeight + OVERDRAW } : { maxHeight: maxHeight + OVERDRAW }, { paddingBottom: insets.bottom + space.md + OVERDRAW, marginBottom: -OVERDRAW }, sheetStyle]}
       >
         {FROSTED && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.material, materialStyle]}><BlurView tint="dark" intensity={60} style={StyleSheet.absoluteFill} /></Animated.View>}

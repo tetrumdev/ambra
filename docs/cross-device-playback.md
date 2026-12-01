@@ -64,8 +64,13 @@ more than 150 ms lines it up again. Gapless song changes keep every output toget
 format, which reopens each device, starts the next song later by the group's longest resync
 delay on every output alike.
 
-Each output also counts the delay its platform reports after the samples leave the app: on
-macOS the I/O buffer, safety offset and device and stream latency; on Windows the stream latency.
+Each output times when its next sample is heard from the sound card's own clock: on macOS the
+render callback's time stamp plus the device and stream latency, on Windows the device position
+`IAudioClock` reports. The amount the device holds only changes once per period (5 to 10 ms), so
+timing from it alone left outputs a few milliseconds apart; it remains the fallback, with the
+delay the platform reports (on Linux, ALSA's delay). A phone starts on AVPlayer's host clock at
+an absolute time, so the wait for its main thread doesn't make it late, and keeps within a few
+milliseconds by playing up to 2% faster or slower, pitch-corrected, in steps of 0.1%.
 Delay inside a device that the app can't measure, such as Bluetooth or a receiver, is set per
 output as **Sync latency** in Settings → Outputs; that output then sends its audio that much earlier.
 An output joining a group that already plays prepares from where the group will be and joins

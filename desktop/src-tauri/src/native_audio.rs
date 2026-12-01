@@ -1341,7 +1341,12 @@ impl<O: AudioOutput> PlaybackEngine<O> {
     /// How long a sample that has left the device's queue takes to be heard: the delay the
     /// platform reports for the device, and the latency set for this output (a receiver, say).
     fn hearing_latency(&self) -> Duration {
-        self.device_latency + Duration::from_millis(u64::from(self.audio_settings.selected().latency_ms))
+        self.device_latency + self.set_latency()
+    }
+
+    /// The latency set for this output in its settings (a receiver, say).
+    fn set_latency(&self) -> Duration {
+        Duration::from_millis(u64::from(self.audio_settings.selected().latency_ms))
     }
 
     fn apply_sync(&mut self, command: SyncCommand) {
@@ -1429,6 +1434,7 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         let rate = f64::from(spec.sample_rate);
         let channels = spec.channels;
         let latency = self.hearing_latency();
+        let set_latency = self.set_latency();
         if self.pcm.is_empty() && self.decoder_ended {
             if let Some(sync) = self.sync.as_mut() { sync.aligned = true; }
             return Ok(false);
@@ -1444,6 +1450,11 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         }
         let queued = output.queued_frames()?;
         let head = self.position_base + self.rendered_frames as f64 / rate;
+        // Timed exactly where the platform can; otherwise from the queue and reported delay.
+        let (latency, queued) = match output.heard_in() {
+            Some(heard_in) => (heard_in + set_latency, 0),
+            None => (latency, queued),
+        };
         let lead = sync::lead_frames(&anchor, head, Instant::now(), latency, queued, spec.sample_rate);
         if lead > 0 {
             let frames = (lead as usize).min(GAIN_BLOCK_FRAMES);
@@ -2138,9 +2149,13 @@ impl<O: AudioOutput> PlaybackEngine<O> {
                 && let Some(anchor) = sync.anchor
                 && self.rendered_frames > queued_frames
             {
+                let set_latency = Duration::from_millis(u64::from(self.audio_settings.selected().latency_ms));
+                let heard = match output.heard_in() {
+                    Some(heard_in) => self.position_base + self.rendered_frames as f64 / f64::from(spec.sample_rate) - (heard_in + set_latency).as_secs_f64(),
+                    None => current_time - (self.device_latency + set_latency).as_secs_f64(),
+                };
                 let now = Instant::now();
-                let latency = (self.device_latency + Duration::from_millis(u64::from(self.audio_settings.selected().latency_ms))).as_secs_f64();
-                let error = current_time - latency - anchor.position_at(now);
+                let error = heard - anchor.position_at(now);
                 sync.trim.observe(error, now);
                 realign = error.abs() > sync::REALIGN_ABOVE;
                 sync_error_ms = sync.trim.error().map(|error| error * 1000.0);

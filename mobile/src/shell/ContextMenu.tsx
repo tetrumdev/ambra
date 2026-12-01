@@ -8,6 +8,7 @@ import { Icon, type IconName } from "../Icons";
 import { Sheet, SheetScrollView, type SheetMotion } from "../Sheet";
 import { colors, fill, fonts, radius, sizes, space, springs, textSize } from "../theme";
 import { Touchable, type Anchor, type Frame } from "../Touchable";
+import { morphY, useFluid } from "./fluid";
 
 export type MenuAction = { label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => void; section?: boolean };
 export type MenuRequest = {
@@ -127,8 +128,12 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
     // Until the sheet has measured itself, stay put rather than aim for the wrong place.
     if (h >= screen) return frame.y;
     const clear = Math.max(insets.top + space.sm, Math.min(frame.y, screen - h - frame.height - space.lg));
-    return frame.y + (clear - frame.y) * rise.get();
+    // Back on its row by the time the row shows again (`covering`), so the frames where both show
+    // have them in the same place rather than the copy still a few points above.
+    return frame.y + (clear - frame.y) * Math.min(1, Math.max(0, (rise.get() - 0.03) / 0.97));
   });
+  // Carried up and set down, it gives with its motion as the dragged row does (reorder.tsx).
+  const speed = useFluid(top);
   // Off the page, the copy stands exactly where the row is; it takes over only once it starts to rise.
   const live = useDerivedValue(() => lift.get() > 0.004 && !handedOff.get());
   // The row steps out a little after its copy appears and back a little before it goes, so for a
@@ -148,11 +153,12 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
       width: frame.width - 20 * l,
       borderRadius: radius.md * l,
       // Matches the carried row (reorder.tsx GROW and shadow), so either can take over from the other.
-      transform: [{ translateY: top.get() }, { scale: 1 + 0.06 * l }],
+      transform: [{ translateY: top.get() }, { scale: 1 + 0.06 * l }, ...morphY(speed.get(), 0.35 * l)],
       shadowOpacity: 0.8 * l,
       elevation: Math.round(20 * l),
       // The card's fill sets down with it, so the row it hands back to never pops out of a box.
-      backgroundColor: `rgba(18, 18, 18, ${l})`,
+      // Rounded: a tiny `l` prints as 1.2e-7, which isn't a valid color and crashes the native side.
+      backgroundColor: `rgba(18, 18, 18, ${Math.round(1000 * l) / 1000})`,
     };
   });
   const card = useAnimatedStyle(() => ({ borderRadius: radius.md * lift.get(), borderColor: `rgba(255, 255, 255, ${Math.round(140 * lift.get()) / 1000})` }));
