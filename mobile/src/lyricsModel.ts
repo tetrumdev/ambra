@@ -104,7 +104,7 @@ export function lyricBlocks(lyrics: TrackLyrics): LyricBlock[] {
       const key = voices.join("\n");
       const singer = ids.length > 1 && key !== leadVoices && kind !== "romanization" ? voices.map(id => lyrics.singers.find(singer => singer.id === id)?.name ?? `Voice ${ids.indexOf(id) + 1}`).join(" / ") : "";
       if (kind === "lead") leadVoices = key;
-      rows.push({ id, line, kind, alternate: line.singer ? ids.indexOf(line.singer) % 2 === 1 : false, singer, words: lyricWords(line, lyrics.language), until: rowHandoff(line, handoffs[index]) });
+      rows.push({ id, line, kind, alternate: line.singer ? ids.indexOf(line.singer) % 2 === 1 : false, singer, words: lyricWords(line, lyrics.language), until: kind === "background" ? Infinity : rowHandoff(line, handoffs[index]) });
     };
     const annotations = (line: LyricLine, prefix: string) => line.romanization.forEach((annotation, index) => add(annotationLine(annotation, line), `${prefix}-romanization-${index}`, "romanization"));
     add(source, String(index), "lead");

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import "./AppScrollbar.css";
 import { reducedMotion } from "../utils/reducedMotion";
-import { createSquish, overscrollOf } from "./scrollSquish";
+import { drawThumb, overscrollOf } from "./scrollSquish";
 
 type AppScrollbarProps = {
   scrollElement: HTMLElement | null;
@@ -48,9 +48,8 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
       const top = maximumScroll > 0
         ? (clamp(scrollElement.scrollTop, maximumScroll) / maximumScroll) * thumbTravel
         : 0;
-      squish.draw(thumb, top, thumbHeight, overscrollOf(scrollElement, maximumScroll));
+      drawThumb(thumb, top, thumbHeight, overscrollOf(scrollElement, maximumScroll));
     };
-    const squish = createSquish(() => updatePosition());
 
 
     const stopMotion = () => {
@@ -127,11 +126,8 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
         node && node !== scrollElement && node !== rail; node = node.parentElement) {
         if (node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY)) return;
       }
-      // Pushing on past an end presses the thumb into it.
-      if (event.deltaY > 0 ? scrollElement.scrollTop >= maximumScroll - 1 : scrollElement.scrollTop <= 0) {
-        squish.push(event.deltaY);
-        showActivity();
-      }
+      // Pushing on past an end still brings the scrollbar up.
+      if (event.deltaY > 0 ? scrollElement.scrollTop >= maximumScroll - 1 : scrollElement.scrollTop <= 0) showActivity();
       // Trackpad deltas already carry momentum; keep their native, direct response.
       // Fast gestures can exceed mouse-wheel deltas. Taking over midway cancels
       // the WebView's edge spring and clamps overscroll back to the boundary.
@@ -202,7 +198,6 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
 
     return () => {
       stopMotion();
-      squish.stop();
       finishDrag();
       cancelAnimationFrame(measureFrame);
       clearTimeout(idleTimer);

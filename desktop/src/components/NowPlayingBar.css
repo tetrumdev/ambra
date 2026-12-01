@@ -27,7 +27,7 @@
     position: absolute;
     inset: 0 0 -80px 0;
     z-index: 10;
-    pointer-events: none;
+    /* Catches clicks and hovers so nothing beneath the bar (the bigscreen queue, z-index 9) is reachable. */
     border-top: 1px solid rgba(122, 122, 122, 0.5);
 }
 
