@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ExtraCtrls } from "../src/components/ExtraCtrls";
+import { ConnectDevices } from "../src/components/ConnectDevices";
 import { AudioSettingsProvider, type AudioSettingsApi } from "../src/hooks/AudioSettingsContext";
 import { defaultAudioSettings } from "../src/utils/audioSettings";
 
@@ -93,4 +94,52 @@ test("scrolling the output-device list does not change volume or block scrolling
   host.querySelector(".volumeControlContainer")!.append(list);
   await act(async () => { expect(dispatchWheel(144, 0, list).defaultPrevented).toBe(false); });
   expect(saved).toEqual([]);
+});
+
+test("Spotify Connect displays the active device and uses server-confirmed transfer and pause state", async () => {
+  const oldFetch = globalThis.fetch;
+  const commands: unknown[] = [];
+  let activeDeviceId = "speaker";
+  let playing = true;
+  globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const command = JSON.parse(String(init.body));
+      commands.push(command);
+      if (command.type === "transfer") activeDeviceId = command.deviceId;
+      if (command.type === "pause") playing = false;
+      return new Response(null, { status: 204 });
+    }
+    return Response.json({
+      state: "ready",
+      devices: [
+        { id: "ambra", name: "Ambra", local: true, canTransfer: true },
+        { id: "speaker", name: "Speaker", local: false, canTransfer: true },
+        { id: "restricted", name: "Restricted", local: false, canTransfer: false },
+      ],
+      activeDeviceId,
+      playback: { title: "Track", positionMs: 6000, durationMs: 90000, playing, buffering: false },
+      error: null,
+    });
+  }) as typeof fetch;
+  try {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<ConnectDevices provider="spotify" connected />));
+    const button = (text: string) => [...host.querySelectorAll("button")].find(row => row.textContent === text)!;
+    expect(button("Speaker").getAttribute("aria-current")).toBe("true");
+    expect(button("Restricted").disabled).toBe(true);
+
+    await act(async () => button("Ambra").click());
+    expect(commands).toEqual([{ type: "transfer", deviceId: "ambra" }]);
+    expect(button("Ambra").getAttribute("aria-current")).toBe("true");
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Pause Spotify"]')!.click());
+    expect(commands.at(-1)).toEqual({ type: "pause" });
+    expect(host.querySelector('[aria-label="Play Spotify"]')).not.toBeNull();
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    globalThis.fetch = oldFetch;
+  }
 });
