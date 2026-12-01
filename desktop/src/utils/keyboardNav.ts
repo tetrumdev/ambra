@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useRef } from "react";
-import { isTypingTarget } from "./keyboard";
+import { isTypingTarget, SIDEBAR_ROOT } from "./keyboard";
 import { matchingShortcut, shortcutDefinition, shortcutIds } from "./shortcuts";
 
 /** Everything a list cursor can rest on. */
@@ -269,7 +269,6 @@ export function installPointerCursor() {
 
 // The sidebar's own stops: its pages, playlists, dropdowns and buttons, and the filter when shown.
 const SIDEBAR_ITEMS = ".sidebarFilterInput, .sidebarBtn, .sidebarPlaylistGroup > summary, #createPlaylistBtn";
-export const SIDEBAR_ROOT = "#sidebarMain, .settingsSidebar";
 
 export function sidebarRoot(container: Element | null | undefined) {
   return container?.querySelector<HTMLElement>(SIDEBAR_ROOT) ?? null;

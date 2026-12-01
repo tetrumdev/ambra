@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { acceptsPlaybackShortcut } from "../utils/keyboard";
-import { actOnCursor, flashItem, installPointerCursor, moveCursor, moveSidebar, SIDEBAR_ROOT } from "../utils/keyboardNav";
+import { acceptsPlaybackShortcut, SIDEBAR_ROOT } from "../utils/keyboard";
+import { actOnCursor, flashItem, installPointerCursor, moveCursor, moveSidebar } from "../utils/keyboardNav";
 import { announceShortcut, matchesShortcut, matchingShortcut } from "../utils/shortcuts";
 import { enterView } from "../utils/viewMotion";
 import { useStableCallback } from "./useStableCallback";
