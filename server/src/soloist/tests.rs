@@ -28,6 +28,8 @@ pub(crate) fn manager(directory: &Path, ready: bool) -> Arc<Manager> {
         effective_renderer: RwLock::new(None),
         capture_error: RwLock::new(None),
         active: SyncMutex::new(None),
+        preload: SyncMutex::new(None),
+        playback_lease: SyncMutex::new(Weak::new()),
         shutdown: CancellationToken::new(),
         test_ready: ready,
     })
@@ -151,11 +153,32 @@ async fn live_reservations_cancel_old_generations_and_handoffs() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn preload_profile_copies_pairing_and_removes_its_private_files() {
+    let root = tempfile::tempdir().unwrap();
+    let manager = manager(root.path(), true);
+    let user = Path::new("settings/Users/fixture-user");
+    std::fs::create_dir_all(manager.paths.session.join(user)).unwrap();
+    std::fs::write(manager.paths.session.join(user).join("prefs"), "fixture").unwrap();
+    std::fs::write(manager.paths.session.join(".device_id"), "fixture-device").unwrap();
+    std::fs::write(manager.paths.session.join("ws.port"), "12345").unwrap();
+    let (paths, profile) = runtime::preload_profile(&manager.paths).unwrap();
+    assert_eq!(std::fs::read_to_string(paths.session.join(user).join("prefs")).unwrap(), "fixture");
+    assert!(!paths.session.join(".device_id").exists());
+    assert!(!paths.session.join("ws.port").exists());
+    assert!(std::fs::read_dir(&paths.cache).unwrap().next().is_none());
+    let path = profile.path().to_owned();
+    drop(profile);
+    assert!(!path.exists());
+    assert!(manager.paths.session.join(user).join("prefs").exists());
+}
+
 #[tokio::test]
 async fn bounded_body_backpressure_and_disconnect_cancel_producer() {
     let (sender, receiver) = mpsc::channel(8);
     let cancel = CancellationToken::new();
     let body = LiveBody {
+        finished: Arc::default(),
         receiver,
         cancel: cancel.clone(),
     };
@@ -262,7 +285,7 @@ async fn native_pairing_persists_across_restart_update_and_sign_out() {
     let build = binary::inspect(&binary).await.unwrap();
     assert!(!build.expired(binary::now()));
     crate::server_config::write_private(&manager.paths.key, key.expose().as_bytes()).unwrap();
-    let mut runtime = runtime::Runtime::new(&manager.paths).unwrap();
+    let mut runtime = runtime::Runtime::new(Arc::new(manager.paths.lock().unwrap()));
     runtime.pair(&binary, &key, &manager.paths).await.unwrap();
     runtime.close().await;
     drop(runtime);
@@ -326,7 +349,7 @@ async fn native_pairing_persists_across_restart_update_and_sign_out() {
 async fn native_expired_process_has_specific_exit_code_and_no_restart() {
     let root = directory();
     let manager = manager(&root, false);
-    let mut runtime = runtime::Runtime::new(&manager.paths).unwrap();
+    let mut runtime = runtime::Runtime::new(Arc::new(manager.paths.lock().unwrap()));
     let error = runtime
         .pair(
             &fixture(),
@@ -346,7 +369,7 @@ async fn native_expired_process_has_specific_exit_code_and_no_restart() {
 async fn invalid_key_diagnostic_survives_exit_without_a_newline() {
     let root = directory();
     let manager = manager(&root, false);
-    let mut runtime = runtime::Runtime::new(&manager.paths).unwrap();
+    let mut runtime = runtime::Runtime::new(Arc::new(manager.paths.lock().unwrap()));
     let error = runtime
         .pair(
             &fixture(),

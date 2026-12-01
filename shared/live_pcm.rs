@@ -1,13 +1,17 @@
-//! Ambra live PCM protocol v1. Shared by the server and desktop decoder.
+//! Ambra live capture framing. Shared by the server and desktop decoder.
 //! HTTP is nonseekable; a stream is consumed once. Only an explicit END frame means success.
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read};
 
 pub const MIME: &str = "application/vnd.ambra.pcm";
+pub const FLAC_MIME: &str = "application/vnd.ambra.flac";
 pub const MAGIC: &[u8; 8] = b"AMBPCM1\n";
 pub const MAX_CHUNK: usize = 32768;
 pub const FRAME_BYTES: usize = 8;
 pub const BYTES_PER_SECOND: usize = 44_100 * FRAME_BYTES;
+// STREAMINFO (including its metadata block header) precedes the framed audio packets.
+pub const FLAC_STREAMINFO_BYTES: usize = 38;
+const MAX_FLAC_CHUNK: usize = MAX_CHUNK + 64;
 const ERROR: u32 = u32::MAX;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -44,7 +48,10 @@ pub struct StreamInfo {
 }
 impl StreamInfo {
     pub fn validate(&self) -> io::Result<()> {
-        if self.format != Format::default()
+        if !matches!(self.format.codec.as_str(), "pcm" | "flac")
+            || self.format.sample_format != "s32le"
+            || self.format.sample_rate != 44_100
+            || self.format.channels != 2
             || self.source_format_verified
             || self.stream_id.len() != 32
             || !self.stream_id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -89,9 +96,18 @@ pub fn audio_frame(pcm: &[u8]) -> io::Result<Vec<u8>> {
     if pcm.is_empty() || pcm.len() > MAX_CHUNK || !pcm.len().is_multiple_of(FRAME_BYTES) {
         return Err(invalid("Invalid live PCM sample frame alignment"));
     }
-    let mut bytes = (pcm.len() as u32).to_le_bytes().to_vec();
-    bytes.extend_from_slice(pcm);
-    Ok(bytes)
+    Ok(packet(pcm))
+}
+pub fn flac_frame(flac: &[u8]) -> io::Result<Vec<u8>> {
+    if flac.is_empty() || flac.len() > MAX_FLAC_CHUNK {
+        return Err(invalid("Invalid live FLAC packet size"));
+    }
+    Ok(packet(flac))
+}
+fn packet(payload: &[u8]) -> Vec<u8> {
+    let mut bytes = (payload.len() as u32).to_le_bytes().to_vec();
+    bytes.extend_from_slice(payload);
+    bytes
 }
 pub fn end_frame() -> Vec<u8> {
     0_u32.to_le_bytes().to_vec()
@@ -103,7 +119,7 @@ pub fn error_frame(message: &str) -> Vec<u8> {
     bytes.extend_from_slice(message.as_bytes());
     bytes
 }
-pub fn read_frame(reader: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
+pub fn read_frame(reader: &mut impl Read, flac: bool) -> io::Result<Option<Vec<u8>>> {
     let length = read_length(reader)?;
     if length == 0 {
         return Ok(None);
@@ -120,8 +136,10 @@ pub fn read_frame(reader: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
         ));
     }
     let length = length as usize;
-    if length > MAX_CHUNK || !length.is_multiple_of(FRAME_BYTES) {
-        return Err(invalid("Invalid live PCM sample frame alignment"));
+    if (flac && length > MAX_FLAC_CHUNK)
+        || (!flac && (length > MAX_CHUNK || !length.is_multiple_of(FRAME_BYTES)))
+    {
+        return Err(invalid("Invalid live audio packet size or alignment"));
     }
     let mut bytes = vec![0; length];
     reader.read_exact(&mut bytes)?;
@@ -148,16 +166,16 @@ mod tests {
         let mut bytes = audio_frame(&pcm).unwrap();
         bytes.extend(end_frame());
         let mut reader = &bytes[..];
-        assert_eq!(read_frame(&mut reader).unwrap(), Some(pcm));
-        assert_eq!(read_frame(&mut reader).unwrap(), None);
-        assert!(read_frame(&mut &[][..]).is_err());
+        assert_eq!(read_frame(&mut reader, false).unwrap(), Some(pcm));
+        assert_eq!(read_frame(&mut reader, false).unwrap(), None);
+        assert!(read_frame(&mut &[][..], false).is_err());
         assert!(audio_frame(&[1, 2, 3]).is_err());
         assert!(
-            read_frame(&mut &error_frame("Stream interrupted")[..])
+            read_frame(&mut &error_frame("Stream interrupted")[..], false)
                 .unwrap_err()
                 .to_string()
                 .contains("Stream interrupted")
         );
-        assert!(read_frame(&mut &(MAX_CHUNK as u32 + 8).to_le_bytes()[..]).is_err());
+        assert!(read_frame(&mut &(MAX_CHUNK as u32 + 8).to_le_bytes()[..], false).is_err());
     }
 }

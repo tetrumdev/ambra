@@ -27,9 +27,12 @@ A valid existing build remains usable while its replacement downloads.
 
 The renderer stays pinned during an active stream. Capability improvements apply at the
 next track or playback initialization boundary, including seek, resume, and output restart.
-Outputs without live PCM support use librespot. While optional lossless is enabled,
-Spotify tracks are not speculatively preloaded, so the server can select quality at each
-track boundary. Ordinary playback retains preloading when lossless support is disabled.
+Outputs without live capture support use librespot. On a compatible desktop output,
+Ambra prepares the next Spotify track during the last eight seconds of a Soloist track.
+The output keeps its device stream open and hands off to the prepared track in the
+same audio format. Ambra advances its queue when the output reports the new track.
+If preparation fails or runs late, Ambra loads the next track at the boundary.
+Pausing, seeking, skipping, or changing the upcoming track cancels stale preparation.
 
 A live load or capture failure stops the old renderer and retries through the existing
 session using librespot and the saved position. This preserves the generation, queue,
@@ -209,8 +212,13 @@ must still be performed on a Windows server; compilation is not playback evidenc
 
 All capture implementations remain under `server/src/soloist/capture/`. The shared interface
 covers initialization, process targeting, route verification, bounded reads, cancellation,
-and cleanup. The framed PCM protocol remains unchanged: S32LE 44,100 Hz stereo, bounded
-32 KiB frames, explicit END/error, one authorized output consumer, no range seeking or recording.
+and cleanup. Updated desktop outputs negotiate FLAC packets over the existing live framing.
+FLAC compresses all 32 captured bits at 44,100 Hz and two channels. Existing clients
+can still request framed PCM. Both formats use bounded packets, explicit END/error, and
+one authorized output consumer per stream. Seeking creates a fresh stream.
+Preloading uses one extra isolated Soloist worker, a bounded memory queue, and a
+temporary private profile with a 100 MB Soloist cache limit. Ambra removes the profile
+when the worker exits or preparation is cancelled.
 Other client outputs retain their existing lossy transport. Client volume and DSP remain local.
 
 ## Distribution and forwarding restrictions

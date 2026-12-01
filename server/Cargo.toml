@@ -21,6 +21,8 @@ librespot-core = "0.8.0"
 librespot-metadata = "0.8.0"
 librespot-oauth = "0.8.0"
 librespot-protocol = "0.8.0"
+oxideav-core = "0.1"
+oxideav-flac = "0.0.11"
 protobuf = "3.7"
 qbz-models = { path = "vendor/qbz/qbz-models" }
 qbz-qobuz = { path = "vendor/qbz/qbz-qobuz" }
