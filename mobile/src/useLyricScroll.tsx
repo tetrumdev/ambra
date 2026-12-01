@@ -4,9 +4,6 @@ import Animated, { scrollTo, useAnimatedReaction, useAnimatedRef, useFrameCallba
 import { scheduleOnRN } from "react-native-worklets";
 import { advanceLyricScrollMotion, estimatedCell, lyricRipple, openLyricPause, lyricScrollSettled, lyricScrollTarget, type LyricScrollGoal, type LyricScrollMotion } from "./lyricsAnimation";
 import type { LyricBlock } from "./lyricsModel";
-// TEMPORARY lyric-jump diagnostics (remove once the line-change jump is found).
-import { diag } from "./diagnostics";
-const logScroll = (event: string, fields: Record<string, unknown>) => diag(`lyrics.${event}`, fields);
 
 // Use RN's cell renderer API so measured content coordinates include wrapping and singer labels.
 /** The room an instrumental break's dots take while it plays. */
@@ -112,7 +109,6 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
     if (!following) { appliedEpoch.set(-1); scrolled.set(-1); return; }
     const offset = motion.get().offset;
     if (appliedEpoch.get() !== next.epoch) {
-      scheduleOnRN(logScroll, "scroll_to", { to: offset, goal: next.offset, nativeBefore: nativeOffset.get(), focus: next.focus, epoch: next.epoch, snap: next.snap });
       appliedEpoch.set(next.epoch);
       if (!aligned.get()) aligned.set(true);
     }
@@ -139,7 +135,6 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
       if (retry.current || target.current.attempts >= 40) return;
       // Let FlatList render the distant row before the ripple controller claims the scroll offset.
       goal.set({ offset: 0, focus: -1, origin: -1, epoch: -1, snap: true });
-      logScroll("scroll_to_index", { focus: state.focus, measured: measure.current.size });
       list.current?.scrollToIndex({ index: state.focus, animated: false, viewPosition: 0.43 });
       return;
     }
@@ -154,7 +149,6 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
     const direction = Math.sign(next - last.previousOffset);
     const origin = last.previousFocus < 0 ? state.focus : direction >= 0 ? Math.min(last.previousFocus, state.focus) : Math.max(last.previousFocus, state.focus);
     goal.set({ offset: next, focus: state.focus, origin, epoch: ++last.epoch, snap: last.force || last.epoch === 1 || state.reduced });
-    logScroll("goal", { focus: state.focus, offset: next, previousOffset: last.previousOffset, previousFocus: last.previousFocus, top: cell.top, measured: measure.current.has(state.focus), anchor, wrapped, height: state.height, content: content.current, epoch: last.epoch, force: last.force });
     last.force = false;
     last.previousFocus = state.focus;
     last.previousOffset = next;
@@ -169,17 +163,12 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
   }, [align]);
   useEffect(() => () => cancelAnimationFrame(alignFrame.current), []);
   const record = useCallback((index: number, top: number | null, height: number) => {
-    if (top === null) { logScroll("cell_gone", { index }); measure.current.delete(index); return; }
-    const before = measure.current.get(index);
-    if (before && (Math.abs(before.top - top) > 1 || Math.abs(before.height - height) > 1)) logScroll("cell_moved", { index, top, height, topBefore: before.top, heightBefore: before.height, focus: latest.current.focus });
+    if (top === null) { measure.current.delete(index); return; }
     measure.current.set(index, { top, height });
     alignSoon();
   }, [alignSoon]);
-  const contentSize = useCallback((_width: number, height: number) => { if (Math.abs(height - content.current) > 1) logScroll("content", { height, before: content.current }); content.current = height; alignSoon(); }, [alignSoon]);
-  useEffect(() => {
-    logScroll("running", { running, following });
-    if (running) target.current.force = true;
-  }, [running]); // eslint-disable-line react-hooks/exhaustive-deps
+  const contentSize = useCallback((_width: number, height: number) => { content.current = height; alignSoon(); }, [alignSoon]);
+  useEffect(() => { if (running) target.current.force = true; }, [running]);
   useEffect(() => {
     const paint = requestAnimationFrame(align);
     return () => cancelAnimationFrame(paint);
@@ -189,7 +178,6 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
   useEffect(() => () => { if (retry.current) clearTimeout(retry.current); }, []);
   const failed = useCallback((info: { index: number; averageItemLength: number }) => {
     if (!latest.current.running || !latest.current.following || target.current.index !== info.index || target.current.attempts++ >= 40) return;
-    logScroll("index_failed", { index: info.index, average: info.averageItemLength });
     list.current?.scrollToOffset({ offset: Math.max(0, info.averageItemLength * info.index - latest.current.height * 0.43), animated: false });
     if (retry.current) clearTimeout(retry.current);
     retry.current = setTimeout(() => { retry.current = null; align(); }, 120);

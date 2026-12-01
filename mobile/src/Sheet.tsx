@@ -131,8 +131,10 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
   /** This drag belongs to the list: it started scrolled down, or scrolled it. */
   const scrolling = useSharedValue(false);
   const uncover = useRef<() => void>(() => {});
-  const release = useCallback(() => uncover.current(), []);
-  const recover = useCallback(() => { uncover.current = recede ? coverWithSheet() : () => {}; }, [recede]);
+  /** Let go and on its way out: touches pass through the fading backdrop to the app at once. */
+  const [falling, setFalling] = useState(false);
+  const release = useCallback(() => { uncover.current(); setFalling(true); }, []);
+  const recover = useCallback(() => { uncover.current = recede ? coverWithSheet() : () => {}; setFalling(false); }, [recede]);
 
   useEffect(() => {
     uncover.current = recede ? coverWithSheet() : () => {};
@@ -250,12 +252,13 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
   }));
 
   // `close` only runs from events; the compiler can't tell that a render-prop won't call it now.
+  // Memoized so the sheet's own state (settling, falling) never rebuilds a long list inside it.
   // eslint-disable-next-line react-hooks/refs
-  const content = children(close);
+  const content = useMemo(() => children(close), [children, close]);
   const maxHeight = screenHeight - insets.top - space.lg - reserve;
   return (
     <View style={StyleSheet.absoluteFill}>
-      <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]}>
+      <Animated.View pointerEvents={falling ? "none" : "auto"} style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]}>
         <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel={`Close ${label}`} onPress={dismiss} />
       </Animated.View>
       {behind?.(sheetMotion)}

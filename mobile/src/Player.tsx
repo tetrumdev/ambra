@@ -44,7 +44,6 @@ import { StatusDot } from "./StatusDot";
 import { AlbumCover } from "./AlbumCover";
 import { Artwork } from "./Artwork";
 import { LyricsView } from "./LyricsView";
-import { diag } from "./diagnostics";
 import { prefetchLyrics } from "./useLyrics";
 import { playerTiming } from "./playerMotion";
 import { Progress } from "./Progress";
@@ -288,10 +287,12 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     expansion.set(withSpring(open ? 1 : 0, { ...sheetSpring, velocity: event.canceled ? 0 : -event.velocityY / travel }));
     if (open !== wasOpen) scheduleOnRN(commitExpanded, open);
   };
-  const gesturesEnabled = !queueOpen && !outputOpen;
+  // A sheet over the player takes its own touches (its backdrop stops the rest), so the player's
+  // gestures stay enabled and answer the moment a closing sheet lets go, not when it's unmounted.
+  const covered = queueOpen || outputOpen;
   // The Worklets Babel plugin cannot transform spreads in gesture-hook objects.
   const pan = usePanGesture({
-    enabled: gesturesEnabled && !(lyricsOpen && expanded),
+    enabled: !(lyricsOpen && expanded),
     activeOffsetY: [-10, 10],
     failOffsetX: [-20, 20],
     onActivate: onExpandActivate,
@@ -299,7 +300,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     onDeactivate: onExpandDeactivate,
   });
   const headerPan = usePanGesture({
-    enabled: gesturesEnabled && lyricsOpen && expanded,
+    enabled: lyricsOpen && expanded,
     activeOffsetY: [-10, 10],
     failOffsetX: [-20, 20],
     onActivate: onExpandActivate,
@@ -319,8 +320,6 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const [lastTrack, setLastTrack] = useState(track);
   if (track && track !== lastTrack) setLastTrack(track);
   const lyricTrack = track ?? lastTrack;
-  // TEMPORARY lyric-jump diagnostics: what empties the song while lyrics are open.
-  useEffect(() => { if (!track && lastTrack) diag("lyrics.track_gone", { had: lastTrack.globalId, view: !!view }); }, [track, lastTrack, view]);
   // Shown at once, and kept until the session says the same (or gives up on it): an answer that
   // still has the old state, or a position report on the way, would flick the button back.
   const [wanted, setWanted] = useState<boolean | null>(null);
@@ -443,7 +442,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     skipX.set(withSpring(direction * reach, { ...springs.settle, velocity: event.velocityX }));
     scheduleOnRN(commitSkip, direction, armed !== 0);
   };
-  const skipEnabled = !disabled && gesturesEnabled;
+  const skipEnabled = !disabled;
   // One gesture per place it's attached: the mini-player, and the open player's cover.
   const miniSkip = usePanGesture({
     enabled: skipEnabled && !expanded,
@@ -649,7 +648,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
         </Animated.View>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderTopLeftRadius: screenCornerRadius, borderTopRightRadius: screenCornerRadius, overflow: "hidden" }, swirlStyle]}>
           {/* Darkened like the desktop lyrics view, and more behind the white controls. */}
-          <Swirl track={track} playing={playing && restingOpen} darkened />
+          <Swirl track={track} playing={playing && restingOpen && !covered} darkened />
         </Animated.View>
         <GestureDetector gesture={pan}>
           <Animated.View collapsable={false} style={[styles.surface, surfaceStyle]} onAccessibilityEscape={expanded ? closePlayer : undefined}>
@@ -681,7 +680,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
               </Animated.View>
             ))}
             <Animated.View pointerEvents={expanded && lyricsOpen ? "auto" : "none"} accessibilityElementsHidden={!expanded || !lyricsOpen} importantForAccessibility={expanded && lyricsOpen ? "auto" : "no-hide-descendants"} style={[styles.lyrics, { top: layout.lyricsTop, width, height: layout.lyricsHeight }, lyricsStyle]}>
-              {lyricsMounted && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && gesturesEnabled} height={layout.lyricsHeight} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
+              {lyricsMounted && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && !covered} height={layout.lyricsHeight} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
             </Animated.View>
             <Animated.View pointerEvents={expanded ? "box-none" : "none"} accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.details, { width, height }, detailStyle]}>
               {/* The cover itself: tap to play or pause, swipe to skip, hold for the song's menu. */}
