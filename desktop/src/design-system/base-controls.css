@@ -126,8 +126,9 @@ input[data-smooth-caret] {
 }
 
 /* Only the artwork scales. The button's hit area stays full size. */
+:where(#volumeBtn) > #volumeImg,
 :where(
-    .uiIconButton, #volumeBtn, #queueBtn, .xContainer, .sidebarPlaylistActions,
+    .uiIconButton, #queueBtn, .xContainer, .sidebarPlaylistActions,
     .searchResultMenuButton, .trackCollectionMenuTrigger, .trackPlayButton,
     .songMenuButton, .columnPickerButton, .pageHistoryControls button, .searchExpandButton, .bigscreenViewButton
 ) > :is(img, svg) {
