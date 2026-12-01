@@ -202,6 +202,10 @@ int32_t ambra_tap_check(AmbraTap *tap, uint32_t pid) {
 void ambra_tap_deliver(AmbraTap *tap) {
     atomic_store_explicit(&tap->delivering, true, memory_order_release);
 }
+int32_t ambra_tap_finish(AmbraTap *tap) {
+    atomic_store_explicit(&tap->delivering, false, memory_order_release);
+    return atomic_load_explicit(&tap->failure, memory_order_acquire);
+}
 size_t ambra_tap_read(AmbraTap *tap, uint8_t *destination, size_t capacity) {
     size_t consumed = atomic_load_explicit(&tap->consumed, memory_order_relaxed);
     size_t written = atomic_load_explicit(&tap->written, memory_order_acquire);

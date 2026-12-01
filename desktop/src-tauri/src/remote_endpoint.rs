@@ -464,6 +464,7 @@ async fn report(agent: std::sync::Arc<Agent>) {
         // stalled tunnel, say) is then placed when it was true, not when it finally arrived.
         body["sampledAtMs"] = json!(monotonic_ms());
         status["livePcmV1"] = Value::Bool(true);
+        status["liveFlacV1"] = Value::Bool(true);
         // Can play in step with other outputs (`native_audio/sync.rs`).
         status["syncV1"] = Value::Bool(true);
         // Can play several of this computer's outputs at once (`satellite` in commands).

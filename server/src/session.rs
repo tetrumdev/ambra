@@ -16,7 +16,7 @@
 //! a controller's window being open; losing the selected audio output pauses the session.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex as SyncMutex, OnceLock, Weak, atomic::{AtomicBool, Ordering}},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -40,6 +40,7 @@ const HISTORY_KEY: &str = "ambra.listening-history.v1";
 const MAX_QUEUE_HISTORY: usize = 100;
 /// Previous restarts the song once it has played this long, as players do.
 const RESTART_AFTER_SECONDS: f64 = 3.0;
+const SOLOIST_PRELOAD_LEAD_SECONDS: f64 = 8.0;
 const TICK: Duration = Duration::from_millis(250);
 const MAX_WAIT_SECONDS: u64 = 30;
 const TRANSPORT_FILE: &str = "transport.v1.json";
@@ -90,6 +91,8 @@ struct Transport {
     loaded: Option<Loaded>,
     failed_live_load: Option<Loaded>,
     queued_next: Option<Option<String>>,
+    /// Revoked live sources the output could have started before it saw a queue edit.
+    revoked_preloads: VecDeque<String>,
     pending_play: Option<bool>,
     pending_seek: Option<f64>,
     /// The loaded song whose play has been counted, so each start counts once.
@@ -1531,6 +1534,7 @@ async fn step(core: &Core) -> Result<(), String> {
     }
     let queue = core.queue().await;
     let (current, mut next) = current_and_next(&queue);
+    let upcoming = queue["upcoming"].as_array().and_then(|items| items.first()).and_then(|item| track_of(&queue, item));
     let Some(output) = core.transport().output.clone() else {
         stop_soloist!();
         return Ok(());
@@ -1673,11 +1677,75 @@ async fn step(core: &Core) -> Result<(), String> {
             return Ok(());
         }
         if live {
+            let next_spotify = upcoming.filter(|track| track["provider"] == "spotify")
+                .and_then(|track| track["providerTrackId"].as_str().map(|id| (id, track)));
+            let (next_report, queued_live) = {
+                let transport = core.transport();
+                let queued = transport.queued_next.as_ref().and_then(|source| source.as_deref())
+                    .filter(|source| source.starts_with("/api/playback/live/"));
+                let report = if pinned == Some(true)
+                    && transport.report_after.is_none_or(|after| reported_at >= after)
+                {
+                    status["currentSource"].as_str().filter(|source|
+                        Some(*source) == queued || transport.revoked_preloads.iter().any(|revoked| revoked == *source))
+                } else { None };
+                (report.map(str::to_owned), queued.is_some())
+            };
+            if let Some(reported) = next_report {
+                if let Some((id, upcoming)) = next_spotify
+                    && let Some(canonical) = source_of(upcoming)
+                    && provider!(manager.promote_preload(&reported, id, generation + 1, &endpoint))
+                {
+                    core.step_queue(QueueStep::Advance).await?;
+                    let count = is_audible_report(&status);
+                    {
+                        let mut transport = core.transport();
+                        transport.generation += 1;
+                        transport.loaded = Some(Loaded { endpoint_id: endpoint.clone(), endpoint_instance: endpoint_instance.clone(), device_id: output.device_id.clone(),
+                            source: reported, track_source: canonical.clone(), live: true, generation: transport.generation });
+                        transport.queued_next = None;
+                        transport.revoked_preloads.clear();
+                        transport.set_position(status["currentTime"].as_f64().unwrap_or(0.0));
+                        transport.duration = upcoming["durationSeconds"].as_f64().unwrap_or(0.0);
+                        transport.buffering = !count;
+                        if count { transport.counted = Some((canonical, transport.generation)); }
+                    }
+                    if count { core.record_play(upcoming.clone()).await; }
+                    core.changed();
+                    return Ok(());
+                }
+                // The output crossed the boundary while Ambra's next queue entry changed.
+                // The old song finished. Load the queue's actual next entry from its start.
+                let _ = remote!(core.endpoints.call(&endpoint, "pause_native_audio", json!({})));
+                provider!(manager.stop_playback());
+                let moved = core.step_queue(QueueStep::AdvanceOrFinish).await?
+                    .is_some_and(|patch| !patch.current.is_null());
+                let mut transport = core.transport();
+                transport.loaded = None;
+                transport.queued_next = None;
+                transport.revoked_preloads.clear();
+                transport.generation += 1;
+                transport.set_position(0.0);
+                transport.playing = moved;
+                transport.buffering = moved;
+                core.changed();
+                return Ok(());
+            }
             match provider!(manager.reserve(track["providerTrackId"].as_str().ok_or("Spotify track ID is missing")?, generation, &endpoint, position, track["durationSeconds"].as_f64().unwrap_or(0.0), seek || restarted)) {
                 Ok(info) => {
                     live_position = Some(info.start_position_seconds);
                     source = crate::soloist::Manager::live_source(&info);
-                    next = None;
+                    // Start close enough to the boundary to keep the warm stream bounded,
+                    // and only after the output has begun playing this exact live reservation.
+                    let near_end = status["currentSource"].as_str() == Some(source.as_str())
+                        && is_audible_report(&status)
+                        && status["currentTime"].as_f64().is_some_and(|position|
+                            info.duration_seconds > 0.0 && info.duration_seconds - position <= SOLOIST_PRELOAD_LEAD_SECONDS);
+                    let same_reservation = core.transport().loaded.as_ref().is_some_and(|loaded| loaded.source == source);
+                    let warm = next_spotify.filter(|_| status["liveFlacV1"] == true && (near_end || (queued_live && same_reservation)))
+                        .map(|(id, track)| (id, track["durationSeconds"].as_f64().unwrap_or(0.0)));
+                    next = provider!(manager.set_preload(&source, warm, generation + 1, &endpoint))
+                        .as_ref().map(crate::soloist::Manager::live_source);
                 },
                 Err(_) => {
                     // Reserve failed before a stream opened. Stop the old renderer before fallback.
@@ -1694,7 +1762,7 @@ async fn step(core: &Core) -> Result<(), String> {
         if !live { provider!(manager.stop_playback()); }
         if !spotify { core.release_soloist(); }
         // Optional lossless resolves its renderer at the next-track boundary.
-        if manager.lossless_enabled() && queue["upcoming"].as_array().and_then(|items| items.first()).and_then(|item| track_of(&queue, item)).is_some_and(|track| track["provider"] == "spotify") { next = None; }
+        if !live && manager.lossless_enabled() && upcoming.is_some_and(|track| track["provider"] == "spotify") { next = None; }
     }
 
     let (wanted, needs_device, position, autoplay, needs_load) = {
@@ -1748,6 +1816,7 @@ async fn step(core: &Core) -> Result<(), String> {
             transport.loaded = Some(wanted);
             transport.orphaned = None;
             transport.queued_next = Some(next.clone());
+            transport.revoked_preloads.clear();
             transport.pending_play = None;
             transport.pending_seek = None;
             transport.duration = duration;
@@ -1803,7 +1872,12 @@ async fn step(core: &Core) -> Result<(), String> {
     }
     if queued_next.as_ref() != Some(&next) {
         remote!(core.endpoints.call(&endpoint, "queue_native_audio", json!({ "source": next, "expectedSource": source })))?;
-        core.transport().queued_next = Some(next.clone());
+        let mut transport = core.transport();
+        if live && let Some(revoked) = queued_next.flatten().filter(|url| url.starts_with("/api/playback/live/")) {
+            if transport.revoked_preloads.len() == 8 { transport.revoked_preloads.pop_front(); }
+            transport.revoked_preloads.push_back(revoked);
+        }
+        transport.queued_next = Some(next.clone());
     }
     if synced {
         drive_followers(core, &mut io, &source, &next).await?;
@@ -1822,7 +1896,7 @@ async fn step(core: &Core) -> Result<(), String> {
     }
     let playing_source = status["currentSource"].as_str().map(str::to_owned);
     // The output moved on to the queued song by itself, without a gap.
-    if playing_source.is_some() && playing_source == next && next.as_deref() != Some(source.as_str()) {
+    if !live && playing_source.is_some() && playing_source == next && next.as_deref() != Some(source.as_str()) {
         core.step_queue(QueueStep::Advance).await?;
         let count = {
         let mut transport = core.transport();
@@ -3553,6 +3627,44 @@ mod driver_tests {
         }
         panic!("no fresh live source");
     }
+
+    #[tokio::test]
+    async fn soloist_preloads_near_end_and_adopts_the_audible_next_stream() {
+        let h = Harness::start_backend(true).await;
+        let queued = json!({ "version": 1, "history": [], "current": item("a"), "upcoming": [item("b")], "tracks": [
+            spotify_track("a", "0123456789abcdefghijkl"), spotify_track("b", "abcdefghijkl0123456789")
+        ] });
+        h.post("/api/session/command", json!({ "action": "output", "output": { "endpointId": "desk", "deviceId": "spk", "endpointName": "Desk", "deviceName": "Speakers" } })).await;
+        h.post("/api/session/queue", json!({ "queue": queued, "base": 0, "playTrackId": "a" })).await;
+        let first = latest_live(&h, None).await;
+        let report = |source: &str, position| json!({
+            "currentSource": source, "currentTime": position, "duration": 200.0,
+            "isPlaying": true, "buffering": false, "liveFlacV1": true
+        });
+        h.report(report(&first, 25.0)).await;
+        eventually!("first track counted", h.history().await.is_some());
+        assert_eq!(h.core.transport().queued_next, Some(None));
+        let generation = h.core.transport().generation;
+        h.report(report(&first, 194.0)).await;
+        h.wait_for_command("queue_native_audio").await;
+        let queued_source = h.received.lock().unwrap().iter().find(|(command, _)| command == "queue_native_audio")
+            .and_then(|(_, args)| args["source"].as_str().map(str::to_owned)).unwrap();
+        assert!(queued_source.starts_with("/api/playback/live/"));
+        assert_ne!(queued_source, first);
+        assert_eq!(h.queue().await["current"]["globalTrackId"], "a");
+        h.report(report(&queued_source, 0.2)).await;
+        eventually!("adopt the audible preload", h.queue().await["current"]["globalTrackId"] == "b");
+        eventually!("confirm the prepared stream without reloading", h.core.transport().loaded.as_ref().is_some_and(|loaded|
+            loaded.source == queued_source && loaded.generation == generation + 1));
+        h.report(report(&queued_source, 1.0)).await;
+        eventually!("adopt position", h.core.transport().position >= 1.0);
+        let history: Value = serde_json::from_str(&h.history().await.unwrap()).unwrap();
+        let plays = history["entries"].as_array().unwrap();
+        assert_eq!(plays.len(), 2);
+        assert!(plays.iter().all(|entry| entry["playCount"] == 1));
+        assert_eq!(h.received.lock().unwrap().iter().filter(|(command, _)| command == "load_native_audio").count(), 1);
+    }
+
     #[tokio::test]
     async fn soloist_pause_seek_and_late_reports_preserve_queue_and_history() {
         let h = Harness::start_backend(true).await;
