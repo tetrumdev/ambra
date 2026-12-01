@@ -18,6 +18,7 @@ unsafe extern "C" {
     fn ambra_tap_close(tap: *mut c_void);
     fn ambra_tap_check(tap: *mut c_void, pid: u32) -> i32;
     fn ambra_tap_deliver(tap: *mut c_void);
+    fn ambra_tap_finish(tap: *mut c_void) -> i32;
     fn ambra_tap_read(tap: *mut c_void, destination: *mut u8, capacity: usize) -> usize;
     #[cfg(test)]
     fn ambra_tap_test_ring() -> i32;
@@ -180,13 +181,25 @@ impl Capture {
             return Err(failure(-10001));
         }
         loop {
-            self.check_alive()?;
+            // The renderer may have exited while its final samples are still in the ring.
+            // The runtime checks the route and ring health while the renderer is running.
             let tap = self.tap.as_ref().ok_or_else(|| failure(-10003))?;
             let count = unsafe { ambra_tap_read(tap.0.as_ptr(), bytes.as_mut_ptr(), bytes.len()) };
-            if count != 0 {
+            if count != 0 || !self.delivering.load(Ordering::Acquire) {
                 return Ok(count);
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    pub fn finish(&self) -> Result<(), Error> {
+        let tap = self.tap.as_ref().ok_or_else(|| failure(-10003))?;
+        let status = unsafe { ambra_tap_finish(tap.0.as_ptr()) };
+        self.delivering.store(false, Ordering::Release);
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(failure(status))
         }
     }
 

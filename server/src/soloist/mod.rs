@@ -3,6 +3,7 @@ mod binary;
 mod capture;
 mod config;
 mod control;
+mod flac;
 mod prefs;
 mod process;
 mod runtime;
@@ -32,7 +33,7 @@ use std::{
     fs::{File, OpenOptions},
     path::PathBuf,
     sync::{
-        Arc, Mutex as SyncMutex, RwLock,
+        Arc, Mutex as SyncMutex, RwLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -201,9 +202,7 @@ impl Paths {
     }
     fn clear_runtime(&self) -> Result<(), Error> {
         // Only while holding the lease; never remove another process's state directory.
-        for name in ["ws.addr", "ws.port"] {
-            crate::service_auth::remove(self.session.join(name)).map_err(Error::io)?;
-        }
+        self.clear_endpoint()?;
         for entry in std::fs::read_dir(&self.capture).map_err(Error::io)? {
             let entry = entry.map_err(Error::io)?;
             let name = entry.file_name();
@@ -217,6 +216,12 @@ impl Paths {
                     std::fs::remove_file(entry.path()).map_err(Error::io)?;
                 }
             }
+        }
+        Ok(())
+    }
+    fn clear_endpoint(&self) -> Result<(), Error> {
+        for name in ["ws.addr", "ws.port"] {
+            crate::service_auth::remove(self.session.join(name)).map_err(Error::io)?;
         }
         Ok(())
     }
@@ -298,6 +303,65 @@ struct Active {
     receiver: Option<mpsc::Receiver<Bytes>>,
     sender: Option<mpsc::Sender<Bytes>>,
     task: Option<JoinHandle<()>>,
+    preload_state: Option<(State, Option<Error>)>,
+}
+
+impl Active {
+    fn playback(info: StreamInfo, endpoint: &str, capacity: usize) -> Self {
+        let (sender, receiver) = mpsc::channel(capacity);
+        Self {
+            info: Some(info),
+            endpoint: Some(endpoint.to_owned()),
+            cancel: CancellationToken::new(),
+            receiver: Some(receiver),
+            sender: Some(sender),
+            task: None,
+            preload_state: None,
+        }
+    }
+
+    async fn stop(mut self) {
+        self.cancel.cancel();
+        if let Some(mut task) = self.task.take()
+            && tokio::time::timeout(Duration::from_secs(8), &mut task)
+                .await
+                .is_err()
+        {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+}
+
+fn stream_info(
+    track: &str,
+    generation: u64,
+    position: f64,
+    duration: f64,
+) -> Result<StreamInfo, Error> {
+    if track.len() != 22
+        || !track.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        || !position.is_finite()
+        || position < 0.0
+        || !duration.is_finite()
+        || duration < 0.0
+    {
+        return Err(Error::new(
+            ErrorCode::TrackUnavailable,
+            "Invalid Spotify track or playback position",
+        ));
+    }
+    Ok(StreamInfo {
+        stream_id: crate::server_config::random_hex(16),
+        track_id: track.to_owned(),
+        generation,
+        format: Default::default(),
+        start_position_seconds: position,
+        duration_seconds: duration,
+        created_at_ms: binary::now() * 1000,
+        requested_quality: "lossless".into(),
+        source_format_verified: false,
+    })
 }
 
 pub struct Manager {
@@ -311,6 +375,8 @@ pub struct Manager {
     effective_renderer: RwLock<Option<PlaybackBackend>>,
     capture_error: RwLock<Option<Error>>,
     active: SyncMutex<Option<Active>>,
+    preload: SyncMutex<Option<Active>>,
+    playback_lease: SyncMutex<Weak<File>>,
     shutdown: CancellationToken,
     #[cfg(test)]
     test_ready: bool,
@@ -337,6 +403,8 @@ impl Manager {
             effective_renderer: RwLock::new(None),
             capture_error: RwLock::new(None),
             active: SyncMutex::new(None),
+            preload: SyncMutex::new(None),
+            playback_lease: SyncMutex::new(Weak::new()),
             shutdown: CancellationToken::new(),
             #[cfg(test)]
             test_ready: false,
@@ -628,11 +696,11 @@ impl Manager {
         binary::locate(updater::installed(&self.paths.install).as_deref())
     }
     pub fn interrupt(&self) {
-        if let Some(active) = self
-            .active
-            .lock()
-            .unwrap()
-            .as_ref()
+        let active = self.active.lock().unwrap();
+        let preload = self.preload.lock().unwrap();
+        for active in active
+            .iter()
+            .chain(preload.iter())
             .filter(|a| a.info.is_some())
         {
             active.cancel.cancel();
@@ -652,17 +720,22 @@ impl Manager {
     }
     async fn stop_locked(&self) {
         let active = self.active.lock().unwrap().take();
-        if let Some(mut active) = active {
-            active.cancel.cancel();
-            if let Some(mut task) = active.task.take()
-                && tokio::time::timeout(Duration::from_secs(8), &mut task)
-                    .await
-                    .is_err()
-            {
-                task.abort();
-                let _ = task.await;
-            }
+        let preload = self.preload.lock().unwrap().take();
+        for stream in active.iter().chain(preload.iter()) {
+            stream.cancel.cancel();
         }
+        tokio::join!(
+            async {
+                if let Some(active) = active {
+                    active.stop().await;
+                }
+            },
+            async {
+                if let Some(preload) = preload {
+                    preload.stop().await;
+                }
+            },
+        );
     }
     pub async fn stop(&self) {
         let _operation = self.operation.lock().await;
@@ -694,18 +767,6 @@ impl Manager {
         duration: f64,
         restart: bool,
     ) -> Result<StreamInfo, Error> {
-        if track.len() != 22
-            || !track.bytes().all(|c| c.is_ascii_alphanumeric())
-            || !position.is_finite()
-            || position < 0.0
-            || !duration.is_finite()
-            || duration < 0.0
-        {
-            return Err(Error::new(
-                ErrorCode::TrackUnavailable,
-                "Invalid Spotify track or playback position",
-            ));
-        }
         let _operation = self.operation.lock().await;
         if !restart
             && let Some(active) = self.active.lock().unwrap().as_ref()
@@ -717,77 +778,149 @@ impl Manager {
         {
             return Ok(info.clone());
         }
+        let info = stream_info(track, generation, position, duration)?;
         self.readiness()?;
         self.stop_locked().await;
-        let info = StreamInfo {
-            stream_id: crate::server_config::random_hex(16),
-            track_id: track.to_owned(),
-            generation,
-            format: Default::default(),
-            start_position_seconds: position,
-            duration_seconds: duration,
-            created_at_ms: binary::now() * 1000,
-            requested_quality: "lossless".into(),
-            source_format_verified: false,
-        };
-        let (sender, receiver) = mpsc::channel(8);
-        *self.active.lock().unwrap() = Some(Active {
-            info: Some(info.clone()),
-            endpoint: Some(endpoint.to_owned()),
-            cancel: CancellationToken::new(),
-            receiver: Some(receiver),
-            sender: Some(sender),
-            task: None,
-        });
+        *self.active.lock().unwrap() = Some(Active::playback(info.clone(), endpoint, 8));
         self.health.write().unwrap().0 = State::Buffering;
         Ok(info)
+    }
+
+    pub async fn set_preload(
+        &self,
+        current_stream: &str,
+        track: Option<(&str, f64)>,
+        generation: u64,
+        endpoint: &str,
+    ) -> Option<StreamInfo> {
+        let _operation = self.operation.lock().await;
+        let current = self.active.lock().unwrap().as_ref().is_some_and(|active| {
+            !active.cancel.is_cancelled()
+                && active.endpoint.as_deref() == Some(endpoint)
+                && active
+                    .info
+                    .as_ref()
+                    .is_some_and(|info| Self::live_source(info) == current_stream)
+        });
+        let wanted = track.filter(|_| current);
+        let old = {
+            let mut preload = self.preload.lock().unwrap();
+            if let Some((track, _)) = wanted
+                && let Some(info) = preload.as_ref().and_then(|slot| slot.info.as_ref())
+                && info.track_id == track
+                && info.generation == generation
+            {
+                // A failed one-shot preload is retried in the foreground at the boundary.
+                return Some(info.clone());
+            }
+            preload.take()
+        };
+        if let Some(old) = old {
+            old.stop().await;
+        }
+        let (track, duration) = wanted?;
+        self.readiness().ok()?;
+        let info = stream_info(track, generation, 0.0, duration).ok()?;
+        // At most about nine seconds of FLAC packets, even if the prepared output
+        // stops reading until the handoff. Capture continues on real-time routes.
+        *self.preload.lock().unwrap() = Some(Active::playback(info.clone(), endpoint, 96));
+        Some(info)
+    }
+
+    pub async fn promote_preload(
+        &self,
+        source: &str,
+        track: &str,
+        generation: u64,
+        endpoint: &str,
+    ) -> bool {
+        let _operation = self.operation.lock().await;
+        let old = {
+            let mut active = self.active.lock().unwrap();
+            let mut preload = self.preload.lock().unwrap();
+            if !preload.as_ref().is_some_and(|slot| {
+                !slot.cancel.is_cancelled()
+                    && slot.endpoint.as_deref() == Some(endpoint)
+                    && slot.info.as_ref().is_some_and(|info| {
+                        info.track_id == track
+                            && info.generation == generation
+                            && Self::live_source(info) == source
+                    })
+            }) {
+                return false;
+            }
+            let mut promoted = preload.take().unwrap();
+            if let Some((state, error)) = promoted.preload_state.take() {
+                self.set_stream_health(state, error);
+            }
+            active.replace(promoted)
+        };
+        if let Some(old) = old {
+            old.stop().await;
+        }
+        true
     }
     pub fn live_source(info: &StreamInfo) -> String {
         format!("/api/playback/live/{}", info.stream_id)
     }
     fn state_for_stream(&self, id: &str, state: State, error: Option<Error>) {
-        if self
-            .active
-            .lock()
-            .unwrap()
+        let active = self.active.lock().unwrap();
+        if active
             .as_ref()
             .and_then(|active| active.info.as_ref())
             .is_some_and(|info| info.stream_id == id)
         {
-            if state == State::Playing {
-                *self.capture_error.write().unwrap() = None;
-            } else if let Some(error) = error.as_ref().filter(|error| {
-                matches!(
-                    error.code,
-                    ErrorCode::CaptureUnavailable
-                        | ErrorCode::SinkStartupFailed
-                        | ErrorCode::PlaybackStalled
-                )
-            }) {
-                *self.capture_error.write().unwrap() = Some(error.clone());
-            }
-            let mut health = self.health.write().unwrap();
-            health.0 = state;
-            health.2 = error;
+            self.set_stream_health(state, error);
+        } else if let Some(staged) = self
+            .preload
+            .lock()
+            .unwrap()
+            .as_mut()
+            .filter(|slot| slot.info.as_ref().is_some_and(|info| info.stream_id == id))
+        {
+            staged.preload_state = Some((state, error));
         }
+    }
+    fn set_stream_health(&self, state: State, error: Option<Error>) {
+        if state == State::Playing {
+            *self.capture_error.write().unwrap() = None;
+        } else if let Some(error) = error.as_ref().filter(|error| {
+            matches!(
+                error.code,
+                ErrorCode::CaptureUnavailable
+                    | ErrorCode::SinkStartupFailed
+                    | ErrorCode::PlaybackStalled
+            )
+        }) {
+            *self.capture_error.write().unwrap() = Some(error.clone());
+        }
+        let mut health = self.health.write().unwrap();
+        health.0 = state;
+        health.2 = error;
     }
     async fn open(
         self: &Arc<Self>,
         id: &str,
         caller: &crate::access::Caller,
+        compressed: bool,
     ) -> Result<LiveBody, Error> {
         self.readiness()?;
         let _operation = self.operation.lock().await;
-        let binary = self.binary()?;
-        let build = binary::inspect(&binary).await?;
-        let key = self.paths.key()?;
-        let (info, sender, receiver, cancel) = {
-            let mut active = self.active.lock().unwrap();
-            let active = active
-                .as_mut()
-                .filter(|active| {
-                    !active.cancel.is_cancelled()
-                        && active
+        let staged = self
+            .preload
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|slot| slot.info.as_ref())
+            .is_some_and(|info| info.stream_id == id);
+        let slot = if staged { &self.preload } else { &self.active };
+        {
+            let slot = slot.lock().unwrap();
+            let stream = slot
+                .as_ref()
+                .filter(|stream| {
+                    !stream.cancel.is_cancelled()
+                        && stream
                             .info
                             .as_ref()
                             .is_some_and(|info| info.stream_id == id)
@@ -796,40 +929,83 @@ impl Manager {
             if caller
                 .client_id
                 .as_deref()
-                .is_some_and(|id| active.endpoint.as_deref() != Some(id))
+                .is_some_and(|id| stream.endpoint.as_deref() != Some(id))
             {
                 return Err(Error::new(
                     ErrorCode::Cancelled,
                     "This stream belongs to another selected output",
                 ));
             }
-            let receiver = active.receiver.take().ok_or_else(|| {
-                Error::new(ErrorCode::Busy, "Live streams permit only one consumer")
-            })?;
+            if stream.receiver.is_none() {
+                return Err(Error::new(
+                    ErrorCode::Busy,
+                    "Live streams permit only one consumer",
+                ));
+            }
+        }
+        let binary = self.binary()?;
+        let build = binary::inspect(&binary).await?;
+        let key = self.paths.key()?;
+        let lease = {
+            let mut lease = self.playback_lease.lock().unwrap();
+            match lease.upgrade() {
+                Some(lease) => lease,
+                None => {
+                    let acquired = Arc::new(self.paths.lock()?);
+                    runtime::clean_preload_profiles(&self.paths)?;
+                    *lease = Arc::downgrade(&acquired);
+                    acquired
+                }
+            }
+        };
+        let (paths, profile) = if staged {
+            let (paths, profile) = runtime::preload_profile(&self.paths)?;
+            (paths, Some(profile))
+        } else {
+            (self.paths.clone(), None)
+        };
+        let (mut info, sender, receiver, cancel) = {
+            let mut active = slot.lock().unwrap();
+            let active = active
+                .as_mut()
+                .filter(|active| !active.cancel.is_cancelled())
+                .ok_or_else(Error::cancelled)?;
             (
                 active.info.clone().unwrap(),
                 active.sender.take().unwrap(),
-                receiver,
+                active.receiver.take().unwrap(),
                 active.cancel.clone(),
             )
         };
+        let encoder = compressed.then(flac::Encoder32::new).transpose()?;
+        if compressed {
+            info.format.codec = "flac".into();
+        }
+        let mut header = info.header().map_err(Error::io)?;
+        if let Some(encoder) = &encoder {
+            header.extend_from_slice(encoder.streaminfo()?);
+        }
         let manager = self.clone();
-        let paths = self.paths.clone();
         let quality = Quality::Lossless;
         let stream_id = info.stream_id.clone();
         let task_cancel = cancel.clone();
+        let finished = Arc::new(AtomicBool::new(false));
+        let task_finished = finished.clone();
         let task = tokio::spawn(async move {
-            let header = info.header().map(Bytes::from);
-            if let Ok(header) = header {
-                let _ = sender.send(header).await;
+            let _profile = profile;
+            if sender.send(Bytes::from(header)).await.is_err() {
+                return;
             }
             let result = runtime::stream(
                 paths,
+                lease,
+                staged,
                 binary,
                 build,
                 key,
                 quality,
                 info,
+                encoder,
                 sender.clone(),
                 task_cancel.clone(),
                 |state| manager.state_for_stream(&stream_id, state, None),
@@ -850,13 +1026,18 @@ impl Manager {
                 manager.force_update.store(true, Ordering::Release);
             }
             manager.state_for_stream(&stream_id, state, error);
+            task_finished.store(true, Ordering::Release);
             let _ =
                 tokio::time::timeout(Duration::from_secs(2), sender.send(Bytes::from(frame))).await;
         });
-        if let Some(active) = self.active.lock().unwrap().as_mut() {
+        if let Some(active) = slot.lock().unwrap().as_mut() {
             active.task = Some(task);
         }
-        Ok(LiveBody { receiver, cancel })
+        Ok(LiveBody {
+            receiver,
+            cancel,
+            finished,
+        })
     }
     async fn configure(&self, change: SettingsChange) -> Result<(), Error> {
         let _operation = self.operation.lock().await;
@@ -912,7 +1093,7 @@ impl Manager {
         binary::inspect(&binary).await?;
         let key = self.paths.key()?;
         self.stop_locked().await;
-        let mut runtime = runtime::Runtime::new(&self.paths)?;
+        let mut runtime = runtime::Runtime::new(Arc::new(self.paths.lock()?));
         let manager = self.clone();
         let cancel = CancellationToken::new();
         let task_cancel = cancel.clone();
@@ -923,6 +1104,7 @@ impl Manager {
             receiver: None,
             sender: None,
             task: None,
+            preload_state: None,
         });
         self.health.write().unwrap().0 = State::PairingRequired;
         let task = tokio::spawn(async move {
@@ -1022,6 +1204,7 @@ fn state_for(error: &Error) -> State {
 struct LiveBody {
     receiver: mpsc::Receiver<Bytes>,
     cancel: CancellationToken,
+    finished: Arc<AtomicBool>,
 }
 impl Stream for LiveBody {
     type Item = Result<Bytes, std::io::Error>;
@@ -1034,7 +1217,9 @@ impl Stream for LiveBody {
 }
 impl Drop for LiveBody {
     fn drop(&mut self) {
-        self.cancel.cancel();
+        if !self.finished.load(Ordering::Acquire) {
+            self.cancel.cancel();
+        }
     }
 }
 
@@ -1104,9 +1289,25 @@ async fn live(
         )
             .into_response());
     }
-    let body = manager.open(&id, &caller).await?;
+    let compressed = headers
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value
+                .split(',')
+                .any(|mime| mime.trim() == crate::live_pcm::FLAC_MIME)
+        });
+    let body = manager.open(&id, &caller, compressed).await?;
     Ok(Response::builder()
-        .header(header::CONTENT_TYPE, crate::live_pcm::MIME)
+        .header(
+            header::CONTENT_TYPE,
+            if compressed {
+                crate::live_pcm::FLAC_MIME
+            } else {
+                crate::live_pcm::MIME
+            },
+        )
+        .header(header::VARY, "Accept")
         .header(header::CACHE_CONTROL, "no-store")
         .header("X-Content-Type-Options", "nosniff")
         .body(Body::from_stream(body))
