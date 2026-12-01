@@ -81,6 +81,7 @@ struct AppState {
     service_login: Arc<[Mutex<()>; 3]>,
     spotify: Arc<SyncRwLock<Option<SpotifyProvider>>>,
     spotify_login: Arc<Mutex<()>>,
+    spotify_connect: Arc<crate::connect::spotify::Connect>,
     soloist: Arc<crate::soloist::Manager>,
     pending_tidal_login: Arc<Mutex<Option<PendingLogin<TidalLogin>>>>,
     pending_qobuz_login: Arc<Mutex<Option<PendingLogin<QobuzLogin>>>>,
@@ -219,6 +220,7 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         qobuz: qobuz_cell,
         spotify: spotify_cell,
         spotify_login: Arc::new(Mutex::new(())),
+        spotify_connect: Arc::default(),
         soloist: crate::soloist::Manager::new(),
         service_login: Arc::new(std::array::from_fn(|_| Mutex::new(()))),
         pending_tidal_login: Arc::new(Mutex::new(None)),
@@ -258,6 +260,12 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         None => config.address(),
     };
     let identity = ambra_net::Identity::load_or_create(&crate::storage::config_path("network-identity.key"))?;
+    // Derive a stable Spotify ID without sending Ambra's network public key to Spotify.
+    let spotify_device_id = {
+        use sha2::{Digest, Sha256};
+        let hash = Sha256::new().chain_update(b"ambra/spotify-connect/v1").chain_update(identity.public_key().0).finalize();
+        format!("{hash:x}")[..40].to_owned()
+    };
     let network = crate::network::Network::with_identity(config, identity);
     let access = crate::access::AccessPolicy::from_env(network.clone());
     let cors = CorsLayer::new()
@@ -270,12 +278,15 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
     // One store of shared state and one set of devices, for the routes and the core alike.
     let endpoints = Arc::new(crate::endpoints::Endpoints::default());
     let sessions = crate::session::Sessions::open(user_state.clone(), endpoints.clone(), Some(state.soloist.clone()));
+    let connect_core = sessions.attach_connect(state.spotify_connect.clone());
     let app = Router::new()
         .merge(crate::network::public_router(network.clone()))
         .merge(crate::network::local_router(network.clone()))
         .merge(crate::endpoints::router(endpoints.clone()))
         .merge(crate::session::router(sessions.clone()))
-        .merge(crate::soloist::router(state.soloist.clone()))
+        .merge(crate::soloist::router(state.soloist.clone()).layer(Extension(state.spotify_connect.clone())))
+        .route("/api/connect/spotify", get(spotify_connect_status).post(spotify_connect_command)
+            .layer(Extension(connect_core.clone())))
         .merge(crate::impulses::router())
         .merge(crate::remote::router())
         .merge(crate::local_music::router(user_state.clone(), library_events))
@@ -409,6 +420,7 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
     // the CLI keep their trusted local access.
     let loopback = (!address.ip().is_loopback() && !address.ip().is_unspecified())
         .then(|| std::net::SocketAddr::from(([127, 0, 0, 1], address.port())));
+    let connect_task = tokio::spawn(run_spotify_connect(state.clone(), connect_core, spotify_device_id));
     let networking_cancel = tokio_util::sync::CancellationToken::new();
     let networking = tokio::spawn(crate::p2p::run(network.clone(), app.clone(), address, networking_cancel.clone()));
     let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
@@ -430,6 +442,8 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         _ = crate::server_process::stopped() => { sessions.save_transports(); state.soloist.shutdown().await; Ok(()) }
         _ = shutdown_signal() => { sessions.save_transports(); state.soloist.shutdown().await; Ok(()) }
     };
+    state.spotify_connect.shutdown.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(6), connect_task).await;
     networking_cancel.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(4), networking).await;
     result
@@ -477,6 +491,7 @@ async fn restore_providers(state: AppState, ready: watch::Sender<bool>) {
             .spotify
             .write()
             .unwrap_or_else(|error| error.into_inner()) = Some(provider);
+        state.spotify_connect.login_changed.notify_one();
     }
     let _ = ready.send(true);
     state.library_events.send_modify(|_| {});
@@ -505,6 +520,7 @@ fn path_needs_providers(path: &str) -> bool {
         && !path.starts_with("/api/impulses/")
         && !path.starts_with("/api/session")
         && !path.starts_with("/api/spotify/playback/")
+        && path != "/api/connect/spotify"
         && !path.starts_with("/api/playback/live/")
         && !path.starts_with("/api/music/local/")
         // Downloaded copies play without their service; only fetching a new one needs it.
@@ -791,6 +807,7 @@ async fn start_auth(
                     .spotify
                     .write()
                     .unwrap_or_else(|error| error.into_inner()) = Some(provider);
+                state.spotify_connect.login_changed.notify_one();
                 state
                     .search_cache
                     .write()
@@ -842,6 +859,7 @@ async fn complete_auth(
             state.change_streaming_service(|| {
                 state.soloist.set_account(Some(provider.account_id()));
                 *state.spotify.write().unwrap_or_else(|error| error.into_inner()) = Some(provider);
+                state.spotify_connect.login_changed.notify_one();
             }).await;
             state.search_cache.write().await.retain(|key, _| key.provider != MusicProvider::Spotify);
             state.catalog_cache.write().await.retain(|key, _| key.provider != MusicProvider::Spotify);
@@ -896,6 +914,7 @@ async fn disconnect_auth(
                 if let Some(spotify) = state.spotify.write().unwrap_or_else(|e| e.into_inner()).take() {
                     spotify.disconnect();
                 }
+                state.spotify_connect.login_changed.notify_one();
                 for file in ["spotify/oauth.json", "spotify/credentials.json"] {
                     crate::service_auth::remove(crate::storage::config_path(file)).map_err(ApiError::internal)?;
                 }
@@ -2716,9 +2735,64 @@ async fn spotify_provider(state: &AppState) -> Result<SpotifyProvider, ApiError>
         .spotify
         .write()
         .unwrap_or_else(|error| error.into_inner()) = Some(provider.clone());
+    state.spotify_connect.login_changed.notify_one();
     Ok(provider)
 }
 
+async fn spotify_connect_status(State(state): State<AppState>) -> impl IntoResponse {
+    ([(CACHE_CONTROL, "no-store")], Json(state.spotify_connect.status()))
+}
+
+async fn spotify_connect_command(
+    State(state): State<AppState>,
+    Extension(core): Extension<Arc<crate::session::Core>>,
+    Json(command): Json<crate::connect::Command>,
+) -> Result<StatusCode, ApiError> {
+    state.spotify_connect.command(command, &core).await.map_err(ApiError::upstream)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn run_spotify_connect(state: AppState, core: Arc<crate::session::Core>, device_id: String) {
+    let connect = &state.spotify_connect;
+    let mut delay = Duration::from_secs(2);
+    while !connect.shutdown.is_cancelled() {
+        if current_spotify(&state).is_none_or(|provider| !provider.is_connected() && !provider.needs_reconnect()) {
+            connect.signed_out();
+            tokio::select! {
+                _ = connect.shutdown.cancelled() => break,
+                _ = connect.login_changed.notified() => continue,
+            }
+        }
+        let started = Instant::now();
+        let provider = tokio::select! {
+            _ = connect.shutdown.cancelled() => break,
+            provider = spotify_provider(&state) => provider,
+        };
+        match provider {
+            Ok(provider) => {
+                let result = connect.run(&provider, &device_id, &core, || {
+                    current_spotify(&state).is_none_or(|current| !provider.same_login(&current) || !provider.is_connected())
+                }).await;
+                if result.is_ok() {
+                    delay = Duration::from_secs(2);
+                    continue;
+                }
+                if let Err(error) = result {
+                    eprintln!("Spotify Connect interrupted: {error}");
+                }
+            }
+            Err(_) => {}
+        }
+        connect.connecting(Some("Waiting to reconnect to Spotify".into()));
+        if started.elapsed() > Duration::from_secs(60) { delay = Duration::from_secs(2); }
+        tokio::select! {
+            _ = connect.shutdown.cancelled() => break,
+            _ = connect.login_changed.notified() => {},
+            _ = tokio::time::sleep(delay) => { delay = (delay * 2).min(Duration::from_secs(30)); }
+        }
+    }
+    connect.signed_out();
+}
 fn provider_is_configured(state: &AppState, provider: MusicProvider) -> bool {
     match provider {
         MusicProvider::Tidal => state.tidal.get().is_some(),

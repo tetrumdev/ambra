@@ -141,6 +141,31 @@ impl SpotifyQuality {
 impl SpotifyProvider {
     pub fn account_id(&self) -> String { self.session.username().to_owned() }
     pub fn disconnect(&self) { self.session.shutdown(); }
+    pub fn same_login(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.search_auth, &other.search_auth)
+    }
+
+    pub fn connect_session(&self, device_id: String) -> Session {
+        let config = SessionConfig { device_id, ap_port: Some(443), ..SessionConfig::default() };
+        Session::with_shared_cache(config, self.session.cache().cloned())
+    }
+
+    pub async fn seed_connect_token(&self, session: &Session) -> ProviderResult<Credentials> {
+        let access_token = self.access_token(None).await?;
+        let auth = self.search_auth.lock().await;
+        session.login5().set_auth_token(librespot_token_for_search(&auth));
+        Ok(Credentials::with_access_token(access_token))
+    }
+
+    pub fn connect_bitrate(&self) -> librespot_playback::config::Bitrate {
+        use librespot_playback::config::Bitrate;
+        match self.quality {
+            SpotifyQuality::Kbps96 => Bitrate::Bitrate96,
+            SpotifyQuality::Kbps160 => Bitrate::Bitrate160,
+            SpotifyQuality::Kbps320 => Bitrate::Bitrate320,
+        }
+    }
+
     /// Spotify stays optional so an absent login never prevents other providers from starting.
     pub async fn authenticate_if_configured(interactive: bool) -> ProviderResult<Option<Self>> {
         Self::authenticate(interactive, None).await
