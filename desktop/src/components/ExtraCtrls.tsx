@@ -17,6 +17,7 @@ import { Segmented } from "./settings/SettingsControls";
 import { useAudioSettings } from "../hooks/AudioSettingsContext";
 import { visibleOutputs, type AudioSettings } from "../utils/audioSettings";
 import { acceptsPlaybackShortcut } from "../utils/keyboard";
+import { getPersistentItem, setPersistentItem } from "../utils/persistentStorage";
 import { matchesShortcut } from "../utils/shortcuts";
 import "./ExtraCtrls.css";
 import { invokeOn, useEndpoints } from "../utils/playbackTarget";
@@ -82,6 +83,7 @@ type ExtraCtrlsProps = {
 };
 
 type VolumePanel = "ambra" | "spotify";
+const volumeMenuTabKey = "ambra.volume-menu-tab.v1";
 
 function VolumeMenu({ anchor, onClose, panel, onPanelChange, spotify, children }: {
   anchor: RefObject<HTMLButtonElement | null>;
@@ -125,7 +127,21 @@ export function ExtraCtrls({
     volume: number;
   } | null>(null);
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
-  const [audioPanel, setAudioPanel] = useState<VolumePanel>("ambra");
+  const [audioPanel, setAudioPanel] = useState<VolumePanel>(() => {
+    try {
+      return getPersistentItem(volumeMenuTabKey) === "spotify" ? "spotify" : "ambra";
+    } catch {
+      return "ambra";
+    }
+  });
+  const selectAudioPanel = (panel: VolumePanel) => {
+    setAudioPanel(panel);
+    try {
+      setPersistentItem(volumeMenuTabKey, panel);
+    } catch {
+      // The active tab stays selected for this window if storage is unavailable.
+    }
+  };
   const { connected, sharedPlayback: shared } = useClientConnection();
   const ambraPanelOpen = audioMenuOpen && audioPanel === "ambra";
   // With a server, its core picks the output from every computer's; the volume lives on the
@@ -769,7 +785,7 @@ export function ExtraCtrls({
             anchor={volumeButton}
             onClose={closeAudioMenu}
             panel={audioPanel}
-            onPanelChange={setAudioPanel}
+            onPanelChange={selectAudioPanel}
             spotify={
               <>
                 <ConnectDevices
