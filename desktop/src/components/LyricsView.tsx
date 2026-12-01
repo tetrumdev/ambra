@@ -503,7 +503,7 @@ function SyncedLyrics({
                     };
                   },
                 ),
-                until: rowHandoff(row.line, handoffs[block.line]),
+                until: row.kind === "background" ? Infinity : rowHandoff(row.line, handoffs[block.line]),
                 active: false,
                 snap: true,
               };
