@@ -43,21 +43,41 @@ export function isTypingTarget(target: EventTarget | null) {
     && (target.isContentEditable || target.matches("input:not([type='range']):not([type='checkbox']):not([type='radio']), textarea, select"));
 }
 
+export const SIDEBAR_ROOT = "#sidebarMain, .settingsSidebar";
+const SIDEBAR_CONTROLS = `:is(${SIDEBAR_ROOT}) :is(button, summary)`;
+const TEXT_FIELDS = "input, textarea, [contenteditable='true']";
+const HIDDEN_TAB_STOPS = "[hidden], [inert], dialog:not([open]), details:not([open]) > :not(summary)";
+
+export function acceptsPlayPauseShortcut(event: KeyboardEvent) {
+  const target = event.target;
+  const activatesSidebar = (event.key === " " || event.key === "Enter")
+    && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+    && target instanceof Element && target.closest(SIDEBAR_CONTROLS);
+  return !activatesSidebar && !isTypingTarget(target);
+}
+
 /**
- * Tab moves between text fields, as in a native Mac window: never onto buttons, rows or links.
- * Within a dialog it stays in that dialog, wrapping around.
+ * Tab moves between text fields and sidebar controls. Within a dialog it stays among the
+ * dialog's fields, wrapping around.
  */
-export function moveBetweenFields(event: KeyboardEvent) {
+export function moveTabFocus(event: KeyboardEvent) {
   if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey) return;
   blockBrowserDefault(event);
   const current = event.target;
-  if (!(current instanceof HTMLElement) || !isTypingTarget(current) || current.matches("select")) return;
-  const scope = current.closest("[role='dialog'], dialog") ?? document;
-  const fields = Array.from(scope.querySelectorAll<HTMLElement>("input, textarea, [contenteditable='true']")).filter(field =>
-    isTypingTarget(field) && !field.matches(":disabled, [readonly]") && !field.closest("[hidden], [inert]")
-    && field.getClientRects().length > 0);
-  const index = fields.indexOf(current);
-  const next = fields[(index + (event.shiftKey ? -1 : 1) + fields.length) % fields.length];
+  if (!(current instanceof HTMLElement) || current.matches("select")) return;
+  const dialog = current.closest("[role='dialog'], dialog");
+  const typing = isTypingTarget(current);
+  if (!typing && current !== document.body && (dialog || !current.matches(SIDEBAR_CONTROLS))) return;
+  const selector = dialog ? TEXT_FIELDS : `${TEXT_FIELDS}, ${SIDEBAR_CONTROLS}`;
+  const stops = Array.from((dialog ?? document).querySelectorAll<HTMLElement>(selector)).filter(control =>
+    (isTypingTarget(control) || control.matches(SIDEBAR_CONTROLS))
+    && !control.matches(":disabled, [readonly], [tabindex='-1']")
+    && !control.closest(HIDDEN_TAB_STOPS) && control.getClientRects().length > 0
+    && getComputedStyle(control).visibility !== "hidden");
+  if (current === document.body && !stops.some(control => control.matches(SIDEBAR_CONTROLS))) return;
+  const index = stops.indexOf(current);
+  const next = index < 0 ? stops[event.shiftKey ? stops.length - 1 : 0]
+    : stops[(index + (event.shiftKey ? -1 : 1) + stops.length) % stops.length];
   if (!next || next === current) return;
   next.focus();
   if (next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement) next.select();

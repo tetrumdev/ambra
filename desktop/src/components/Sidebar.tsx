@@ -50,7 +50,9 @@ function PlaylistRows({ label, playlists: givenPlaylists, activePlaylistId, onSe
           data-drag-handle=""
           data-tooltip={playlist.name}
           data-tooltip-overflow=""
-          onClick={() => { if (!suppressClick.current) onSelectPlaylist(playlist.id); }}
+          onClick={event => {
+            if (event.detail === 0 || !suppressClick.current) onSelectPlaylist(playlist.id);
+          }}
           aria-current={activePlaylistId === playlist.id ? "page" : undefined}
         >
           {playlist.name}
