@@ -10,6 +10,8 @@ import {
   type KeyboardEvent,
 } from "react";
 import { AudioControlsMenu } from "./AudioControlsMenu";
+import { ConnectDevices } from "./ConnectDevices";
+import { Segmented } from "./settings/SettingsControls";
 import { useAudioSettings } from "../hooks/AudioSettingsContext";
 import { visibleOutputs, type AudioSettings } from "../utils/audioSettings";
 import { acceptsPlaybackShortcut } from "../utils/keyboard";
@@ -21,6 +23,7 @@ import {
   coreOutputs,
   coreSession,
   coreView,
+  MAIN_SESSION,
   subscribeCore,
   type CoreOutput,
   type CoreStage,
@@ -94,9 +97,11 @@ export function ExtraCtrls({
     volume: number;
   } | null>(null);
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
+  const [audioPanel, setAudioPanel] = useState<"ambra" | "spotify">("ambra");
+  const { connected, sharedPlayback: shared } = useClientConnection();
+  const ambraPanelOpen = audioMenuOpen && audioPanel === "ambra";
   // With a server, its core picks the output from every computer's; the volume lives on the
   // computer that output belongs to.
-  const shared = useClientConnection().sharedPlayback;
   const sharedCore = useSyncExternalStore(subscribeCore, coreView);
   const core = shared ? sharedCore : null;
   const coreOutput = core?.output ?? null;
@@ -104,14 +109,14 @@ export function ExtraCtrls({
     coreOutput && coreOutput.endpointId !== serverConnection?.clientId
       ? coreOutput
       : null;
-  const endpoints = useEndpoints(audioMenuOpen && core !== null, true);
+  const endpoints = useEndpoints(ambraPanelOpen && core !== null, true);
   // Stages: the session's named groups of outputs, played on together in step, each with its
   // own volumes and target loudness. General is the one whose outputs are picked in the list.
   const {
     stages,
     activeStage,
     save: saveStages,
-  } = useStages(core !== null, audioMenuOpen);
+  } = useStages(core !== null, ambraPanelOpen);
   const [editing, setEditing] = useState<StageDraft | null>(null);
   useEffect(() => {
     if (!audioMenuOpen) setEditing(null);
@@ -190,12 +195,12 @@ export function ExtraCtrls({
     } };
     read();
     // While the menu is open, levels changed elsewhere (a phone's buttons) show as they change.
-    const timer = audioMenuOpen ? setInterval(read, 2000) : undefined;
+    const timer = ambraPanelOpen ? setInterval(read, 2000) : undefined;
     return () => {
       disposed = true;
       clearInterval(timer);
     };
-  }, [remoteMembersKey, audioMenuOpen]);
+  }, [remoteMembersKey, ambraPanelOpen]);
   const localVolume = (deviceId: string) =>
     volumePreview?.outputId === deviceId
       ? volumePreview.volume
@@ -732,6 +737,20 @@ export function ExtraCtrls({
       <div className="volumeControlContainer" ref={volumeControl}>
         {hasNativeAudio && audioMenuOpen && (
           <AudioControlsMenu anchor={volumeButton} onClose={closeAudioMenu}>
+            <div className="audioPanelSelector">
+              <Segmented label="Audio device setup" value={audioPanel} onChange={setAudioPanel} options={[
+                { value: "ambra", label: "Ambra Devices" },
+                { value: "spotify", label: "Spotify Connect" },
+              ]} />
+            </div>
+            {audioPanel === "spotify" ? (
+              <>
+                <ConnectDevices key={serverConnection?.baseUrl} provider="spotify" connected={connected} />
+                {connected && (!shared || coreSession() !== MAIN_SESSION) && (
+                  <p className="audioControlsNote">Ambra plays Spotify Connect through the main shared session.</p>
+                )}
+              </>
+            ) : <>
             {showAudioModeToggle && editing && (
               <form
                 className="audioStageEditor"
@@ -1001,6 +1020,7 @@ export function ExtraCtrls({
                 style={{ "--volume": `${volume}%` } as CSSProperties}
               />
             )}
+            </>}
           </AudioControlsMenu>
         )}
         <button

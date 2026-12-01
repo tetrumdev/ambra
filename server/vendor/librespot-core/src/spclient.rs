@@ -16,7 +16,7 @@ use crate::{
             ChallengeAnswer, ChallengeType, ClientTokenRequest, ClientTokenRequestType,
             ClientTokenResponse, ClientTokenResponseType,
         },
-        connect::PutStateRequest,
+        connect::{Cluster, PutStateReason, PutStateRequest},
         context::Context,
         extended_metadata::BatchedEntityRequest,
         extended_metadata::{BatchedExtensionResponse, EntityRequest, ExtensionQuery},
@@ -46,6 +46,7 @@ component! {
         accesspoint: Option<SocketAddress> = None,
         strategy: RequestStrategy = RequestStrategy::default(),
         client_token: Option<Token> = None,
+        connect_registration: tokio::sync::watch::Sender<Option<Cluster>> = tokio::sync::watch::channel(None).0,
     }
 }
 
@@ -553,8 +554,28 @@ impl SpClient {
         let mut headers = HeaderMap::new();
         headers.insert(CONNECTION_ID, self.session().connection_id().parse()?);
 
-        self.request_with_protobuf(&Method::PUT, &endpoint, Some(headers), state)
-            .await
+        let response = self.request_with_protobuf(&Method::PUT, &endpoint, Some(headers), state)
+            .await?;
+        if state.put_state_reason == PutStateReason::NEW_DEVICE.into()
+            && let Ok(cluster) = Cluster::parse_from_bytes(&response)
+        {
+            self.lock(|inner| inner.connect_registration.send_replace(Some(cluster)));
+        }
+        Ok(response)
+    }
+
+    /// The cluster returned by Spotify when Spirc registers or reconnects this device.
+    pub fn connect_registration(&self) -> tokio::sync::watch::Receiver<Option<Cluster>> {
+        self.lock(|inner| inner.connect_registration.subscribe())
+    }
+
+    pub async fn connect_player_command(&self, id: &str, command: &[u8]) -> SpClientResult {
+        let session = self.session();
+        let own = session.device_id();
+        let endpoint = format!("/connect-state/v1/player/command/from/{own}/to/{id}");
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        self.request_with_options(&Method::POST, &endpoint, Some(headers), Some(command), &NO_METRICS_AND_SALT).await
     }
 
     pub async fn delete_connect_state_request(&self) -> SpClientResult {

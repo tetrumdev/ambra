@@ -4,6 +4,7 @@ mod artwork_cache;
 mod artwork_quality;
 mod browser_auth;
 mod cli;
+mod connect;
 mod credits;
 mod discovery;
 mod endpoints;
