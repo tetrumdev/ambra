@@ -22,7 +22,9 @@ const GAP = 12;
 /** The widest a card's title runs before it truncates. */
 const TITLE_MAX = 300;
 const LIFT_MS = 240;
-const LAND_MS = 260;
+export const LAND_MS = 260;
+/** How far a dropped row sinks as it's set down, the ripple's depth at its centre. */
+export const LAND_DIP = 0.02;
 /** Pieces the card ends up covering (left of its right edge) fade over this first part of the shrink. */
 const EARLY = 0.35;
 
@@ -223,7 +225,8 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
       progress = Math.min(progress, clamp(width_.at));
       spring(lean, 0, 300, 24, dt);
       spring(bulge, 0, 260, 26, dt);
-      pop = 1 - 0.025 * Math.sin(Math.PI * t);
+      // It sinks as it's set down, coming to rest at the bottom of the dip; its row rebounds from there.
+      pop = 1 - LAND_DIP * k;
       const to = landing.to;
       if (to) {
         x = lerp(landing.from.x, to.left, k);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { moveTrackId, type DropPosition } from "../utils/trackCollectionOrder";
-import { haptic } from "../utils/haptics";
-import { liftRow, type Ghost } from "../utils/dragGhost";
+import { haptic, settleHaptic } from "../utils/haptics";
+import { LAND_DIP, LAND_MS, liftRow, type Ghost } from "../utils/dragGhost";
 
 type DropTarget = { trackId: string; position: DropPosition };
 
@@ -9,8 +9,9 @@ type DropTarget = { trackId: string; position: DropPosition };
 const DROP_TIMEOUT_MS = 4000;
 
 /**
- * A set-down sends a ripple through the list: each row swells a touch and settles, a beat after
- * the one nearer the drop, smaller the further out it is, until it fades away.
+ * A set-down sends a ripple through the list like a stone dropped in water, starting as the copy is
+ * set down: the dropped row sinks with it, bottoming out as it lands, then rebounds and settles;
+ * each row out dips a beat later and less, until it fades away.
  */
 function ripple(row: HTMLElement) {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -18,14 +19,20 @@ function ripple(row: HTMLElement) {
   const origin = rows.indexOf(row);
   rows.forEach((element, index) => {
     const distance = Math.abs(index - origin);
-    const size = 0.014 * Math.exp(-distance / 2.5);
+    const size = LAND_DIP * Math.exp(-distance / 2.5);
     if (size < 0.0015) return;
+    // The dropped row sinks on the copy's own landing curve, so it picks up exactly where the copy leaves off.
+    const sink = distance === 0 ? LAND_MS : 160;
+    const rebound = 220 + distance * 15;
+    const settle = 260 + distance * 25;
+    const total = sink + rebound + settle;
+    const easeOut = "cubic-bezier(0.33, 0, 0.2, 1)";
     element.animate([
+      { transform: "scale(1)", easing: distance === 0 ? "cubic-bezier(0.65, 0, 0.35, 1)" : "ease-in-out" },
+      { transform: `scale(${1 - size})`, offset: sink / total, easing: easeOut },
+      { transform: `scale(${1 + size * 0.35})`, offset: (sink + rebound) / total, easing: easeOut },
       { transform: "scale(1)" },
-      { transform: `scale(${1 + size})`, offset: 0.25 },
-      { transform: `scale(${1 - size * 0.35})`, offset: 0.6 },
-      { transform: "scale(1)" },
-    ], { duration: 620 + distance * 40, delay: distance * 45, easing: "cubic-bezier(0.33, 0, 0.2, 1)" });
+    ], { duration: total, delay: LAND_MS + distance * 45 - sink });
   });
 }
 
@@ -45,12 +52,12 @@ function setDown(ghost: Ghost, row: HTMLElement | null, flying: Set<Ghost>) {
     delete row.dataset.carried;
     void row.offsetHeight;
     row.style.transition = "";
-    ripple(row);
   };
   if (!row) { ghost.land(null, done); return; }
   row.dataset.carried = "true";
-  haptic("levelChange");
+  settleHaptic(LAND_MS);
   ghost.land(row.getBoundingClientRect(), done);
+  ripple(row);
 }
 
 /**

@@ -29,6 +29,8 @@ const RIPPLE_MS = 1200;
 const RIPPLE_ROWS = 6;
 /** How long a dropped row takes to fly into its slot and shrink back: quick, so a drop feels instant. */
 const LAND_MS = 200;
+/** How far the dropped row sinks as it's set down, the ripple's depth at its centre. */
+const LAND_DIP = 0.02;
 
 
 type Controller = {
@@ -91,6 +93,8 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
   const rippleClock = useSharedValue(RIPPLE_MS);
   /** The row (in the list's new order) that the dropped card is still flying into, kept hidden until it lands, or −1. */
   const landing = useSharedValue(-1);
+  /** A drop is setting down: the card sinks with the ripple it starts. */
+  const settling = useSharedValue(0);
   const ripple = useMemo(() => ({ at: rippleAt, clock: rippleClock, landing }), [rippleAt, rippleClock, landing]);
   /** The card is still flying into its slot; `landingAt` is the slot. */
   const flying = useRef(false);
@@ -137,6 +141,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
     cancelAnimation(lift);
     flying.current = false;
     landing.set(-1);
+    settling.set(0);
     carding.set(0);
     lift.set(0);
     catchUp.set(0);
@@ -144,7 +149,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
     to.set(-1);
     touch.current.index = -1;
     setDragging(null);
-  }, [from, lift, liftedY, catchUp, stopScrolling, to, landing, carding]);
+  }, [from, lift, liftedY, catchUp, stopScrolling, to, landing, settling, carding]);
   // Once the menu's copy floats where the lifted row is, the row is the menu's to put back.
   useAnimatedReaction(() => handedTo.get() > 0 && floatingToken.get() === handedTo.get(), (taken, before) => { if (taken && !before) scheduleOnRN(finish); });
   useLayoutEffect(() => { if (dragging !== null && !flying.current) from.set(dragging); }, [dragging, from]);
@@ -161,14 +166,11 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
     // The card shows the same song at its place in the new order.
     setDragging(landingAt.current);
   }, [data, finish, from, to, landing]);
-  /** The card is down: the row takes its place (once the list has the new order) and a ripple goes out. */
-  const landed = useCallback((end: number) => {
+  /** The card is down: the row takes its place (once the list has the new order). */
+  const landed = useCallback(() => {
     flying.current = false;
-    rippleAt.set(end);
-    rippleClock.set(0);
-    rippleClock.set(withTiming(RIPPLE_MS, { duration: RIPPLE_MS, easing: Easing.linear }));
     if (!dropped.current) finish();
-  }, [finish, rippleAt, rippleClock]);
+  }, [finish]);
 
   const controller = useRef<Controller>({
     begin: () => {},
@@ -247,17 +249,23 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
         const slot = rowsTop.current + Math.max(0, end) * ROW_HEIGHT - scroll.current;
         // The move goes to the list at once, so the drop registers instantly; the card shrinks back
         // into its slot over the top, and the row takes its place when it's down.
-        haptic.soft();
+        // Felt as the card bottoms out in its slot, where the ripple starts.
+        setTimeout(haptic.settle, LAND_MS);
         flying.current = true;
         landingAt.current = end;
         if (start !== end) {
           dropped.current = setTimeout(finish, DROP_TIMEOUT_MS);
           latest.current.onMove(start, end);
         }
+        // The ripple starts as the card is set down, not after: it sinks into its slot with the drop.
+        rippleAt.set(end);
+        rippleClock.set(0);
+        rippleClock.set(withTiming(RIPPLE_MS, { duration: RIPPLE_MS, easing: Easing.linear }));
+        settling.set(1);
         const land = { duration: LAND_MS, easing: Easing.out(Easing.cubic) };
         catchUp.set(withTiming(0, land));
         lift.set(withTiming(0, land));
-        liftedY.set(withTiming(slot, land, done => { if (done) scheduleOnRN(landed, end); }));
+        liftedY.set(withTiming(slot, land, done => { if (done) scheduleOnRN(landed); }));
       },
       cancel() { controller.current.end(false); },
     };
@@ -273,7 +281,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
     return {
       // Gone with the row's return, not a render later, so the two never show at once.
       opacity: handed || !carding.get() ? 0 : 1,
-      transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: 1 + GROW * l }, ...morphY(carried.get(), 0.35 * l)],
+      transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: (1 + GROW * l) * (settling.get() ? rippleScale(rippleAt.get(), rippleAt.get(), rippleClock.get()) : 1) }, ...morphY(carried.get(), 0.35 * l)],
       shadowOpacity: 0.8 * l,
       elevation: Math.round(20 * l),
       // The card's fill fades as it lands, so the row it hands back to never pops out of a box.
@@ -415,11 +423,12 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     const start = from.get();
     const end = to.get();
     const hidden = lifting.hidden.get();
-    const swell = rippleScale(index, rippleAt.get(), rippleClock.get());
-    if (start < 0) return { opacity: index === landing.get() ? 0 : 1 - hidden, transform: [{ translateY: withTiming(0, { duration: 0 }) }, { scale: swell }] };
+    if (start < 0) return { opacity: index === landing.get() ? 0 : 1 - hidden, transform: [{ translateY: withTiming(0, { duration: 0 }) }, { scale: rippleScale(index, rippleAt.get(), rippleClock.get()) }] };
     const shift = index === start ? 0
       : start < end && index > start && index <= end ? -ROW_HEIGHT
       : start > end && index >= end && index < start ? ROW_HEIGHT : 0;
+    // A drop's ripple goes by where rows stand now, before the list has taken the new order.
+    const swell = rippleScale(index === start ? end : index + shift / ROW_HEIGHT, rippleAt.get(), rippleClock.get());
     // Rows part like water around the carried one: a spring, so a quick sweep never queues up steps.
     return { opacity: index === start ? 0 : 1 - hidden, transform: [{ translateY: withSpring(shift, springs.snappy) }, { scale: swell }] };
   });
@@ -460,19 +469,25 @@ function HoldHighlight({ charge, edge, width }: { charge: SharedValue<number>; e
 }
 
 /**
- * A row's size as a drop's ripple passes: it swells a touch and settles, a beat after the row
- * nearer the drop and smaller the further out it is, until the ripple fades away.
+ * A row's size as a drop's ripple passes, like a stone dropped in water: the dropped row sinks as
+ * the card is set down (`clock` runs from the release), then rebounds and settles; each row out
+ * dips a beat later and less, until it fades away.
  */
 function rippleScale(index: number, at: number, clock: number) {
   "worklet";
   const distance = Math.abs(index - at);
   if (at < 0 || distance > RIPPLE_ROWS) return 1;
-  const t = Math.min(1, Math.max(0, (clock - distance * 45) / (620 + distance * 40)));
-  const size = 0.014 * Math.exp(-distance / 2.5);
-  const smooth = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * x);
-  if (t < 0.25) return 1 + size * smooth(t / 0.25);
-  if (t < 0.6) return 1 + size - 1.35 * size * smooth((t - 0.25) / 0.35);
-  return 1 - 0.35 * size + 0.35 * size * smooth((t - 0.6) / 0.4);
+  const size = LAND_DIP * Math.exp(-distance / 2.5);
+  const smooth = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, x)));
+  // The dropped row bottoms out as the card lands, sinking on the card's own curve; the rest follow.
+  const sink = distance === 0 ? LAND_MS : 160;
+  const rebound = 220 + distance * 15;
+  const settle = 260 + distance * 25;
+  const t = clock - (LAND_MS + distance * 45 - sink);
+  if (t <= 0) return 1;
+  if (t < sink) return 1 - size * (distance === 0 ? 1 - (1 - t / sink) ** 3 : smooth(t / sink));
+  if (t < sink + rebound) return 1 - size + 1.35 * size * smooth((t - sink) / rebound);
+  return 1 + 0.35 * size - 0.35 * size * smooth((t - sink - rebound) / settle);
 }
 
 /** How long a drop is shown before its list confirms it; past this the list's own order shows again. */
