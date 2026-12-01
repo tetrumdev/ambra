@@ -67,6 +67,12 @@ pub trait AudioOutput {
     fn presentation_latency(&self) -> std::time::Duration {
         std::time::Duration::ZERO
     }
+    /// How long until the next frame written is heard, timed from the device's own clock where
+    /// the platform reports it. None leaves the estimate from `queued_frames` and
+    /// `presentation_latency`, which only moves in whole device periods.
+    fn heard_in(&mut self) -> Option<std::time::Duration> {
+        None
+    }
     fn is_drained(&mut self) -> Result<bool, String>;
 }
 

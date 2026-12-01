@@ -123,20 +123,29 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
   const searchDepth = useSharedValue(stacks.Search.length - 1);
   const libraryDepth = useSharedValue(stacks.Library.length - 1);
   const depths: Record<Tab, SharedValue<number>> = { Home: homeDepth, Search: searchDepth, Library: libraryDepth };
-  const latest = useRef({ tab, stacks, width, onTab });
-  useLayoutEffect(() => { latest.current = { tab, stacks, width, onTab }; });
+  /**
+   * Per tab, the page going back is returning to while the page above it slides away: it takes
+   * touches at once rather than once the slide has come fully to rest.
+   */
+  const [returning, setReturning] = useState<Partial<Record<Tab, number>>>({});
+  const latest = useRef({ tab, stacks, width, onTab, returning });
+  useLayoutEffect(() => { latest.current = { tab, stacks, width, onTab, returning }; });
+  const topOf = (name: Tab) => returning[name] ?? stacks[name].length - 1;
 
   const entering = useRef<{ tab: Tab; to: number } | null>(null);
   const push = useCallback((next: Route) => {
     const current = latest.current.tab;
-    const length = latest.current.stacks[current].length;
+    // Opened while going back: the page sliding away is gone at once, and the new one takes its place.
+    const length = (latest.current.returning[current] ?? latest.current.stacks[current].length - 1) + 1;
     const entry = { id: nextEntry++, route: next };
     // The new page mounts a whole width to the right; it slides in once it is built (see below),
     // so building it never shares a frame with the slide.
     entering.current = { tab: current, to: length };
-    setStacks(all => ({ ...all, [current]: [...all[current], entry] }));
+    setReturning(all => ({ ...all, [current]: undefined }));
+    setStacks(all => ({ ...all, [current]: [...all[current].slice(0, length), entry] }));
   }, []);
-  useEffect(() => {
+  // In the commit that builds the page, so the slide starts on the next frame rather than after paint.
+  useLayoutEffect(() => {
     const next = entering.current;
     if (!next) return;
     entering.current = null;
@@ -145,20 +154,28 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stacks]);
   useEffect(() => { onNavigator?.({ push }); }, [onNavigator, push]);
-  const pop = useCallback((which: Tab) => setStacks(all => all[which].length > 1 ? { ...all, [which]: all[which].slice(0, -1) } : all), []);
+  /** The slide back has come to rest: the pages above `to` go. */
+  const pop = useCallback((which: Tab, to: number) => {
+    setReturning(all => ({ ...all, [which]: undefined }));
+    setStacks(all => all[which].length > to + 1 ? { ...all, [which]: all[which].slice(0, to + 1) } : all);
+  }, []);
+  /** A slide back was called off (dragged back out): the page above takes touches again. */
+  const stay = useCallback((which: Tab) => setReturning(all => ({ ...all, [which]: undefined })), []);
   const back = useCallback((velocity = 0) => {
     const current = latest.current.tab;
     const length = latest.current.stacks[current].length;
     if (length < 2) return;
     const to = length - 2;
-    depths[current].set(withSpring(to, { ...springs.settle, velocity }, done => { if (done) scheduleOnRN(pop, current); }));
+    setReturning(all => ({ ...all, [current]: to }));
+    depths[current].set(withSpring(to, { ...springs.settle, velocity }, done => { if (done) scheduleOnRN(pop, current, to); }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pop]);
   useEffect(() => {
     if (!popToRoot) return;
     const current = latest.current.tab;
     if (latest.current.stacks[current].length < 2) return;
-    depths[current].set(withSpring(0, springs.settle, done => { if (done) scheduleOnRN(() => setStacks(all => ({ ...all, [current]: all[current].slice(0, 1) }))); }));
+    setReturning(all => ({ ...all, [current]: 0 }));
+    depths[current].set(withSpring(0, springs.settle, done => { if (done) scheduleOnRN(pop, current, 0); }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [popToRoot]);
   const canGoBack = stacks[tab].length > 1;
@@ -213,7 +230,7 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
       const backed = length - 1 - tabDepths[current].get();
       const going = !canceled && (velocityX > 500 || (backed > 0.4 && velocityX > -500));
       if (going) { scheduleOnRN(tapHaptic); scheduleOnRN(back, velocityX / w); }
-      else tabDepths[current].set(withSpring(length - 1, { ...springs.settle, velocity: -velocityX / w }));
+      else { scheduleOnRN(stay, tabs[current]); tabDepths[current].set(withSpring(length - 1, { ...springs.settle, velocity: -velocityX / w })); }
       return;
     }
     const start = Math.round(now.start);
@@ -248,7 +265,7 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
             {tabs.map((name, index) => (
               <TabColumn key={name} index={index} page={page} width={width} active={name === tab}>
                 {stacks[name].map((entry, at) => (
-                  <StackPage key={entry.id} index={at} depth={depths[name]} width={width} top={at === stacks[name].length - 1} front={name === tab && at === stacks[name].length - 1} toTop={popToRoot} kept={at >= stacks[name].length - KEPT}>
+                  <StackPage key={entry.id} index={at} depth={depths[name]} width={width} top={at === topOf(name)} front={name === tab && at === topOf(name)} toTop={popToRoot} kept={at >= stacks[name].length - KEPT}>
                     {built(entry, render)}
                   </StackPage>
                 ))}

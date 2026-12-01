@@ -25,14 +25,19 @@ public class AmbraSyncModule: Module {
       Self.seekAndPreroll(av, to: position) { promise.resolve(nil) }
     }.runOnQueue(.main)
 
-    // Plays at `rate` with song position `position` heard `delayMs` from now on the host clock.
-    // Getting there may take longer than that; then it starts as soon as it can, that much
-    // further into the song, so it is still on the timeline. Resolves once the start is set.
-    AsyncFunction("startAt") { (player: AudioPlayer, position: Double, delayMs: Double, rate: Double, promise: Promise) in
+    // Now on the host clock (ms), read on the JS thread so JS can name host times exactly.
+    Function("hostTimeMs") { () -> Double in CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) * 1000 }
+
+    // Plays at `rate` with song position `position` heard at `atHostMs` on the host clock: an
+    // absolute time, so the wait for the main queue doesn't make the start late. Getting there
+    // may take longer; then it starts as soon as it can, that much further into the song, so it
+    // is still on the timeline. Resolves once the start is set.
+    AsyncFunction("startAt") { (player: AudioPlayer, position: Double, atHostMs: Double, rate: Double, promise: Promise) in
       let av = player.ref
       let clock = CMClockGetHostTimeClock()
       let asked = CMClockGetTime(clock)
-      let target = CMTimeAdd(asked, CMTime(seconds: max(0, delayMs) / 1000, preferredTimescale: Self.nanos))
+      // Already past, the start goes that much further into the song too.
+      let target = CMTime(seconds: atHostMs / 1000, preferredTimescale: Self.nanos)
       let start = {
         // AVPlayer throws on a synchronized start without a song in it.
         guard av.currentItem?.status == .readyToPlay else {

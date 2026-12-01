@@ -38,8 +38,10 @@ export function hideSystemVolumeOverlay() {
 export const playerSync = requireOptionalNativeModule<{
   /** Seeks exactly to `position` and prepares to play there, paused. */
   prepare(player: object, position: number): Promise<void>;
-  /** Song position `position` is heard `delayMs` from now, playing at `rate`; later and further on if getting there takes longer. */
-  startAt(player: object, position: number, delayMs: number, rate: number): Promise<{ lateMs: number; prepareMs: number; startsInMs: number; outputLatencyMs: number }>;
+  /** Song position `position` is heard at `atHostMs` on the host clock, playing at `rate`; later and further on if getting there takes longer. */
+  startAt(player: object, position: number, atHostMs: number, rate: number): Promise<{ lateMs: number; prepareMs: number; startsInMs: number; outputLatencyMs: number }>;
+  /** Now on the host clock (ms), which `startAt` is timed on. */
+  hostTimeMs(): number;
 }>("AmbraSync");
 
 /**
