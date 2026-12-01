@@ -19,7 +19,7 @@ import {
 } from "../utils/nativeAudioSource";
 import { trackPosition } from "../utils/trackOrder";
 import { playbackRestore } from "../utils/playbackRestore";
-import { acceptsPlaybackShortcut, isTypingTarget } from "../utils/keyboard";
+import { acceptsPlaybackShortcut, acceptsPlayPauseShortcut } from "../utils/keyboard";
 import { matchesShortcut } from "../utils/shortcuts";
 import { NativePlaybackCommands } from "../utils/nativePlaybackCommands";
 import { createPlaybackClock, type PlaybackClock } from "../utils/playbackClock";
@@ -939,12 +939,7 @@ export function useAudioPlayer(
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!matchesShortcut(event, "playPause")) return;
-
-      // Only text entry keeps Space for itself. A slider such as the progress bar keeps focus
-      // after it's dragged, and the page puts focus back on it whenever the window refocuses
-      // (as toggling fullscreen does), so treating it like a text box left Space dead.
-      if (isTypingTarget(event.target)) return;
+      if (!matchesShortcut(event, "playPause") || !acceptsPlayPauseShortcut(event)) return;
 
       event.preventDefault();
       if (event.repeat) return;
