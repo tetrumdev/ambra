@@ -16,6 +16,7 @@ beforeAll(() => {
   Object.assign(globalThis, {
     window: dom, document: dom.document, navigator: dom.navigator,
     HTMLElement: dom.HTMLElement, Element: dom.Element, WheelEvent: dom.WheelEvent, IS_REACT_ACT_ENVIRONMENT: true,
+    getComputedStyle: dom.getComputedStyle.bind(dom), ResizeObserver: dom.ResizeObserver,
   });
 });
 afterEach(async () => {
@@ -94,6 +95,46 @@ test("scrolling the output-device list does not change volume or block scrolling
   host.querySelector(".volumeControlContainer")!.append(list);
   await act(async () => { expect(dispatchWheel(144, 0, list).defaultPrevented).toBe(false); });
   expect(saved).toEqual([]);
+});
+
+test("the volume menu restores the chosen tab after closing and after the player remounts", async () => {
+  const volumeMenuTabKey = "ambra.volume-menu-tab.v1";
+  const nativeEnvironment = { isTauri: true, localStorage: dom.localStorage };
+  const previous = Object.fromEntries(Object.keys(nativeEnvironment).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const [key, value] of Object.entries(nativeEnvironment)) {
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+  const clickVolume = () => act(async () => host.querySelector<HTMLButtonElement>("#volumeBtn")!.click());
+  const selected = () => document.querySelector('[aria-label="Audio device setup"] [aria-checked="true"]')?.textContent;
+  try {
+    dom.localStorage.setItem(volumeMenuTabKey, "unknown");
+    await mount();
+    await clickVolume();
+    expect(selected()).toBe("Ambra Devices");
+
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-value="spotify"]')!.click());
+    await clickVolume();
+    await clickVolume();
+    expect(selected()).toBe("Spotify Connect");
+
+    await act(async () => root!.unmount());
+    host.remove();
+    await mount();
+    await clickVolume();
+    expect(selected()).toBe("Spotify Connect");
+
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-value="ambra"]')!.click());
+    expect(dom.localStorage.getItem(volumeMenuTabKey)).toBe("ambra");
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    dom.localStorage.removeItem(volumeMenuTabKey);
+    for (const key of Object.keys(nativeEnvironment)) {
+      const descriptor = previous[key];
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
 });
 
 test("Spotify Connect displays the active device and uses server-confirmed transfer and pause state", async () => {
