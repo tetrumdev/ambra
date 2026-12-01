@@ -22,8 +22,9 @@ use std::{
     },
 };
 
-pub const PERSISTENT_STATE_KEYS: [&str; 21] = [
+pub const PERSISTENT_STATE_KEYS: [&str; 22] = [
     "ambra.shared-playback.v1",
+    "ambra.volume-menu-tab.v1",
     "ambra.local-ownership.v1",
     "ambra.preferences",
     "ambra.ui-preferences.v1",
