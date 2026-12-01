@@ -29,7 +29,9 @@ type Host = {
    */
   exactStart?: {
     prepare(player: PhonePlayer, position: number): Promise<void>;
-    startAt(player: PhonePlayer, position: number, delayMs: number, rate: number): Promise<{ lateMs: number; prepareMs: number; startsInMs: number; outputLatencyMs: number }>;
+    startAt(player: PhonePlayer, position: number, atHostMs: number, rate: number): Promise<{ lateMs: number; prepareMs: number; startsInMs: number; outputLatencyMs: number }>;
+    /** Now on the host clock `startAt` is timed on (ms). */
+    hostTimeMs(): number;
   };
   /** How long sound takes from the player to the ear: the listener's setting for this phone. */
   outputLatencyMs?(): number;
@@ -37,6 +39,11 @@ type Host = {
   systemVolume?(): number;
   setSystemVolume?(volume: number): void;
 };
+
+/** `atMs` on this phone's monotonic clock (`performance.now`), as a host time for `exactStart`. */
+function hostTime(exact: NonNullable<Host["exactStart"]>, atMs: number) {
+  return atMs + exact.hostTimeMs() - performance.now();
+}
 
 /** Between play() and the first sound, as near as can be told; corrected while playing. */
 const START_LATENCY_MS = 60;
@@ -190,7 +197,7 @@ export class PhonePlayback {
       // player's bookkeeping it plays; it runs once the start has happened, or as a fallback.
       const ahead = atMs - latency - performance.now();
       sync.startTimer = setTimeout(begin, Math.max(0, ahead) + 1000);
-      void exact.startAt(player, position, ahead, 1).then(started => {
+      void exact.startAt(player, position, hostTime(exact, atMs - latency), 1).then(started => {
         if (this.sync !== sync || this.player !== player || !sync.startTimer) return;
         clearTimeout(sync.startTimer);
         sync.startTimer = setTimeout(begin, Math.max(0, started.startsInMs) + 30);
@@ -217,8 +224,8 @@ export class PhonePlayback {
       if (exact) {
         // Stops, lands exactly and starts again on the timeline a moment from now: one short gap
         // that lands where the group is, instead of a seek that resumes a few hundred ms behind.
-        const ahead = this.prepareMs;
-        const started = await exact.startAt(player, Math.max(0, positionAt(sync.anchor, performance.now() + ahead + latency)), ahead, 1);
+        const at = performance.now() + this.prepareMs;
+        const started = await exact.startAt(player, Math.max(0, positionAt(sync.anchor, at + latency)), hostTime(exact, at), 1);
         this.prepareMs = Math.min(800, Math.max(120, this.prepareMs * 0.7 + (started.prepareMs + 60) * 0.3));
         // Measured only once it plays again.
         await new Promise(resolve => setTimeout(resolve, Math.max(0, started.startsInMs) + 100));

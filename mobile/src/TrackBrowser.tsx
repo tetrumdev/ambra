@@ -109,6 +109,9 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
   const scroll = useAnimatedValue(0);
   const [viewport, setViewport] = useState(0);
   const [header, setHeader] = useState(0);
+  const [errorHeight, setErrorHeight] = useState(0);
+  // The rows start below the list's header, and below the error while one shows above the list.
+  useLayoutEffect(() => { reorder.onRowsLayout(header + (error ? errorHeight : 0)); });
   const insets = useSafeAreaInsets();
   /** The sheet's foot under the list, which the list runs on into. */
   const foot = insets.bottom + space.md;
@@ -127,7 +130,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
       </View>}
     >
       {() => <WhenSettled>{settled => <View style={[styles.list, { marginBottom: -foot }]} {...reorder.containerProps}>
-        {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+        {error && <Text accessibilityRole="alert" onLayout={event => setErrorHeight(event.nativeEvent.layout.height)} style={styles.error}>{error}</Text>}
         <EdgeFade scroll={scroll} range={content - viewport}>
         <SheetFlatList
           ref={list as never}
@@ -148,7 +151,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
           getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: header + ROW_HEIGHT * index, index })}
           keyExtractor={(_, index) => keys[index]}
           extraData={byId}
-          ListHeaderComponent={<View onLayout={event => { reorder.onRowsLayout(event.nativeEvent.layout.height); setHeader(event.nativeEvent.layout.height); }}>
+          ListHeaderComponent={<View onLayout={event => setHeader(event.nativeEvent.layout.height)}>
             <Text style={styles.section}>Now Playing</Text>
             {now
               ? <TrackRow track={now} index={-1} active playing={playing} onPress={toggle} menuSpace />

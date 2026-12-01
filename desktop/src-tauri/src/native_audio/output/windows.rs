@@ -107,6 +107,19 @@ pub struct PlatformOutput {
     poll_interval: Duration,
     started: bool,
     presentation_latency: Duration,
+    /// The device's own playback position (`IAudioClock`) and its units per second.
+    clock: Option<(wasapi::AudioClock, u64)>,
+    /// Frames written since the stream was last reset, which is where its position counts from.
+    written_frames: u64,
+}
+
+/// Now on the performance counter, in the 100 ns units `IAudioClock::GetPosition` dates with.
+fn performance_counter_100ns() -> Option<f64> {
+    use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+    let (mut count, mut frequency) = (0_i64, 0_i64);
+    // SAFETY: both are valid out pointers for the length of the calls.
+    let ok = unsafe { QueryPerformanceCounter(&mut count) != 0 && QueryPerformanceFrequency(&mut frequency) != 0 };
+    (ok && frequency > 0).then(|| count as f64 * 10_000_000.0 / frequency as f64)
 }
 
 impl AudioOutput for PlatformOutput {
@@ -154,6 +167,7 @@ impl AudioOutput for PlatformOutput {
     fn reset(&mut self) -> Result<(), String> {
         self.pause()?;
         self.audio_client.reset_stream().map_err(wasapi_error)?;
+        self.written_frames = 0;
         Ok(())
     }
 
@@ -188,6 +202,7 @@ impl AudioOutput for PlatformOutput {
         self.render_client
             .write_to_device(frames, &self.conversion_buffer, None)
             .map_err(wasapi_error)?;
+        self.written_frames += frames as u64;
         Ok(frames)
     }
 
@@ -211,6 +226,18 @@ impl AudioOutput for PlatformOutput {
 
     fn presentation_latency(&self) -> Duration {
         self.presentation_latency
+    }
+
+    /// From the position the device is playing, dated on the performance counter: the padding
+    /// only changes once per engine period (10 ms in shared mode).
+    fn heard_in(&mut self) -> Option<Duration> {
+        let (clock, units_per_second) = self.clock.as_ref().filter(|_| self.started)?;
+        let (position, dated) = clock.get_position().ok()?;
+        let now = performance_counter_100ns()?;
+        let since = ((now - dated as f64) / 10_000_000.0).clamp(0.0, 0.1);
+        let playing = position as f64 / *units_per_second as f64 + since;
+        let ahead = self.written_frames as f64 / f64::from(self.spec.sample_rate) - playing;
+        (ahead > 0.0).then(|| Duration::from_secs_f64(ahead))
     }
 
     fn is_drained(&mut self) -> Result<bool, String> {
@@ -314,7 +341,13 @@ impl PlatformOutput {
             .filter(|latency| (0..10_000_000).contains(latency))
             .map_or(Duration::ZERO, |latency| Duration::from_nanos(latency as u64 * 100));
 
+        let clock = audio_client
+            .get_audioclock()
+            .ok()
+            .and_then(|clock| clock.get_frequency().ok().filter(|frequency| *frequency > 0).map(|frequency| (clock, frequency)));
         Ok(Self {
+            clock,
+            written_frames: 0,
             audio_client,
             render_client,
             spec,

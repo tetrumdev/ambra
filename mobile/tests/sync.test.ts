@@ -24,7 +24,7 @@ test("the group timeline is read and carried over a song change", () => {
 
 test("small errors are left alone, larger ones nudged in the right direction, then released", () => {
   const trim = new SyncTrim();
-  trim.observe(0.004, 0);
+  trim.observe(0.003, 0);
   expect(trim.rate()).toBe(1);
   const ahead = new SyncTrim();
   ahead.observe(0.03, 0);
@@ -37,5 +37,6 @@ test("small errors are left alone, larger ones nudged in the right direction, th
   expect(far.rate()).toBeCloseTo(1.02, 5);
   // Back within a few milliseconds, normal speed again.
   behind.observe(-0.001, 10_000);
+  behind.observe(-0.001, 20_000);
   expect(behind.rate()).toBe(1);
 });

@@ -9,14 +9,14 @@
 export type SyncAnchor = { atMs: number; position: number };
 
 /** Errors below this are left alone; trimming stops once back within `TRIM_STOP`. */
-const TRIM_START = 0.015;
-const TRIM_STOP = 0.005;
+const TRIM_START = 0.004;
+const TRIM_STOP = 0.0015;
 /** Beyond this a nudge would take too long: seek to the group instead. */
 export const REALIGN_ABOVE = 0.25;
 /** How far the rate may move from 1: 2% fixes 20 ms a second and stays unnoticeable on music. */
 const MAX_RATE_CHANGE = 0.02;
-/** Rates move in steps this size, so small wobbles in the error don't change it. */
-const RATE_STEP = 0.005;
+/** Rates move in steps this size (1 ms a second), so small wobbles in the error don't change it. */
+const RATE_STEP = 0.001;
 /** A new rate is only set this long after the last: every change costs the player a little. */
 export const RATE_HOLD_MS = 1000;
 /** Seconds of error corrected per second of playing, per second of error. */
