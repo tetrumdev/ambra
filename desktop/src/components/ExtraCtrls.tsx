@@ -8,6 +8,8 @@ import {
   useSyncExternalStore,
   type CSSProperties,
   type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
 } from "react";
 import { AudioControlsMenu } from "./AudioControlsMenu";
 import { ConnectDevices } from "./ConnectDevices";
@@ -79,6 +81,32 @@ type ExtraCtrlsProps = {
   queueSidebarOpen?: boolean;
 };
 
+type VolumePanel = "ambra" | "spotify";
+
+function VolumeMenu({ anchor, onClose, panel, onPanelChange, spotify, children }: {
+  anchor: RefObject<HTMLButtonElement | null>;
+  onClose: () => void;
+  panel: VolumePanel;
+  onPanelChange: (panel: VolumePanel) => void;
+  spotify: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <AudioControlsMenu anchor={anchor} onClose={onClose} className="volumeMenu">
+      <div className="audioPanelSelector" data-panel={panel}>
+        <Segmented label="Audio device setup" value={panel} onChange={onPanelChange} options={[
+          { value: "ambra", label: "Ambra Devices" },
+          { value: "spotify", label: "Spotify Connect" },
+        ]} />
+      </div>
+      <div className="audioPanelStack">
+        <div className="audioPanelContent" inert={panel !== "ambra"}>{children}</div>
+        <div className="audioPanelContent audioPanelSpotify" inert={panel !== "spotify"}>{spotify}</div>
+      </div>
+    </AudioControlsMenu>
+  );
+}
+
 export function ExtraCtrls({
   onToggleQueue,
   queueSidebarOpen,
@@ -97,7 +125,7 @@ export function ExtraCtrls({
     volume: number;
   } | null>(null);
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
-  const [audioPanel, setAudioPanel] = useState<"ambra" | "spotify">("ambra");
+  const [audioPanel, setAudioPanel] = useState<VolumePanel>("ambra");
   const { connected, sharedPlayback: shared } = useClientConnection();
   const ambraPanelOpen = audioMenuOpen && audioPanel === "ambra";
   // With a server, its core picks the output from every computer's; the volume lives on the
@@ -109,14 +137,15 @@ export function ExtraCtrls({
     coreOutput && coreOutput.endpointId !== serverConnection?.clientId
       ? coreOutput
       : null;
-  const endpoints = useEndpoints(ambraPanelOpen && core !== null, true);
+  // The Ambra device list sets the height of both panels while this menu is open.
+  const endpoints = useEndpoints(audioMenuOpen && core !== null, true);
   // Stages: the session's named groups of outputs, played on together in step, each with its
   // own volumes and target loudness. General is the one whose outputs are picked in the list.
   const {
     stages,
     activeStage,
     save: saveStages,
-  } = useStages(core !== null, ambraPanelOpen);
+  } = useStages(core !== null, audioMenuOpen);
   const [editing, setEditing] = useState<StageDraft | null>(null);
   useEffect(() => {
     if (!audioMenuOpen) setEditing(null);
@@ -736,21 +765,25 @@ export function ExtraCtrls({
     <div id="extraCtrls">
       <div className="volumeControlContainer" ref={volumeControl}>
         {hasNativeAudio && audioMenuOpen && (
-          <AudioControlsMenu anchor={volumeButton} onClose={closeAudioMenu}>
-            <div className="audioPanelSelector">
-              <Segmented label="Audio device setup" value={audioPanel} onChange={setAudioPanel} options={[
-                { value: "ambra", label: "Ambra Devices" },
-                { value: "spotify", label: "Spotify Connect" },
-              ]} />
-            </div>
-            {audioPanel === "spotify" ? (
+          <VolumeMenu
+            anchor={volumeButton}
+            onClose={closeAudioMenu}
+            panel={audioPanel}
+            onPanelChange={setAudioPanel}
+            spotify={
               <>
-                <ConnectDevices key={serverConnection?.baseUrl} provider="spotify" connected={connected} />
+                <ConnectDevices
+                  key={serverConnection?.baseUrl}
+                  provider="spotify"
+                  connected={connected}
+                  active={audioPanel === "spotify"}
+                />
                 {connected && (!shared || coreSession() !== MAIN_SESSION) && (
                   <p className="audioControlsNote">Ambra plays Spotify Connect through the main shared session.</p>
                 )}
               </>
-            ) : <>
+            }
+          >
             {showAudioModeToggle && editing && (
               <form
                 className="audioStageEditor"
@@ -1020,8 +1053,7 @@ export function ExtraCtrls({
                 style={{ "--volume": `${volume}%` } as CSSProperties}
               />
             )}
-            </>}
-          </AudioControlsMenu>
+          </VolumeMenu>
         )}
         <button
           ref={volumeButton}

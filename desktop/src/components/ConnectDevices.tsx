@@ -3,12 +3,16 @@ import { connectStatus, sendConnectCommand, type ConnectCommand, type ConnectPro
 
 const REFRESH_MS = 1000;
 
-export function ConnectDevices({ provider, connected }: { provider: ConnectProvider; connected: boolean }) {
+export function ConnectDevices({ provider, connected, active = true }: {
+  provider: ConnectProvider;
+  connected: boolean;
+  active?: boolean;
+}) {
   if (!connected) return <p className="audioControlsNote">Connect to Ambra Server to use Spotify Connect.</p>;
-  return <DeviceControls key={provider} provider={provider} />;
+  return <DeviceControls key={provider} provider={provider} active={active} />;
 }
 
-function DeviceControls({ provider }: { provider: ConnectProvider }) {
+function DeviceControls({ provider, active }: { provider: ConnectProvider; active: boolean }) {
   const [status, setStatus] = useState<ConnectStatus>();
   const [statusError, setStatusError] = useState<string>();
   const [commandError, setCommandError] = useState<string>();
@@ -16,6 +20,7 @@ function DeviceControls({ provider }: { provider: ConnectProvider }) {
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -33,7 +38,7 @@ function DeviceControls({ provider }: { provider: ConnectProvider }) {
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [provider, refresh]);
+  }, [active, provider, refresh]);
 
   const commandRequest = useRef<AbortController | null>(null);
   useEffect(() => () => commandRequest.current?.abort(), []);
