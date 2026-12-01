@@ -99,6 +99,7 @@ test("scrolling the output-device list does not change volume or block scrolling
 test("Spotify Connect displays the active device and uses server-confirmed transfer and pause state", async () => {
   const oldFetch = globalThis.fetch;
   const commands: unknown[] = [];
+  const statusRequests: AbortSignal[] = [];
   let activeDeviceId = "speaker";
   let playing = true;
   globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
@@ -109,6 +110,7 @@ test("Spotify Connect displays the active device and uses server-confirmed trans
       if (command.type === "pause") playing = false;
       return new Response(null, { status: 204 });
     }
+    statusRequests.push(init!.signal!);
     return Response.json({
       state: "ready",
       devices: [
@@ -125,6 +127,8 @@ test("Spotify Connect displays the active device and uses server-confirmed trans
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
+    await act(async () => root!.render(<ConnectDevices provider="spotify" connected active={false} />));
+    expect(statusRequests).toHaveLength(0);
     await act(async () => root!.render(<ConnectDevices provider="spotify" connected />));
     const button = (text: string) => [...host.querySelectorAll("button")].find(row => row.textContent === text)!;
     expect(button("Speaker").getAttribute("aria-current")).toBe("true");
@@ -137,6 +141,11 @@ test("Spotify Connect displays the active device and uses server-confirmed trans
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Pause Spotify"]')!.click());
     expect(commands.at(-1)).toEqual({ type: "pause" });
     expect(host.querySelector('[aria-label="Play Spotify"]')).not.toBeNull();
+
+    const lastStatus = statusRequests.at(-1)!;
+    await act(async () => root!.render(<ConnectDevices provider="spotify" connected active={false} />));
+    expect(lastStatus.aborted).toBe(true);
+    expect(button("Ambra").getAttribute("aria-current")).toBe("true");
   } finally {
     await act(async () => root?.unmount());
     root = undefined;
