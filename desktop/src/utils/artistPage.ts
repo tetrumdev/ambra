@@ -1,6 +1,7 @@
 import { configuredSearchProviders, loadArtistAlbums, loadArtistProfile, searchServerCatalog, type CatalogAlbum, type CatalogArtist } from "../api/server";
 import { rememberArtistImage } from "./artistImages";
 import { bestEditions, sameAlbum, searchText } from "./catalogRanking";
+export { artistBiography } from "./artistBiography";
 
 export function prefetchArtistPage(artist: CatalogArtist) {
   if (artist.provider === "local") return;
@@ -17,12 +18,6 @@ export function artistReleaseSections(albums: CatalogAlbum[]) {
   }
   for (const section of sections) section.albums.sort((a, b) => (b.releaseDate ?? "").localeCompare(a.releaseDate ?? "") || a.title.localeCompare(b.title));
   return sections.filter(section => section.albums.length);
-}
-export function artistBiography(value: string | null | undefined): string[] {
-  if (!value) return [];
-  const paragraphs = value.replace(/<(?:script|style)\b[^>]*>[\s\S]*?<\/(?:script|style)>/gi, "").replace(/<\/?(?:p|div|br|li)\b[^>]*>/gi, "\n").replace(/<[^>]+>/g, "");
-  const decoded = paragraphs.replace(/&(?:amp|lt|gt|quot|apos|nbsp);/g, entity => ({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'", "&nbsp;": " " })[entity] ?? entity);
-  return decoded.split(/\n+/).map(paragraph => paragraph.trim()).filter(Boolean);
 }
 
 const counterparts = new Map<string, Promise<CatalogArtist[]>>();

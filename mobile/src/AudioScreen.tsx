@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
 import { ActivityIndicator, Animated, ScrollView, StyleSheet, Text, View, useAnimatedValue } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { MAX_OUTPUT_LATENCY_MS, MAX_TARGET_LUFS, MIN_TARGET_LUFS, type AudioSettings, type OutputSettings } from "../../desktop/src/utils/audioSettings";
+import { MAX_OUTPUT_LATENCY_MS, MAX_TARGET_LUFS, MIN_TARGET_LUFS } from "../../desktop/src/utils/audioLimits";
+import type { AudioSettings, OutputSettings } from "../../desktop/src/utils/audioSettings";
 import { endpointRequest, endpoints, type Endpoint } from "./client";
 import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
 import { CompactBar, PageHeader, reason, useFrontPageScroll, useNavigation } from "./navigation";
