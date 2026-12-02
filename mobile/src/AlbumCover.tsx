@@ -38,6 +38,7 @@ function CoverLayer({
   cornerStyle,
 }: {
   layer: Layer;
+  /** How far a cover slides when the song changes. */
   size: number;
   drop: (id: number) => void;
   cornerStyle?: StyleProp<AnimatedStyle<ViewStyle>>;
@@ -131,6 +132,7 @@ function CoverGlow({ track, cornerStyle, style }: { track: Track | null; cornerS
 export function AlbumCover({
   track,
   size,
+  travel = size,
   direction,
   cornerStyle,
   instant,
@@ -139,6 +141,8 @@ export function AlbumCover({
 }: {
   track: Track | null;
   size: number;
+  /** The size the cover is shown at, for how far it slides: drawn small at rest, it's no longer scaled down. */
+  travel?: number;
   direction: SkipDirection;
   cornerStyle?: StyleProp<AnimatedStyle<ViewStyle>>;
   /** True when the new cover already slid in with the finger (the carousel): swap without motion. */
@@ -287,7 +291,7 @@ export function AlbumCover({
   return <>
     <CoverGlow track={track} cornerStyle={cornerStyle} style={glowStyle} />
     {layers.map((layer) => (
-      <CoverLayer key={layer.id} layer={layer} size={size} drop={drop} cornerStyle={cornerStyle} />
+      <CoverLayer key={layer.id} layer={layer} size={travel} drop={drop} cornerStyle={cornerStyle} />
     ))}
   </>;
 }

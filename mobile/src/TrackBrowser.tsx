@@ -38,6 +38,8 @@ export function boundRows(contents: Pick<PlaylistContents, "playlist" | "tracks"
  * The shared queue, laid out like desktop's: what's playing, then what's next. Swipe a song
  * right to play it next, left to remove it; hold and drag to move it.
  */
+const EMPTY: never[] = [];
+
 export function QueueSheet({ view, onClose }: { view: SessionView | null; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const now = currentTrack(view);
@@ -63,6 +65,12 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
     const steps = playingNow.id !== nowId ? playingNow.upcoming.findIndex(entry => entry.globalTrackId === nowId) + 1 : playingNow.steps;
     setPlayingNow({ id: nowId, upcoming, steps });
   }
+  // The rows come a frame after the sheet: built with it, they held its rise up until they were built.
+  const [rowsIn, setRowsIn] = useState(false);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setRowsIn(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const settle = useSharedValue(0);
   const moving = useRef<{ key: string; from: number } | null>(null);
   const movedRow = useSharedValue({ from: -1, to: -1 });
@@ -237,8 +245,8 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
         {upcoming.length > 0 && <Touchable accessibilityRole="button" accessibilityLabel="Clear upcoming songs" haptic="warning" scale={0.9} disabled={clearing} onPress={clear} style={styles.clear}><Text style={styles.clearLabel}>Clear</Text></Touchable>}
       </View>}
     >
-      {() => <WhenSettled>{settled => <View style={[styles.list, { marginBottom: -foot }]} {...reorder.containerProps}>
-        {error && <Text accessibilityRole="alert" onLayout={event => setErrorHeight(event.nativeEvent.layout.height)} style={styles.error}>{error}</Text>}
+      {() => <WhenSettled>{settled => <View style={[styles.list, styles.bleed, { marginBottom: -foot }]} {...reorder.containerProps}>
+        {error && <Text accessibilityRole="alert" onLayout={event => setErrorHeight(event.nativeEvent.layout.height)} style={[styles.error, { marginHorizontal: space.lg }]}>{error}</Text>}
         <EdgeFade scroll={scroll} range={content - viewport}>
         <SheetFlatList
           ref={list as never}
@@ -249,9 +257,9 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
           onLayout={event => setViewport(event.nativeEvent.layout.height)}
           showsVerticalScrollIndicator={false}
           // Runs on under the home indicator, so the last song can scroll clear of the fade.
-          contentContainerStyle={{ paddingBottom: foot }}
+          contentContainerStyle={{ paddingBottom: foot, paddingHorizontal: space.lg }}
           style={styles.list}
-          data={upcoming}
+          data={rowsIn ? upcoming : EMPTY}
           initialNumToRender={10}
           maxToRenderPerBatch={8}
           // A screenful while the sheet rises, then a few ahead: building many rows at once stalls touches.
@@ -285,7 +293,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
             </View>
             <Text onLayout={event => setUpNextHeading(event.nativeEvent.layout.height)} style={styles.section}>Up Next{upcoming.length ? `  ·  ${upcoming.length}` : ""}</Text>
           </View>}
-          ListEmptyComponent={<Text style={styles.empty}>Nothing up next</Text>}
+          ListEmptyComponent={rowsIn ? <Text style={styles.empty}>Nothing up next</Text> : undefined}
           renderItem={renderItem}
         />
         {ghosts.map(ghost => <GhostRow key={ghost.key} track={ghost.track} top={ghost.top} />)}
@@ -386,6 +394,9 @@ const styles = StyleSheet.create({
   clear: { minHeight: 36, justifyContent: "center", paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   clearLabel: { color: colors.secondary, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.detail },
   list: { flex: 1, overflow: "hidden" },
+  // Out past the sheet's side padding to the phone's edges, so a lifted row and its shadow have the
+  // whole width; the rows keep the padding inside.
+  bleed: { marginHorizontal: -space.lg },
   topFade: { position: "absolute", left: 0, right: 0, top: 0, height: TOP_FADE },
   // The mask's opaque middle, from under the top fade to where the foot's fade can reach.
   maskBody: { position: "absolute", left: 0, right: 0, top: TOP_FADE, bottom: FADE, backgroundColor: "black" },
