@@ -16,6 +16,8 @@ import { ROW_HEIGHT } from "./TrackRow";
 export { ROW_HEIGHT };
 /** How close to an edge the finger has to be before the list scrolls by itself. */
 const EDGE = 72;
+/** How far a held row has to move before it counts as dragged, not held for its menu. */
+const MOVED = 10;
 const SCROLL_STEP = 14;
 /** A hold that moves less than this is a plain hold: it opens the menu instead. */
 const STILL = 8;
@@ -119,6 +121,8 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
   const rowsTop = useRef(0);
   const touch = useRef({ grab: 0, y: 0, index: -1 });
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const scrollArmed = useRef(false);
+  const heldAt = useRef(0);
   const latest = useRef({ count, onMove });
   useEffect(() => { latest.current = { count, onMove }; });
 
@@ -217,9 +221,13 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
         carding.set(1);
         setDragging(index);
         if (continued) haptic.drag();
-        // Near an edge the list scrolls under the finger, and the row under it follows.
+        // Near an edge the list scrolls under the finger, and the row under it follows; only once
+        // the row has been moved (no menu will open), so a row held still by the edge stays put.
         stopScrolling();
+        scrollArmed.current = continued;
+        heldAt.current = absoluteY;
         timer.current = setInterval(() => {
+          if (!scrollArmed.current) return;
           const y = touch.current.y - frame.current.top;
           const speed = y < EDGE ? -SCROLL_STEP * (1 - y / EDGE) : y > frame.current.height - EDGE ? SCROLL_STEP * (1 - (frame.current.height - y) / EDGE) : 0;
           if (!speed) return;
@@ -232,6 +240,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
       },
       move(absoluteY) {
         if (touch.current.index < 0) return;
+        if (Math.abs(absoluteY - heldAt.current) > MOVED) scrollArmed.current = true;
         touch.current.y = absoluteY;
         const before = liftedY.get() + catchUp.get();
         place();

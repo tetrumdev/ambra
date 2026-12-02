@@ -49,7 +49,7 @@ export function playerFrame(layout: PlayerLayout, expansion: number, pausedScale
   const textLeft = textExpanded ? (textHeader ? 100 : 30) : 66;
   const textTop = textExpanded ? (textHeader ? layout.coverTop + 7 : slotBottom + 40 * p) : 14;
   const modeOpacity = l < 0.5 ? 1 - smooth(l / 0.4) : smooth((l - 0.6) / 0.4);
-  const textOpacity = textExpanded ? smooth((p - 0.45) / 0.4) * modeOpacity : 1 - smooth(p / 0.22);
+  const textOpacity = textExpanded ? smooth((p - 0.35) / 0.35) * modeOpacity : 1 - smooth(p / 0.33);
   return {
     expansion: p,
     left: mix(8, 0, p),

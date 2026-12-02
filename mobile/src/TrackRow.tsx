@@ -87,6 +87,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
         accessibilityHint={[swipes && "Swipe sideways for quick actions.", onMenu && "Hold for more options."].filter(Boolean).join(" ") || undefined}
         accessibilityState={{ selected: active }}
         highlight
+        bleed
         // A scaled row's text is a stretched bitmap on iOS and turns soft; the row only lights up.
         scale={1}
         haptic="select"
@@ -118,7 +119,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
 });
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", gap: space.md, height: ROW_HEIGHT, paddingLeft: 8, overflow: "hidden" },
+  row: { flexDirection: "row", alignItems: "center", gap: space.md, height: ROW_HEIGHT, paddingLeft: 8 },
   // The loaded song: a steady shade, as desktop's [data-now-playing], findable while scrolling.
   nowPlaying: { backgroundColor: fill.faint },
   text: { flex: 1, gap: space.xs },
