@@ -1,12 +1,13 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { Dimensions, Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import { BlendColor, Blur, Canvas, ColorMatrix, Group, ImageSVG, LinearGradient, Paint, Path, RoundedRect, Skia, rect, rrect, useSVG, vec } from "@shopify/react-native-skia";
+import Animated, { Easing, interpolate, interpolateColor, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
-import { Icon, type IconName } from "../Icons";
+import { iconAsset, type IconName } from "../Icons";
 import { colors, fonts, haptic, rubberBand, springs, textSize } from "../theme";
-import { Touchable, type RowLeave } from "../Touchable";
-import { morph, useFluid } from "./fluid";
+import type { RowLeave } from "../Touchable";
+import { squish, useFluid } from "./fluid";
 import { usePageGesture } from "./gestures";
 
 /** `run` may resolve to whether it worked: a removal that didn't brings its row back. */
@@ -24,30 +25,48 @@ const tones = {
 const BUTTON = 44;
 const GAP = 10;
 const ICON = 18;
-/** How far a side opens to show `count` buttons. */
-const opened = (count: number) => {
+/** The first stretch of a swipe: the phone's edge swells, as it does by a pressed side button. */
+/** How far the edge swells around the first button as it's drawn out, and over how much it eases back into the edge. */
+const SWELL = 10;
+const TAPER = 12;
+/** How far the rim's grey reaches in from the edge before it's at full strength: it fades into the bezel. */
+const RIM_FADE = 30;
+/** How far past the row, up and down, the swell may reach along the phone's edge. */
+const BLEED = 100;
+/**
+ * How far a side opens to show `count` buttons: just far enough that the row's edge sits a gap
+ * past the innermost, counting the list's own margin (`gutter`) between the row and the phone's
+ * edge. Never less than room for each button to be drawn out in turn.
+ */
+const opened = (count: number, gutter: number) => {
   "worklet";
-  return count * BUTTON + (count + 1) * GAP;
+  return Math.max(count * 36, GAP + count * (BUTTON + GAP) - gutter);
 };
 /** Where a full swipe acts: the outermost button has grown across this much of the row. */
-const fullAt = (width: number, count: number) => {
+const fullAt = (width: number, count: number, gutter: number) => {
   "worklet";
-  return Math.max(opened(count) + 72, width * 0.5);
+  return Math.max(opened(count, gutter) + 72, width * 0.5);
 };
 
 /** How far a side's buttons are pulled past showing, 0 to 1: the outermost then fills the strip. */
-const stretchOf = (shown: number, width: number, count: number) => {
+const stretchOf = (shown: number, width: number, count: number, gutter: number) => {
   "worklet";
-  return interpolate(shown, [opened(count), fullAt(width, count)], [0, 1], "clamp");
+  return interpolate(shown, [opened(count, gutter), fullAt(width, count, gutter)], [0, 1], "clamp");
 };
-/** The outermost button's width with `shown` points uncovered: it fills the strip the others leave. */
-const outerWidth = (shown: number, width: number, count: number) => {
+/** The outermost button's width with `shown` points uncovered: it fills the strip up to a gap from the row. */
+const outerWidth = (shown: number, width: number, count: number, gutter: number) => {
   "worklet";
-  const others = (count - 1) * (GAP + BUTTON * (1 - stretchOf(shown, width, count)));
-  return Math.max(BUTTON, shown - 2 * GAP - others);
+  const others = (count - 1) * (GAP + BUTTON * (1 - stretchOf(shown, width, count, gutter)));
+  return Math.max(BUTTON, shown + gutter - 2 * GAP - others);
 };
 /** A removal under way: which button goes, its width as it started, and where the row was. */
 type Leaving = { side: number; index: number; full: number; from: number };
+/** Where the row sits on screen: the buttons come out of the phone's edges, past the list's margins. */
+type Edges = { left: number; right: number; width: number };
+const gutterOf = (edges: Edges, side: number) => {
+  "worklet";
+  return side > 0 ? edges.left : edges.right;
+};
 const staying: Leaving = { side: 0, index: -1, full: 0, from: 0 };
 const knock = () => haptic.remove();
 
@@ -61,13 +80,15 @@ let openRow: { token: object; close: () => void } | null = null;
  * phone ticks, and letting go does it. Removing snaps the button shut into a circle as if on a
  * rubber band; the knock sends it and the row flying off, and the gap folds closed behind them.
  */
-export function SwipeRow({ swipes, children, enabled = true, identity, leaveRef }: {
+export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = false, restHeight = 0 }: {
   /** Read when a swipe starts, so the actions always match the song's current state. */
   swipes?: () => Swipes;
   children: ReactNode;
   enabled?: boolean;
-  /** What the row shows. A list can hand a removed row's place to another song; it comes back for it. */
-  identity?: string;
+  /** A song that has just joined the list: its row opens its place rather than appearing in it. */
+  enter?: boolean;
+  /** The row's height, when known before it's laid out (for `enter`). */
+  restHeight?: number;
   /** Filled with how to take the row away, for a removal chosen elsewhere (its menu). */
   leaveRef?: { current: RowLeave | null };
 }) {
@@ -87,9 +108,22 @@ export function SwipeRow({ swipes, children, enabled = true, identity, leaveRef 
   /** The knock as it shuts, squashing it for a moment. */
   const impact = useSharedValue(0);
   /** The row folding away once it has gone, 0 to 1. */
-  const fold = useSharedValue(0);
-  const rowHeight = useSharedValue(0);
-  const [removing, setRemoving] = useState(false);
+  const fold = useSharedValue(enter ? 1 : 0);
+  const rowHeight = useSharedValue(restHeight);
+  const edges = useSharedValue<Edges>({ left: 0, right: 0, width: 0 });
+  const [bleed, setBleed] = useState<Edges>({ left: 0, right: 0, width: 0 });
+  const frameRef = useRef<ComponentRef<typeof View>>(null);
+  /** Arming or disarming the full swipe gives the pill a squash it wobbles out of. */
+  const pop = useSharedValue(0);
+  /** Gone for a removal: the row may fly past the list's margins to the phone's edge. */
+  const [away, setAway] = useState(false);
+  /** Folding closed (leaving) or open (arriving, coming back): only then is the fold's style on. */
+  const [folding, setFolding] = useState(enter);
+  useEffect(() => {
+    if (enter) fold.set(withSpring(0, springs.settle, done => { if (done) scheduleOnRN(setFolding, false); }));
+    // Only as the row first mounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [actions, setActions] = useState<Swipes | null>(null);
   const [isOpen, setOpen] = useState(false);
   const token = useRef({}).current;
@@ -97,11 +131,8 @@ export function SwipeRow({ swipes, children, enabled = true, identity, leaveRef 
   /** A removal chosen from the row's menu, run once the row has gone. */
   const pending = useRef<(() => unknown) | null>(null);
   /** What the row showed when it was taken away, while it's away. */
-  const removedAs = useRef<string | undefined | null>(null);
-  /** Taken away with its neighbours (Clear): they all go together, whatever moves between them. */
-  const inBatch = useRef(false);
-  const shows = useRef(identity);
-  useLayoutEffect(() => { shows.current = identity; });
+  /** Marks the removal under way, so a late answer for an earlier one can't undo a later one. */
+  const removedAs = useRef<object | null>(null);
 
   // The buttons are built as the finger lands, frames before a swipe can start, so none pops in.
   const prepare = () => {
@@ -110,7 +141,15 @@ export function SwipeRow({ swipes, children, enabled = true, identity, leaveRef 
     const sides = swipes!();
     current.current = sides;
     counts.set({ start: sides.start?.length ?? 0, end: sides.end?.length ?? 0, startRemoves: sides.start?.[0]?.tone === "remove", endRemoves: sides.end?.[0]?.tone === "remove" });
-    setActions(sides);
+    const show = (left: number, width: number) => {
+      const screen = Dimensions.get("window").width;
+      const at = { left, right: Math.max(0, screen - left - width), width: screen };
+      edges.set(at);
+      setBleed(at);
+      setActions(sides);
+    };
+    if (frameRef.current) frameRef.current.measureInWindow((left, _top, width) => show(left, width));
+    else show(0, Dimensions.get("window").width);
   };
   // Only once the row is back at rest with no finger on it, so nothing vanishes in view.
   const hide = () => {
@@ -152,28 +191,26 @@ export function SwipeRow({ swipes, children, enabled = true, identity, leaveRef 
     setOpen(false);
     if (action) act(action);
   };
-  const beginRemoval = () => { removedAs.current = shows.current; setRemoving(true); };
+  const beginRemoval = () => { removedAs.current = {}; setAway(true); setFolding(true); };
   /** A removal that didn't happen: the row slides back in from where it went and opens its place again. */
   const comeBack = () => {
     if (removedAs.current === null) return;
     removedAs.current = null;
-    inBatch.current = false;
+    setAway(false);
     leaving.set(staying);
     snap.set(0);
     armed.set(0);
-    fold.set(withSpring(0, springs.settle));
-    setRemoving(false);
+    // The fold's style stays on until the row is fully open again, so it never stops part-way.
+    fold.set(withSpring(0, springs.settle, done => { if (done) scheduleOnRN(setFolding, false); }));
     settle(0);
   };
-  // The list gave this row's place to another song (a duplicate moving up): that one shows.
-  useLayoutEffect(() => { if (removedAs.current !== null && !inBatch.current && removedAs.current !== identity) comeBack(); });
   /** Takes the row away for the `index`th button on `side` (1 start, -1 end). */
   const leave = (side: number, index: number, closeGap = true, delay = 0) => {
     "worklet";
     const width = rowWidth.get();
     const from = x.get();
     const count = Math.max(1, side > 0 ? counts.get().start : counts.get().end);
-    const full = index === 0 ? outerWidth(side * from, width, count) : BUTTON;
+    const full = index === 0 ? outerWidth(side * from, width, count, gutterOf(edges.get(), side)) : BUTTON;
     leaving.set({ side, index, full, from });
     armed.set(withTiming(0, { duration: 120 }));
     scheduleOnRN(beginRemoval);
@@ -206,13 +243,13 @@ export function SwipeRow({ swipes, children, enabled = true, identity, leaveRef 
     scheduleOnUI(leave, side, (side > 0 ? sides?.start : sides?.end)?.indexOf(action) ?? 0);
   };
   useLayoutEffect(() => {
-    if (leaveRef) leaveRef.current = (run, options) => { pending.current = run; inBatch.current = options?.fold === false; scheduleOnUI(leave, -1, -1, options?.fold ?? true, options?.delay ?? 0); };
+    if (leaveRef) leaveRef.current = (run, options) => { pending.current = run; scheduleOnUI(leave, -1, -1, options?.fold ?? true, options?.delay ?? 0); };
   });
   const opens = () => { openRow = { token, close }; setOpen(true); };
   const arming = (on: boolean) => { if (on) haptic.firm(); else haptic.tick(); };
 
   const pan = usePanGesture({
-    enabled: enabled && !!swipes && !removing,
+    enabled: enabled && !!swipes && !folding,
     activeOffsetX: [-14, 14],
     failOffsetY: [-10, 10],
     block: page ?? undefined,
@@ -235,10 +272,11 @@ export function SwipeRow({ swipes, children, enabled = true, identity, leaveRef 
       const travel = !count ? rubberBand(raw, 40)
         : Math.abs(raw) <= free ? raw : Math.sign(raw) * (free + rubberBand(Math.abs(raw) - free, width - free));
       x.set(travel);
-      const next = count && Math.abs(travel) >= fullAt(width, count) ? Math.sign(travel) : 0;
+      const next = count && Math.abs(travel) >= fullAt(width, count, gutterOf(edges.get(), Math.sign(travel))) ? Math.sign(travel) : 0;
       if (next !== armedSide.get()) {
         armedSide.set(next);
         armed.set(withSpring(next ? 1 : 0, springs.snappy));
+        squish(pop, next ? 1 : -1);
         scheduleOnRN(arming, next !== 0);
       }
     },
@@ -259,7 +297,7 @@ export function SwipeRow({ swipes, children, enabled = true, identity, leaveRef 
         return;
       }
       const count = Math.max(0, now > 0 ? counts.get().start : counts.get().end);
-      const reach = count ? opened(count) : 0;
+      const reach = count ? opened(count, gutterOf(edges.get(), Math.sign(now))) : 0;
       // Opens when pulled past half its buttons, or flicked open; a flick back closes it.
       const flung = Math.sign(event.velocityX) === Math.sign(now) && Math.abs(event.velocityX) > 400;
       const back = Math.sign(event.velocityX) === -Math.sign(now) && Math.abs(event.velocityX) > 400;
@@ -279,12 +317,20 @@ export function SwipeRow({ swipes, children, enabled = true, identity, leaveRef 
 
   const rowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }] }));
   // A cap rather than a height, so a row at rest sizes itself.
-  const frameStyle = useAnimatedStyle(() => ({ maxHeight: fold.get() > 0 && rowHeight.get() > 0 ? rowHeight.get() * (1 - fold.get()) : 100000 }));
+  const frameStyle = useAnimatedStyle(() => ({ maxHeight: fold.get() > 0 && rowHeight.get() > 0 ? rowHeight.get() * (1 - fold.get()) : 100000, opacity: 1 - fold.get() }));
 
+  // The fold's style joins only while the row is going: one more animated style on every row of a
+  // long list is what makes pages stutter.
   const frame = (
-      <Animated.View collapsable={false} style={[styles.frame, frameStyle]} onLayout={event => rowWidth.set(event.nativeEvent.layout.width)}>
-        {actions && <Sides actions={actions} x={x} armed={armed} rowWidth={rowWidth} leaving={leaving} snap={snap} impact={impact} run={run} />}
-        <Animated.View style={rowStyle} onLayout={event => rowHeight.set(event.nativeEvent.layout.height)}>
+      // Clipped only while folding open or shut in place; otherwise the row and its buttons reach the phone's edges.
+      <Animated.View ref={frameRef} collapsable={false} style={[folding && !away && styles.clip, folding && frameStyle]} onLayout={event => {
+        rowWidth.set(event.nativeEvent.layout.width);
+        if (fold.get() === 0) rowHeight.set(event.nativeEvent.layout.height);
+      }}>
+        {actions && <View pointerEvents="box-none" style={[styles.bleed, { left: -bleed.left, width: bleed.width }]}>
+          <Sides actions={actions} x={x} armed={armed} rowWidth={rowWidth} rowHeight={rowHeight} edges={edges} pop={pop} leaving={leaving} snap={snap} impact={impact} run={run} />
+        </View>}
+        <Animated.View style={rowStyle}>
           {children}
           {/* While open, touching the row closes it rather than playing the song. */}
           {isOpen && <Pressable accessibilityLabel="Close actions" style={StyleSheet.absoluteFill} onPress={close} />}
@@ -296,94 +342,239 @@ export function SwipeRow({ swipes, children, enabled = true, identity, leaveRef 
 
 type SideProps = {
   actions: SwipeAction[]; sign: 1 | -1; x: SharedValue<number>; speed: SharedValue<number>; armed: SharedValue<number>; rowWidth: SharedValue<number>;
-  leaving: SharedValue<Leaving>; snap: SharedValue<number>; impact: SharedValue<number>; run: (action: SwipeAction) => void;
+  rowHeight: SharedValue<number>; edges: SharedValue<Edges>; pop: SharedValue<number>; leaving: SharedValue<Leaving>; snap: SharedValue<number>;
+  impact: SharedValue<number>; run: (action: SwipeAction) => void;
 };
+type ButtonProps = SideProps & { index: number };
+/** Just the shared values a button's geometry reads, for the UI thread (not its actions and callbacks). */
+type Geometry = Pick<SideProps, "sign" | "x" | "speed" | "armed" | "rowWidth" | "edges" | "pop" | "leaving" | "snap" | "impact"> & { index: number; count: number };
+const geometry = (p: SideProps & { index?: number }): Geometry => ({
+  sign: p.sign, x: p.x, speed: p.speed, armed: p.armed, rowWidth: p.rowWidth, edges: p.edges, pop: p.pop,
+  leaving: p.leaving, snap: p.snap, impact: p.impact, index: p.index ?? 0, count: p.actions.length,
+});
+
+/**
+ * Where a side's `index`th button is, from the phone's edge: its middle on screen, its width and
+ * height, and how present it is. One source for its shape in the liquid, its icon, its label and
+ * its touch target, so they never part. Moving, it stretches along its way and thins across it,
+ * and wobbles back round when it stops.
+ */
+function buttonAt(p: Geometry) {
+  "worklet";
+  const { sign, index, count } = p;
+  const x = p.x.get();
+  const width = p.rowWidth.get();
+  const gone = p.leaving.get();
+  const armed = p.armed.get();
+  const shown = Math.max(0, sign * x);
+  const leavingSide = gone.side === sign;
+  const laidOut = leavingSide ? sign * gone.from : shown;
+  const gutter = gutterOf(p.edges.get(), sign);
+  const t = stretchOf(laidOut, width, count, gutter);
+  const slot = (j: number) => (j === 0 ? outerWidth(laidOut, width, count, gutter) : BUTTON * (1 - t));
+  let near = GAP;
+  for (let j = 0; j < index; j++) near += slot(j) + GAP;
+  const own = slot(index);
+  let middle = near + own / 2;
+  let drawn = index === 0 ? own : BUTTON;
+  let scale = 1;
+  let sx = 1;
+  let sy = 1;
+  let present = 1;
+  let ride = 0;
+  let transit = 0;
+  /** How far it has come out of the edge: black with the bezel's grey rim at first, its own colour once out. */
+  let ripe = 1;
+  if (leavingSide && gone.index === index) {
+    // Its edge by the row stays put as the far end snaps in; then it rides off with the row.
+    drawn = gone.full + (BUTTON - gone.full) * p.snap.get();
+    middle = near + gone.full - drawn / 2;
+    const knocked = p.impact.get();
+    sx = 1 - knocked * 0.22;
+    sy = 1 + knocked * 0.16;
+    ride = x - gone.from;
+  } else if (leavingSide) {
+    // The buttons left behind keep their places and shrink away as the row goes.
+    const fading = interpolate(Math.abs(x - gone.from), [0, 90], [0, 1], "clamp");
+    scale = 1 - fading;
+    present = 1 - fading;
+  } else {
+    // Each buds out of the one before it, the first out of the swelling edge, drawn out like a
+    // drop as it goes and rounding as it lands; pulled further, the others melt into the pill.
+    const step = opened(count, gutter) / count;
+    const grow = interpolate(shown, [index * step, (index + 1) * step], [0, 1], "clamp");
+    // The first is drawn out of the edge whole, from the moment the swipe starts; the rest bud from it.
+    const from = index === 0 ? -BUTTON / 2 : near - GAP - slot(index - 1) / 2;
+    middle = from + (middle - from) * grow;
+    transit = Math.sin(Math.PI * grow);
+    ripe = index === 0 ? grow : 1;
+    scale = index === 0 ? 1 : (0.35 + 0.65 * grow) * (1 - t);
+    if (grow === 0) scale = 0;
+    present = interpolate(grow, [0.3, 0.8], [0, 1], "clamp") * (index === 0 ? 1 : 1 - t);
+  }
+  const moving = Math.min(1, Math.abs(p.speed.get()) * (1 + index * 0.3) / 2200);
+  const popped = index === 0 ? p.pop.get() : 0;
+  const w = (drawn + BUTTON * (0.3 * moving + 0.35 * transit + 0.12 * popped)) * scale * sx;
+  const h = BUTTON * (1 - 0.2 * moving - 0.22 * transit - 0.1 * popped) * scale * sy;
+  const span = p.edges.get().width;
+  return { middle: (sign > 0 ? middle : span - middle) + ride, w, h, present, armed, scale, ripe };
+}
+
+/** The phone's edge swelling where a swipe begins, like a pressed side button; it gives the first button up. */
+function bulgeAt(p: Geometry) {
+  "worklet";
+  const count = p.count;
+  const gone = p.leaving.get();
+  const shown = gone.side === p.sign ? p.sign * gone.from : Math.max(0, p.sign * p.x.get());
+  // The edge rises around the first button as it's drawn out and lets go of it as it parts, so the
+  // two read as one blob pulled out of the side; gone once it's out.
+  const step = count > 0 ? opened(count, gutterOf(p.edges.get(), p.sign)) / count : 0;
+  const grow = step > 0 ? Math.min(1, shown / step) : 0;
+  const swell = SWELL * Math.sin(Math.PI * grow);
+  const half = (BUTTON / 2 - 8) * (1 + Math.min(1, Math.abs(p.speed.get()) / 3000) * 0.15);
+  return { swell, half };
+}
+
+/**
+ * The swell as a shape: the phone's edge pushed in by `swell` along a flat front `half` either
+ * side of the row's middle, then easing back into the edge over TAPER with no corner anywhere, so
+ * its rim tapers into the bezel. `inset` draws it that much in from its own edge.
+ */
+const swellPath = (sign: number, span: number, middle: number, swell: number, half: number, inset: number) => {
+  "worklet";
+  const path = Skia.PathBuilder.Make();
+  if (swell < 0.5) return path.build();
+  const steps = 32;
+  const reach = half + TAPER;
+  const at = (depth: number) => (sign > 0 ? depth : span - depth);
+  path.moveTo(at(-12), middle - reach);
+  for (let i = 0; i <= steps; i++) {
+    const y = -reach + (2 * reach * i) / steps;
+    const past = Math.max(0, Math.abs(y) - half) / TAPER;
+    const ease = (1 + Math.cos(Math.PI * Math.min(1, past))) / 2;
+    path.lineTo(at(swell * ease - inset), middle + y);
+  }
+  path.lineTo(at(-12), middle + reach);
+  path.close();
+  return path.build();
+};
+
+/** The swell's own look, as iOS draws a pressed side button: black, with the bezel's grey at its rim. */
+const RIM = "#2e2e2e";
+const BEZEL = "#000000";
+/** The rim shows as the liquid drawn twice: in grey, then a point and a half smaller in its fill. */
+const RIM_WIDTH = 1.5;
+
+/** Blurred together and cut back to a hard edge: shapes that come close run into each other like liquid. */
+const goo = <Paint>
+  {/* Tight enough that buttons a gap apart stay round; only budding ones join. */}
+  <Blur blur={4} />
+  <ColorMatrix matrix={[1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 20, -9]} />
+</Paint>;
 
 /**
  * Both sides' buttons, built only while a swipe is on: a list holds many rows, and each tracking
- * its speed all the time would cost every row, every frame, for nothing.
+ * its speed all the time would cost every row, every frame, for nothing. Shapes and icons are
+ * drawn together on one canvas spanning the phone, so they move as one.
  */
 function Sides({ actions, ...props }: Omit<SideProps, "actions" | "sign" | "speed"> & { actions: Swipes }) {
   /** How fast the row moves: the buttons give with it, and settle into their shapes when it stops. */
   const speed = useFluid(props.x);
+  const sides = ([[actions.start, 1], [actions.end, -1]] as const).filter((side): side is [SwipeAction[], 1 | -1] => !!side[0]?.length);
   return <>
-    {actions.start && <Side {...props} actions={actions.start} sign={1} speed={speed} />}
-    {actions.end && <Side {...props} actions={actions.end} sign={-1} speed={speed} />}
+    <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {[0, RIM_WIDTH].map(inset => <Group key={inset} layer={goo}>
+        {sides.map(([list, sign]) => <Bulge key={sign} {...props} actions={list} sign={sign} speed={speed} inset={inset} />)}
+        {sides.map(([list, sign]) => list.map((action, index) => <Blob key={`${sign}${action.label}`} {...props} actions={list} sign={sign} speed={speed} index={index} inset={inset} color={tones[action.tone].fill} />))}
+      </Group>)}
+      {sides.map(([list, sign]) => list.map((action, index) => <Glyph key={`${sign}${action.label}`} {...props} actions={list} sign={sign} speed={speed} index={index} action={action} />))}
+    </Canvas>
+    {sides.map(([list, sign]) => list.map((action, index) => <Target key={`${sign}${action.label}`} {...props} actions={list} sign={sign} speed={speed} index={index} action={action} />))}
   </>;
 }
 
-/** One side's buttons, outermost at the edge, laid out across the strip the row uncovers. */
-function Side(props: SideProps) {
-  return <View pointerEvents="box-none" style={[styles.side, props.sign > 0 ? styles.start : styles.end]}>
-    {props.actions.map((action, index) => <Button key={action.label} {...props} action={action} index={index} />)}
-  </View>;
+/** A shape `inset` points smaller all round: the rim pass draws it whole, the fill pass inset. */
+const shrunk = (left: number, top: number, w: number, h: number, inset: number) => {
+  "worklet";
+  const width = Math.max(0, w - 2 * inset);
+  const height = Math.max(0, h - 2 * inset);
+  const r = Math.min(width, height) / 2;
+  return rrect(rect(left + inset, top + inset, width, height), r, r);
+};
+
+/** The rim's grey runs from nothing at the phone's edge to full a little way in. */
+function useRimFade({ sign, edges }: Pick<SideProps, "sign" | "edges">) {
+  const start = useDerivedValue(() => vec(sign > 0 ? 0 : edges.get().width, 0));
+  const end = useDerivedValue(() => vec(sign > 0 ? RIM_FADE : edges.get().width - RIM_FADE, 0));
+  return { start, end };
 }
 
-function Button({ action, index, actions, sign, x, speed, armed, rowWidth, leaving, snap, impact, run }: SideProps & { action: SwipeAction; index: number }) {
-  const count = actions.length;
-  const outer = index === 0;
+function Bulge(props: SideProps & { inset: number }) {
+  const g = geometry(props);
+  const { rowHeight, inset, sign } = props;
+  const shape = useDerivedValue(() => {
+    const at = bulgeAt(g);
+    return swellPath(sign, g.edges.get().width, rowHeight.get() / 2 + BLEED, at.swell, at.half, inset);
+  });
+  const fade = useRimFade(props);
+  return <Path path={shape} color={BEZEL}>{!inset && <LinearGradient start={fade.start} end={fade.end} colors={[BEZEL, RIM]} />}</Path>;
+}
+
+function Blob(props: ButtonProps & { color: string; inset: number }) {
+  const g = geometry(props);
+  const { rowHeight, inset, color } = props;
+  const shape = useDerivedValue(() => {
+    const at = buttonAt(g);
+    return shrunk(at.middle - at.w / 2, rowHeight.get() / 2 + BLEED - at.h / 2, at.w, at.h, at.w > 0 ? inset : 0);
+  });
+  // Coming out of the edge it is the swell's black and grey, taking on its own colour as it parts.
+  const paint = useDerivedValue(() => interpolateColor(buttonAt(g).ripe, [0.35, 1], [BEZEL, color]));
+  const rim = useDerivedValue(() => {
+    const ripe = buttonAt(g).ripe;
+    return [interpolateColor(ripe, [0.35, 1], [BEZEL, color]), interpolateColor(ripe, [0.35, 1], [RIM, color])];
+  });
+  const fade = useRimFade(props);
+  return <RoundedRect rect={shape} color={paint}>{!inset && <LinearGradient start={fade.start} end={fade.end} colors={rim} />}</RoundedRect>;
+}
+
+/** A button's icon, drawn with its shape. Armed, it slides to the pill's leading end to make room for the label. */
+function Glyph(props: ButtonProps & { action: SwipeAction }) {
+  const svg = useSVG(iconAsset(props.action.icon));
+  const g = geometry(props);
+  const { rowHeight } = props;
+  const box = useDerivedValue(() => {
+    const at = buttonAt(g);
+    const size = ICON * Math.min(1, at.scale);
+    const slide = g.index === 0 ? (at.w - BUTTON) / 2 * at.armed : 0;
+    return rect(at.middle - slide - size / 2, rowHeight.get() / 2 + BLEED - size / 2, size, size);
+  });
+  const opacity = useDerivedValue(() => buttonAt(g).present);
+  const tint = <Paint><BlendColor color={tones[props.action.tone].ink} mode="srcIn" /></Paint>;
+  return <Group layer={tint} opacity={opacity}><ImageSVG svg={svg} rect={box} /></Group>;
+}
+
+/** What you tap (and, for the pill, the name it shows when armed), over the button's shape. */
+function Target(props: ButtonProps & { action: SwipeAction }) {
+  const { action, index, run, rowHeight, armed } = props;
   const tone = tones[action.tone];
-  /** This button's width now: snapping shut into a circle while it leaves. */
-  const widthOf = (shown: number) => {
-    "worklet";
-    const gone = leaving.get();
-    if (gone.side === sign && gone.index === index) return gone.full + (BUTTON - gone.full) * snap.get();
-    if (gone.side === sign) shown = sign * gone.from;
-    return outer ? outerWidth(shown, rowWidth.get(), count) : BUTTON;
-  };
+  const g = geometry(props);
   const slot = useAnimatedStyle(() => {
-    const shown = Math.max(0, sign * x.get());
-    const gone = leaving.get();
-    if (gone.side === sign && gone.index === index) {
-      // Its edge by the row stays put as the far end snaps in; then it rides off with the row.
-      const width = widthOf(shown);
-      const squash = impact.get();
-      return { width, opacity: 1, transform: [{ translateX: sign * (gone.full - width) + x.get() - gone.from }, { scaleX: 1 - squash * 0.22 }, { scaleY: 1 + squash * 0.16 }] };
-    }
-    if (gone.side === sign) {
-      // The buttons left behind keep their places and shrink away as the row goes.
-      const away = interpolate(Math.abs(x.get() - gone.from), [0, 90], [0, 1], "clamp");
-      const width = outer ? widthOf(shown) : BUTTON * (1 - stretchOf(sign * gone.from, rowWidth.get(), count));
-      return { width, opacity: 1 - away, transform: [{ scale: 1 - away * 0.5 }] };
-    }
-    // Grows in as the row uncovers its place, then (all but the outermost) shrinks away.
-    const edge = GAP + index * (BUTTON + GAP) + BUTTON;
-    const grow = interpolate(shown, [edge - BUTTON, edge], [0, 1], "clamp");
-    const t = stretchOf(shown, rowWidth.get(), count);
-    if (!outer) return { width: BUTTON * (1 - t), opacity: grow * (1 - t), transform: [{ scale: (0.4 + grow * 0.6) * (1 - t * 0.6) }] };
-    return { width: widthOf(shown), opacity: grow, transform: [{ scale: (0.4 + grow * 0.6) * (1 + armed.get() * 0.04) }] };
+    const at = buttonAt(g);
+    return { left: at.middle - at.w / 2, top: rowHeight.get() / 2 + BLEED - BUTTON / 2, width: Math.max(1, at.w) };
   });
-  // Armed, the icon slides to the pill's leading side and the label comes out after it.
-  const icon = useAnimatedStyle(() => {
-    if (!outer) return {};
-    const width = widthOf(Math.max(0, sign * x.get()));
-    return { transform: [{ translateX: (width - BUTTON) / 2 * (1 - armed.get()) }] };
-  });
-  // Liquid while the row moves, the inner ones (further from the finger) a little more.
-  const shape = useAnimatedStyle(() => morph(speed.get() * (1 + index * 0.35), BUTTON, outer ? 0.7 : 1, !outer));
   const label = useAnimatedStyle(() => ({ opacity: armed.get(), transform: [{ translateX: (1 - armed.get()) * -10 }] }));
   return <Animated.View style={[styles.slot, slot]}>
-    <Animated.View style={[styles.button, outer ? styles.pill : styles.round, { backgroundColor: tone.fill }, shape]}>
-      <Touchable accessibilityRole="button" accessibilityLabel={action.label} haptic={null} scale={0.92} onPress={() => run(action)} style={styles.press}>
-        <Animated.View style={[styles.icon, icon]}><Icon name={action.icon} size={ICON} color={tone.ink} optical /></Animated.View>
-        {outer && <Animated.Text numberOfLines={1} style={[styles.label, { color: tone.ink }, label]}>{action.label}</Animated.Text>}
-      </Touchable>
-    </Animated.View>
+    <Pressable accessibilityRole="button" accessibilityLabel={action.label} onPress={() => run(action)} style={styles.press}>
+      {index === 0 && <Animated.View style={[styles.labelBox, label]}><Text numberOfLines={1} style={[styles.label, { color: tone.ink }]}>{action.label}</Text></Animated.View>}
+    </Pressable>
   </Animated.View>;
 }
 
 const styles = StyleSheet.create({
-  frame: { overflow: "hidden" },
-  side: { position: "absolute", top: 0, bottom: 0, flexDirection: "row", alignItems: "center", gap: GAP, paddingHorizontal: GAP },
-  start: { left: 0 },
-  // Outermost first, so the end side lays out from the right edge inward.
-  end: { right: 0, flexDirection: "row-reverse" },
-  slot: { height: BUTTON, alignItems: "center", justifyContent: "center" },
-  // The others keep their circle and shrink by scale as their slot closes.
-  round: { width: BUTTON },
-  pill: { width: "100%" },
-  button: { height: BUTTON, borderRadius: BUTTON / 2, borderCurve: "continuous", overflow: "hidden" },
+  clip: { overflow: "hidden" },
+  bleed: { position: "absolute", top: -BLEED, bottom: -BLEED },
+  slot: { position: "absolute", height: BUTTON },
   press: { flex: 1, flexDirection: "row", alignItems: "center" },
-  icon: { width: BUTTON, height: BUTTON, alignItems: "center", justifyContent: "center" },
-  label: { flexShrink: 1, marginLeft: -4, paddingRight: 16, fontFamily: fonts.sans, fontSize: textSize.small, fontWeight: "600" },
+  labelBox: { flexShrink: 1, marginLeft: BUTTON - 4 },
+  label: { paddingRight: 16, fontFamily: fonts.sans, fontSize: textSize.small, fontWeight: "600" },
 });

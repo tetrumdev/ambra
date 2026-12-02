@@ -90,6 +90,17 @@ export function editUpcoming(queue: QueueSnapshot, revision: number, expected: n
   return { ...queue, history: archive(queue), current: entry, upcoming: queue.upcoming.slice(index + 1) };
 }
 
+/**
+ * Takes out the `occurrence`th upcoming copy of a song. Named by the song rather than its place, so
+ * removals made in quick succession, or while the queue moves on, each take out the one meant;
+ * one already gone is no change.
+ */
+export function removeUpcoming(queue: QueueSnapshot, globalTrackId: string, occurrence: number): QueueSnapshot {
+  let seen = -1;
+  const at = queue.upcoming.findIndex(entry => entry.globalTrackId === globalTrackId && ++seen === occurrence);
+  return at < 0 ? queue : { ...queue, upcoming: queue.upcoming.filter((_, index) => index !== at) };
+}
+
 type Played = NonNullable<QueueSnapshot["history"]>[number];
 const asItem = ({ globalTrackId, source, shufflePackageId }: Played): QueueItem => ({ globalTrackId, source, shufflePackageId });
 
