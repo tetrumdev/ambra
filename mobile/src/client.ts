@@ -567,8 +567,16 @@ function caughtUp() {
   if (unansweredSkips === 0) skipQueue = null;
 }
 
+/**
+ * Play or pause pressed here for another output, shown at once as desktop does: held until every
+ * such command is answered, as the server's views until then still show the old state.
+ */
+let leadPlaying: { playing: boolean; positionSeconds: number; at: number } | null = null;
+let unansweredPlays = 0;
+
 function show() {
-  shown = view && local ? { ...view, playing: local.playing, buffering: local.buffering, positionSeconds: local.positionSeconds } : view;
+  shown = view && local ? { ...view, playing: local.playing, buffering: local.buffering, positionSeconds: local.positionSeconds }
+    : view && leadPlaying ? { ...view, playing: leadPlaying.playing, positionSeconds: leadPlaying.positionSeconds, buffering: false } : view;
   if (shown && skipQueue) {
     const moved = skipQueue.current?.globalTrackId !== shown.queue.current?.globalTrackId;
     // A new song's position and length don't belong to the old one's; this phone's own player
@@ -648,6 +656,7 @@ export function sessionViewAge() {
   if (offline) return offline.age();
   const now = Date.now();
   if (local && view) return Math.max(0, (now - local.at) / 1000);
+  if (leadPlaying && view) return Math.max(0, (now - leadPlaying.at) / 1000);
   const offset = playbackClock.offset(now);
   const age = offset !== null && view?.serverTimeMs !== undefined ? (now + offset - view.serverTimeMs) / 1000 : null;
   // As desktop's `coreViewAge`: an estimate from before a sleep or a server restart can be far off; arrival is safe.
@@ -696,7 +705,7 @@ function accept(next: ArrivingView) {
       if (!target) continue;
       target.revision = rest.revision;
       target.serverTimeMs = rest.serverTimeMs;
-      if (target === view || (!local && !skipQueue)) target.positionSeconds = rest.positionSeconds;
+      if (target === view || (!local && !skipQueue && !leadPlaying)) target.positionSeconds = rest.positionSeconds;
     }
     for (const listener of positionListeners) listener();
     return true;
@@ -856,6 +865,16 @@ export function command(action: string, details: Record<string, unknown> = {}) {
   }
   const settle = typeof handled === "function" ? handled : null;
   const epoch = connectionEpoch;
+  const plays = !handled && !!view && (action === "play" || action === "pause" || action === "toggle");
+  if (plays) {
+    const now = shown ?? view!;
+    const playing = action === "toggle" ? !now.playing : action === "play";
+    // The song goes on from where it is now, not where the last report had it.
+    const at = now.positionSeconds + (now.playing ? sessionViewAge() : 0);
+    leadPlaying = { playing, positionSeconds: now.duration ? Math.min(at, now.duration) : at, at: Date.now() };
+    unansweredPlays += 1;
+    show();
+  }
   const skip = (action === "next" || action === "previous") && view ? action : null;
   // Whether a previous starts the song over, decided from what was on screen when it was pressed
   // and sent along: the server's own position can run ahead of a slow start.
@@ -868,6 +887,10 @@ export function command(action: string, details: Record<string, unknown> = {}) {
     show();
   }
   const answered = () => {
+    if (plays) {
+      unansweredPlays -= 1;
+      if (unansweredPlays === 0) { leadPlaying = null; show(); }
+    }
     if (!skip) return;
     unansweredSkips -= 1;
     // The last answer is in: the server's queue now includes every skip.

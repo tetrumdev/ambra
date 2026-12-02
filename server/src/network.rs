@@ -333,6 +333,7 @@ async fn request_pairing(
         }
     };
     let request_id = random_hex(16);
+    let auto_approve = crate::access::lan_pairing_auto_approved(peer.ip());
     pending.insert(
         request_id.clone(),
         PendingPairing {
@@ -346,6 +347,13 @@ async fn request_pairing(
             client_key,
         },
     );
+    if auto_approve {
+        if let Some(pairing) = pending.get_mut(&request_id) {
+            if let Err(response) = grant(&network, pairing) {
+                return response;
+            }
+        }
+    }
     Json(json!({ "requestId": request_id, "code": code, "expiresInSeconds": PAIRING_EXPIRES.as_secs() })).into_response()
 }
 
@@ -443,6 +451,14 @@ async fn approve(State(network): State<SharedNetwork>, Json(body): Json<CodeBody
     else {
         return error(StatusCode::NOT_FOUND, "No device is waiting with that code");
     };
+    if let Err(response) = grant(&network, pairing) {
+        return response;
+    }
+    Json(json!({ "paired": pairing.client_name })).into_response()
+}
+
+/// Lets the waiting device in: saves it as paired and hands its token to its next status check.
+fn grant(network: &SharedNetwork, pairing: &mut PendingPairing) -> Result<(), Response> {
     let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random_bytes::<32>());
     let client = PairedClient {
         id: pairing.client_id.clone(),
@@ -460,10 +476,10 @@ async fn approve(State(network): State<SharedNetwork>, Json(body): Json<CodeBody
         Ok(())
     });
     if let Err(message) = saved {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, message);
+        return Err(error(StatusCode::INTERNAL_SERVER_ERROR, message));
     }
     pairing.token = Some(token);
-    Json(json!({ "paired": pairing.client_name })).into_response()
+    Ok(())
 }
 
 async fn deny(State(network): State<SharedNetwork>, Json(body): Json<CodeBody>) -> Response {

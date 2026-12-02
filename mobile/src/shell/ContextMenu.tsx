@@ -1,14 +1,15 @@
 import { createContext, useCallback, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import Animated, { FadeInDown, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { Easing, FadeInDown, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Artwork } from "../Artwork";
+import { LAND_MS, RIPPLE_MS, rippleScale } from "../ripple";
 import type { Track } from "../client";
 import { Icon, type IconName } from "../Icons";
-import { Sheet, SheetScrollView, type SheetMotion } from "../Sheet";
+import { Sheet, SheetScrollView, useTrail, type SheetMotion } from "../Sheet";
 import { colors, fill, fonts, radius, space, springs, textSize } from "../theme";
 import { Touchable, type Anchor, type Frame, type RowLeave } from "../Touchable";
-import { morphY, useFluid } from "./fluid";
+import { morphY, squash, squish, useFluid } from "./fluid";
 
 export type MenuAction = {
   label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => unknown; section?: boolean;
@@ -158,12 +159,43 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
   });
   // Carried up and set down, it gives with its motion as the dragged row does (reorder.tsx).
   const speed = useFluid(top);
+  // Picked up off the page it draws up and wobbles; set back down it spreads into its slot.
+  const give = useSharedValue(0);
+  useAnimatedReaction(() => raised.get() > 0.5, (up, before) => {
+    if (before !== null && up !== before) {
+      squish(give, up ? -1 : 1);
+    }
+    else if (before === null && up && !frame.raised) squish(give, -1);
+  });
   // The row steps out a little after its copy appears and back a little before it goes: the row
   // can lag its copy by a frame, so both show for a moment rather than neither (a black flicker).
   // Below `HANDOFF` the copy looks exactly like the row (`raised` is 0), so the overlap can't be seen.
   const live = useDerivedValue(() => lift.get() > 0.004 && !handedOff.get());
   const covering = useDerivedValue(() => lift.get() > HANDOFF && !handedOff.get());
-  useAnimatedReaction(() => [top.get(), covering.get()] as const, ([at, floating]) => {
+  /**
+   * Set down as a dropped card is: the list's ripple starts as the copy reaches the row, the copy
+   * sinking with it, and the row takes over only once both have sunk alike (LAND_MS in), so the
+   * swap happens with nothing changing under it.
+   */
+  const ripple = frame.ripple;
+  const holding = useSharedValue(0);
+  useAnimatedReaction(() => covering.get(), (shown, before) => {
+    if (!before || shown || handedOff.get() || !ripple) return;
+    ripple.at.set(ripple.index.get());
+    ripple.clock.set(0);
+    ripple.clock.set(withTiming(RIPPLE_MS, { duration: RIPPLE_MS, easing: Easing.linear }));
+    holding.set(1);
+    holding.set(withDelay(LAND_MS, withTiming(0, { duration: 0 })));
+  });
+  const floating = useDerivedValue(() => covering.get() || holding.get() > 0);
+  /** The copy stays a couple of frames after handing back, exactly over the row, which shows a frame after its token clears. */
+  const tail = useSharedValue(0);
+  useAnimatedReaction(() => floating.get(), (on, before) => {
+    if (!before || on || handedOff.get()) return;
+    tail.set(1);
+    requestAnimationFrame(() => requestAnimationFrame(() => tail.set(0)));
+  });
+  useAnimatedReaction(() => [top.get(), floating.get()] as const, ([at, floating]) => {
     floatTop.set(at);
     floatToken.set(floating ? frame.token ?? 0 : 0);
   });
@@ -171,12 +203,14 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
   const outer = useAnimatedStyle(() => {
     const l = raised.get();
     return {
-      opacity: live.get() ? 1 : 0,
+      // The copy shows exactly while the row is hidden for it: both read the one token, so they
+      // swap in the same frame and are never drawn together. A row with no token goes by the lift.
+      opacity: frame.token ? (floatToken.get() === frame.token || tail.get() ? 1 : 0) : live.get() ? 1 : 0,
       left: frame.x + 10 * l,
       width: frame.width - 20 * l,
       borderRadius: radius.md * l,
       // Matches the carried row (reorder.tsx GROW and shadow), so either can take over from the other.
-      transform: [{ translateY: top.get() }, { scale: 1 + 0.06 * l }, ...morphY(speed.get(), 0.35 * l)],
+      transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * l) * (ripple && (holding.get() > 0 || tail.get()) ? rippleScale(0, 0, ripple.clock.get()) : 1) }, ...morphY(speed.get(), 0.35 * l), ...squash(give.get() * l)],
       shadowOpacity: 0.8 * l,
       elevation: Math.round(20 * l),
       // The card's fill sets down with it, so the row it hands back to never pops out of a box.
@@ -248,15 +282,20 @@ function MenuOptions({ actions, close, onRemove }: { actions: MenuAction[]; clos
   return (
     <SheetScrollView style={styles.options} contentContainerStyle={styles.blocks} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
       {/* Each block follows the sheet up a beat behind the last, so the menu settles rather than appears. */}
-      {blocks(actions).map((block, index) => <Animated.View key={index} entering={appear(index)} style={block.kind === "card" ? styles.card : styles.tiles}>
+      {blocks(actions).map((block, index) => <Trailing key={index} index={index}><Animated.View entering={appear(index)} style={block.kind === "card" ? styles.card : styles.tiles}>
         {block.kind === "hero"
           ? <MenuHero action={block.actions[0]} onPress={() => choose(block.actions[0])} />
           : block.kind === "tiles"
           ? block.actions.map((action, at) => <MenuTile key={action.label} action={action} wide={at === block.actions.length - 1 && block.actions.length % 2 === 1} onPress={() => choose(action)} />)
           : block.actions.map((action, at) => <MenuItem key={action.label} action={action} rule={at > 0} onPress={() => choose(action)} />)}
-      </Animated.View>)}
+      </Animated.View></Trailing>)}
     </SheetScrollView>
   );
+}
+
+/** A block of the menu, trailing the sheet's edge a little more than the one above it. */
+function Trailing({ index, children }: { index: number; children: ReactNode }) {
+  return <Animated.View style={useTrail(0.5 * (index + 1))}>{children}</Animated.View>;
 }
 
 /** The menu's main action, as the page's own Play button: a full-width pill in ink. */

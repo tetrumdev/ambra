@@ -42,7 +42,7 @@ const restoredStacks = (): Record<Tab, Entry[]> => {
 };
 // A plain JS function, so the UI-thread swipe can hand it back to JavaScript.
 const tapHaptic = () => haptic.tap();
-/** Pages kept mounted either side of the one shown, so going back or forward returns to the same scroll position. */
+/** Pages kept mounted under the top one, so going back returns to the same scroll position. */
 const KEPT = 8;
 /** How far the page underneath sits to the left while another covers it. */
 const UNDER = 0.28;
@@ -50,7 +50,6 @@ const UNDER = 0.28;
 type Navigation = {
   push(route: Route): void;
   back(): void;
-  forward(): void;
   canGoBack: boolean;
   bottomInset: number;
 };
@@ -88,8 +87,8 @@ export function useNavigation() {
 
 /**
  * The tabs side by side, each with its own stack of pages; only the tab bar moves between tabs.
- * Swiping right drags the page away to go back, revealing the page underneath as it slides out
- * from the left; swiping left brings back the page just left, as a browser's Forward does.
+ * On a pushed page, swiping right anywhere drags it away to go back, revealing the page
+ * underneath as it slides out from the left.
  */
 export type Navigator = { push(route: Route): void };
 
@@ -102,7 +101,6 @@ function built(entry: Entry, render: (route: Route) => ReactNode) {
   if (!pages.has(entry)) pages.set(entry, render(entry.route));
   return pages.get(entry);
 }
-const lastOf = (stacks: Record<Tab, Entry[]>) => ({ Home: stacks.Home.length - 1, Search: stacks.Search.length - 1, Library: stacks.Library.length - 1 });
 
 /** Memoized: the player re-renders with every session update, and the pages needn't. */
 export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRoot, onNavigator, render }: {
@@ -117,32 +115,41 @@ export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRo
   render(route: Route): ReactNode;
 }) {
   const { width } = useWindowDimensions();
-  /** Each tab's pages: those it went back from stay above `tops`, for going forward again. */
   const [stacks, setStacks] = useState<Record<Tab, Entry[]>>(restoredStacks);
-  /** The page each tab shows. Set as a slide starts, so the page arriving takes touches at once. */
-  const [tops, setTops] = useState<Record<Tab, number>>(() => lastOf(stacks));
-  useEffect(() => { rememberPlace({ stacks: { Home: stacks.Home.slice(0, tops.Home + 1).map(entry => entry.route), Search: stacks.Search.slice(0, tops.Search + 1).map(entry => entry.route), Library: stacks.Library.slice(0, tops.Library + 1).map(entry => entry.route) } }); }, [stacks, tops]);
+  useEffect(() => { rememberPlace({ stacks: { Home: stacks.Home.map(entry => entry.route), Search: stacks.Search.map(entry => entry.route), Library: stacks.Library.map(entry => entry.route) } }); }, [stacks]);
   // Each tab's stack position: 2 shows its third page; 1.5 is halfway back to the second.
-  const homeDepth = useSharedValue(tops.Home);
-  const searchDepth = useSharedValue(tops.Search);
-  const libraryDepth = useSharedValue(tops.Library);
+  const homeDepth = useSharedValue(stacks.Home.length - 1);
+  const searchDepth = useSharedValue(stacks.Search.length - 1);
+  const libraryDepth = useSharedValue(stacks.Library.length - 1);
   const depths: Record<Tab, SharedValue<number>> = { Home: homeDepth, Search: searchDepth, Library: libraryDepth };
-  const latest = useRef({ tab, stacks, tops });
-  useLayoutEffect(() => { latest.current = { tab, stacks, tops }; });
+  /**
+   * Per tab, the page going back is returning to while the page above it slides away: it takes
+   * touches at once rather than once the slide has come fully to rest.
+   */
+  const [returning, setReturning] = useState<Partial<Record<Tab, number>>>({});
+  const latest = useRef({ tab, stacks, returning });
+  useLayoutEffect(() => { latest.current = { tab, stacks, returning }; });
+  const topOf = (name: Tab) => returning[name] ?? stacks[name].length - 1;
 
   const entering = useRef<{ tab: Tab; to: number } | null>(null);
+  /** Bumped by every push and back: a slide back that finishes after a newer move takes nothing away. */
+  const generation = useRef(0);
+  /** When the last page was opened: a second tap while it builds and slides in opens nothing more. */
+  const opened = useRef(0);
   const push = useCallback((next: Route) => {
-    const { tab: current, stacks, tops } = latest.current;
-    // Opening a page drops the ones ahead, and one still sliding away is gone at once.
-    const length = tops[current] + 1;
+    const now = Date.now();
+    if (entering.current || now - opened.current < 450) return;
+    opened.current = now;
+    generation.current += 1;
+    const current = latest.current.tab;
+    // Opened while going back: the page sliding away is gone at once, and the new one takes its place.
+    const length = (latest.current.returning[current] ?? latest.current.stacks[current].length - 1) + 1;
     const entry = { id: nextEntry++, route: next };
     // The new page mounts a whole width to the right; it slides in once it is built (see below),
     // so building it never shares a frame with the slide.
     entering.current = { tab: current, to: length };
-    const pages = { ...stacks, [current]: [...stacks[current].slice(0, length), entry] };
-    latest.current = { ...latest.current, stacks: pages, tops: { ...tops, [current]: length } };
-    setStacks(pages);
-    setTops(latest.current.tops);
+    setReturning(all => ({ ...all, [current]: undefined }));
+    setStacks(all => ({ ...all, [current]: [...all[current].slice(0, length), entry] }));
   }, []);
   // In the commit that builds the page, so the slide starts on the next frame rather than after paint.
   useLayoutEffect(() => {
@@ -154,19 +161,34 @@ export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stacks]);
   useEffect(() => { onNavigator?.({ push }); }, [onNavigator, push]);
-  /** Shows the current tab's page `to` (back below it, forward above), sliding there from wherever it is. */
-  const go = useCallback((to: number, velocity = 0) => {
-    const { tab: current, stacks, tops } = latest.current;
-    if (to < 0 || to >= stacks[current].length || to === tops[current]) return;
-    latest.current = { ...latest.current, tops: { ...tops, [current]: to } };
-    setTops(latest.current.tops);
-    depths[current].set(withSpring(to, { ...springs.settle, velocity }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  /** The slide back has come to rest: the pages above `to` go, unless something has moved since. */
+  const pop = useCallback((which: Tab, to: number, at: number) => {
+    if (at !== generation.current) return;
+    setReturning(all => ({ ...all, [which]: undefined }));
+    setStacks(all => all[which].length > to + 1 ? { ...all, [which]: all[which].slice(0, to + 1) } : all);
   }, []);
-  const back = useCallback((velocity = 0) => go(latest.current.tops[latest.current.tab] - 1, velocity), [go]);
-  const forward = useCallback((velocity = 0) => go(latest.current.tops[latest.current.tab] + 1, velocity), [go]);
-  useEffect(() => { if (popToRoot) go(0); }, [popToRoot, go]);
-  const canGoBack = tops[tab] > 0;
+  /** A slide back was called off (dragged back out): the page above takes touches again. */
+  const stay = useCallback((which: Tab) => setReturning(all => ({ ...all, [which]: undefined })), []);
+  const back = useCallback((velocity = 0) => {
+    const current = latest.current.tab;
+    const length = latest.current.stacks[current].length;
+    if (length < 2) return;
+    const to = length - 2;
+    const at = ++generation.current;
+    setReturning(all => ({ ...all, [current]: to }));
+    depths[current].set(withSpring(to, { ...springs.settle, velocity }, done => { if (done) scheduleOnRN(pop, current, to, at); }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pop]);
+  useEffect(() => {
+    if (!popToRoot) return;
+    const current = latest.current.tab;
+    if (latest.current.stacks[current].length < 2) return;
+    const at = ++generation.current;
+    setReturning(all => ({ ...all, [current]: 0 }));
+    depths[current].set(withSpring(0, springs.settle, done => { if (done) scheduleOnRN(pop, current, 0, at); }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [popToRoot]);
+  const canGoBack = stacks[tab].length > 1;
   useEffect(() => {
     if (!canGoBack) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => { back(); return true; });
@@ -176,37 +198,39 @@ export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRo
   // The swipe runs on the UI thread, so pages follow the finger even while JavaScript is busy
   // (a list filling in, a session update). What it needs of React state is mirrored here.
   const tabDepths = [depths[tabs[0]], depths[tabs[1]], depths[tabs[2]]];
-  const nav = useSharedValue({ tab: tabs.indexOf(tab), tops: tabs.map(name => tops[name]), lengths: tabs.map(name => stacks[name].length), width });
-  useLayoutEffect(() => { nav.set({ tab: tabs.indexOf(tab), tops: tabs.map(name => tops[name]), lengths: tabs.map(name => stacks[name].length), width }); }, [nav, tab, stacks, tops, width]);
-  const drag = useSharedValue({ top: 0, from: 0, lo: 0, hi: 0 });
+  const nav = useSharedValue({ tab: tabs.indexOf(tab), lengths: tabs.map(name => stacks[name].length), width });
+  useLayoutEffect(() => { nav.set({ tab: tabs.indexOf(tab), lengths: tabs.map(name => stacks[name].length), width }); }, [nav, tab, stacks, width]);
+  const drag = useSharedValue({ start: 0, from: 0 });
   const begin = () => {
     "worklet";
-    const { tab: current, tops, lengths } = nav.get();
-    const top = tops[current];
-    // A drag that catches a page mid-slide carries on from where it is, not from its rest.
-    drag.set({ top, from: tabDepths[current].get(), lo: top > 0 ? top - 1 : top, hi: top < lengths[current] - 1 ? top + 1 : top });
+    const { tab: current, lengths } = nav.get();
+    // A drag that catches a page mid-animation carries on from where it is, not from its rest.
+    drag.set({ start: lengths[current] - 1, from: tabDepths[current].get() });
   };
   const move = (translationX: number) => {
     "worklet";
     const { tab: current, width: w } = nav.get();
-    const { from, lo, hi } = drag.get();
+    const { start, from } = drag.get();
     const at = from - translationX / w;
-    // With no page that way, it gives a little and no more.
-    tabDepths[current].set(at < lo ? lo - Math.min(0.04, rubberBand((lo - at) * w, 30) / w) : at > hi ? hi + Math.min(0.04, rubberBand((at - hi) * w, 30) / w) : at);
+    // Past the page's rest it gives a little, as before.
+    tabDepths[current].set(Math.max(start - 1, at <= start ? at : Math.min(start + 0.04, start + rubberBand((at - start) * w, 30) / w)));
   };
   const end = (velocityX: number, canceled: boolean) => {
     "worklet";
-    const { tab: current, width: w } = nav.get();
-    const { top, lo, hi } = drag.get();
+    const { tab: current, width: w, lengths } = nav.get();
+    const length = lengths[current];
+    if (length < 2) { tabDepths[current].set(withSpring(0, springs.settle)); return; }
     // Decided by where the page is, so one caught mid-way finishes the way it's nearest.
-    const moved = top - tabDepths[current].get();
-    const backing = !canceled && lo < top && moved >= 0 && (velocityX > 500 || (moved > 0.4 && velocityX > -500));
-    const forwarding = !canceled && hi > top && moved <= 0 && (velocityX < -500 || (moved < -0.4 && velocityX < 500));
-    if (backing || forwarding) { scheduleOnRN(tapHaptic); scheduleOnRN(go, backing ? lo : hi, -velocityX / w); return; }
-    tabDepths[current].set(withSpring(top, { ...springs.settle, velocity: -velocityX / w }));
+    const backed = length - 1 - tabDepths[current].get();
+    const going = !canceled && (velocityX > 500 || (backed > 0.4 && velocityX > -500));
+    if (going) { scheduleOnRN(tapHaptic); scheduleOnRN(back, velocityX / w); }
+    else { scheduleOnRN(stay, tabs[current]); tabDepths[current].set(withSpring(length - 1, { ...springs.settle, velocity: -velocityX / w })); }
   };
+  // Only rightward, and only on a pushed page: a leftward swipe is left to what's under it.
   const pagePan = usePanGesture({
-    activeOffsetX: [-12, 12],
+    enabled: canGoBack,
+    activeOffsetX: 12,
+    failOffsetX: -12,
     failOffsetY: [-12, 12],
     onActivate: () => { "worklet"; begin(); },
     onUpdate: event => { "worklet"; move(event.translationX); },
@@ -222,7 +246,7 @@ export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRo
     onDeactivate: event => { "worklet"; end(event.velocityX, event.canceled); },
   });
 
-  const value = useMemo(() => ({ push, back: () => back(), forward: () => forward(), canGoBack, bottomInset }), [push, back, forward, canGoBack, bottomInset]);
+  const value = useMemo(() => ({ push, back: () => back(), canGoBack, bottomInset }), [push, back, canGoBack, bottomInset]);
   return (
     <NavigationContext.Provider value={value}>
       <PageGestureContext.Provider value={pagePan}>
@@ -231,7 +255,7 @@ export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRo
             {tabs.map((name, index) => (
               <TabColumn key={name} index={index} page={page} width={width} active={name === tab}>
                 {stacks[name].map((entry, at) => (
-                  <StackPage key={entry.id} index={at} depth={depths[name]} width={width} top={at === tops[name]} front={name === tab && at === tops[name]} toTop={popToRoot} kept={Math.abs(at - tops[name]) < KEPT}>
+                  <StackPage key={entry.id} index={at} depth={depths[name]} width={width} top={at === topOf(name)} front={name === tab && at === topOf(name)} toTop={popToRoot} kept={at >= stacks[name].length - KEPT}>
                     {built(entry, render)}
                   </StackPage>
                 ))}
