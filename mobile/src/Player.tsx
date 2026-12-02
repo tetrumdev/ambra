@@ -182,21 +182,31 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const [restingOpen, setRestingOpen] = useState(startExpanded);
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const lyricsMode = useSharedValue(0);
-  // A spring, so switching between art and lyrics mid-way turns around smoothly.
-  useEffect(() => { lyricsMode.set(withSpring(lyricsOpen ? 1 : 0, springs.player)); }, [lyricsOpen, lyricsMode]);
   // Lyrics are built only while shown (and while fading out), not for every song in art view.
   const [lyricsMounted, setLyricsMounted] = useState(false);
+  // A spring, so switching between art and lyrics mid-way turns around smoothly.
   useEffect(() => {
-    const timer = setTimeout(() => setLyricsMounted(lyricsOpen), lyricsOpen ? 0 : playerTiming.duration);
+    if (lyricsOpen) {
+      const timer = setTimeout(() => setLyricsMounted(true), 0);
+      return () => clearTimeout(timer);
+    }
+    lyricsMode.set(withSpring(0, springs.player));
+    const timer = setTimeout(() => setLyricsMounted(false), playerTiming.duration);
     return () => clearTimeout(timer);
-  }, [lyricsOpen]);
+  }, [lyricsOpen, lyricsMode]);
+  // Opening moves only once the lyrics are built and drawn: building them mid-move was a stutter.
+  useEffect(() => {
+    if (!lyricsOpen || !lyricsMounted) return;
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => lyricsMode.set(withSpring(1, springs.player))); });
+    return () => cancelAnimationFrame(frame);
+  }, [lyricsOpen, lyricsMounted, lyricsMode]);
   const [queueOpen, setQueueOpen] = useState(false);
   const [outputOpen, setOutputOpen] = useState(false);
   const libraryBackdrop = useRef<ComponentRef<typeof View>>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>(restoredPlace.tab ?? "Home");
   useEffect(() => { rememberPlace({ tab }); }, [tab]);
-  /** Tab choices arrive as the pager moves; the tab itself is set once it settles (above). */
+  /** Tab choices arrive as the tab bar moves the pages; the tab itself is set once they settle (below). */
   const followPager = useCallback(() => {}, []);
   const page = useSharedValue(tabs.indexOf(restoredPlace.tab ?? "Home"));
   // The chosen tab follows the pager once it comes to rest, not when the slide starts: re-rendering
@@ -596,8 +606,8 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const dockHeight = layout.miniBottom + MINI_HEIGHT + 8;
   const coverMenu = (anchor?: { x: number; y: number }) => {
     if (!track) return;
-    const run = (work: () => Promise<unknown>, done?: string) => void work().then(() => { if (done) { haptic.success(); showToast(done); } })
-      .catch(failure => { haptic.error(); showToast(reason(failure, "Something went wrong. Please try again."), true); });
+    const run = (work: () => Promise<unknown>, done?: string) => work().then(() => { if (done) { haptic.success(); showToast(done); } return true; },
+      failure => { haptic.error(); showToast(reason(failure, "Something went wrong. Please try again."), true); return false; });
     openMenu({ anchor, track, actions: [
       // The queue carries desktop's whole song records.
       ...editActions(track as unknown as Parameters<typeof editActions>[0], pushFromPlayer, run),
@@ -627,7 +637,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
       <Animated.View style={[styles.recede, recedeStyle]}>
         <Animated.View style={[styles.library, libraryStyle]} pointerEvents={expanded ? "none" : "auto"} accessibilityElementsHidden={expanded} importantForAccessibility={expanded ? "no-hide-descendants" : "auto"}>
           <BlurTargetView ref={libraryBackdrop} collapsable={false} style={StyleSheet.absoluteFill}>
-            <TabPager tab={tab} onTab={followPager} page={page} bottomInset={layout.miniBottom + MINI_HEIGHT} popToRoot={popToRoot} onNavigator={takeNavigator} render={render} />
+            <TabPager tab={tab} page={page} bottomInset={layout.miniBottom + MINI_HEIGHT} popToRoot={popToRoot} onNavigator={takeNavigator} render={render} />
           </BlurTargetView>
           <Animated.View pointerEvents={expanded ? "none" : "box-none"} style={[styles.dock, { height: dockHeight }, dockStyle]}>
             <DockMask pointerEvents="none" style={StyleSheet.absoluteFill} maskElement={

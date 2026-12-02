@@ -14,7 +14,7 @@ import type { Anchor, Frame } from "./Touchable";
 export type { MenuAction };
 /** Where the song is listed, for the edit menu's Remove action ("Remove from Playlist"…). */
 export type RemoveAction = { label: string; run: (track: Track) => Promise<unknown> };
-export type Run = (work: () => Promise<unknown>, done?: string, needsOutput?: boolean) => void;
+export type Run = (work: () => Promise<unknown>, done?: string, needsOutput?: boolean) => Promise<boolean>;
 
 /** Desktop's playback menu (TrackPlaybackMenu): what holding a song offers. */
 export function playbackActions(index: number, entries: QueueItem[], tracks: Track[], run: Run, queueEmpty: boolean): MenuAction[] {
@@ -41,7 +41,7 @@ export function editActions(track: Track, push: (route: Route) => void, run: Run
     ...(!offline && streaming ? [{ label: "Credits", icon: "credits" as const, run: () => openCredits(track) }] : []),
     ...(onPhone(track.globalId) ? [{ label: "Remove Download", icon: "remove" as const, destructive: true, run: () => run(() => removePhoneDownloads([track.globalId]), "Removed from this phone", false) }] : []),
     ...(!offline && onServer(track.globalId) ? [{ label: "Remove from Server Downloads", icon: "remove" as const, destructive: true, run: () => run(() => removeServerDownloads([track.globalId]), "Removed from the server", false) }] : []),
-    ...(remove && !offline ? [{ label: remove.label, icon: "remove" as const, destructive: true, run: () => run(() => remove.run(track), undefined, false) }] : []),
+    ...(remove && !offline ? [{ label: remove.label, icon: "remove" as const, destructive: true, removes: true, run: () => run(() => remove.run(track), undefined, false) }] : []),
   ];
 }
 

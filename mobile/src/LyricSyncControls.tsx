@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { BlurView } from "expo-blur";
+import { BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming, type EntryAnimationsValues } from "react-native-reanimated";
 import type { LyricSync } from "./lyricSync";
 import { lyricsSources, type LyricsSource } from "../../desktop/src/utils/lyricsWire";
@@ -70,7 +71,7 @@ export function LyricSyncControls({ timed, source, using, onSource, value, loade
         </ScrollView>
       </Animated.View>
     </>}
-    {!plain && !following && <Animated.View entering={controlsAppear(5)} style={styles.resumeSlot} pointerEvents="box-none"><Touchable accessibilityRole="button" accessibilityLabel="Return to current lyric" scale={0.96} onPress={onResume} style={styles.resume}><Icon name="lyrics" size={15} /><Text style={styles.label}>Live lyrics</Text></Touchable></Animated.View>}
+    {!plain && !following && <Animated.View entering={controlsAppear(5)} style={styles.resumeSlot} pointerEvents="box-none"><Touchable accessibilityRole="button" accessibilityLabel="Return to current lyric" scale={0.96} onPress={onResume} style={styles.resume}>{Platform.OS === "ios" && <BlurView pointerEvents="none" tint="dark" intensity={40} style={StyleSheet.absoluteFill} />}<Icon name="lyrics" size={15} /><Text style={styles.label}>Live lyrics</Text></Touchable></Animated.View>}
     {/* The fade in and the step back while playing are separate layers, so neither undoes the other. */}
     <Animated.View entering={controlsAppear(0)} style={styles.sync}>
       <Animated.View style={quietStyle}>
@@ -82,7 +83,7 @@ export function LyricSyncControls({ timed, source, using, onSource, value, loade
 
 const styles = StyleSheet.create({
   resumeSlot: { position: "absolute", bottom: 8, alignSelf: "center" },
-  resume: { minHeight: 40, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: space.sm, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.14)", backgroundColor: "rgba(30,30,30,0.7)" },
+  resume: { minHeight: 40, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: space.sm, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.14)", backgroundColor: Platform.OS === "ios" ? "rgba(30,30,30,0.35)" : "rgba(30,30,30,0.92)", overflow: "hidden" },
   sync: { position: "absolute", bottom: 12, right: 18 },
   control: { minHeight: 28, paddingHorizontal: 11, justifyContent: "center", borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.14)", backgroundColor: "rgba(30,30,30,0.6)" },
   small: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "500" },

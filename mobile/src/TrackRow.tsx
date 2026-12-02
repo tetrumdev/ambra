@@ -1,17 +1,19 @@
 import { LinearGradient } from "expo-linear-gradient";
 import MaskedView from "@react-native-masked-view/masked-view";
-import { memo, useContext, useRef, type ComponentRef, type ComponentType, type ReactElement } from "react";
+import { createContext, memo, useContext, useLayoutEffect, useRef, type ComponentRef, type ComponentType, type ReactElement } from "react";
 import { ActivityIndicator, StyleSheet, Text, View, type ViewProps } from "react-native";
 import { Artwork } from "./Artwork";
 import type { Track } from "./client";
 import { useDownloadMark } from "./downloads";
 import { Icon } from "./Icons";
 import { SwipeRow, type Swipes } from "./shell/SwipeRow";
-import { LiftMark } from "./shell/ContextMenu";
+import { LiftMark, RowRemoval } from "./shell/ContextMenu";
 import { colors, fill, fonts, space, textSize } from "./theme";
-import { Touchable, type Frame } from "./Touchable";
+import { Touchable, type Frame, type RowLeave } from "./Touchable";
 
 export const ROW_HEIGHT = 64;
+/** The rows of a list mounted now, by index, for taking many of them away at once. */
+export const LeavingRows = createContext<Map<number, RowLeave> | null>(null);
 
 // MaskedView 0.3.2's constructor intersection loses React component props with TypeScript 6.
 const FadeMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
@@ -61,8 +63,21 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
 }) {
   const row = useRef<ComponentRef<typeof View>>(null);
   const mark = useContext(LiftMark);
+  // How to take the row away, for removals from its menu (held, via the ReorderRow around it, or ⋯).
+  const leaveRef = useRef<RowLeave | null>(null);
+  const removalRef = useContext(RowRemoval);
+  useLayoutEffect(() => { if (removalRef) removalRef.current = (run, options) => leaveRef.current?.(run, options); });
+  // Lists that take many rows away at once (clearing the queue) reach each row through this.
+  const rowsRef = useContext(LeavingRows);
+  useLayoutEffect(() => {
+    if (!rowsRef) return;
+    const rows = rowsRef;
+    const mine = (run: () => unknown, options?: Parameters<RowLeave>[1]) => leaveRef.current?.(run, options);
+    rows.set(index, mine);
+    return () => { if (rows.get(index) === mine) rows.delete(index); };
+  }, [rowsRef, index]);
   return (
-    <SwipeRow swipes={swipes}>
+    <SwipeRow swipes={swipes} identity={`${track.globalId}@${index}`} leaveRef={leaveRef}>
       <View ref={row} collapsable={false}>
       <Touchable
         accessibilityRole="button"
@@ -89,7 +104,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
         {onMenu ? <Touchable accessibilityRole="button" accessibilityLabel={`Options for ${track.name}`} haptic="hold" hitSlop={6} scale={0.8}
           onPress={() => row.current?.measureInWindow((x, y, width, height) => {
             const frame = { x, y, width, height };
-            onMenu(index, mark ? mark(frame) : frame);
+            onMenu(index, { ...(mark ? mark(frame) : frame), leave: run => leaveRef.current?.(run) });
           })} style={styles.more}>
           {/* Desktop's mark: three dots stacked, 15 points tall, in ink. */}
           <Icon name="more" size={15} color={colors.text} exact />
