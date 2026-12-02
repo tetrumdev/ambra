@@ -1,5 +1,5 @@
 //! Downloads the independent server from this app version's GitHub release and puts the
-//! `ambra-server` command on the user's PATH. The app package itself never contains the server.
+//! `ambra` command on the user's PATH. The app package itself never contains the server.
 use serde::Serialize;
 use std::fs;
 use std::io::Write;
@@ -41,7 +41,7 @@ fn install_dir() -> Result<PathBuf, String> {
 }
 
 fn command_path() -> Result<PathBuf, String> {
-    Ok(install_dir()?.join(if cfg!(windows) { "ambra-server.exe" } else { "ambra-server" }))
+    Ok(install_dir()?.join(if cfg!(windows) { "ambra.exe" } else { "ambra" }))
 }
 
 #[tauri::command]
@@ -144,7 +144,7 @@ fn add_to_path(_dir: &Path) -> Result<(), String> {
             .create(true)
             .append(true)
             .open(&profile)
-            .and_then(|mut file| write!(file, "{separator}\n# Added by Ambra for the ambra-server command\nexport PATH=\"$HOME/.local/bin:$PATH\"\n"))
+            .and_then(|mut file| write!(file, "{separator}\n# Added by Ambra for the ambra command\nexport PATH=\"$HOME/.local/bin:$PATH\"\n"))
             .map_err(|error| format!("Could not update {}: {error}", profile.display()))?;
     }
     Ok(())

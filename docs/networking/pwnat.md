@@ -1,12 +1,12 @@
 # Optional pwnat fallback
 
-Ambra tries LAN, native HyperDHT, then pwnat, then offline. pwnat is an IPv4-only, conditional direct transport. It does not relay application data, guarantee arbitrary NAT traversal, or bypass pairing. The server must explicitly enable it with `ambra-server network pwnat on`. It remains off by default, including when upgrading an existing configuration. Remote networking (`network p2p on`) must also be enabled.
+Ambra tries LAN, native HyperDHT, then pwnat, then offline. pwnat is an IPv4-only, conditional direct transport. It does not relay application data, guarantee arbitrary NAT traversal, or bypass pairing. The server must explicitly enable it with `ambra network pwnat on`. It remains off by default, including when upgrading an existing configuration. Remote networking (`network p2p on`) must also be enabled.
 
 ## Discovery and protocol limits
 
 A running pwnat listener advertises a small signed mutable record through the existing public HyperDHT network. No new Ambra infrastructure or paid service is used. The record contains only a protocol version, public IPv4 UDP candidate, and expiry. The selected server's Ed25519 key verifies its signature. Records expire after 180 seconds, tolerate at most 30 seconds of future clock skew, reject unknown fields, and are bounded to 512 bytes. Private, overlay, reserved, multicast, IPv6, and zero-port candidates are rejected before use. Clocks must be reasonably synchronized.
 
-The default candidate combines the DHT's observed **IP address** with the pwnat listener's **UDP port**. The DHT socket's observed port is never substituted for the separate QUIC socket. This is explicitly a candidate for a port-preserving NAT, not a measured QUIC mapping. If the actual mapped server port is known, `ambra-server network endpoint IP:port` overrides the candidate. `ambra-server network endpoint auto` clears that override. The same validated candidate can be included in a pairing link. Older invalid saved hints are discarded without resetting server identity or paired devices.
+The default candidate combines the DHT's observed **IP address** with the pwnat listener's **UDP port**. The DHT socket's observed port is never substituted for the separate QUIC socket. This is explicitly a candidate for a port-preserving NAT, not a measured QUIC mapping. If the actual mapped server port is known, `ambra network endpoint IP:port` overrides the candidate. `ambra network endpoint auto` clears that override. The same validated candidate can be included in a pairing link. Older invalid saved hints are discarded without resetting server identity or paired devices.
 
 The client can retrieve the signed record even when a HyperDHT application connection fails, provided DHT control queries still work. Without a cached hint or reachable DHT record, automatic discovery is unavailable. NAT traversal itself cannot discover an unknown server IP.
 

@@ -76,7 +76,7 @@ def main():
         command = ["env", *assignments, server_binary, *words]
         return subprocess.check_output(ssh+[shlex.join(command)],text=True,timeout=20)
 
-    server_binary = args.remote_server or str(Path(args.remote_root)/"server/target/debug/ambra-server")
+    server_binary = args.remote_server or str(Path(args.remote_root)/"server/target/debug/ambra")
     server = None
     process = None
     desktop = None
@@ -184,7 +184,7 @@ except BaseException:
         connect_start = time.monotonic()
         code = wait_line(lambda l:l.startswith("CODE "), 95)
         report["first_pair_request_ms"] = (time.monotonic()-connect_start)*1000
-        cli("pair", "approve", code.split()[1])
+        cli("approve", code.split()[1])
         wait_line(lambda l:l == "READY", 120)
         expected_method = "HyperDHT" if args.transport == "hyperdht" else "Pwnat"
         selected = [json.loads(l.removeprefix("TRANSPORT ")) for l in transcript if l.startswith("TRANSPORT ")]

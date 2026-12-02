@@ -113,7 +113,7 @@ bunx expo run:android
 
 Expo autolinks `modules/ambra-network` on iOS and Android. EAS post-install runs the corresponding Rust build script; builders must have the documented Rust/native prerequisites. iOS creates a device/simulator XCFramework. Android packages JNI libraries for arm64-v8a, armeabi-v7a and x86_64. Preserve the Rust source and vendor directories in the EAS archive. Neither build needs a JavaScript networking runtime in the installed application.
 
-Run `ambra-server pair qr` or open desktop Settings, Server, Show QR code. Scan the code or paste its public pairing link. Approve the phone's six-digit code on that server. Existing address-only pairings require explicit re-pairing to pin the public key. SecureStore keeps the device token and public pairing information; Rust keeps its private device key in protected application storage.
+Run `ambra pair qr` or open desktop Settings, Server, Show QR code. Scan the code or paste its public pairing link. Approve the phone's six-digit code on that server. Existing address-only pairings require explicit re-pairing to pin the public key. SecureStore keeps the device token and public pairing information; Rust keeps its private device key in protected application storage.
 
 Rust chooses LAN, then available pwnat with a known public endpoint, then native HyperDHT, then offline. All media and API requests use the same private loopback bridge; React Native does not discover remote endpoints or implement NAT traversal. Media URLs contain an ephemeral bridge capability, not the server's device token. The native module skips raw ICMP on iOS/Android. UDP and HyperDHT behavior still need physical-device testing.
 

@@ -549,4 +549,4 @@ cd mobile && bun run test
 cd server && cargo test
 ```
 
-`cargo test` rebuilds `target/debug/ambra-server`; while that server is running on Windows, set `CARGO_TARGET_DIR` to another directory.
+`cargo test` rebuilds `target/debug/ambra`; while that server is running on Windows, set `CARGO_TARGET_DIR` to another directory.

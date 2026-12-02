@@ -223,7 +223,7 @@ function Pairing({ onPaired }: { onPaired: () => void }) {
         </> : pairing ? <>
           <p>Approve this code on the computer running the server:</p>
           <div className="remoteCode">{pairing.code}</div>
-          <code>ambra-server pair approve {pairing.code}</code>
+          <code>ambra approve {pairing.code}</code>
         </> : <p>Asking the server…</p>}
       </main>
     </>
