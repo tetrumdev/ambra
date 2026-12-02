@@ -14,6 +14,7 @@ import { DropdownChevron } from "../design-system/DropdownChevron";
 import { TrackColumnHeader } from "./TrackColumnHeader";
 import { TrackExtraCells } from "./TrackExtraCells";
 import { PerfProfiler } from "./PerfProfiler";
+import { reducedMotion } from "../utils/reducedMotion";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { trackArtistNames } from "../utils/trackArtists";
 import { albumForTrack, type BrowseEntity } from "../utils/browse";
@@ -155,6 +156,7 @@ export function Queue(props: QueueProps) {
   const { draggedTrackId, suppressClick, onPointerDown } = useTrackReorder(
     ids, reorder, () => setMenu(null), scrollRef, scrollRef,
   );
+  useQueueMotion(scrollRef, ids.join("|"), draggedTrackId);
   // Up next rows count from 0, but sit after history and now playing in the shared list.
   const upcomingOffset = history.length + (current ? 1 : 0);
   const onUpcomingPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>, index: number) =>
@@ -278,6 +280,63 @@ export function Queue(props: QueueProps) {
       </div>
     </PerfProfiler>
   );
+}
+
+const GLIDE = { duration: 340, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
+type Placed = { top: number; element: HTMLElement };
+
+/**
+ * Songs move rather than jump: when the queue changes (the next song starts, songs are removed or
+ * added), rows glide from where they were to where they are, a song that left lifts away and fades
+ * from its place, and a new one fades in. Positions are kept in the list's own coordinates, so
+ * scrolling in between doesn't count as moving. A drag's drop animates itself (useTrackReorder).
+ */
+function useQueueMotion(scrollRef: React.RefObject<HTMLDivElement | null>, signature: string, draggedId: string | null) {
+  const placed = useRef<Map<string, Placed> | null>(null);
+  const shown = useRef(signature);
+  const dragEnded = useRef(0);
+  const wasDragging = useRef(false);
+  useLayoutEffect(() => {
+    if (wasDragging.current && !draggedId) dragEnded.current = performance.now();
+    wasDragging.current = !!draggedId;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const origin = scroller.getBoundingClientRect().top - scroller.scrollTop;
+    const now = new Map<string, Placed>();
+    for (const element of scroller.querySelectorAll<HTMLElement>("[data-track-id]")) {
+      if (element.dataset.queueGhost) continue;
+      now.set(element.dataset.trackId!, { top: element.getBoundingClientRect().top - origin, element });
+    }
+    const before = placed.current;
+    const changed = shown.current !== signature;
+    placed.current = now;
+    shown.current = signature;
+    if (!before || !changed || draggedId || performance.now() - dragEnded.current < 500 || reducedMotion()) return;
+    const viewTop = scroller.scrollTop - 80;
+    const viewBottom = scroller.scrollTop + scroller.clientHeight + 80;
+    const seen = (top: number) => top > viewTop && top < viewBottom;
+    for (const [id, { top, element }] of now) {
+      const was = before.get(id);
+      if (!was) {
+        if (seen(top)) element.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }], { ...GLIDE, delay: 80, fill: "backwards" });
+        continue;
+      }
+      const moved = was.top - top;
+      if (Math.abs(moved) > 0.5 && (seen(top) || seen(was.top))) element.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], GLIDE);
+    }
+    for (const [id, { top, element }] of before) {
+      if (now.has(id) || !seen(top)) continue;
+      // The row React let go of, set back where it was for a moment to fade out.
+      const ghost = document.createElement("div");
+      ghost.className = "queueEntries queueGhost";
+      ghost.style.top = `${top}px`;
+      element.dataset.queueGhost = "true";
+      ghost.append(element);
+      scroller.append(ghost);
+      ghost.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-14px) scale(0.98)" }], { ...GLIDE, duration: 260 }).finished
+        .catch(() => {}).finally(() => ghost.remove());
+    }
+  });
 }
 
 type RowProps = {

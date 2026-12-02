@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ActivityIndicator, Animated, FlatList, Platform, RefreshControl, StyleSheet, Text, View, useAnimatedValue, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import type { Track } from "../../../desktop/src/types/music";
 import { changeQueue, command, currentTrack, sessionView, thumbnailArtwork, type QueueItem } from "../client";
@@ -88,6 +88,14 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   const insets = useSafeAreaInsets();
   const front = useFrontPageScroll(list);
   const settled = useSettled();
+  // The rows come a frame after the page: built first, they held the page's slide in for as long
+  // as they took to build. By then the page is only starting to come in from the right.
+  const [rowsIn, setRowsIn] = useState(settled);
+  useEffect(() => {
+    if (rowsIn) return;
+    const frame = requestAnimationFrame(() => setRowsIn(true));
+    return () => cancelAnimationFrame(frame);
+  }, [rowsIn]);
   const reorder = useReorder({
     data: shown,
     list: list as never,
@@ -167,20 +175,21 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
           useNativeDriver: true,
           listener: (event: NativeSyntheticEvent<NativeScrollEvent>) => reorder.listProps.onScroll(event),
         })}
-        data={shown}
+        data={rowsIn ? shown : []}
         keyExtractor={(_, index) => keys[index]}
         contentContainerStyle={[styles.content, { paddingBottom: bottomInset + 16 }]}
         showsVerticalScrollIndicator={false}
         getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: frame.header + ROW_HEIGHT * index, index })}
         extraData={`${nowId}:${playing}`}
-        initialNumToRender={12}
+        // Only what shows under the cover and buttons as the page slides in.
+        initialNumToRender={7}
         maxToRenderPerBatch={8}
         // A screenful while the page slides in, then a few ahead: building many rows at once stalls touches.
         windowSize={settled ? 9 : 1}
         removeClippedSubviews={Platform.OS === "android"}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => { haptic.tap(); setRefreshing(true); Promise.resolve(onRefresh()).finally(() => setRefreshing(false)); }} tintColor={colors.text} colors={[colors.text]} progressBackgroundColor={colors.raised} /> : undefined}
         ListHeaderComponent={listHeader}
-        ListEmptyComponent={terms.length && kept.length ? <Text style={styles.empty}>No songs match “{query.trim()}”.</Text> : !loading && !error && empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
+        ListEmptyComponent={!rowsIn ? undefined : terms.length && kept.length ? <Text style={styles.empty}>No songs match “{query.trim()}”.</Text> : !loading && !error && empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
         renderItem={({ item, index }) => {
           const active = nowId === item.globalId;
           return <PlaylistRow track={item} index={index} active={active} playing={active && playing} bound={bound.get(item.globalId)}

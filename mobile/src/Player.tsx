@@ -22,10 +22,11 @@ import Animated, {
   useDerivedValue,
   useSharedValue,
   withSpring,
+  withTiming,
   type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { scheduleOnRN } from "react-native-worklets";
+import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { Image } from "expo-image";
 import {
   command,
@@ -65,6 +66,7 @@ import { SettingsScreen } from "./SettingsScreen";
 import { loadServicePreferences } from "./servicePreferences";
 import { ContextMenuHost, openMenu } from "./shell/ContextMenu";
 import { sheetDepth } from "./shell/chrome";
+import { morphSheet, useFluid, useLag } from "./shell/fluid";
 import { TabBar } from "./shell/TabBar";
 import { editActions } from "./TrackMenus";
 import { rememberPlace, restoredPlace } from "./place";
@@ -152,19 +154,91 @@ function MiniProgress({ view, duration, shown }: { view: SessionView | null; dur
   return <View style={styles.miniProgress}><Animated.View style={[styles.miniFill, style]} /></View>;
 }
 
-/** The song a swipe would move to, peeking in from the side it will come from. */
-/** The neighbouring song's cover beside the mini-player's, where its own cover lands when the swipe completes. */
-function Ghost({ track, side, skip, width }: { track: Track | null; side: 1 | -1; skip: SharedValue<number>; width: number }) {
-  const style = useAnimatedStyle(() => {
-    const x = skip.get();
-    const toward = side === 1 ? -x : x;
-    return { opacity: interpolate(toward, [10, 120], [0, 1], "clamp"), transform: [{ translateX: side * width + x }] };
+/** The songs a swipe moves through, as the queue was when the swiping began; `at` is the song then playing. */
+type SkipStrip = { songs: (Track | null)[]; at: number };
+/** Songs either side of the playing one the strip holds: more than anyone skips before the session catches up. */
+const STRIP_REACH = 20;
+type TextFrame = ReturnType<typeof playerFrame>;
+type TextPlacer = (f: TextFrame, lyrics: number, laid: number, offset: number, lag?: number) => object;
+
+/** The strip's slots worth drawing: the few around where it is now. */
+function useNear(pos: SharedValue<number>, strip: SkipStrip) {
+  const [center, setCenter] = useState(0);
+  useAnimatedReaction(() => Math.round(pos.get()), (now, before) => {
+    if (now !== before) scheduleOnRN(setCenter, now);
   });
-  return (
-    <Animated.View pointerEvents="none" style={[styles.ghost, style]}>
-      <Artwork track={track} size={MINI_ART_SIZE} />
-    </Animated.View>
-  );
+  const near: number[] = [];
+  for (let k = center - 2; k <= center + 2; k++) if (strip.songs[strip.at + k] !== undefined) near.push(k);
+  return near.map(k => ({ k, song: strip.songs[strip.at + k] ?? null, key: `${k}:${strip.songs[strip.at + k]?.globalId ?? ""}` }));
+}
+
+/**
+ * One song's cover on the open player's strip. Slot 0 is the song the strip started on, drawn
+ * only while the player's own cover is hidden.
+ */
+function StripCover({ song, k, pos, step, left, size, scale, veil }: {
+  song: Track | null; k: number; pos: SharedValue<number>; step: number; left: number; size: number;
+  scale: SharedValue<number>; veil: SharedValue<number>;
+}) {
+  const style = useAnimatedStyle(() => {
+    const s = scale.get();
+    return {
+      opacity: k === 0 ? veil.get() : 1,
+      borderRadius: 15 / s,
+      transform: [{ translateX: (k - pos.get()) * step }, { scale: s }],
+    };
+  });
+  const source = song ? song.fullCover || song.cover : null;
+  return <Animated.View style={[styles.neighbour, { left, width: size, height: size }, style]}>
+    {source ? <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" transition={0} /> : null}
+  </Animated.View>;
+}
+
+function CoverStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripCover>[0], "song" | "k">) {
+  const { strip, ...rest } = props;
+  return <>{useNear(rest.pos, strip).map(({ k, song, key }) => <StripCover key={key} song={song} k={k} {...rest} />)}</>;
+}
+
+/** One song's cover on the mini-player's strip, fading in as it nears the middle. */
+function StripGhost({ song, k, pos, width, veil }: {
+  song: Track | null; k: number; pos: SharedValue<number>; width: number; veil: SharedValue<number>;
+}) {
+  const style = useAnimatedStyle(() => {
+    const offset = (k - pos.get()) * width;
+    return {
+      opacity: k === 0 ? veil.get() : interpolate(width - Math.abs(offset), [10, 120], [0, 1], "clamp"),
+      transform: [{ translateX: offset }],
+    };
+  });
+  return <Animated.View pointerEvents="none" style={[styles.ghost, style]}>
+    <Artwork track={song} size={MINI_ART_SIZE} />
+  </Animated.View>;
+}
+
+function GhostStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripGhost>[0], "song" | "k">) {
+  const { strip, ...rest } = props;
+  return <>{useNear(rest.pos, strip).map(({ k, song, key }) => <StripGhost key={key} song={song} k={k} {...rest} />)}</>;
+}
+
+/** One song's title and artist, travelling with its cover on the strip. */
+function StripText({ song, k, pos, frame, lyrics, laid, place, mini, step, veil, width }: {
+  song: Track | null; k: number; pos: SharedValue<number>; frame: SharedValue<TextFrame>; lyrics: SharedValue<number>;
+  laid: SharedValue<number>; place: TextPlacer; mini: number; step: number; veil: SharedValue<number>; width: number;
+}) {
+  const style = useAnimatedStyle(() => {
+    const f = frame.get();
+    const placed = place(f, lyrics.get(), laid.get(), (k - pos.get()) * (f.expansion < 0.5 ? mini : step)) as { opacity: number };
+    return k === 0 ? { ...placed, opacity: placed.opacity * veil.get() } : placed;
+  });
+  return <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.info, { width }, style]}>
+    <Text numberOfLines={1} style={styles.title}>{song?.name.replace(/\s+/g, " ") ?? ""}</Text>
+    <Text numberOfLines={1} style={styles.artist}>{song?.artist?.replace(/\s+/g, " ") ?? ""}</Text>
+  </Animated.View>;
+}
+
+function TextStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripText>[0], "song" | "k">) {
+  const { strip, ...rest } = props;
+  return <>{useNear(rest.pos, strip).map(({ k, song, key }) => <StripText key={key} song={song} k={k} {...rest} />)}</>;
 }
 
 /** A first launch opens the player, as before; later ones open where the app was left. */
@@ -182,8 +256,16 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const [restingOpen, setRestingOpen] = useState(startExpanded);
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const lyricsMode = useSharedValue(0);
-  // Lyrics are built only while shown (and while fading out), not for every song in art view.
+  // Lyrics are built ahead, hidden, once the open player has settled (and while shown or fading
+  // out), so opening them only moves: building them as they open held the move up half a second.
+  // They're let go with the player, not built for every song while it's small.
   const [lyricsMounted, setLyricsMounted] = useState(false);
+  const [lyricsReady, setLyricsReady] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLyricsReady(restingOpen), restingOpen ? 400 : 0);
+    return () => clearTimeout(timer);
+  }, [restingOpen]);
+  const lyricsBuilt = lyricsMounted || lyricsReady;
   // A spring, so switching between art and lyrics mid-way turns around smoothly.
   useEffect(() => {
     if (lyricsOpen) {
@@ -194,12 +276,16 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     const timer = setTimeout(() => setLyricsMounted(false), playerTiming.duration);
     return () => clearTimeout(timer);
   }, [lyricsOpen, lyricsMode]);
-  // Opening moves only once the lyrics are built and drawn: building them mid-move was a stutter.
+  // Built ahead, they open at once; built just now, the move waits until they're drawn, as
+  // building them mid-move was a stutter.
+  const lyricsAhead = useRef(false);
   useEffect(() => {
-    if (!lyricsOpen || !lyricsMounted) return;
+    if (!lyricsOpen) { lyricsAhead.current = lyricsReady; return; }
+    if (!lyricsBuilt) return;
+    if (lyricsAhead.current) { lyricsMode.set(withSpring(1, springs.player)); return; }
     let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => lyricsMode.set(withSpring(1, springs.player))); });
     return () => cancelAnimationFrame(frame);
-  }, [lyricsOpen, lyricsMounted, lyricsMode]);
+  }, [lyricsOpen, lyricsBuilt, lyricsReady, lyricsMode]);
   const [queueOpen, setQueueOpen] = useState(false);
   const [outputOpen, setOutputOpen] = useState(false);
   const libraryBackdrop = useRef<ComponentRef<typeof View>>(null);
@@ -376,69 +462,186 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const nextTrack = byId.get(view?.queue.upcoming[0]?.globalTrackId ?? "") ?? null;
   // Lyrics load with the song, not when opened: the playing song's, then the next one's.
   useEffect(() => { prefetchLyrics(track); prefetchLyrics(nextTrack); }, [track?.globalId, nextTrack?.globalId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const previousTrack = byId.get(view?.queue.history?.at(-1)?.globalTrackId ?? "") ?? null;
-  // The neighbours' covers are fetched ahead, so a skip shows the new cover with the new song.
-  const coversNear = [nextTrack, previousTrack].map(near => near?.fullCover || near?.cover).filter((uri): uri is string => !!uri);
+  const history = view?.queue.history ?? [];
+  const liveStrip: SkipStrip = {
+    songs: [
+      ...history.slice(-STRIP_REACH).map(item => byId.get(item.globalTrackId) ?? null),
+      track,
+      ...(view?.queue.upcoming ?? []).slice(0, STRIP_REACH).map(item => byId.get(item.globalTrackId) ?? null),
+    ],
+    at: Math.min(STRIP_REACH, history.length),
+  };
+  // The covers a few skips either way are fetched ahead, so a skip shows the new cover with the new song.
+  const coversNear = liveStrip.songs.slice(Math.max(0, liveStrip.at - 3), liveStrip.at + 4)
+    .map(near => near?.fullCover || near?.cover).filter((uri): uri is string => !!uri);
   useEffect(() => { if (coversNear.length) void Image.prefetch(coversNear, "memory-disk").catch(() => {}); }, [coversNear.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Swiping the song sideways skips, in the mini-player and on the open player's cover alike.
-  // Like a carousel, the neighbouring song slides in with the finger; letting go past the
-  // threshold carries it the rest of the way, and it stays there until the server has moved on.
-  const skipX = useSharedValue(0);
+  // The songs ride a strip with the finger, like a carousel. Each swipe past the threshold (or
+  // flick) carries it one song further and skips at once, so swipes can follow each other as fast
+  // as they come. The strip holds the queue as it was when the swiping began; once it rests on
+  // the song the session now plays, the player's own cover and text take over in the same frame.
+  // Positions are in songs: + is toward the next one.
+  const skipPos = useSharedValue(0);
+  const skipTarget = useSharedValue(0);
+  const skipFrom = useSharedValue(0);
   const skipArmed = useSharedValue(0);
+  const skipSteps = useSharedValue(0);
+  // Bumped by every touch, so a reveal or landing from before it does nothing.
+  const skipSeq = useSharedValue(0);
+  const skipMin = useSharedValue(0);
+  const skipMax = useSharedValue(0);
+  // The strip is shown from a touch until the player's own cover takes over.
+  const skipActive = useSharedValue(0);
+  // Hides the player's own cover and text while they change to the new song, off to the side.
+  const skipVeil = useSharedValue(0);
+  const skipGlow = useSharedValue(1);
+  // When a previous would start the song over instead (3 seconds in, as the session decides).
+  const restartAt = useSharedValue(Number.MAX_SAFE_INTEGER);
+  useEffect(() => {
+    const at = (view?.positionSeconds ?? 0) + (view?.playing ? sessionViewAge() : 0);
+    restartAt.set(view?.playing ? Date.now() + (3 - at) * 1000 : at > 3 ? 0 : Number.MAX_SAFE_INTEGER);
+  }, [view, restartAt]);
   const skipLimit = Math.min(110, width * 0.28);
   const carouselStep = layout.coverSize + CAROUSEL_GAP;
-  const skipPending = useRef<{ from: string | null; timer: ReturnType<typeof setTimeout> } | null>(null);
-  // The songs either side as they were when the skip was let go. The queue moves at once, so
-  // until the new cover is in place the carousel must not swap in the song after the next one.
-  const [carried, setCarried] = useState<{ previous: Track | null; next: Track | null } | null>(null);
-  const cancelSkip = useCallback(() => {
-    if (skipPending.current) clearTimeout(skipPending.current.timer);
-    skipPending.current = null;
-    setCarried(null);
-    skipX.set(withSpring(0, springs.settle));
-  }, [skipX]);
-  const commitSkip = (direction: number, armed: boolean) => {
-    if (!armed) haptic.firm();
-    if (skipPending.current) clearTimeout(skipPending.current.timer);
-    skipPending.current = null;
-    // A previous that restarts the song, or a next at the end of the queue, has nothing to
-    // carry in: the cover slides back.
-    const position = (view?.positionSeconds ?? 0) + (view?.playing ? sessionViewAge() : 0);
-    if (direction > 0 ? !previousTrack || position > 3 : !nextTrack) {
-      send(direction < 0 ? "next" : "previous");
-      cancelSkip();
+  // `released`: the player's own cover has been hidden to take the new song.
+  const [frozen, setFrozen] = useState<(SkipStrip & { released: boolean }) | null>(null);
+  const frozenRef = useRef(frozen);
+  const landedRef = useRef<number | null>(null);
+  const recoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const liveRef = useRef({ strip: liveStrip, track });
+  useLayoutEffect(() => { liveRef.current = { strip: liveStrip, track }; });
+  const strip = frozen ?? liveStrip;
+  useLayoutEffect(() => {
+    skipMin.set(-strip.at);
+    skipMax.set(strip.songs.length - 1 - strip.at);
+  }, [strip.at, strip.songs.length, skipMin, skipMax]);
+  const shownTrack = frozen && !frozen.released ? frozen.songs[frozen.at] ?? null : track;
+  // The song whose cover the player's own cover last swapped to while hidden.
+  const coverReady = useRef<string | null>(null);
+  const holdStrip = (next: (SkipStrip & { released: boolean }) | null) => {
+    frozenRef.current = next;
+    setFrozen(next);
+  };
+  const releaseStrip = () => {
+    clearTimeout(recoverTimer.current);
+    landedRef.current = null;
+    holdStrip(null);
+  };
+  const revealSkip = (seq: number) => {
+    "worklet";
+    // Two frames after the new cover's commit, so it is drawn before the strip goes.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (skipSeq.get() !== seq) return;
+      skipPos.set(0);
+      skipTarget.set(0);
+      skipSteps.set(0);
+      skipVeil.set(0);
+      skipActive.set(0);
+      skipGlow.set(withTiming(1, { duration: 420 }));
+      scheduleOnRN(releaseStrip);
+    }));
+  };
+  const tryReveal = () => {
+    const held = frozenRef.current;
+    const landed = landedRef.current;
+    const live = liveRef.current.track?.globalId ?? null;
+    if (!held?.released || landed === null || !live) return;
+    if (held.songs[held.at + landed]?.globalId !== live || coverReady.current !== live) return;
+    scheduleOnUI(revealSkip, skipSeq.get());
+  };
+  useEffect(tryReveal, [track?.globalId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const coverShown = (song: string | null) => {
+    coverReady.current = song;
+    tryReveal();
+  };
+  const coverInstant = useCallback(() => !!frozenRef.current?.released, []);
+  useEffect(() => () => clearTimeout(recoverTimer.current), []);
+  const landSkip = (target: number, seq: number) => {
+    "worklet";
+    if (skipSeq.get() !== seq) return;
+    if (target !== 0 || skipVeil.get()) {
+      // Off to the side by now: nothing of it shows but its glow, which fades.
+      skipVeil.set(1);
+      skipGlow.set(withTiming(0, { duration: 160 }));
+    }
+    scheduleOnRN(skipLanded, target, seq);
+  };
+  const settleOn = (target: number) => {
+    "worklet";
+    const seq = skipSeq.get() + 1;
+    skipSeq.set(seq);
+    skipTarget.set(target);
+    skipPos.set(withSpring(target, springs.settle, finished => { if (finished) landSkip(target, seq); }));
+  };
+  // Nothing on the strip is playing (the queue was replaced): the player's cover simply returns.
+  const abandonSkip = () => {
+    "worklet";
+    skipSeq.set(skipSeq.get() + 1);
+    skipPos.set(0);
+    skipTarget.set(0);
+    skipSteps.set(0);
+    skipActive.set(0);
+    skipVeil.set(withTiming(0, { duration: 220 }));
+    skipGlow.set(withTiming(1, { duration: 420 }));
+    scheduleOnRN(releaseStrip);
+  };
+  // The session didn't land where the strip did: move the strip to the song it plays.
+  const recoverSkip = () => {
+    const held = frozenRef.current;
+    const live = liveRef.current.track?.globalId;
+    if (!held) return;
+    const index = live ? held.songs.findIndex(song => song?.globalId === live) : -1;
+    const target = index - held.at;
+    const stuck = index < 0 || target === landedRef.current;
+    landedRef.current = null;
+    if (stuck) scheduleOnUI(abandonSkip);
+    else scheduleOnUI(settleOn, target);
+  };
+  function skipLanded(target: number, seq: number) {
+    const held = frozenRef.current;
+    if (skipSeq.get() !== seq || !held) return;
+    clearTimeout(recoverTimer.current);
+    if (!held.released && target === 0) {
+      skipActive.set(0);
+      releaseStrip();
       return;
     }
-    // Nothing to move to (a previous that restarts the song, the end of the queue): slide back.
-    skipPending.current = { from: track?.globalId ?? null, timer: setTimeout(cancelSkip, 2500) };
-    setCarried({ previous: previousTrack, next: nextTrack });
-    send(direction < 0 ? "next" : "previous");
+    landedRef.current = target;
+    if (!held.released) holdStrip({ ...held, released: true });
+    recoverTimer.current = setTimeout(recoverSkip, 2500);
+    tryReveal();
+  }
+  const skipGrabbed = () => {
+    clearTimeout(recoverTimer.current);
+    landedRef.current = null;
+    if (!frozenRef.current) holdStrip({ ...liveRef.current.strip, released: false });
   };
-  // The new song's cover has replaced the old one in place: the carousel returns to rest
-  // under it in the same frame, so the swap can't be seen.
-  const coverShown = useCallback(() => {
-    if (!skipPending.current) return;
-    clearTimeout(skipPending.current.timer);
-    skipPending.current = null;
-    cancelAnimation(skipX);
-    // A frame later, so the new cover this commit mounts is on screen before the carousel moves off it.
-    requestAnimationFrame(() => skipX.set(0));
-    setCarried(null);
-  }, [skipX]);
-  const coverInstant = useCallback(() => skipPending.current !== null && skipPending.current.from !== (track?.globalId ?? null), [track?.globalId]);
-  useEffect(() => () => { if (skipPending.current) clearTimeout(skipPending.current.timer); }, []);
+  const skipSend = (step: number, armed: boolean) => {
+    if (!armed) haptic.firm();
+    send(step > 0 ? "next" : "previous");
+  };
   const onSkipActivate = () => {
     "worklet";
+    skipSeq.set(skipSeq.get() + 1);
+    cancelAnimation(skipPos);
+    skipFrom.set(skipPos.get());
     skipArmed.set(0);
-    cancelAnimation(skipX);
+    skipActive.set(1);
+    scheduleOnRN(skipGrabbed);
   };
   const onSkipUpdate = (event: { translationX: number }) => {
     "worklet";
     const x = event.translationX;
-    // Free within one song's width, then a growing resistance.
     const reach = expandedUI.get() ? carouselStep : width - 16;
-    skipX.set(Math.abs(x) < reach ? x : Math.sign(x) * (reach + rubberBand(Math.abs(x) - reach, width * 0.4)));
+    const give = width * 0.4;
+    // Free within one song's width, then a growing resistance; the same past either end.
+    const moved = -x / reach;
+    const free = Math.abs(moved) < 1 ? moved : Math.sign(moved) * (1 + rubberBand((Math.abs(moved) - 1) * reach, give) / reach);
+    let pos = skipFrom.get() + free;
+    if (pos > skipMax.get()) pos = skipMax.get() + rubberBand((pos - skipMax.get()) * reach, give) / reach;
+    if (pos < skipMin.get()) pos = skipMin.get() - rubberBand((skipMin.get() - pos) * reach, give) / reach;
+    skipPos.set(pos);
     const armed = Math.abs(x) > skipLimit ? Math.sign(x) : 0;
     if (armed !== skipArmed.get()) { skipArmed.set(armed); scheduleOnRN(armed ? firm : tick); }
   };
@@ -447,11 +650,24 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     const armed = skipArmed.get();
     skipArmed.set(0);
     const flicked = Math.abs(event.velocityX) > 650 && Math.abs(event.translationX) > 24 ? Math.sign(event.velocityX) : 0;
-    const direction = event.canceled ? 0 : armed || flicked;
-    if (!direction) { skipX.set(withSpring(0, { ...springs.release, velocity: event.velocityX })); return; }
+    const step = event.canceled ? 0 : -(armed || flicked);
+    let target = skipTarget.get();
+    if (step) {
+      const to = target + step;
+      // A previous that starts the song over, or a skip past either end, moves nothing.
+      const restarts = step < 0 && target === 0 && skipSteps.get() === 0 && Date.now() >= restartAt.get();
+      if (!restarts && to >= skipMin.get() && to <= skipMax.get()) {
+        target = to;
+        skipTarget.set(to);
+        skipSteps.set(skipSteps.get() + 1);
+      }
+      scheduleOnRN(skipSend, step, armed !== 0);
+    }
+    const seq = skipSeq.get();
     const reach = expandedUI.get() ? carouselStep : width - 16;
-    skipX.set(withSpring(direction * reach, { ...springs.settle, velocity: event.velocityX }));
-    scheduleOnRN(commitSkip, direction, armed !== 0);
+    skipPos.set(withSpring(target, { ...(step ? springs.settle : springs.release), velocity: -event.velocityX / reach }, finished => {
+      if (finished) landSkip(target, seq);
+    }));
   };
   const skipEnabled = !disabled;
   // One gesture per place it's attached: the mini-player, and the open player's cover.
@@ -496,9 +712,20 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const frame = useDerivedValue(() => playerFrame(layout, expansion.get(), coverScale.get(), lyricsMode.get()));
   // Safe-area geometry gives a device-scaled estimate; RN exposes no physical screen radius.
   const screenCornerRadius = Math.min(56, Math.max(24, insets.top));
+  // Opening or closing, the player is soft: its top edge leads, rounder as it rises, and what's on
+  // it follows a beat behind, the furthest from the edge the most, then jiggles into place.
+  const surfaceTop = useDerivedValue(() => frame.get().top);
+  const lift = useFluid(surfaceTop);
+  const lag = useLag(surfaceTop);
+  // None near the mini-player, so the cover always lands in its slot there however fast it's flung.
+  const trail = (amount: number) => {
+    "worklet";
+    const open = Math.min(1, Math.max(0, (frame.get().expansion - 0.15) / 0.5));
+    return Math.max(-40, Math.min(40, lag.get() * 0.3 * amount)) * open;
+  };
   const surfaceStyle = useAnimatedStyle(() => {
     const f = frame.get();
-    const corner = 18 + (screenCornerRadius - 18) * f.expansion;
+    const corner = (18 + (screenCornerRadius - 18) * f.expansion) * morphSheet(lift.get(), 1).corner;
     return {
       left: f.left, top: f.top, width: f.width, height: f.height,
       borderTopLeftRadius: corner, borderTopRightRadius: corner,
@@ -513,24 +740,30 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     // color string and crashed the native side.
     const level = Math.round(40 * (1 - p));
     const alpha = Math.round(1000 * Math.min(1, MINI_ALPHA + 4 * p)) / 1000;
-    return { backgroundColor: `rgba(${level}, ${level}, ${level}, ${alpha})`, borderColor: `rgba(255, 255, 255, ${Math.round(140 * (1 - p)) / 1000})` };
+    return {
+      backgroundColor: `rgba(${level}, ${level}, ${level}, ${alpha})`,
+      borderColor: `rgba(255, 255, 255, ${Math.round(140 * (1 - p)) / 1000})`,
+      transform: [{ scaleX: morphSheet(lift.get(), 1).scaleX }],
+    };
   });
   // Transforms only: moving or resizing with left/top would lay the player out again every frame.
   const artStyle = useAnimatedStyle(() => {
     const f = frame.get();
-    return { transform: [{ translateX: f.artLeft + skipX.get() }, { translateY: f.artTop }, { scale: f.artScale }] };
+    const reach = f.expansion < 0.5 ? width - 16 : carouselStep;
+    // Album art stays rigid and fixed to the player: no trailing or squash.
+    return {
+      opacity: 1 - skipVeil.get(),
+      transform: [{ translateX: f.artLeft - skipPos.get() * reach }, { translateY: f.artTop }, { scale: f.artScale }],
+    };
   });
   // The corner follows the cover's size changes but not the pause shrink, so play/pause only moves a transform.
   const artCornerStyle = useAnimatedStyle(() => {
     const f = playerFrame(layout, expansion.get(), 1, lyricsMode.get());
     return { borderRadius: f.artRadius / f.artScale };
   });
-  // The neighbouring covers of the carousel, either side of the open player's cover.
-  const carouselStyle = useAnimatedStyle(() => {
-    const x = skipX.get();
-    const p = frame.get().expansion;
-    return { opacity: p > 0.98 && Math.abs(x) > 0.5 ? 1 : 0, transform: [{ translateX: x }] };
-  });
+  // The strip's covers, either side of the open player's cover.
+  const carouselStyle = useAnimatedStyle(() => ({ opacity: frame.get().expansion > 0.98 && skipActive.get() ? 1 : 0 }));
+  const glowStyle = useAnimatedStyle(() => ({ opacity: skipGlow.get() }));
   // The text is laid out at the open player's size and scaled, so its size follows the
   // transition continuously. Its layout width changes only between placements, while invisible.
   const [textMode, setTextMode] = useState<"mini" | "expanded" | "header">(startExpanded ? "expanded" : "mini");
@@ -544,31 +777,27 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   // The song's text travels with its cover, and the neighbours' text with theirs, fading in as it
   // nears its place: when a swipe lands, the neighbour's title sits exactly where the new one is.
   // Shared values are read in each style itself: Reanimated only follows those in a style's own closure.
-  const textFrame = (f: ReturnType<typeof frame.get>, lyrics: number, offset: number) => {
+  const textFrame = (f: TextFrame, lyrics: number, laid: number, offset: number, lag = 0) => {
     "worklet";
     const wanted = f.textHeader ? 2 : f.textExpanded ? 1 : 0;
     return {
-      opacity: (laidOut.get() === wanted ? f.textOpacity : 0) * (1 - Math.min(1, Math.abs(offset) / 140)),
+      opacity: (laid === wanted ? f.textOpacity : 0) * (1 - Math.min(1, Math.abs(offset) / 140)),
       transform: [
         { translateX: f.textLeft + offset },
-        { translateY: f.textTop },
+        { translateY: f.textTop + lag },
         { scale: TEXT_SCALE.mini + (TEXT_SCALE.expanded + (TEXT_SCALE.header - TEXT_SCALE.expanded) * lyrics - TEXT_SCALE.mini) * f.expansion },
       ],
     };
   };
-  const textStyle = useAnimatedStyle(() => textFrame(frame.get(), lyricsMode.get(), skipX.get()));
-  const nextTextStyle = useAnimatedStyle(() => {
+  const textStyle = useAnimatedStyle(() => {
     const f = frame.get();
-    return textFrame(f, lyricsMode.get(), (f.expansion < 0.5 ? width - 16 : carouselStep) + skipX.get());
-  });
-  const previousTextStyle = useAnimatedStyle(() => {
-    const f = frame.get();
-    return textFrame(f, lyricsMode.get(), skipX.get() - (f.expansion < 0.5 ? width - 16 : carouselStep));
+    const style = textFrame(f, lyricsMode.get(), laidOut.get(), -skipPos.get() * (f.expansion < 0.5 ? width - 16 : carouselStep), trail(0.8));
+    return { ...style, opacity: style.opacity * (1 - skipVeil.get()) };
   });
   const textWidth = (textMode === "mini" ? width - 16 - 66 - 96 : textMode === "header" ? width - 130 : width - 60) / TEXT_SCALE[textMode];
   const detailStyle = useAnimatedStyle(() => ({
     opacity: interpolate(frame.get().expansion, [0.35, 0.85], [0, 1], "clamp"),
-    transform: [{ translateY: 24 * (1 - frame.get().expansion) - pull.get() * 0.35 }],
+    transform: [{ translateY: 24 * (1 - frame.get().expansion) - pull.get() * 0.35 + trail(1) }],
   }));
   const pullHintStyle = useAnimatedStyle(() => ({
     opacity: interpolate(pull.get(), [12, PULL_FOR_QUEUE], [0, 1], "clamp"),
@@ -600,7 +829,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const shownError = error ?? (self && view?.error?.startsWith("Waiting for") ? "Reconnecting to the server…" : view?.error);
   const outputs = playingOutputs(view);
   const outputName = outputs.length > 1 ? `${outputs[0].deviceName} + ${outputs.length - 1}` : view?.output?.deviceName;
-  const shownArtist = (!expanded && shownError) || (track?.artist ?? (expanded
+  const shownArtist = (!expanded && shownError) || (shownTrack?.artist ?? (expanded
     ? (view && !view.output ? "Choose an output below" : " ")
     : outputName ?? "Choose an output"));
   const dockHeight = layout.miniBottom + MINI_HEIGHT + 8;
@@ -665,34 +894,20 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
         <GestureDetector gesture={pan}>
           <Animated.View collapsable={false} style={[styles.surface, surfaceStyle]} onAccessibilityEscape={expanded ? closePlayer : undefined}>
             {/* Mini-player swipes reveal the neighbouring songs beside it. */}
-            {!restingOpen && <>
-              <Ghost track={carried ? carried.next : nextTrack} side={1} skip={skipX} width={width - 16} />
-              <Ghost track={carried ? carried.previous : previousTrack} side={-1} skip={skipX} width={width - 16} />
-            </>}
+            {!restingOpen && <GhostStrip strip={strip} pos={skipPos} width={width - 16} veil={skipVeil} />}
             {expanded && !lyricsOpen && <Animated.View pointerEvents="none" style={[styles.carousel, { top: layout.coverTop }, carouselStyle]}>
-              {(carried ? [carried.previous, carried.next] : [previousTrack, nextTrack]).map((neighbour, index) => {
-                const source = neighbour ? neighbour.fullCover || neighbour.cover : null;
-                const scale = playing ? 1 : PAUSED_COVER_SCALE;
-                return <View key={index} style={[styles.neighbour, { left: layout.coverLeft + (index ? carouselStep : -carouselStep), width: layout.coverSize, height: layout.coverSize, transform: [{ scale }] }]}>
-                  {source ? <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="disk" transition={0} /> : null}
-                </View>;
-              })}
+              <CoverStrip strip={strip} pos={skipPos} step={carouselStep} left={layout.coverLeft} size={layout.coverSize} scale={coverScale} veil={skipVeil} />
             </Animated.View>}
             <Animated.View pointerEvents="none" accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.cover, { width: layout.coverSize, height: layout.coverSize }, artStyle, !track && styles.coverEmpty]}>
-              <AlbumCover track={track} size={layout.coverSize} direction={skipDirection} cornerStyle={artCornerStyle} instant={coverInstant} onShown={coverShown} />
+              <AlbumCover track={shownTrack} size={layout.coverSize} direction={skipDirection} cornerStyle={artCornerStyle} instant={coverInstant} onShown={coverShown} glowStyle={glowStyle} />
             </Animated.View>
             <Animated.View pointerEvents="none" accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.info, { width: textWidth }, textStyle]}>
-              <SongText style={styles.title} direction={skipDirection} instant={coverInstant}>{track?.name ?? "Nothing playing"}</SongText>
+              <SongText style={styles.title} direction={skipDirection} instant={coverInstant}>{shownTrack?.name ?? "Nothing playing"}</SongText>
               <SongText style={[styles.artist, shownError && !expanded && { color: colors.error }]} direction={skipDirection} instant={coverInstant}>{shownArtist}</SongText>
             </Animated.View>
-            {([[carried ? carried.next : nextTrack, nextTextStyle], [carried ? carried.previous : previousTrack, previousTextStyle]] as const).map(([neighbour, style], index) => (
-              <Animated.View key={index} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.info, { width: textWidth }, style]}>
-                <Text numberOfLines={1} style={styles.title}>{neighbour?.name.replace(/\s+/g, " ") ?? ""}</Text>
-                <Text numberOfLines={1} style={styles.artist}>{neighbour?.artist?.replace(/\s+/g, " ") ?? ""}</Text>
-              </Animated.View>
-            ))}
+            <TextStrip strip={strip} pos={skipPos} frame={frame} lyrics={lyricsMode} laid={laidOut} place={textFrame} mini={width - 16} step={carouselStep} veil={skipVeil} width={textWidth} />
             <Animated.View pointerEvents={expanded && lyricsOpen ? "auto" : "none"} accessibilityElementsHidden={!expanded || !lyricsOpen} importantForAccessibility={expanded && lyricsOpen ? "auto" : "no-hide-descendants"} style={[styles.lyrics, { top: layout.lyricsTop, width, height: layout.lyricsHeight }, lyricsStyle]}>
-              {lyricsMounted && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && !covered} height={layout.lyricsHeight} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
+              {lyricsBuilt && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && !covered} height={layout.lyricsHeight} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
             </Animated.View>
             <Animated.View pointerEvents={expanded ? "box-none" : "none"} accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.details, { width, height }, detailStyle]}>
               {/* The cover itself: tap to play or pause, swipe to skip, hold for the song's menu. */}

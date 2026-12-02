@@ -96,7 +96,7 @@ const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0)
  * shortcut: one strength per tone for the whole rim (desktop varies it by angle with a conic mask,
  * which React Native can't draw); upgrade with per-side masked layers if mixed rims look off.
  */
-function CoverGlow({ track, cornerStyle }: { track: Track | null; cornerStyle?: StyleProp<AnimatedStyle<ViewStyle>> }) {
+function CoverGlow({ track, cornerStyle, style }: { track: Track | null; cornerStyle?: StyleProp<AnimatedStyle<ViewStyle>>; style?: StyleProp<AnimatedStyle<ViewStyle>> }) {
   const [rim, setRim] = useState<{ shadow: string; halo: string } | null>(null);
   const shadow = useSharedValue(0);
   const halo = useSharedValue(0);
@@ -118,13 +118,13 @@ function CoverGlow({ track, cornerStyle }: { track: Track | null; cornerStyle?: 
   const shadowStyle = useAnimatedStyle(() => ({ opacity: shadow.get() }));
   const haloStyle = useAnimatedStyle(() => ({ opacity: halo.get() }));
   if (!rim) return null;
-  return <>
+  return <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, style]}>
     <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glow, cornerStyle, shadowStyle,
       { boxShadow: `0 4px 16px rgba(${rim.shadow}, 0.3), 0 18px 60px rgba(${rim.shadow}, 0.42)` }]} />
     {/* Wide and starting just inside the cover, so it never hugs the rim as a band. */}
     <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glow, cornerStyle, haloStyle,
       { boxShadow: `0 0 48px -8px rgba(${rim.halo}, 0.2), 0 6px 100px -12px rgba(${rim.halo}, 0.16)` }]} />
-  </>;
+  </Animated.View>;
 }
 
 /** One cover in both player sizes: directional slide for albums, fade for sharper copies. */
@@ -135,6 +135,7 @@ export function AlbumCover({
   cornerStyle,
   instant,
   onShown,
+  glowStyle,
 }: {
   track: Track | null;
   size: number;
@@ -142,12 +143,15 @@ export function AlbumCover({
   cornerStyle?: StyleProp<AnimatedStyle<ViewStyle>>;
   /** True when the new cover already slid in with the finger (the carousel): swap without motion. */
   instant?: () => boolean;
-  /** The swapped-in cover is on screen. */
-  onShown?: () => void;
+  /** The swapped-in cover (of this song) is on screen. */
+  onShown?: (song: string | null) => void;
+  glowStyle?: StyleProp<AnimatedStyle<ViewStyle>>;
 }) {
   const hooks = useRef({ instant, onShown });
   useLayoutEffect(() => { hooks.current = { instant, onShown }; });
-  const announce = useRef<number | null>(null);
+  const announce = useRef<{ id: number; song: string | null } | null>(null);
+  // The cover last asked for: a swipe to a song with the same cover has nothing to swap.
+  const shownUri = useRef("");
   const [layers, setLayers] = useState<Layer[]>([
     {
       id: 0,
@@ -168,10 +172,16 @@ export function AlbumCover({
       album: string,
       label: string,
       step: number,
+      song: string | null,
     ) => {
-      const id = nextId.current++;
       const quick = hooks.current.instant?.() ?? false;
-      if (quick) announce.current = id;
+      if (shownUri.current === uri) {
+        if (quick) hooks.current.onShown?.(song);
+        return;
+      }
+      shownUri.current = uri;
+      const id = nextId.current++;
+      if (quick) announce.current = { id, song };
       setLayers((current) => {
         const top = current[current.length - 1];
         if (top?.uri === uri) return current;
@@ -212,10 +222,12 @@ export function AlbumCover({
   const nativeCover = track?.nativeCover;
   const thumbnail = track?.cover;
   const full = track?.fullCover;
+  const song = track?.globalId;
+  // Runs for every song, even one sharing the last cover, so a swipe always hears its cover is in place.
   useEffect(() => {
     const step = direction();
     if (!thumbnail && !full) {
-      show(placeholder, "", "", "Ambra", step);
+      show(placeholder, "", "", "Ambra", step, song ?? null);
       return;
     }
     let cancelled = false;
@@ -226,11 +238,11 @@ export function AlbumCover({
       maxHeight: Math.ceil(size * PixelRatio.get()),
     };
     const reveal = (source: ImageRef, uri: string) => {
-      if (!cancelled) show(source, uri, key, `${album} album cover`, step);
+      if (!cancelled) show(source, uri, key, `${album} album cover`, step, song ?? null);
     };
     const unavailable = () => {
       if (!cancelled && !fullReady)
-        show(placeholder, "", key, "Artwork unavailable", step);
+        show(placeholder, "", key, "Artwork unavailable", step, song ?? null);
     };
     const fallback = async () => {
       if (!thumbnail || thumbnail === full) {
@@ -262,17 +274,18 @@ export function AlbumCover({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [provider, album, nativeCover, thumbnail, full, size, direction, show]);
+  }, [song, provider, album, nativeCover, thumbnail, full, size, direction, show]);
 
   useLayoutEffect(() => {
-    if (announce.current !== null && layers.some((layer) => layer.id === announce.current && !layer.leaving)) {
+    const pending = announce.current;
+    if (pending && layers.some((layer) => layer.id === pending.id && !layer.leaving)) {
       announce.current = null;
-      hooks.current.onShown?.();
+      hooks.current.onShown?.(pending.song);
     }
   }, [layers]);
 
   return <>
-    <CoverGlow track={track} cornerStyle={cornerStyle} />
+    <CoverGlow track={track} cornerStyle={cornerStyle} style={glowStyle} />
     {layers.map((layer) => (
       <CoverLayer key={layer.id} layer={layer} size={size} drop={drop} cornerStyle={cornerStyle} />
     ))}

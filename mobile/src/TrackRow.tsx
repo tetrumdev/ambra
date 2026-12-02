@@ -44,7 +44,7 @@ function DownloadMark({ id }: { id: string }) {
  * A song in a list. Tap plays it; swipe it aside for quick actions (see `SwipeRow`). Holding
  * it (see `ReorderRow`) or tapping ⋯ lifts it and opens its menu beside it.
  */
-export const TrackRow = memo(function TrackRow({ track, index, active, playing, bound, detail, swipes, onPress, onMenu, menuSpace }: {
+export const TrackRow = memo(function TrackRow({ track, index, active, playing, bound, detail, swipes, onPress, onMenu, menuSpace, enter }: {
   track: Track;
   index: number;
   active: boolean;
@@ -60,13 +60,15 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
   onMenu?: (index: number, frame: Frame) => void;
   /** Leaves the menu button's room without one, so a lone row lines up with rows that have it. */
   menuSpace?: boolean;
+  /** Just joined its list: it opens its place rather than appearing in it. */
+  enter?: boolean;
 }) {
   const row = useRef<ComponentRef<typeof View>>(null);
   const mark = useContext(LiftMark);
   // How to take the row away, for removals from its menu (held, via the ReorderRow around it, or ⋯).
   const leaveRef = useRef<RowLeave | null>(null);
   const removalRef = useContext(RowRemoval);
-  useLayoutEffect(() => { if (removalRef) removalRef.current = (run, options) => leaveRef.current?.(run, options); });
+  useLayoutEffect(() => { if (removalRef) removalRef.current = (run, options) => leaveRef.current?.(run, options); }, [removalRef]);
   // Lists that take many rows away at once (clearing the queue) reach each row through this.
   const rowsRef = useContext(LeavingRows);
   useLayoutEffect(() => {
@@ -77,7 +79,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
     return () => { if (rows.get(index) === mine) rows.delete(index); };
   }, [rowsRef, index]);
   return (
-    <SwipeRow swipes={swipes} identity={`${track.globalId}@${index}`} leaveRef={leaveRef}>
+    <SwipeRow swipes={swipes} leaveRef={leaveRef} enter={enter} restHeight={ROW_HEIGHT}>
       <View ref={row} collapsable={false}>
       <Touchable
         accessibilityRole="button"

@@ -6,7 +6,9 @@ import Animated, { cancelAnimation, Easing, useAnimatedReaction, useAnimatedStyl
 import { scheduleOnRN } from "react-native-worklets";
 import { colors, fill, haptic, radius, springs } from "./theme";
 import { HOLD_MS, PRESS_DELAY_MS, type Frame, type RowLeave } from "./Touchable";
-import { morphY, useFluid } from "./shell/fluid";
+import { morphY, squash, squish, useFluid } from "./shell/fluid";
+import { listMoving } from "./shell/scrolling";
+import { LAND_MS, RIPPLE_MS, rippleScale } from "./ripple";
 import { closeMenu, floatingToken, LiftMark, liftedTop, RowRemoval, useLiftSource } from "./shell/ContextMenu";
 import { ROW_HEIGHT } from "./TrackRow";
 
@@ -24,13 +26,6 @@ const MENU_DELAY_MS = 260;
 /** How far in a lifted row's card stands from its row's sides, and how much it grows. */
 const INSET = 10;
 const GROW = 0.06;
-/** The set-down ripple: how long it runs, and how far out (in rows) it reaches before it's gone. */
-const RIPPLE_MS = 1200;
-const RIPPLE_ROWS = 6;
-/** How long a dropped row takes to fly into its slot and shrink back: quick, so a drop feels instant. */
-const LAND_MS = 200;
-/** How far the dropped row sinks as it's set down, the ripple's depth at its centre. */
-const LAND_DIP = 0.02;
 
 
 type Controller = {
@@ -47,7 +42,12 @@ type Controller = {
 };
 
 /** What a row needs of its list's reorder; all of it stays the same for the list's life. */
-export type RowReorder = Pick<Reorder, "from" | "to" | "controller" | "ripple">;
+export type RowReorder = Pick<Reorder, "from" | "to" | "controller" | "ripple"> & {
+  /** How far the rows sit below their places, easing to 0: a song leaving the top lets them rise. */
+  settle?: SharedValue<number>;
+  /** A song just moved from `from` to `to` outside a drag (Play Next): `left` eases 1 to 0 as rows glide there. */
+  shift?: { moved: SharedValue<{ from: number; to: number }>; left: SharedValue<number> };
+};
 
 export type Reorder = {
   /** Which row is lifted, or null. */
@@ -89,6 +89,8 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
   /** Eases the lifted row from where the menu held it to under the finger. */
   const catchUp = useSharedValue(0);
   const lift = useSharedValue(0);
+  /** Picked up it draws up, set down it spreads, and wobbles back: see `squish`. */
+  const give = useSharedValue(0);
   const rippleAt = useSharedValue(-1);
   const rippleClock = useSharedValue(RIPPLE_MS);
   /** The row (in the list's new order) that the dropped card is still flying into, kept hidden until it lands, or −1. */
@@ -211,6 +213,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
           catchUp.set(withSpring(0, springs.lift));
         }
         lift.set(continued ? 1 : withSpring(1, springs.lift));
+        if (!continued) squish(give, -1);
         carding.set(1);
         setDragging(index);
         if (continued) haptic.drag();
@@ -270,6 +273,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
         const land = { duration: LAND_MS, easing: Easing.out(Easing.cubic) };
         catchUp.set(withTiming(0, land));
         lift.set(withTiming(0, land));
+        squish(give, 1);
         liftedY.set(withTiming(slot, land, done => { if (done) scheduleOnRN(landed); }));
       },
       cancel() { controller.current.end(false); },
@@ -286,7 +290,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
     return {
       // Gone with the row's return, not a render later, so the two never show at once.
       opacity: handed || !carding.get() ? 0 : 1,
-      transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: (1 + GROW * l) * (settling.get() ? rippleScale(rippleAt.get(), rippleAt.get(), rippleClock.get()) : 1) }, ...morphY(carried.get(), 0.35 * l)],
+      transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: (1 + GROW * l) * (settling.get() ? rippleScale(rippleAt.get(), rippleAt.get(), rippleClock.get()) : 1) }, ...morphY(carried.get(), 0.35 * l), ...squash(give.get() * l)],
       shadowOpacity: 0.8 * l,
       elevation: Math.round(20 * l),
       // The card's fill fades as it lands, so the row it hands back to never pops out of a box.
@@ -344,6 +348,11 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
   const to = reorder?.to ?? unused;
   // Read as plain shared values, so the row's style follows them.
   const rippleAt = reorder?.ripple.at ?? unused;
+  const resting = useSharedValue(0);
+  const still = useSharedValue({ from: -1, to: -1 });
+  const settle = reorder?.settle ?? resting;
+  const shiftMoved = reorder?.shift?.moved ?? still;
+  const shiftLeft = reorder?.shift?.left ?? resting;
   const rippleClock = reorder?.ripple.clock ?? unused;
   const landing = reorder?.ripple.landing ?? unused;
   /** The hold's highlight is built on a row's first touch, not for every row in the list. */
@@ -351,17 +360,24 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
   const size = useRef({ width: 0, height: ROW_HEIGHT });
   const touch = useRef({ x: 0, y: 0, grab: 0, frame: { x: 0, y: 0, width: 0, height: ROW_HEIGHT } as Frame, held: false, dragging: false, waiting: false });
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  /** This touch landed on a moving list: it only stops it. */
+  const catching = useRef(false);
   const lifting = useLiftSource();
   /** How the song inside takes itself away, for a removal chosen from its menu. */
   const removal = useRef<RowLeave | null>(null);
   const liftMark = lifting.mark;
-  const mark = useCallback((frame: Frame) => ({ ...liftMark(frame), leave: removal.current ?? undefined }), [liftMark]);
   const view = useRef<ComponentRef<typeof View> | null>(null);
   // The row's place, for its style: a drop renumbers the rows in the same commit that hides the
   // landing one, but a style's own copy of `index` only catches up after paint, which let the moved
   // row show under the card still flying in.
   const place = useSharedValue(index);
   useLayoutEffect(() => { place.set(index); }, [index, place]);
+  // Set back down by its menu, the row ripples its list as a drop does (started on the UI thread, with the copy's sink).
+  const mark = useCallback((frame: Frame) => ({
+    ...liftMark(frame),
+    leave: removal.current ?? undefined,
+    ripple: reorder ? { at: rippleAt, clock: rippleClock, index: place } : undefined,
+  }), [liftMark, reorder, rippleAt, rippleClock, place]);
   /** The hold building, 0 to 1: the highlight draws in from the screen's edges to the row's. */
   const charge = useSharedValue(0);
   /** Where the row's left edge is on screen, and how wide it is. */
@@ -383,6 +399,8 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     enabled: enabled && (!!onHold || !!reorder),
     activateAfterLongPress: HOLD_MS,
     onBegin: event => {
+      catching.current = listMoving();
+      if (catching.current) return;
       setTouched(true);
       touch.current.held = false;
       edge.set(event.absoluteX - event.x);
@@ -392,6 +410,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     },
     onActivate: event => {
       clearTimers();
+      if (catching.current) return;
       const frame = { x: event.absoluteX - event.x, y: event.absoluteY - event.y, width: size.current.width, height: size.current.height };
       touch.current = { x: event.absoluteX, y: event.absoluteY, grab: event.y, frame, held: true, dragging: false, waiting: false };
       haptic.hold();
@@ -404,6 +423,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
       timers.current.push(setTimeout(openHeld, MENU_DELAY_MS));
     },
     onUpdate: event => {
+      if (catching.current) return;
       if (!reorder || touch.current.dragging) { if (touch.current.dragging) reorder?.controller.current.move(event.absoluteY); return; }
       if (Math.hypot(event.absoluteX - touch.current.x, event.absoluteY - touch.current.y) <= STILL) return;
       touch.current.dragging = true;
@@ -439,8 +459,10 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     const index = place.get();
     const start = from.get();
     const end = to.get();
-    const hidden = lifting.hidden.get();
-    if (start < 0) return { opacity: index === landing.get() ? 0 : 1 - hidden, transform: [{ translateY: withTiming(0, { duration: 0 }) }, { scale: rippleScale(index, rippleAt.get(), rippleClock.get()) }] };
+    // Never fully transparent: iOS drops a fully hidden image's drawing, and it comes back black
+    // for a frame when the row shows again. At 2% it's invisible against the page.
+    const hidden = lifting.hidden.get() * 0.98;
+    if (start < 0) return { opacity: index === landing.get() ? 0 : 1 - hidden, transform: [{ translateY: withTiming(settle.get() + glide(index, shiftMoved.get(), shiftLeft.get()), { duration: 0 }) }, { scale: rippleScale(index, rippleAt.get(), rippleClock.get()) }] };
     const shift = index === start ? 0
       : start < end && index > start && index <= end ? -ROW_HEIGHT
       : start > end && index >= end && index < start ? ROW_HEIGHT : 0;
@@ -485,28 +507,6 @@ function HoldHighlight({ charge, edge, width }: { charge: SharedValue<number>; e
   </Animated.View>;
 }
 
-/**
- * A row's size as a drop's ripple passes, like a stone dropped in water: the dropped row sinks as
- * the card is set down (`clock` runs from the release), then rebounds and settles; each row out
- * dips a beat later and less, until it fades away.
- */
-function rippleScale(index: number, at: number, clock: number) {
-  "worklet";
-  const distance = Math.abs(index - at);
-  if (at < 0 || distance > RIPPLE_ROWS) return 1;
-  const size = LAND_DIP * Math.exp(-distance / 2.5);
-  const smooth = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, x)));
-  // The dropped row bottoms out as the card lands, sinking on the card's own curve; the rest follow.
-  const sink = distance === 0 ? LAND_MS : 160;
-  const rebound = 220 + distance * 15;
-  const settle = 260 + distance * 25;
-  const t = clock - (LAND_MS + distance * 45 - sink);
-  if (t <= 0) return 1;
-  if (t < sink) return 1 - size * (distance === 0 ? 1 - (1 - t / sink) ** 3 : smooth(t / sink));
-  if (t < sink + rebound) return 1 - size + 1.35 * size * smooth((t - sink) / rebound);
-  return 1 + 0.35 * size - 0.35 * size * smooth((t - sink - rebound) / settle);
-}
-
 /** How long a drop is shown before its list confirms it; past this the list's own order shows again. */
 const OPTIMISTIC_MS = 10000;
 
@@ -545,6 +545,38 @@ export function rowKeys(ids: string[]) {
     return `${id}#${copy}`;
   });
 }
+
+/** Where a row at `index` still sits relative to its place, `left` (1 to 0) of the way back from before `moved`. */
+function glide(index: number, moved: { from: number; to: number }, left: number) {
+  "worklet";
+  const { from, to } = moved;
+  if (from < 0 || left <= 0) return 0;
+  if (index === to) return (from - to) * ROW_HEIGHT * left;
+  if (from > to && index > to && index <= from) return -ROW_HEIGHT * left;
+  if (from < to && index >= from && index < to) return ROW_HEIGHT * left;
+  return 0;
+}
+
+let freshKey = 0;
+/**
+ * Keys for `after` that carry on those of `before`, so each song keeps its row (and the row its
+ * state) as others are added, removed or played; `gone` names rows taken out, so a copy of the same
+ * song never inherits one. A song new to the list gets a key that says when it arrived.
+ */
+export function followKeys(before: string[], beforeKeys: string[], after: string[], gone: ReadonlySet<string>) {
+  const pools = new Map<string, string[]>();
+  before.forEach((id, index) => {
+    if (gone.has(beforeKeys[index])) return;
+    const pool = pools.get(id);
+    if (pool) pool.push(beforeKeys[index]); else pools.set(id, [beforeKeys[index]]);
+  });
+  return after.map(id => pools.get(id)?.shift() ?? `${id}~${freshKey++}@${Date.now()}`);
+}
+/** Whether a key from `followKeys` is for a song that joined the list just now. */
+export const arrivedNow = (key: string) => {
+  const at = key.lastIndexOf("@");
+  return at > 0 && key.includes("~") && Date.now() - Number(key.slice(at + 1)) < 700;
+};
 
 /** `ids` with the item at `from` moved to `to`. */
 export function moved<T>(ids: T[], from: number, to: number): T[] {

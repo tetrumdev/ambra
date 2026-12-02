@@ -3,6 +3,7 @@ import { Animated, Easing, StyleSheet, View, useAnimatedValue, type LayoutChange
 import { GestureDetector, usePanGesture, type PanGesture } from "react-native-gesture-handler";
 import { haptic, springs } from "./theme";
 import { HOLD_MS } from "./Touchable";
+import { noteScroll } from "./shell/scrolling";
 
 const MIN_THUMB = 36;
 /** How short the thumb gets when the list is pulled past an end. */
@@ -107,6 +108,7 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
     wake.current = show;
     const listener = scroll.addListener(({ value }) => {
       offset.current = value;
+      noteScroll();
       // An offset the launch didn't set is a hand on the list: it takes over.
       if (fling.current && !recent.current.some(at => Math.abs(at - value) < 1)) stopFling(fling);
       show();
