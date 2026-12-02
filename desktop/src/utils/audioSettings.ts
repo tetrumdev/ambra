@@ -1,4 +1,6 @@
 import { getPersistentItem, setPersistentItem } from "./persistentStorage";
+import { MAX_OUTPUT_LATENCY_MS, MAX_TARGET_LUFS, MIN_TARGET_LUFS, REFERENCE_LUFS } from "./audioLimits";
+export { MAX_OUTPUT_LATENCY_MS, MAX_TARGET_LUFS, MIN_TARGET_LUFS, REFERENCE_LUFS } from "./audioLimits";
 
 export type EqBand = { enabled: boolean; kind: "peak" | "lowShelf" | "highShelf"; frequency: number; gainDb: number; q: number };
 export type ImpulseFile = { id: string; name: string; sampleRate: number; channels: number; frames: number };
@@ -8,18 +10,12 @@ export type DspPreset = { id: string; name: string; enabled: boolean; headroomDb
  * a synced group, the output sends its audio that much earlier so the group stays together.
  */
 export type OutputSettings = { id: string; name: string; enabled: boolean; exclusiveMode: boolean; resyncDelayMs: number; latencyMs: number; presetId: string | null; volume: number };
-/** The longest output latency the engine accepts (native_audio/settings.rs). */
-export const MAX_OUTPUT_LATENCY_MS = 2000;
 /** One constant gain per song or album; never compression or limiting. */
 export type NormalizationMode = "off" | "track" | "album";
 export type AudioSettings = { version: 1; selectedOutputId: string; outputs: OutputSettings[]; presets: DspPreset[]; normalization: NormalizationMode; normalizationTargetLufs: number };
 export type NativeAudioDevice = { id: string; name: string; isDefault: boolean };
 export type DspStatus = { presetName: string | null; active: boolean; sampleRate: number | null; peakDbfs: number | null; clippedSamples: number; warnings: string[] };
 
-/** ReplayGain's reference loudness, and the range a listener may move the target within (matches the engine). */
-export const REFERENCE_LUFS = -18;
-export const MIN_TARGET_LUFS = -30;
-export const MAX_TARGET_LUFS = -6;
 
 export const defaultAudioSettings = (): AudioSettings => ({ version: 1, selectedOutputId: "", presets: [], normalization: "off", normalizationTargetLufs: REFERENCE_LUFS, outputs: [
   { id: "", name: "System Default", enabled: true, exclusiveMode: false, resyncDelayMs: 0, latencyMs: 0, presetId: null, volume: 100 },
