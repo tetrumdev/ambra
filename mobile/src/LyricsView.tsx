@@ -11,7 +11,7 @@ import { refreshLyricPlayback } from "./lyricsPlayback";
 import { focusBlock, lyricBlocks, lyricSeekSeconds, lyricWordRuns, hyphenPoint, type LyricBlock, type LyricWord, type LyricRow } from "./lyricsModel";
 import { useLyrics } from "./useLyrics";
 import { lyricPositionMs, nudgeLyricSync } from "./lyricSync";
-import { useLyricSync } from "./useLyricSync";
+import { useLyricSource, useLyricSync } from "./useLyricSync";
 import { LyricSyncControls } from "./LyricSyncControls";
 import { useLyricBlur } from "./lyricBlur";
 import { BlurView } from "../modules/ambra-activity/src";
@@ -377,12 +377,12 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
       /></LyricMeasurements>
     </FadeMask>
     </Animated.View>
-    {lyrics.sync !== "none" && <LyricSyncControls value={sync.value} loaded={sync.loaded} error={sync.error} {...{ following, plain, height }} playing={!!view?.playing && !view.buffering} onResume={resume} onResync={syncPlayback} onNudge={delta => { sync.update(value => nudgeLyricSync(value, delta)); resume(); }} onReset={() => { sync.reset(); resume(); }} onToggle={() => { sync.update(value => ({ ...value, unsynced: !value.unsynced })); resume(); }} />}
+    <LyricSyncControls timed={lyrics.sync !== "none"} source={sync.source} using={lyrics.source} onSource={source => { sync.chooseSource(source); resume(); }} value={sync.value} loaded={sync.loaded} error={sync.error} {...{ following, plain, height }} playing={!!view?.playing && !view.buffering} onResume={resume} onResync={syncPlayback} onNudge={delta => { sync.update(value => nudgeLyricSync(value, delta)); resume(); }} onReset={() => { sync.reset(); resume(); }} onToggle={() => { sync.update(value => ({ ...value, unsynced: !value.unsynced })); resume(); }} />
   </View>;
 }
 
 export function LyricsView({ track, view, active, height, disabled, onSeek }: { track: Track | null; view: SessionView | null; active: boolean; height: number; disabled: boolean; onSeek: (seconds: number) => void }) {
-  const result = useLyrics(track, active);
+  const result = useLyrics(track, active, useLyricSource(track?.globalId ?? ""));
   const sync = useLyricSync(track?.globalId ?? "", result.lyrics ?? null);
   const shiftMs = sync.value.correctionMs + sync.globalMs;
   const lyrics = useMemo(() => result.lyrics && shiftMs ? { ...result.lyrics, offsetMs: result.lyrics.offsetMs + shiftMs } : result.lyrics, [result.lyrics, shiftMs]);

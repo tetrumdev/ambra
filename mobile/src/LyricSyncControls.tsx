@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming, type EntryAnimationsValues } from "react-native-reanimated";
 import type { LyricSync } from "./lyricSync";
+import { lyricsSources, type LyricsSource } from "../../desktop/src/utils/lyricsWire";
+
+const sourceNames: Record<LyricsSource, string> = { amll: "AMLL TTML DB", "lrc.red": "lrc.red", lrclib: "LRCLIB" };
 import { Touchable } from "./Touchable";
 import { Icon } from "./Icons";
 import { colors, fonts, radius, space, textSize } from "./theme";
@@ -16,7 +19,9 @@ const controlsAppear = (rise: number) => (_values: EntryAnimationsValues) => {
   };
 };
 
-export function LyricSyncControls({ value, loaded, error, following, plain, height, playing, onResume, onResync, onNudge, onReset, onToggle }: {
+export function LyricSyncControls({ timed, source, using, onSource, value, loaded, error, following, plain, height, playing, onResume, onResync, onNudge, onReset, onToggle }: {
+  /** Untimed lyrics offer only the choice of source, as desktop's Source menu. */
+  timed: boolean; source?: LyricsSource; using: LyricsSource | null; onSource: (source: LyricsSource | undefined) => void;
   value: LyricSync & { auto?: boolean }; loaded: boolean; error: string | null; following: boolean; plain: boolean; height: number; playing: boolean;
   onResume: () => void; onResync: () => Promise<void>; onNudge: (delta: number) => void; onReset: () => void; onToggle: () => void;
 }) {
@@ -45,14 +50,22 @@ export function LyricSyncControls({ value, loaded, error, following, plain, heig
       <Pressable accessibilityLabel="Close lyric timing" accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} />
       <Animated.View entering={controlsAppear(0)} accessibilityViewIsModal onAccessibilityEscape={() => setOpen(false)} style={styles.panel}>
         <ScrollView scrollsToTop={false} style={{ maxHeight: Math.max(120, height - 72) }} contentContainerStyle={styles.panelContent}>
+          {timed && <>
           <Text style={styles.title}>Lyric timing</Text>
           <Text style={styles.detail}>{timing}</Text>
           <Touchable accessibilityRole="button" disabled={busy} onPress={() => { void resync(); }} style={styles.action}><Text style={styles.label}>{busy ? "Re-syncing…" : "Re-sync to playback"}</Text></Touchable>
+          </>}
           {!plain && <>
             <View style={styles.nudges}>{[-500, -100, 100, 500].map(delta => <Touchable key={delta} accessibilityRole="button" accessibilityLabel={`Show lyrics ${Math.abs(delta) / 1000} seconds ${delta > 0 ? "earlier" : "later"}`} disabled={!loaded} onPress={() => onNudge(delta)} style={styles.nudge}><Text style={styles.label}>{delta > 0 ? "+" : "−"}{Math.abs(delta) / 1000}</Text></Touchable>)}</View>
             <Touchable accessibilityRole="button" disabled={!loaded} onPress={onReset} style={styles.action}><Text style={styles.label}>Reset timing</Text></Touchable>
           </>}
-          <Touchable accessibilityRole="button" disabled={!loaded} onPress={() => { onToggle(); setOpen(false); }} style={styles.action}><Text style={styles.label}>{value.unsynced ? "Turn sync back on" : "Turn sync off for this song"}</Text></Touchable>
+          {timed && <Touchable accessibilityRole="button" disabled={!loaded} onPress={() => { onToggle(); setOpen(false); }} style={styles.action}><Text style={styles.label}>{value.unsynced ? "Turn sync back on" : "Turn sync off for this song"}</Text></Touchable>}
+          <Text style={styles.title}>Source</Text>
+          {([undefined, ...lyricsSources] as const).map(option => <Touchable key={option ?? "auto"} accessibilityRole="radio" accessibilityState={{ checked: source === option }} disabled={!loaded}
+            onPress={() => { onSource(option); setOpen(false); }} style={[styles.action, styles.choice, source === option && styles.chosen]}>
+            <Text style={styles.label}>{option ? sourceNames[option] : "Automatic"}</Text>
+            {!option && !source && using && <Text style={styles.detail}>{sourceNames[using]}</Text>}
+          </Touchable>)}
           {!!(failure || error) && <Text accessibilityRole="alert" style={styles.failure}>{failure || error}</Text>}
         </ScrollView>
       </Animated.View>
@@ -61,7 +74,7 @@ export function LyricSyncControls({ value, loaded, error, following, plain, heig
     {/* The fade in and the step back while playing are separate layers, so neither undoes the other. */}
     <Animated.View entering={controlsAppear(0)} style={styles.sync}>
       <Animated.View style={quietStyle}>
-        <Touchable accessibilityRole="button" accessibilityLabel="Adjust lyric sync" accessibilityState={{ expanded: open }} hitSlop={8} scale={0.9} onPress={() => setOpen(value => !value)} style={styles.control}><Text style={styles.small}>Sync</Text></Touchable>
+        <Touchable accessibilityRole="button" accessibilityLabel={timed ? "Adjust lyric sync" : "Choose lyrics source"} accessibilityState={{ expanded: open }} hitSlop={8} scale={0.9} onPress={() => setOpen(value => !value)} style={styles.control}><Text style={styles.small}>{timed ? "Sync" : "Source"}</Text></Touchable>
       </Animated.View>
     </Animated.View>
   </View>;
@@ -79,6 +92,8 @@ const styles = StyleSheet.create({
   detail: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 17 },
   label: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "500" },
   action: { minHeight: 44, justifyContent: "center", paddingHorizontal: 12, borderRadius: radius.field, backgroundColor: "#272727" },
+  choice: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  chosen: { borderWidth: 1, borderColor: colors.accent },
   nudges: { flexDirection: "row", gap: 6 },
   nudge: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 9, backgroundColor: colors.selected },
   failure: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 17 },

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, Animated, RefreshControl, StyleSheet, Text, View, useAnimatedValue, ScrollView } from "react-native";
-import type { CatalogAlbum, CatalogArtist } from "../../../desktop/src/api/server";
+import type { AlbumInfo, CatalogAlbum, CatalogArtist } from "../../../desktop/src/api/server";
 import type { Track } from "../../../desktop/src/types/music";
 import { musicProviderName } from "../../../desktop/src/utils/musicProviderName";
 import { sortAlbumTracks, tracksForEntity } from "../../../desktop/src/utils/browse";
@@ -9,7 +9,7 @@ import { pickCover, type PickedCover } from "../coverPicker";
 import { phoneTrack, removePhoneDownloads, useDownloads, type DownloadedCollection } from "../downloads";
 import { Icon, type IconName } from "../Icons";
 import {
-  albumTracks, artistAlbums, artistProfile, createPlaylist, deletePlaylist, deleteServicePlaylist, discover, duplicatePlaylist,
+  albumInfo, albumTracks, artistAlbums, artistProfile, createPlaylist, deletePlaylist, deleteServicePlaylist, discover, duplicatePlaylist,
   libraryAlbums, libraryArtists, librarySnapshot, playlistSongs, providerRecommendations, recommendationArtwork, recommendationMix, refreshLibrary, removeFromLibrary,
   removeFromPlaylist, removeFromServicePlaylist, renamePlaylist, renameServicePlaylist, reorderLibrary, setServicePlaylistCover, reorderPlaylist, servicePlaylistContents, useLibrary,
   type ArtistProfile, type Discover, type ProviderRecommendations, type RecommendationMix, type ServicePlaylistContents,
@@ -19,7 +19,8 @@ import { playEntries } from "../queueModel";
 import { services, type Service } from "../servicePreferences";
 import { openMenu, type MenuAction } from "../shell/ContextMenu";
 import { Segmented } from "../shell/Segmented";
-import { PromptSheet, openDownloadSheet } from "../Sheets";
+import { PromptSheet, openAlbumCredits, openDownloadSheet } from "../Sheets";
+import { artistBiography } from "../../../desktop/src/utils/artistPage";
 import { colors, fonts, radius, textSize } from "../theme";
 import { Touchable, anchorOf, type Anchor } from "../Touchable";
 import { useTrackMenus } from "../TrackMenus";
@@ -172,6 +173,18 @@ export function AlbumScreen({ album }: { album: CatalogAlbum }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [album]);
   const shown = tracks ?? [];
+  // Desktop's AlbumAbout: asked once the tracklist is in, since a recording helps find the release.
+  const [info, setInfo] = useState<AlbumInfo | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const first = tracks?.[0];
+  useEffect(() => {
+    if (!tracks || offlineActive()) return;
+    const abort = new AbortController();
+    void albumInfo(album, first, abort.signal).then(setInfo).catch(() => {});
+    return () => abort.abort();
+  }, [album, first, tracks]);
+  const about = useMemo(() => artistBiography(info?.description).join("\n\n"), [info?.description]);
+  const release = [info?.label, info?.copyright].filter(Boolean).join(" · ");
   return <TrackListScreen
     title={album.title}
     subtitle={[album.artist, album.releaseDate?.slice(0, 4)].filter(Boolean).join(" · ")}
@@ -180,7 +193,16 @@ export function AlbumScreen({ album }: { album: CatalogAlbum }) {
     source={{ kind: "search", id: `album:${album.id}` }}
     loading={!tracks && !error}
     error={error}
-    collectionActions={offlineActive() ? [] : [{ label: "Download Album", icon: "download", disabled: !shown.length, run: () => openDownloadSheet(shown, album.title, { id: album.id, kind: "album" }) }]}
+    collectionActions={offlineActive() ? [] : [
+      { label: "Download Album", icon: "download", disabled: !shown.length, run: () => openDownloadSheet(shown, album.title, { id: album.id, kind: "album" }) },
+      ...(info?.credits.length ? [{ label: "Credits", icon: "credits" as const, run: () => openAlbumCredits(album, info) }] : []),
+    ]}
+    header={info?.source && (about || release) ? <>
+      {!!about && <Touchable accessibilityRole="button" accessibilityLabel={expanded ? "Show less" : "Read more"} haptic="tick" scale={0.98} onPress={() => setExpanded(value => !value)}>
+        <Text style={styles.biography} numberOfLines={expanded ? undefined : 4}>{about}</Text>
+      </Touchable>}
+      {!!release && <Text style={styles.release}>{release}</Text>}
+    </> : undefined}
   />;
 }
 
@@ -549,6 +571,7 @@ const styles = StyleSheet.create({
   empty: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.small, paddingHorizontal: 20, paddingVertical: 8 },
   loading: { padding: 16 },
   bleed: { marginHorizontal: -12 },
+  release: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 17, paddingHorizontal: 8, paddingBottom: 8 },
   biography: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: 21, paddingHorizontal: 8, paddingBottom: 4 },
   status: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 19, paddingHorizontal: 12, paddingBottom: 8 },
   listHeading: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.heading, fontWeight: "600", paddingHorizontal: 8, paddingTop: 20, paddingBottom: 8 },

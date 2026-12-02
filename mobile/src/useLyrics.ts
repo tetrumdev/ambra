@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { needsLyricsRetry, type TrackLyrics } from "../../desktop/src/utils/lyricsWire";
+import { needsLyricsRetry, type LyricsSource, type TrackLyrics } from "../../desktop/src/utils/lyricsWire";
 import { serverAddress, trackLyrics, type Track } from "./client";
 import { lyricsKey } from "./lyricsModel";
 
@@ -8,18 +8,18 @@ const cache = new Map<string, { lyrics: TrackLyrics; expires: number }>();
 const loading = new Map<string, Promise<TrackLyrics>>();
 type Result = { key: string; attempt: number; lyrics?: TrackLyrics; error?: string };
 
-const keyOf = (track: Track) => `${serverAddress()}:${lyricsKey(track)}`;
+const keyOf = (track: Track, source?: LyricsSource) => `${serverAddress()}:${source ?? ""}:${lyricsKey(track)}`;
 
 function cachedLyrics(key: string) {
   const entry = cache.get(key);
   return entry && entry.expires > Date.now() ? entry.lyrics : undefined;
 }
 
-function load(track: Track, key: string): Promise<TrackLyrics> {
+function load(track: Track, key: string, source?: LyricsSource): Promise<TrackLyrics> {
   const pending = loading.get(key);
   if (pending) return pending;
   // Not cancelled when a screen closes: another may be waiting on it, and the answer is kept.
-  const request = trackLyrics(track, new AbortController().signal).then(lyrics => {
+  const request = trackLyrics(track, new AbortController().signal, source).then(lyrics => {
     if (!needsLyricsRetry(lyrics)) {
       cache.delete(key);
       cache.set(key, { lyrics, expires: Date.now() + 30 * 60_000 });
@@ -38,15 +38,16 @@ export function prefetchLyrics(track: Track | null | undefined) {
   if (!cachedLyrics(key)) void load(track, key).catch(() => {});
 }
 
-export function useLyrics(track: Track | null, active: boolean) {
-  const key = track ? keyOf(track) : "";
+/** `source` is the provider chosen for this song in the lyric menu; none picks automatically. */
+export function useLyrics(track: Track | null, active: boolean, source?: LyricsSource) {
+  const key = track ? keyOf(track, source) : "";
   const [result, setResult] = useState<Result>({ key: "", attempt: 0 });
   const [retry, setRetry] = useState({ key: "", attempt: 0 });
   const attempt = retry.key === key ? retry.attempt : 0;
   useEffect(() => {
     if (!track || !active || cachedLyrics(key)) return;
     let disposed = false;
-    void load(track, key).then(lyrics => {
+    void load(track, key, source).then(lyrics => {
       if (!disposed) setResult({ key, attempt, lyrics });
     }).catch(error => {
       if (!disposed) setResult({ key, attempt, error: error instanceof Error ? error.message : "Couldn't load lyrics." });

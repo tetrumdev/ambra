@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import type { AlbumInfo, CatalogAlbum } from "../../desktop/src/api/server";
 import type { Track } from "../../desktop/src/types/music";
+import { trackRanges } from "../../desktop/src/utils/trackCredits";
 import { musicProviderName } from "../../desktop/src/utils/musicProviderName";
 import { nativeNetworkAvailable } from "../modules/ambra-network/src";
 import { clientId } from "./client";
@@ -30,12 +32,20 @@ export function openDownloadSheet(tracks: Track[], title: string, collection?: D
 
 const songs = (count: number) => `${count} ${count === 1 ? "song" : "songs"}`;
 
-type Picker = { kind: "playlist"; tracks: Track[] } | { kind: "credits"; track: Track };
+type Credits = { source: string | null; credits: CreditGroup[] };
+type CreditsRequest = { title: string; detail: string; load: (signal: AbortSignal) => Promise<Credits> };
+type Picker = { kind: "playlist"; tracks: Track[] } | ({ kind: "credits" } & CreditsRequest);
 let picker: (Picker & { id: number }) | null = null;
 const setPicker = (next: Picker | null) => { picker = next && { ...next, id: Date.now() }; for (const listener of downloadListeners) listener(); };
 /** Desktop's Add to Playlist submenu, as a sheet over everything. */
 export const openPlaylistPicker = (tracks: Track[]) => setPicker({ kind: "playlist", tracks });
-export const openCredits = (track: Track) => setPicker({ kind: "credits", track });
+export const openCredits = (track: Track) => setPicker({ kind: "credits", title: "Credits", detail: `${track.name} · ${track.artist}`, load: signal => trackCredits(track, signal) });
+/** Everyone credited across the album, with the tracks they worked on, as desktop's album Credits. */
+export const openAlbumCredits = (album: CatalogAlbum, info: AlbumInfo) => setPicker({ kind: "credits", title: "Album Credits", detail: `${album.title} · ${album.artist}`, load: async () => ({
+  source: info.source,
+  credits: info.credits.map(group => ({ role: group.role, names: group.contributors.map(contributor => contributor.tracks.length
+    ? `${contributor.name} (${contributor.tracks.length === 1 ? "Track" : "Tracks"} ${trackRanges(contributor.tracks)})` : contributor.name) })),
+}) });
 const subscribeSheets = (listener: () => void) => { downloadListeners.add(listener); return () => { downloadListeners.delete(listener); }; };
 
 /** Sheets any menu can open: Download (`desktop/src/components/DownloadDialog.tsx`), Add to Playlist, Credits. */
@@ -45,7 +55,7 @@ export function SheetHosts() {
   return <>
     {request && <DownloadSheet key={request.title + request.tracks.length} request={request} onClose={() => setDownloadRequest(null)} />}
     {open?.kind === "playlist" && <PlaylistPicker key={open.id} tracks={open.tracks} onClose={() => setPicker(null)} />}
-    {open?.kind === "credits" && <CreditsSheet key={open.id} track={open.track} onClose={() => setPicker(null)} />}
+    {open?.kind === "credits" && <CreditsSheet key={open.id} request={open} onClose={() => setPicker(null)} />}
   </>;
 }
 
@@ -186,23 +196,23 @@ export function PlaylistPicker({ tracks, onClose }: { tracks: Track[]; onClose: 
   );
 }
 
-export function CreditsSheet({ track, onClose }: { track: Track; onClose: () => void }) {
-  const [credits, setCredits] = useState<{ source: string | null; credits: CreditGroup[] } | null>(null);
+export function CreditsSheet({ request, onClose }: { request: CreditsRequest; onClose: () => void }) {
+  const [credits, setCredits] = useState<Credits | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     const abort = new AbortController();
-    void trackCredits(track, abort.signal).then(setCredits).catch(failure => { if (!abort.signal.aborted) setError(reason(failure, "Couldn't load credits.")); });
+    void request.load(abort.signal).then(setCredits).catch(failure => { if (!abort.signal.aborted) setError(reason(failure, "Couldn't load credits.")); });
     return () => abort.abort();
-  }, [track]);
+  }, [request]);
   return (
     <Sheet label="Credits" onClose={onClose} grip={<View style={styles.heading}>
-      <Text style={styles.title} numberOfLines={2}>Credits</Text>
-      <Text style={styles.detail} numberOfLines={1}>{track.name} · {track.artist}</Text>
+      <Text style={styles.title} numberOfLines={2}>{request.title}</Text>
+      <Text style={styles.detail} numberOfLines={1}>{request.detail}</Text>
     </View>}>
       {() => <SheetScrollView scrollsToTop={false} style={styles.body} contentContainerStyle={styles.bodyContent}>
         {!credits && !error && <ActivityIndicator color={colors.muted} style={styles.loading} />}
         {error && <Text style={styles.error}>{error}</Text>}
-        {credits?.credits.length === 0 && <Text style={styles.detail}>No credits are available for this song.</Text>}
+        {credits?.credits.length === 0 && <Text style={styles.detail}>No credits are available.</Text>}
         {credits?.credits.map(group => <View key={group.role} style={styles.credit}>
           <Text style={styles.section}>{group.role}</Text>
           <Text style={styles.label}>{group.names.join(", ")}</Text>

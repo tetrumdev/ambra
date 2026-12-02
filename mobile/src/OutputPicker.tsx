@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import {
-  GENERAL_STAGE, command, currentSession, endpointRequest, endpoints, offlineActive, playingOutputs, sessions, setSession, setStages,
+  GENERAL_STAGE, MAIN_SESSION, command, createSession, currentSession, endpointRequest, endpoints, offlineActive, playingOutputs, removeSession, renameSession, sessions, setSession, setStages,
   type Endpoint, type Output, type Session, type SessionView, type Stage,
 } from "./client";
 import { Icon } from "./Icons";
@@ -13,6 +13,10 @@ import { Sheet, SheetScrollView } from "./Sheet";
 import { VolumeSlider } from "./shell/Slider";
 import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
 import { Touchable } from "./Touchable";
+import { Button, Field } from "./DesignControls";
+
+/** A session or stage being named: a new one (`id` null) or a rename. */
+type Naming = { kind: "session" | "stage"; id: string | null; name: string };
 
 type Row = { output: Output; syncs: boolean; offline: boolean; detail?: string; phone: boolean };
 const key = (output: Output) => `${output.endpointId}:${output.deviceId}`;
@@ -32,6 +36,7 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [volumes, setVolumes] = useState<Record<string, number>>({});
+  const [naming, setNaming] = useState<Naming | null>(null);
   const session = currentSession();
   useEffect(() => {
     const abort = new AbortController();
@@ -132,6 +137,43 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
       if (level !== undefined) await command("volume", { volume: level, output });
     }
   });
+  // Desktop's Sessions settings and stage editor. A new stage plays at once on what plays now.
+  const saveNaming = () => {
+    if (!naming || !naming.name.trim()) return;
+    const name = naming.name.trim();
+    const { kind, id } = naming;
+    setNaming(null);
+    void run(`${kind}:${id ?? "new"}`, async () => {
+      if (kind === "session") {
+        if (id) await renameSession(id, name);
+        else setSession((await createSession(name)).id);
+      } else if (stages) {
+        const kept = stages.filter(stage => stage.outputs.length > 0);
+        if (id) await setStages(session, kept.map(stage => stage.id === id ? { ...stage, name } : stage));
+        else {
+          const stage: Stage = { id: Math.random().toString(16).slice(2, 14).padEnd(12, "0"), name, outputs: playing };
+          await setStages(session, [...kept, stage], stage.id);
+        }
+      }
+      setList(await sessions());
+    });
+  };
+  // Removing the stage playing goes back to General, still on the same outputs.
+  const removeNamed = () => {
+    if (!naming?.id) return;
+    const { kind, id } = naming;
+    setNaming(null);
+    void run(`${kind}:${id}`, async () => {
+      if (kind === "session") await removeSession(id);
+      else if (stages) {
+        const wasPlaying = id === activeStage;
+        await setStages(session, stages.filter(stage => stage.id !== id)
+          .map(stage => wasPlaying && stage.id === GENERAL_STAGE ? { ...stage, outputs: playing } : stage)
+          .filter(stage => stage.outputs.length > 0), wasPlaying ? GENERAL_STAGE : undefined);
+      }
+      setList(await sessions());
+    });
+  };
   const toggle = (output: Output) => {
     const next = playing.some(same(output)) ? playing.filter(member => !same(output)(member)) : [...playing, output];
     if (next.length) void playGeneral(next);
@@ -164,13 +206,17 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
       <Text style={styles.subtitle} numberOfLines={1}>{playing.length > 1 ? `Playing on ${playing.length} outputs in step` : playing[0] ? `Playing on ${playing[0].deviceName}` : "Choose where to play"}</Text>
     </View>}>
       {() => <SheetScrollView scrollsToTop={false} style={styles.list} contentContainerStyle={styles.listContent}>
-        {list.length > 1 && <>
-          <Text style={styles.section}>Session</Text>
-          <Chips items={list.map(item => ({ id: item.id, label: item.name, detail: item.playing ? "Playing" : undefined }))} selected={session} onSelect={id => { haptic.tick(); setSession(id); }} />
+        {list.length > 0 && !offlineActive() && <>
+          <SectionBar title="Session" onNew={() => setNaming({ kind: "session", id: null, name: "" })}
+            onEdit={current ? () => setNaming({ kind: "session", id: session, name: current.name }) : undefined} />
+          {list.length > 1 && <Chips items={list.map(item => ({ id: item.id, label: item.name, detail: item.playing ? "Playing" : undefined }))} selected={session} onSelect={id => { haptic.tick(); setSession(id); }} />}
+          {naming?.kind === "session" && <NameEditor naming={naming} onChange={setNaming} onSave={saveNaming} onRemove={naming.id && naming.id !== MAIN_SESSION ? removeNamed : undefined} />}
         </>}
-        {stages && stages.length > 1 && <>
-          <Text style={styles.section}>Stage</Text>
-          <Chips items={stages.map(stage => ({ id: stage.id, label: stage.name }))} selected={activeStage} busy={pending} onSelect={id => { const stage = stages.find(item => item.id === id); if (stage) void playStage(stage); }} />
+        {stages && <>
+          <SectionBar title="Stage" onNew={playing.length ? () => setNaming({ kind: "stage", id: null, name: "" }) : undefined}
+            onEdit={activeStage !== GENERAL_STAGE ? () => setNaming({ kind: "stage", id: activeStage, name: stages.find(stage => stage.id === activeStage)?.name ?? "" }) : undefined} />
+          {stages.length > 1 && <Chips items={stages.map(stage => ({ id: stage.id, label: stage.name }))} selected={activeStage} busy={pending} onSelect={id => { const stage = stages.find(item => item.id === id); if (stage) void playStage(stage); }} />}
+          {naming?.kind === "stage" && <NameEditor naming={naming} onChange={setNaming} onSave={saveNaming} onRemove={naming.id ? removeNamed : undefined} />}
         </>}
         {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
         <Text style={styles.section}>Outputs</Text>
@@ -229,6 +275,30 @@ function PhoneDelay() {
   </View>;
 }
 
+/** A section's title, with New and Edit for the one selected. */
+function SectionBar({ title, onNew, onEdit }: { title: string; onNew?: () => void; onEdit?: () => void }) {
+  return <View style={styles.sectionBar}>
+    <Text style={[styles.section, styles.sectionTitle]}>{title}</Text>
+    {onEdit && <Touchable accessibilityRole="button" accessibilityLabel={`Edit ${title.toLowerCase()}`} haptic="tick" onPress={onEdit} style={styles.sectionAction}><Text style={styles.sectionActionText}>Edit</Text></Touchable>}
+    {onNew && <Touchable accessibilityRole="button" accessibilityLabel={`New ${title.toLowerCase()}`} haptic="tick" onPress={onNew} style={styles.sectionAction}><Text style={styles.sectionActionText}>New</Text></Touchable>}
+  </View>;
+}
+
+function NameEditor({ naming, onChange, onSave, onRemove }: { naming: Naming; onChange(next: Naming | null): void; onSave(): void; onRemove?: () => void }) {
+  const what = naming.kind === "session" ? "Session" : "Stage";
+  return <View style={styles.editor}>
+    <Field autoFocus value={naming.name} maxLength={60} placeholder={`${what} name`} accessibilityLabel={`${what} name`} returnKeyType="done"
+      onChangeText={name => onChange({ ...naming, name })} onSubmitEditing={onSave} />
+    {!naming.id && naming.kind === "stage" && <Text style={styles.detail}>Plays on the outputs playing now.</Text>}
+    <View style={styles.editorButtons}>
+      {onRemove && <Button title={naming.kind === "session" ? "Remove" : "Delete"} variant="destructive" haptic="warning" onPress={onRemove} />}
+      <View style={styles.name} />
+      <Button title="Cancel" onPress={() => onChange(null)} />
+      <Button title="Save" variant="primary" disabled={!naming.name.trim()} onPress={onSave} />
+    </View>
+  </View>;
+}
+
 /** A row of choices with a pill that springs from one to the next. */
 function Chips({ items, selected, busy, onSelect }: { items: { id: string; label: string; detail?: string }[]; selected: string; busy?: string | null; onSelect(id: string): void }) {
   return <ScrollView horizontal scrollsToTop={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
@@ -261,6 +331,12 @@ const styles = StyleSheet.create({
   list: { flex: 1 },
   listContent: { paddingBottom: 24, gap: space.sm },
   section: { fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600", letterSpacing: 0.7, textTransform: "uppercase", color: colors.secondary, paddingHorizontal: 8, paddingTop: 14 },
+  sectionBar: { flexDirection: "row", alignItems: "flex-end", gap: space.sm },
+  sectionTitle: { flex: 1 },
+  sectionAction: { minHeight: 32, justifyContent: "flex-end", paddingHorizontal: 8 },
+  sectionActionText: { fontFamily: fonts.sans, color: colors.accent, fontSize: textSize.detail, fontWeight: "600" },
+  editor: { gap: space.sm, paddingHorizontal: 4, paddingTop: 4 },
+  editorButtons: { flexDirection: "row", alignItems: "center", gap: space.sm },
   chips: { gap: space.sm, paddingHorizontal: 4, paddingVertical: 4 },
   chip: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 38, paddingHorizontal: 16, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, backgroundColor: colors.raised },
   chipOn: { backgroundColor: colors.text, borderColor: colors.text },
