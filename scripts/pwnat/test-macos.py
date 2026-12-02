@@ -75,7 +75,7 @@ def main():
                 time.sleep(0.1)
             else: raise RuntimeError("pwnat did not reach encrypted pairing within its deadline")
             print("Approving isolated pwnat test pairing over SSH management", flush=True)
-            cli("pair", "approve", lines[0].split()[1])
+            cli("approve", lines[0].split()[1])
             deadline = time.monotonic() + 45
             while time.monotonic() < deadline:
                 lines = output_path.read_text().splitlines()

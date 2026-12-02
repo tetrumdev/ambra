@@ -19,7 +19,7 @@ import time
 import wave
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVER = ROOT / "server/target/debug/ambra-server"
+SERVER = ROOT / "server/target/debug/ambra"
 EXAMPLES = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "server/target")) / "debug/examples"
 HELPER = Path("/usr/local/libexec/ambra-icmp-launch")
 
@@ -149,7 +149,7 @@ def main():
             if client.poll() is not None: raise RuntimeError((directory / "client.log").read_text())
             time.sleep(0.1)
         else: raise RuntimeError("Client did not produce a pairing code")
-        cli("pair", "approve", lines[0].split()[1])
+        cli("approve", lines[0].split()[1])
         deadline = time.monotonic() + 25
         while time.monotonic() < deadline:
             lines = (directory / "probe-output.log").read_text().splitlines()

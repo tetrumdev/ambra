@@ -74,7 +74,7 @@ pub async fn start(bind: Option<String>) -> Result<String, String> {
     let mut child = command.spawn().map_err(|e| format!("Could not start the server: {e}"))?;
     for _ in 0..60 {
         if is_running(&client, local).await {
-            return Ok(format!("Ambra server is running in the background at http://{local}.\nYou can close this terminal. Use the tray menu or `ambra-server stop` to stop it."));
+            return Ok(format!("Ambra server is running in the background at http://{local}.\nYou can close this terminal. Use the tray menu or `ambra stop` to stop it."));
         }
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             return Err(format!("The server exited ({status}); see {}", log_path.display()));
