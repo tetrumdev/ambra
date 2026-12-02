@@ -422,10 +422,6 @@ impl QobuzProvider {
         }
 
         let track = self.client.get_track(numeric_track_id).await?;
-        self.loudness
-            .lock()
-            .await
-            .insert(track_id.to_owned(), track_loudness(&track));
         if !track.is_streamable() {
             return Err(io::Error::other("Qobuz reports that this track is not streamable").into());
         }
@@ -510,7 +506,9 @@ impl QobuzProvider {
         );
     }
 
-    /// The track's ReplayGain values. Qobuz reports no album gain.
+    /// The track's ReplayGain values, and its album's. Qobuz reports no album gain, so it is
+    /// worked out from the album's tracks: without it, album normalization would level each
+    /// song on its own and flatten the album's dynamics.
     pub async fn loudness(&self, track_id: &str) -> Loudness {
         if let Some(loudness) = self.loudness.lock().await.get(track_id).copied() {
             return loudness;
@@ -522,7 +520,22 @@ impl QobuzProvider {
         let Ok(track) = self.client.get_track(numeric_track_id).await else {
             return Loudness::default();
         };
-        let loudness = track_loudness(&track);
+        let mut loudness = track_loudness(&track);
+        let album_id = track.album.as_ref().map(|album| album.id.clone()).filter(|id| !id.is_empty());
+        if let Some(album_id) = album_id
+            && let Ok(album) = self.album(&album_id).await
+            && let Some((gain, peak)) = album_loudness(album.tracks.iter().flat_map(|tracks| &tracks.items).map(|track| {
+                let info = track.audio_info.as_ref();
+                (
+                    f64::from(track.duration),
+                    info.and_then(|info| info.replaygain_track_gain),
+                    info.and_then(|info| info.replaygain_track_peak),
+                )
+            }))
+        {
+            loudness.album_gain_db = Some(gain);
+            loudness.album_peak = peak;
+        }
         self.loudness
             .lock()
             .await
@@ -1030,6 +1043,22 @@ fn push_unique_artist(artists: &mut Vec<ArtistMetadata>, artist: ArtistMetadata)
     }
 }
 
+/// An album's ReplayGain gain and peak from its tracks' (seconds, gain, peak): their loudness
+/// averaged as energy over playing time, which is how measuring the album whole sums it, and the
+/// loudest peak. None when any track's gain is unknown; the peak is None when any is unknown.
+fn album_loudness(tracks: impl IntoIterator<Item = (f64, Option<f64>, Option<f64>)>) -> Option<(f64, Option<f64>)> {
+    let (mut energy, mut seconds, mut peak) = (0.0, 0.0, Some(0.0_f64));
+    for (duration, gain, track_peak) in tracks {
+        let gain = gain.filter(|gain| gain.is_finite())?;
+        let duration = duration.max(1.0);
+        // A track's loudness is the reference minus its gain, so its energy goes as 10^(-gain/10).
+        energy += duration * 10_f64.powf(-gain / 10.0);
+        seconds += duration;
+        peak = peak.zip(track_peak.filter(|peak| peak.is_finite() && *peak > 0.0)).map(|(a, b)| a.max(b));
+    }
+    (seconds > 0.0).then(|| (-10.0 * (energy / seconds).log10(), peak))
+}
+
 fn track_loudness(track: &Track) -> Loudness {
     let Some(info) = track.audio_info.as_ref() else { return Loudness::default() };
     Loudness {
@@ -1198,7 +1227,23 @@ fn write_private_json(path: &Path, value: &impl serde::Serialize) -> ProviderRes
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_sampling_rate, oauth_code, stream_quality_label, track_artists};
+    use super::{album_loudness, normalize_sampling_rate, oauth_code, stream_quality_label, track_artists};
+
+    #[test]
+    fn album_gain_sums_track_loudness_as_energy_and_takes_the_loudest_peak() {
+        // One track: the album is that track.
+        let (gain, peak) = album_loudness([(200.0, Some(-4.0), Some(0.9))]).unwrap();
+        assert!((gain + 4.0).abs() < 1e-9);
+        assert_eq!(peak, Some(0.9));
+        // Equal lengths, 10 dB apart: the louder track dominates the energy, as a meter would hear it.
+        let (gain, peak) = album_loudness([(100.0, Some(0.0), Some(0.5)), (100.0, Some(-10.0), Some(0.99))]).unwrap();
+        assert!((gain - -10.0 * ((1.0 + 10.0) / 2.0_f64).log10()).abs() < 1e-9, "{gain}");
+        assert_eq!(peak, Some(0.99));
+        // An unknown gain leaves the album unknown; an unknown peak leaves only the peak unknown.
+        assert_eq!(album_loudness([(100.0, Some(-3.0), Some(0.5)), (100.0, None, Some(0.5))]), None);
+        assert_eq!(album_loudness([(100.0, Some(-3.0), None)]).unwrap().1, None);
+        assert_eq!(album_loudness([]), None);
+    }
     use crate::models::ArtistMetadata;
 
     fn artist(provider_id: &str, name: &str) -> ArtistMetadata {
