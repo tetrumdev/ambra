@@ -8,6 +8,8 @@ import {
   type ComponentRef,
   type ComponentType,
   type ReactElement,
+  type ReactNode,
+  type RefObject,
 } from "react";
 import { AppState, BackHandler, Platform, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from "react-native";
 import { BlurTargetView, BlurView } from "expo-blur";
@@ -20,9 +22,11 @@ import Animated, {
   useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
+  useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
+  Easing,
   type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -83,6 +87,7 @@ const coverSpring = { damping: 20, stiffness: 140, mass: 1 };
 /** Opening and closing the player: quick, settled, never bouncing past the screen's edge. */
 const sheetSpring = springs.player;
 const TEXT_MODES = ["mini", "expanded", "header"] as const;
+type TextMode = typeof TEXT_MODES[number];
 /**
  * Android before 12 has no live blur, so the mini-player and dock would show the page through a
  * thin wash. There they're a denser tinted glass instead, still a layer but clearly deliberate.
@@ -138,21 +143,126 @@ function LiveProgress({ view, duration, active, disabled, onSeek }: {
  * The mini-player's line. It moves about a point a second, so it's set twice a second rather
  * than animated every frame for a whole song, which kept the display redrawing nonstop.
  */
-function MiniProgress({ view, duration, shown }: { view: SessionView | null; duration: number; shown: boolean }) {
+function MiniProgress({ view, duration, shown, width, pos }: { view: SessionView | null; duration: number; shown: boolean; width: number; pos: SharedValue<number> }) {
   const fill = useSharedValue(0);
   const onScreen = useOnScreen();
+  const reduced = useReducedMotion();
+  // A song changed by anything but a swipe here (media controls, another device, the song ending)
+  // wipes the old wash away as the big player's playhead and desktop's do: ahead, it fills the
+  // rest of the way and leaves right; back, a band sweeps in from the right and draws back onto
+  // the new song's place.
+  const wipeFrom = useSharedValue(0);
+  const wipeBack = useSharedValue(false);
+  const wipeAt = useSharedValue(1);
+  const held = useSharedValue(0);
+  const holding = useSharedValue(false);
+  const queue = view?.queue ?? null;
+  const songKey = queue?.current?.globalTrackId;
+  const [song, setSong] = useState<{ key: string | undefined; queue: SessionView["queue"] | null; step: -1 | 0 | 1 }>({ key: songKey, queue, step: 0 });
+  if (songKey !== undefined && songKey !== song.key) setSong({ key: songKey, queue, step: song.key === undefined ? 0 : queueStep(song.queue, queue) });
+  else if (queue !== song.queue) setSong({ ...song, queue });
+  // Before the wash follows the new song below, so the old song's place is still in `fill`.
+  useLayoutEffect(() => {
+    // Changed under a swipe (the skip it let go): the wash stays as the old song left it while it
+    // is carried away, rather than snapping to the new song's start.
+    if (Math.abs(pos.get()) > 0.001) { held.set(fill.get()); holding.set(true); return; }
+    if (!song.step || reduced) return;
+    wipeFrom.set(fill.get());
+    wipeBack.set(song.step < 0);
+    wipeAt.set(0);
+    wipeAt.set(withTiming(1, { duration: MINI_WIPE_MS, easing: Easing.linear }));
+    // Only when the song changes, not as its queue updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [song.key]);
   useEffect(() => {
     if (!view || duration <= 0) { fill.set(0); return; }
     const playing = view.playing && !view.buffering;
     const at = () => Math.min(1, (view.positionSeconds + (playing ? sessionViewAge() : 0)) / duration);
     fill.set(at());
     if (!playing || !shown || !onScreen) return;
-    const timer = setInterval(() => fill.set(at()), 500);
+    // Glides between readings rather than stepping: the wash is wide enough for a step to show.
+    const timer = setInterval(() => fill.set(withTiming(at(), { duration: 500, easing: Easing.linear })), 500);
     return () => clearInterval(timer);
   }, [view, duration, fill, shown, onScreen]);
-  const style = useAnimatedStyle(() => ({ transform: [{ scaleX: fill.get() }] }));
-  return <View style={styles.miniProgress}><Animated.View style={[styles.miniFill, style]} /></View>;
+  // The wash belongs to the song: a swipe carries it with the song, and it fades as the song gives
+  // way to the next. It keeps playing on while held, and holds only once the skip is let go.
+  useAnimatedReaction(() => Math.abs(pos.get()) < 0.001, rest => { if (rest) holding.set(false); });
+  const songStyle = useAnimatedStyle(() => {
+    const moved = Math.min(1, Math.abs(pos.get()) / 0.6);
+    return { opacity: 1 - moved * moved * (3 - 2 * moved), transform: [{ translateX: -pos.get() * width }] };
+  });
+  // What the wash covers: the song's played part, and during a wipe the old song's band, as one
+  // piece where they touch and two where they don't.
+  const bands = useDerivedValue(() => {
+    const f = holding.get() ? held.get() : fill.get();
+    const at = wipeAt.get();
+    if (at >= 1) return { first: f, from: 0, to: 0 };
+    const ease = Easing.bezierFn(0.45, 0, 0.15, 1);
+    const old = wipeFrom.get();
+    let clear: number, end: number, kept = 0;
+    if (wipeBack.get()) {
+      const moved = (2 - f) * ease(at);
+      clear = Math.max(0, 1 - moved);
+      end = Math.min(1, 2 - moved);
+      // Going back, the old song's part stays until the sweep reaches it.
+      kept = Math.min(old, clear);
+    } else {
+      const moved = (2 - old) * (1 - ease(1 - at));
+      end = Math.min(1, old + moved);
+      clear = Math.max(0, moved - (1 - old));
+    }
+    const first = Math.max(f, kept);
+    if (clear <= first) return { first: Math.max(first, end), from: 0, to: 0 };
+    return { first, from: clear, to: end };
+  });
+  // Moved, never resized, so it costs nothing to follow.
+  const firstStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (bands.get().first - 1) * (width + WASH_EDGE) }] }));
+  const secondStyle = useAnimatedStyle(() => {
+    const { from, to } = bands.get();
+    return { opacity: to > from ? 1 : 0, transform: [{ translateX: from * width }] };
+  });
+  const secondBody = useAnimatedStyle(() => {
+    const { from, to } = bands.get();
+    return { transform: [{ scaleX: Math.max(0.0001, to - from) }] };
+  });
+  const secondEdge = useAnimatedStyle(() => {
+    const { from, to } = bands.get();
+    return { transform: [{ translateX: (to - from) * width }] };
+  });
+  // Carried right (back), the song's own left side fades into the one before it the same way.
+  const leading = useAnimatedStyle(() => ({ opacity: Math.min(1, bands.get().first * width / WASH_EDGE) }));
+  const fadeOut = <LinearGradient colors={WASH_FADE as unknown as readonly [string, string, ...string[]]} locations={WASH_STOPS as unknown as readonly [number, number, ...number[]]} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={StyleSheet.absoluteFill} />;
+  const fadeIn = <LinearGradient colors={WASH_FADE as unknown as readonly [string, string, ...string[]]} locations={WASH_STOPS as unknown as readonly [number, number, ...number[]]} start={{ x: 1, y: 0.5 }} end={{ x: 0, y: 0.5 }} style={StyleSheet.absoluteFill} />;
+  return <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, songStyle]}>
+    <Animated.View style={[styles.washLead, leading]}>{fadeIn}</Animated.View>
+    <View style={[styles.washClip, { width: width + WASH_EDGE }]}>
+      <Animated.View style={[styles.wash, { width: width + WASH_EDGE }, firstStyle]}>
+        <View style={styles.washBody} />
+        <View style={styles.washEdge}>{fadeOut}</View>
+      </Animated.View>
+      {/* The old song's band, apart from the played part: soft at both ends. */}
+      <Animated.View style={[styles.washBand, { width }, secondStyle]}>
+        <View style={styles.washLead}>{fadeIn}</View>
+        <Animated.View style={[styles.washSpan, { width }, secondBody]} />
+        <Animated.View style={[styles.washTail, secondEdge]}>{fadeOut}</Animated.View>
+      </Animated.View>
+    </View>
+  </Animated.View>;
 }
+
+/** As the big player's playhead (Progress WIPE_MS). */
+const MINI_WIPE_MS = 750;
+
+/** The slim player's played part: a faint lift of the ink, and how far its edge fades. */
+const WASH_ALPHA = 0.15;
+const WASH = `rgba(235, 235, 235, ${WASH_ALPHA})`;
+const WASH_EDGE = 110;
+/**
+ * The edge's fade, eased at both ends (smoothstep) and in the wash's own colour: a straight fade
+ * from solid leaves a bright band where it starts, and fading to `transparent` (clear black) dims.
+ */
+const WASH_STOPS = Array.from({ length: 9 }, (_, i) => i / 8);
+const WASH_FADE = WASH_STOPS.map(t => `rgba(235, 235, 235, ${Math.round(WASH_ALPHA * (1 - t * t * (3 - 2 * t)) * 1000) / 1000})`);
 
 /** The songs a swipe moves through, as the queue was when the swiping began; `at` is the song then playing. */
 type SkipStrip = { songs: (Track | null)[]; at: number };
@@ -223,11 +333,11 @@ function GhostStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripGh
 /** One song's title and artist, travelling with its cover on the strip. */
 function StripText({ song, k, pos, frame, lyrics, laid, place, mini, step, veil, width }: {
   song: Track | null; k: number; pos: SharedValue<number>; frame: SharedValue<TextFrame>; lyrics: SharedValue<number>;
-  laid: SharedValue<number>; place: TextPlacer; mini: number; step: number; veil: SharedValue<number>; width: number;
+  laid: number; place: TextPlacer; mini: number; step: number; veil: SharedValue<number>; width: number;
 }) {
   const style = useAnimatedStyle(() => {
     const f = frame.get();
-    const placed = place(f, lyrics.get(), laid.get(), (k - pos.get()) * (f.expansion < 0.5 ? mini : step)) as { opacity: number };
+    const placed = place(f, lyrics.get(), laid, (k - pos.get()) * (f.expansion < 0.5 ? mini : step)) as { opacity: number };
     return k === 0 ? { ...placed, opacity: placed.opacity * veil.get() } : placed;
   });
   return <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.info, { width }, style]}>
@@ -236,10 +346,50 @@ function StripText({ song, k, pos, frame, lyrics, laid, place, mini, step, veil,
   </Animated.View>;
 }
 
+/** The playing song's title and artist in one placement, shown while the motion is in that placement. */
+function ModeText({ laid, unit = 1, frame, lyrics, pos, veil, lag, place, mini, step, width, accessible, children }: {
+  /** The scale the copy's own type is already set at; the motion's scale is shared out of it. */
+  unit?: number;
+  laid: number; frame: SharedValue<TextFrame>; lyrics: SharedValue<number>; pos: SharedValue<number>; veil: SharedValue<number>;
+  lag: SharedValue<number>; place: TextPlacer; mini: number; step: number; width: number; accessible: boolean; children: ReactNode;
+}) {
+  const style = useAnimatedStyle(() => {
+    const f = frame.get();
+    // Trails the surface a little as it moves, settling once open.
+    const open = Math.min(1, Math.max(0, (f.expansion - 0.15) / 0.5));
+    const trail = Math.max(-40, Math.min(40, lag.get() * 0.3 * 0.8)) * open;
+    const placed = place(f, lyrics.get(), laid, -pos.get() * (f.expansion < 0.5 ? mini : step), trail) as { opacity: number; transform: Record<string, number>[] };
+    const transform = unit === 1 ? placed.transform : placed.transform.map(step => "scale" in step ? { scale: step.scale / unit } : step);
+    return { ...placed, transform, opacity: placed.opacity * (1 - veil.get()) };
+  });
+  return <Animated.View pointerEvents="none" accessibilityElementsHidden={!accessible} importantForAccessibility={accessible ? "auto" : "no-hide-descendants"} style={[styles.info, { width }, style]}>
+    {children}
+  </Animated.View>;
+}
+
 function TextStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripText>[0], "song" | "k">) {
   const { strip, ...rest } = props;
   return <>{useNear(rest.pos, strip).map(({ k, song, key }) => <StripText key={key} song={song} k={k} {...rest} />)}</>;
 }
+
+/**
+ * The queue sheet, opened without re-rendering the player: the whole player re-rendering held the
+ * sheet's rise up by half a second. The player hears it is covered once the sheet is up.
+ */
+function QueueHost({ view, openerRef, onCovered }: { view: SessionView | null; openerRef: RefObject<(() => void) | null>; onCovered: (covered: boolean) => void }) {
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => { openerRef.current = () => setOpen(true); }, [openerRef]);
+  useEffect(() => {
+    if (!open) { onCovered(false); return; }
+    const timer = setTimeout(() => onCovered(true), 600);
+    return () => clearTimeout(timer);
+  }, [open, onCovered]);
+  const close = useCallback(() => setOpen(false), []);
+  return open ? <QueueSheet view={view} onClose={close} /> : null;
+}
+
+/** The small player sitting still: its cover is drawn at its real size there. */
+const atRest = (f: { expansion: number }) => { "worklet"; return f.expansion < 0.0005; };
 
 /** A first launch opens the player, as before; later ones open where the app was left. */
 const startExpanded = restoredPlace.expanded ?? true;
@@ -262,7 +412,8 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const [lyricsMounted, setLyricsMounted] = useState(false);
   const [lyricsReady, setLyricsReady] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => setLyricsReady(restingOpen), restingOpen ? 400 : 0);
+    // Let go only once the player has closed: taking them down as it starts to close was a hitch.
+    const timer = setTimeout(() => setLyricsReady(restingOpen), restingOpen ? 400 : playerTiming.duration + 200);
     return () => clearTimeout(timer);
   }, [restingOpen]);
   const lyricsBuilt = lyricsMounted || lyricsReady;
@@ -286,7 +437,9 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => lyricsMode.set(withSpring(1, springs.player))); });
     return () => cancelAnimationFrame(frame);
   }, [lyricsOpen, lyricsBuilt, lyricsReady, lyricsMode]);
+  /** The queue sheet covers the player: known a moment after it opens (see QueueHost). */
   const [queueOpen, setQueueOpen] = useState(false);
+  const queueOpener = useRef<(() => void) | null>(null);
   const [outputOpen, setOutputOpen] = useState(false);
   const libraryBackdrop = useRef<ComponentRef<typeof View>>(null);
   const [error, setError] = useState<string | null>(null);
@@ -325,8 +478,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   }, [expansion, expandedUI, commitExpanded]);
   const openPlayer = useCallback(() => settle(true), [settle]);
   const closePlayer = useCallback(() => settle(false), [settle]);
-  const openQueue = useCallback(() => setQueueOpen(true), []);
-  const closeQueue = useCallback(() => setQueueOpen(false), []);
+  const openQueue = useCallback(() => queueOpener.current?.(), []);
   const closeOutput = useCallback(() => setOutputOpen(false), []);
   useEffect(() => () => cancelAnimation(expansion), [expansion]);
   useEffect(() => {
@@ -751,29 +903,27 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     const f = frame.get();
     const reach = f.expansion < 0.5 ? width - 16 : carouselStep;
     // Album art stays rigid and fixed to the player: no trailing or squash.
+    // At rest small, drawn at its real size rather than scaled down: a scaled-down cover went
+    // coarse on iOS whenever the app behind a sheet was transformed at all. The size changes
+    // only there, never frame by frame.
+    const rest = atRest(f);
     return {
       opacity: 1 - skipVeil.get(),
-      transform: [{ translateX: f.artLeft - skipPos.get() * reach }, { translateY: f.artTop }, { scale: f.artScale }],
+      width: rest ? f.artSize : layout.coverSize,
+      height: rest ? f.artSize : layout.coverSize,
+      transform: [{ translateX: f.artLeft - skipPos.get() * reach }, { translateY: f.artTop }, { scale: rest ? 1 : f.artScale }],
     };
   });
   // The corner follows the cover's size changes but not the pause shrink, so play/pause only moves a transform.
   const artCornerStyle = useAnimatedStyle(() => {
     const f = playerFrame(layout, expansion.get(), 1, lyricsMode.get());
-    return { borderRadius: f.artRadius / f.artScale };
+    return { borderRadius: atRest(f) ? f.artRadius : f.artRadius / f.artScale };
   });
   // The strip's covers, either side of the open player's cover.
   const carouselStyle = useAnimatedStyle(() => ({ opacity: frame.get().expansion > 0.98 && skipActive.get() ? 1 : 0 }));
   const glowStyle = useAnimatedStyle(() => ({ opacity: skipGlow.get() }));
   // The text is laid out at the open player's size and scaled, so its size follows the
   // transition continuously. Its layout width changes only between placements, while invisible.
-  const [textMode, setTextMode] = useState<"mini" | "expanded" | "header">(startExpanded ? "expanded" : "mini");
-  useAnimatedReaction(() => frame.get().textHeader ? "header" : frame.get().textExpanded ? "expanded" : "mini", (mode, before) => {
-    if (mode !== before) scheduleOnRN(setTextMode, mode);
-  });
-  // The placement React has actually laid the text out for. Text stays hidden until it matches
-  // the motion's, so a slow render delays the fade-in rather than showing the text reflow.
-  const laidOut = useSharedValue<number>(TEXT_MODES.indexOf(startExpanded ? "expanded" : "mini"));
-  useLayoutEffect(() => { laidOut.set(TEXT_MODES.indexOf(textMode)); }, [textMode, laidOut]);
   // The song's text travels with its cover, and the neighbours' text with theirs, fading in as it
   // nears its place: when a swipe lands, the neighbour's title sits exactly where the new one is.
   // Shared values are read in each style itself: Reanimated only follows those in a style's own closure.
@@ -789,12 +939,10 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
       ],
     };
   };
-  const textStyle = useAnimatedStyle(() => {
-    const f = frame.get();
-    const style = textFrame(f, lyricsMode.get(), laidOut.get(), -skipPos.get() * (f.expansion < 0.5 ? width - 16 : carouselStep), trail(0.8));
-    return { ...style, opacity: style.opacity * (1 - skipVeil.get()) };
-  });
-  const textWidth = (textMode === "mini" ? width - 16 - 66 - 96 : textMode === "header" ? width - 130 : width - 60) / TEXT_SCALE[textMode];
+  // Each placement has its own copy of the text, laid out once at its width; the motion shows
+  // whichever it is in. Switching one copy's layout mid-motion re-rendered the whole player (a
+  // stutter) and hid the text until that render landed.
+  const textWidth = (mode: TextMode) => (mode === "mini" ? width - 16 - 66 - 96 : mode === "header" ? width - 130 : width - 60) / TEXT_SCALE[mode];
   const detailStyle = useAnimatedStyle(() => ({
     opacity: interpolate(frame.get().expansion, [0.35, 0.85], [0, 1], "clamp"),
     transform: [{ translateY: 24 * (1 - frame.get().expansion) - pull.get() * 0.35 + trail(1) }],
@@ -885,6 +1033,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
           {/* Frosted like the dock under it while small; gone well before the player is open. */}
           {!restingOpen && <Animated.View style={[StyleSheet.absoluteFill, miniStyle]}>
             <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={55} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" />
+            <MiniProgress view={view} duration={duration} shown={!expanded} width={width - 16} pos={skipPos} />
           </Animated.View>}
         </Animated.View>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderTopLeftRadius: screenCornerRadius, borderTopRightRadius: screenCornerRadius, overflow: "hidden" }, swirlStyle]}>
@@ -898,14 +1047,21 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
             {expanded && !lyricsOpen && <Animated.View pointerEvents="none" style={[styles.carousel, { top: layout.coverTop }, carouselStyle]}>
               <CoverStrip strip={strip} pos={skipPos} step={carouselStep} left={layout.coverLeft} size={layout.coverSize} scale={coverScale} veil={skipVeil} />
             </Animated.View>}
-            <Animated.View pointerEvents="none" accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.cover, { width: layout.coverSize, height: layout.coverSize }, artStyle, !track && styles.coverEmpty]}>
-              <AlbumCover track={shownTrack} size={layout.coverSize} direction={skipDirection} cornerStyle={artCornerStyle} instant={coverInstant} onShown={coverShown} glowStyle={glowStyle} />
+            <Animated.View pointerEvents="none" accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.cover, artStyle, !track && styles.coverEmpty]}>
+              <AlbumCover track={shownTrack} size={layout.coverSize} travel={expanded ? layout.coverSize : MINI_ART_SIZE} direction={skipDirection} cornerStyle={artCornerStyle} instant={coverInstant} onShown={coverShown} glowStyle={glowStyle} />
             </Animated.View>
-            <Animated.View pointerEvents="none" accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.info, { width: textWidth }, textStyle]}>
-              <SongText style={styles.title} direction={skipDirection} instant={coverInstant}>{shownTrack?.name ?? "Nothing playing"}</SongText>
-              <SongText style={[styles.artist, shownError && !expanded && { color: colors.error }]} direction={skipDirection} instant={coverInstant}>{shownArtist}</SongText>
-            </Animated.View>
-            <TextStrip strip={strip} pos={skipPos} frame={frame} lyrics={lyricsMode} laid={laidOut} place={textFrame} mini={width - 16} step={carouselStep} veil={skipVeil} width={textWidth} />
+            {TEXT_MODES.map((mode, laid) => {
+              // The small player's copy is set at its real size, so at rest it isn't scaled at all:
+              // scaled-down text went coarse whenever the app behind a sheet was transformed.
+              const small = mode === "mini";
+              const unit = small ? TEXT_SCALE.mini : 1;
+              return <ModeText key={mode} laid={laid} unit={unit} frame={frame} lyrics={lyricsMode} pos={skipPos} veil={skipVeil} lag={lag} place={textFrame} mini={width - 16} step={carouselStep} width={textWidth(mode) * unit}
+                accessible={mode === "expanded" && expanded}>
+                <SongText style={[styles.title, small && styles.miniTitle]} direction={skipDirection} instant={coverInstant}>{shownTrack?.name ?? "Nothing playing"}</SongText>
+                <SongText style={[styles.artist, small && styles.miniArtist, shownError && !expanded && { color: colors.error }]} direction={skipDirection} instant={coverInstant}>{shownArtist}</SongText>
+              </ModeText>;
+            })}
+            {TEXT_MODES.map((mode, laid) => <TextStrip key={mode} strip={strip} pos={skipPos} frame={frame} lyrics={lyricsMode} laid={laid} place={textFrame} mini={width - 16} step={carouselStep} veil={skipVeil} width={textWidth(mode)} />)}
             <Animated.View pointerEvents={expanded && lyricsOpen ? "auto" : "none"} accessibilityElementsHidden={!expanded || !lyricsOpen} importantForAccessibility={expanded && lyricsOpen ? "auto" : "no-hide-descendants"} style={[styles.lyrics, { top: layout.lyricsTop, width, height: layout.lyricsHeight }, lyricsStyle]}>
               {lyricsBuilt && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && !covered} height={layout.lyricsHeight} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
             </Animated.View>
@@ -953,12 +1109,11 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
               </GestureDetector>
               <Touchable accessibilityRole="button" accessibilityLabel={`Change audio output, currently ${outputName ?? "none selected"}`} haptic="select" scale={0.8} onPress={() => setOutputOpen(true)} style={styles.miniButton}><Icon name="output" size={16} color={view?.output ? colors.secondary : colors.muted} /></Touchable>
               <PlayPauseButton playing={playing} disabled={disabled} size={17} onToggle={toggle} />
-              <MiniProgress view={view} duration={duration} shown={!expanded} />
             </Animated.View>
           </Animated.View>
         </GestureDetector>
       </Animated.View>
-      {queueOpen && <QueueSheet view={view} onClose={closeQueue} />}
+      <QueueHost view={view} openerRef={queueOpener} onCovered={setQueueOpen} />
       {outputOpen && <OutputPicker view={view} onClose={closeOutput} />}
       {/* Under the sheets a menu opens, so its row settling back goes beneath them. */}
       <ContextMenuHost />
@@ -998,8 +1153,15 @@ const styles = StyleSheet.create({
   mini: { position: "absolute", left: 0, right: 0, top: 0, height: MINI_HEIGHT, flexDirection: "row", alignItems: "center", paddingRight: 4 },
   miniTrack: { flex: 1, height: MINI_HEIGHT },
   miniButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  miniProgress: { position: "absolute", left: 16, right: 16, bottom: 0, height: 2, borderRadius: 1, overflow: "hidden", backgroundColor: fill.hairline },
-  miniFill: { height: 2, backgroundColor: "rgba(255, 255, 255, 0.8)", transformOrigin: "left" },
+  wash: { position: "absolute", left: 0, top: 0, bottom: 0, flexDirection: "row" },
+  // The played part starts at the song's left edge: clipped there, so the lead fade shows outside it.
+  washClip: { position: "absolute", left: 0, top: 0, bottom: 0, overflow: "hidden" },
+  washLead: { position: "absolute", left: -WASH_EDGE, top: 0, bottom: 0, width: WASH_EDGE },
+  washBand: { position: "absolute", left: 0, top: 0, bottom: 0 },
+  washSpan: { position: "absolute", left: 0, top: 0, bottom: 0, backgroundColor: WASH, transformOrigin: "left" },
+  washTail: { position: "absolute", left: 0, top: 0, bottom: 0, width: WASH_EDGE },
+  washBody: { flex: 1, backgroundColor: WASH },
+  washEdge: { width: WASH_EDGE },
   ghost: { position: "absolute", left: 10, right: 96, top: 10, height: 44, flexDirection: "row", alignItems: "center", gap: 12 },
   cover: { position: "absolute", left: 0, top: 0, transformOrigin: "top left", zIndex: 1 },
   carousel: { position: "absolute", left: 0, right: 0, height: 1, overflow: "visible" },
@@ -1008,6 +1170,9 @@ const styles = StyleSheet.create({
   info: { position: "absolute", left: 0, top: 0, transformOrigin: "top left" },
   title: { color: colors.text, fontFamily: fonts.sans, fontWeight: "700", letterSpacing: -0.3, fontSize: 19, lineHeight: 24 },
   artist: { color: "rgba(255, 255, 255, 0.75)", fontFamily: fonts.sans, fontSize: textSize.body, lineHeight: 20, marginTop: 6 },
+  // The same type at the small player's scale (TEXT_SCALE.mini), drawn there at its real size.
+  miniTitle: { letterSpacing: -0.3 * TEXT_SCALE.mini, fontSize: 19 * TEXT_SCALE.mini, lineHeight: 24 * TEXT_SCALE.mini },
+  miniArtist: { fontSize: textSize.body * TEXT_SCALE.mini, lineHeight: 20 * TEXT_SCALE.mini, marginTop: 6 * TEXT_SCALE.mini },
   details: { position: "absolute", left: 0, top: 0 },
   progress: { position: "absolute", left: 30 },
   controls: { position: "absolute", left: 0 },
