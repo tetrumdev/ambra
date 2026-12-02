@@ -1,7 +1,9 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -54,7 +56,7 @@ import { playerTiming } from "./playerMotion";
 import { Progress } from "./Progress";
 import { queueStep } from "./queueModel";
 import { SongText } from "./SongText";
-import { Swirl } from "./Swirl";
+import { Swirl, holdSwirl } from "./Swirl";
 import { Icon } from "./Icons";
 import { QueueSheet } from "./TrackBrowser";
 import { TabPager, ToastHost, reason, showToast, tabs, type Navigator, type Route, type Tab } from "./navigation";
@@ -271,6 +273,24 @@ const STRIP_REACH = 20;
 type TextFrame = ReturnType<typeof playerFrame>;
 type TextPlacer = (f: TextFrame, lyrics: number, laid: number, offset: number, lag?: number) => object;
 
+// The text is laid out at the open player's size and scaled, so its size follows the
+// transition continuously. Its layout width changes only between placements, while invisible.
+// The song's text travels with its cover, and the neighbours' text with theirs, fading in as it
+// nears its place: when a swipe lands, the neighbour's title sits exactly where the new one is.
+// Module-level, so the memoized strip pieces keep the same function between renders.
+const textFrame: TextPlacer = (f, lyrics, laid, offset, lag = 0) => {
+  "worklet";
+  const wanted = f.textHeader ? 2 : f.textExpanded ? 1 : 0;
+  return {
+    opacity: (laid === wanted ? f.textOpacity : 0) * (1 - Math.min(1, Math.abs(offset) / 140)),
+    transform: [
+      { translateX: f.textLeft + offset },
+      { translateY: f.textTop + lag },
+      { scale: TEXT_SCALE.mini + (TEXT_SCALE.expanded + (TEXT_SCALE.header - TEXT_SCALE.expanded) * lyrics - TEXT_SCALE.mini) * f.expansion },
+    ],
+  };
+};
+
 /** The strip's slots worth drawing: the few around where it is now. */
 function useNear(pos: SharedValue<number>, strip: SkipStrip) {
   const [center, setCenter] = useState(0);
@@ -286,7 +306,7 @@ function useNear(pos: SharedValue<number>, strip: SkipStrip) {
  * One song's cover on the open player's strip. Slot 0 is the song the strip started on, drawn
  * only while the player's own cover is hidden.
  */
-function StripCover({ song, k, pos, step, left, size, scale, veil }: {
+const StripCover = memo(function StripCover({ song, k, pos, step, left, size, scale, veil }: {
   song: Track | null; k: number; pos: SharedValue<number>; step: number; left: number; size: number;
   scale: SharedValue<number>; veil: SharedValue<number>;
 }) {
@@ -302,7 +322,7 @@ function StripCover({ song, k, pos, step, left, size, scale, veil }: {
   return <Animated.View style={[styles.neighbour, { left, width: size, height: size }, style]}>
     {source ? <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" transition={0} /> : null}
   </Animated.View>;
-}
+});
 
 function CoverStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripCover>[0], "song" | "k">) {
   const { strip, ...rest } = props;
@@ -310,7 +330,7 @@ function CoverStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripCo
 }
 
 /** One song's cover on the mini-player's strip, fading in as it nears the middle. */
-function StripGhost({ song, k, pos, width, veil }: {
+const StripGhost = memo(function StripGhost({ song, k, pos, width, veil }: {
   song: Track | null; k: number; pos: SharedValue<number>; width: number; veil: SharedValue<number>;
 }) {
   const style = useAnimatedStyle(() => {
@@ -323,7 +343,7 @@ function StripGhost({ song, k, pos, width, veil }: {
   return <Animated.View pointerEvents="none" style={[styles.ghost, style]}>
     <Artwork track={song} size={MINI_ART_SIZE} />
   </Animated.View>;
-}
+});
 
 function GhostStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripGhost>[0], "song" | "k">) {
   const { strip, ...rest } = props;
@@ -331,7 +351,7 @@ function GhostStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripGh
 }
 
 /** One song's title and artist, travelling with its cover on the strip. */
-function StripText({ song, k, pos, active, frame, lyrics, laid, place, mini, step, veil, width }: {
+const StripText = memo(function StripText({ song, k, pos, active, frame, lyrics, laid, place, mini, step, veil, width }: {
   song: Track | null; k: number; pos: SharedValue<number>; active: SharedValue<number>; frame: SharedValue<TextFrame>; lyrics: SharedValue<number>;
   laid: number; place: TextPlacer; mini: number; step: number; veil: SharedValue<number>; width: number;
 }) {
@@ -345,7 +365,7 @@ function StripText({ song, k, pos, active, frame, lyrics, laid, place, mini, ste
     <Text numberOfLines={1} style={styles.title}>{song?.name.replace(/\s+/g, " ") ?? ""}</Text>
     <Text numberOfLines={1} style={styles.artist}>{song?.artist?.replace(/\s+/g, " ") ?? ""}</Text>
   </Animated.View>;
-}
+});
 
 /** The playing song's title and artist in one placement, shown while the motion is in that placement. */
 function ModeText({ laid, unit = 1, frame, lyrics, pos, veil, lag, place, mini, step, width, accessible, children }: {
@@ -614,19 +634,24 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     setWanted(!playing);
     send(playing ? "pause" : "play");
   };
-  const byId = new Map(view?.queue.tracks?.map(item => [item.globalId, item]));
+  const queueTracks = view?.queue.tracks;
+  const byId = useMemo(() => new Map(queueTracks?.map(item => [item.globalId, item])), [queueTracks]);
   const nextTrack = byId.get(view?.queue.upcoming[0]?.globalTrackId ?? "") ?? null;
   // Lyrics load with the song, not when opened: the playing song's, then the next one's.
   useEffect(() => { prefetchLyrics(track); prefetchLyrics(nextTrack); }, [track?.globalId, nextTrack?.globalId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const history = view?.queue.history ?? [];
-  const liveStrip: SkipStrip = {
-    songs: [
-      ...history.slice(-STRIP_REACH).map(item => byId.get(item.globalTrackId) ?? null),
-      track,
-      ...(view?.queue.upcoming ?? []).slice(0, STRIP_REACH).map(item => byId.get(item.globalTrackId) ?? null),
-    ],
-    at: Math.min(STRIP_REACH, history.length),
-  };
+  const queueHistory = view?.queue.history;
+  const queueUpcoming = view?.queue.upcoming;
+  const liveStrip = useMemo<SkipStrip>(() => {
+    const history = queueHistory ?? [];
+    return {
+      songs: [
+        ...history.slice(-STRIP_REACH).map(item => byId.get(item.globalTrackId) ?? null),
+        track,
+        ...(queueUpcoming ?? []).slice(0, STRIP_REACH).map(item => byId.get(item.globalTrackId) ?? null),
+      ],
+      at: Math.min(STRIP_REACH, history.length),
+    };
+  }, [queueHistory, queueUpcoming, byId, track]);
   // The covers a few skips either way are fetched ahead, so a skip shows the new cover with the new song.
   const coversNear = liveStrip.songs.slice(Math.max(0, liveStrip.at - 3), liveStrip.at + 4)
     .map(near => near?.fullCover || near?.cover).filter((uri): uri is string => !!uri);
@@ -659,7 +684,9 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     restartAt.set(view?.playing ? Date.now() + (3 - at) * 1000 : at > 3 ? 0 : Number.MAX_SAFE_INTEGER);
   }, [view, restartAt]);
   const skipLimit = Math.min(110, width * 0.28);
-  const carouselStep = layout.coverSize + CAROUSEL_GAP;
+  // Far enough that a neighbour's near edge starts past the screen's, so at rest none shows
+  // (a short cover on a tall-enough phone left them peeking in, then cut out as the swipe ended).
+  const carouselStep = Math.max(layout.coverSize + CAROUSEL_GAP, width - layout.coverLeft + 2);
   // `released`: the player's own cover has been hidden to take the new song.
   const [frozen, setFrozen] = useState<(SkipStrip & { released: boolean }) | null>(null);
   const frozenRef = useRef(frozen);
@@ -682,6 +709,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const releaseStrip = () => {
     clearTimeout(recoverTimer.current);
     landedRef.current = null;
+    holdSwirl(false);
     holdStrip(null);
   };
   const revealSkip = (seq: number) => {
@@ -712,7 +740,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     tryReveal();
   };
   const coverInstant = useCallback(() => !!frozenRef.current?.released, []);
-  useEffect(() => () => clearTimeout(recoverTimer.current), []);
+  useEffect(() => () => { clearTimeout(recoverTimer.current); holdSwirl(false); }, []);
   const landSkip = (target: number, seq: number) => {
     "worklet";
     if (skipSeq.get() !== seq) return;
@@ -771,6 +799,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const skipGrabbed = () => {
     clearTimeout(recoverTimer.current);
     landedRef.current = null;
+    holdSwirl(true);
     if (!frozenRef.current) holdStrip({ ...liveRef.current.strip, released: false });
   };
   const skipSend = (step: number, armed: boolean) => {
@@ -829,7 +858,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   // One gesture per place it's attached: the mini-player, and the open player's cover.
   const miniSkip = usePanGesture({
     enabled: skipEnabled && !expanded,
-    activeOffsetX: [-12, 12],
+    activeOffsetX: [-8, 8],
     failOffsetY: [-12, 12],
     onActivate: onSkipActivate,
     onUpdate: onSkipUpdate,
@@ -837,7 +866,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   });
   const coverSkip = usePanGesture({
     enabled: skipEnabled && expanded && !lyricsOpen,
-    activeOffsetX: [-12, 12],
+    activeOffsetX: [-8, 8],
     failOffsetY: [-12, 12],
     onActivate: onSkipActivate,
     onUpdate: onSkipUpdate,
@@ -986,23 +1015,6 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     const scale = 1 + (56 / layout.coverSize - 1) * l;
     return { borderRadius: (15 + (8 - 15) * l) / scale };
   });
-  // The text is laid out at the open player's size and scaled, so its size follows the
-  // transition continuously. Its layout width changes only between placements, while invisible.
-  // The song's text travels with its cover, and the neighbours' text with theirs, fading in as it
-  // nears its place: when a swipe lands, the neighbour's title sits exactly where the new one is.
-  // Shared values are read in each style itself: Reanimated only follows those in a style's own closure.
-  const textFrame = (f: TextFrame, lyrics: number, laid: number, offset: number, lag = 0) => {
-    "worklet";
-    const wanted = f.textHeader ? 2 : f.textExpanded ? 1 : 0;
-    return {
-      opacity: (laid === wanted ? f.textOpacity : 0) * (1 - Math.min(1, Math.abs(offset) / 140)),
-      transform: [
-        { translateX: f.textLeft + offset },
-        { translateY: f.textTop + lag },
-        { scale: TEXT_SCALE.mini + (TEXT_SCALE.expanded + (TEXT_SCALE.header - TEXT_SCALE.expanded) * lyrics - TEXT_SCALE.mini) * f.expansion },
-      ],
-    };
-  };
   // Each placement has its own copy of the text, laid out once at its width; the motion shows
   // whichever it is in. Switching one copy's layout mid-motion re-rendered the whole player (a
   // stutter) and hid the text until that render landed.
@@ -1260,7 +1272,7 @@ const styles = StyleSheet.create({
   ghost: { position: "absolute", left: 10, right: 96, top: 10, height: 44, flexDirection: "row", alignItems: "center", gap: 12 },
   cover: { position: "absolute", left: 0, top: 0, transformOrigin: "top left", zIndex: 1 },
   carousel: { position: "absolute", left: 0, right: 0, height: 1, overflow: "visible" },
-  neighbour: { position: "absolute", top: 0, borderRadius: 15, borderCurve: "continuous", overflow: "hidden", backgroundColor: fill.faint },
+  neighbour: { position: "absolute", top: 0, borderRadius: 15, overflow: "hidden", backgroundColor: fill.faint },
   coverEmpty: { shadowColor: colors.text, shadowOpacity: 0.18, shadowRadius: 30, shadowOffset: { width: 0, height: 0 } },
   info: { position: "absolute", left: 0, top: 0, transformOrigin: "top left" },
   title: { color: colors.text, fontFamily: fonts.sans, fontWeight: "700", letterSpacing: -0.3, fontSize: 19, lineHeight: 24 },

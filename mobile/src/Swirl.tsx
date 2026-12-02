@@ -28,6 +28,15 @@ const mobileFragmentShader = fragmentShaderSource.replace("void main()", "void s
 /** Desktop's eased color mix (smoothstep) as a curve. */
 const fadeEasing = Easing.bezier(1 / 3, 0, 2 / 3, 1);
 
+/** True while a swipe is skipping songs: the field holds still so the JS thread is left to the swipe. */
+let held = false;
+const wakers = new Set<() => void>();
+export function holdSwirl(value: boolean) {
+  if (held === value) return;
+  held = value;
+  if (!value) wakers.forEach(wake => wake());
+}
+
 type Motion = { playing: boolean; reduced: boolean; still: boolean };
 type Journey = { seed: number | null; seconds: number; speed: number; updatedAt: number };
 type Waker = { wake: () => void; halt: () => void };
@@ -65,6 +74,11 @@ export function Swirl({ track, playing, darkened = false, still = false }: {
   const motion = useRef<Motion>({ playing: playing && !!track, reduced: false, still });
   const journey = useRef<Journey>({ seed: null, seconds: 0, speed: playing && track ? 1 : 0, updatedAt: 0 });
   const [layers] = useState(() => new Set<Waker>());
+  useEffect(() => {
+    const wake = () => layers.forEach(layer => layer.wake());
+    wakers.add(wake);
+    return () => { wakers.delete(wake); };
+  }, [layers]);
   useEffect(() => {
     motion.current.playing = playing && !!track;
     motion.current.still = still;
@@ -203,7 +217,7 @@ function SwirlLayer({ index, colors, live, motion, journey, layers, shown }: {
       const now = performance.now();
       const { colors: palette, live: visible } = props.current;
       const swirlTarget = motion.current.playing ? 1 : 0;
-      const moving = visible && !motion.current.still && (travel.speed > 0 || swirlTarget > 0);
+      const moving = visible && !held && !motion.current.still && (travel.speed > 0 || swirlTarget > 0);
       if (drawn === palette && !moving) return;
       if (drawn === palette && now - lastDrawnAt < MIN_FRAME_INTERVAL_MS) {
         next();
