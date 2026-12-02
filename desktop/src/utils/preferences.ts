@@ -17,6 +17,8 @@ export function isPlayerScreen(screen: AppScreen): screen is PlayerView {
 }
 
 export type PlaylistGroup = "ambra" | "spotify" | "qobuz" | "tidal";
+/** A sidebar dropdown: My Library or a playlist group. */
+export type SidebarGroup = PlaylistGroup | "library";
 
 type NavigationPreferences = {
   playerReturnScreen: Exclude<AppScreen, "bigscreen" | "lyrics">;
@@ -54,7 +56,7 @@ export type AppPreferences = {
     playerView: PlayerView;
     /** The page behind the player, restored with the last open screen. */
     navigation?: NavigationPreferences;
-    playlistGroups: Record<PlaylistGroup, boolean>;
+    playlistGroups: Record<SidebarGroup, boolean>;
     /** Which groups the Add to Playlist picker shows expanded. */
     playlistPickerGroups: Record<PlaylistGroup, boolean>;
     /** Playlist IDs in the order the user dragged them to; unlisted ones follow. */
@@ -98,7 +100,7 @@ export const defaultPreferences: AppPreferences = {
     autoSyncLyrics: false,
     lyricsOffsetMs: 0,
     playerView: "bigscreen",
-    playlistGroups: { ambra: true, spotify: true, qobuz: true, tidal: true },
+    playlistGroups: { library: true, ambra: true, spotify: true, qobuz: true, tidal: true },
     playlistPickerGroups: { ambra: true, spotify: true, qobuz: true, tidal: true },
     playlistOrder: { ambra: [], spotify: [], qobuz: [], tidal: [] },
     servicePlaylistVisibility: { spotify: true, qobuz: true, tidal: true },
@@ -164,7 +166,7 @@ function readNavigation(value: unknown): NavigationPreferences | undefined {
     playerReturnScreen,
     entity,
     playlistId: typeof value.playlistId === "string" ? value.playlistId : null,
-    section: value.section === "artists" || value.section === "albums" || value.section === "tracks" ? value.section : "overview",
+    section: value.section === "artists" || value.section === "albums" || value.section === "tracks" || value.section === "stats" ? value.section : "overview",
     settingsTab: ["appearance", "lyrics", "outputs", "dsp", "services", "server", "local", "keyboard", "about"].includes(value.settingsTab as string)
       ? value.settingsTab as SettingsTab : "general",
     sidebar: {
@@ -215,7 +217,7 @@ function migratePreferences(value: unknown): AppPreferences {
   const navigation = readNavigation(ui.navigation);
   const playlistGroups = { ...defaultPreferences.ui.playlistGroups };
   if (isRecord(ui.playlistGroups)) {
-    for (const group of ["ambra", "spotify", "qobuz", "tidal"] as const) {
+    for (const group of ["library", "ambra", "spotify", "qobuz", "tidal"] as const) {
       if (typeof ui.playlistGroups[group] === "boolean") playlistGroups[group] = ui.playlistGroups[group];
     }
   }

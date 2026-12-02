@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { createContext, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Dimensions, PixelRatio, Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { BlendColor, Blur, Canvas, ColorMatrix, Group, ImageSVG, LinearGradient, Paint, Path, RoundedRect, Skia, rect, rrect, useSVG, vec } from "@shopify/react-native-skia";
@@ -14,6 +14,8 @@ import { usePageGesture } from "./gestures";
 export type SwipeAction = { icon: IconName; label: string; run: () => unknown; tone: keyof typeof tones };
 /** Each side's actions, outermost first: the outermost is what a full swipe does. */
 export type Swipes = { start?: SwipeAction[]; end?: SwipeAction[] };
+/** How far the row around is swiped aside, for parts of it that step back while it moves. */
+export const SwipeOffset = createContext<SharedValue<number> | null>(null);
 
 /** The app's own palette: the full-swipe action in desktop's amber, the rest a shade up from black. */
 const tones = {
@@ -342,7 +344,7 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
           <Sides actions={actions} x={x} armed={armed} rowWidth={rowWidth} rowHeight={rowHeight} edges={edges} pop={pop} leaving={leaving} snap={snap} impact={impact} run={run} />
         </View>}
         <Animated.View style={rowStyle}>
-          {children}
+          <SwipeOffset.Provider value={x}>{children}</SwipeOffset.Provider>
           {/* While open, touching the row closes it rather than playing the song. */}
           {isOpen && <Pressable accessibilityLabel="Close actions" style={StyleSheet.absoluteFill} onPress={close} />}
         </Animated.View>

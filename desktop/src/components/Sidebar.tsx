@@ -11,7 +11,7 @@ import type { PlaylistServiceGroup } from "../hooks/useServicePlaylists";
 import { musicProviderName } from "../utils/musicProviderName";
 import { DropdownChevron } from "../design-system/DropdownChevron";
 import { slideDetails } from "../utils/detailsMotion";
-import type { PlaylistGroup } from "../utils/preferences";
+import type { PlaylistGroup, SidebarGroup } from "../utils/preferences";
 import type { StreamingProvider } from "../api/server";
 import { matchesShortcut } from "../utils/shortcuts";
 import { moveSidebar } from "../utils/keyboardNav";
@@ -80,8 +80,8 @@ type SidebarProps = {
   onDeletePlaylist: (id: string) => boolean | Promise<boolean>;
   serviceGroups: PlaylistServiceGroup[];
   servicePlaylistVisibility: Record<StreamingProvider, boolean>;
-  playlistGroups: Record<PlaylistGroup, boolean>;
-  onTogglePlaylistGroup: (group: PlaylistGroup, expanded: boolean) => void;
+  playlistGroups: Record<SidebarGroup, boolean>;
+  onTogglePlaylistGroup: (group: SidebarGroup, expanded: boolean) => void;
   onReorderPlaylists: (group: PlaylistGroup, ids: string[]) => void;
 };
 
@@ -204,29 +204,31 @@ export function Sidebar({
           >
             Home
           </button>}
-          {matches("My Library") && <button
-            type="button"
-            onClick={() => onOpenLibrarySection("overview")}
-            className="sidebarBtn sidebarLibraryButton"
-            aria-current={
-              activeLibrarySection === "overview" ? "page" : undefined
-            }
-          >
-            My Library
-          </button>}
-          {librarySections.some(({ label }) => matches(label)) && <nav className="sidebarLibrarySections" aria-label="Library sections">
-            {librarySections.filter(({ label }) => matches(label)).map(({ id, label }) => (
-              <button
-                type="button"
-                className="sidebarBtn sidebarLibraryButton"
-                key={id}
-                onClick={() => onOpenLibrarySection(id)}
-                aria-current={activeLibrarySection === id ? "page" : undefined}
-              >
-                {label}
-              </button>
-            ))}
-          </nav>}
+          {(() => {
+            const sections = librarySections.filter(({ label }) => matches("My Library") || matches(label));
+            return sections.length > 0 && <details className="sidebarPlaylistGroup playlistDropdown sidebarLibraryGroup" open={query ? true : playlistGroups.library}
+              onToggle={event => { if (!query) onTogglePlaylistGroup("library", event.currentTarget.open); }}>
+              <summary onClick={slideDetails}><DropdownChevron />My Library</summary>
+              <nav className="sidebarLibrarySections" aria-label="Library sections">
+                {sections.map(({ id, label }) => (
+                  <button
+                    type="button"
+                    className="sidebarBtn sidebarLibraryButton"
+                    key={id}
+                    onClick={() => onOpenLibrarySection(id)}
+                    aria-current={activeLibrarySection === id ? "page" : undefined}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
+            </details>;
+          })()}
+          {(ambraPlaylists.length > 0 || serviceGroups.some(group => servicePlaylistVisibility[group.provider]
+            && (!query || filterPlaylists(musicProviderName(group.provider), group.playlists).length > 0))) && <>
+            <hr className="sidebarDivider" />
+            <h2 className="sidebarHeading">Playlists</h2>
+          </>}
           <div id="playlistContainer">
             {/* While filtering, every group with a match stays open, without changing what's remembered. */}
             {ambraPlaylists.length > 0 && <details className="sidebarPlaylistGroup playlistDropdown" open={query ? true : playlistGroups.ambra}

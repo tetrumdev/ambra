@@ -786,6 +786,7 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
             key={`library:${librarySection}`}
             {...collectionViewProps}
             playlistStatsTracks={servicePlaylistStore.statsTracks}
+            listeningEntries={listeningHistory.entries}
             section={librarySection}
             onSectionChange={setLibrarySection}
           />

@@ -70,19 +70,17 @@ function CoverLayer({
   }));
   return (
     <Animated.View
-      style={[StyleSheet.absoluteFill, styles.shadow, cornerStyle, style]}
+      style={[StyleSheet.absoluteFill, styles.clip, cornerStyle, style]}
       accessibilityElementsHidden={leaving}
       importantForAccessibility={leaving ? "no-hide-descendants" : "auto"}
     >
-      <Animated.View style={[styles.clip, cornerStyle]}>
-        <Image
-          source={layer.source}
-          style={StyleSheet.absoluteFill}
-          contentFit={layer.uri ? "cover" : "contain"}
-          transition={0}
-          accessibilityLabel={layer.label}
-        />
-      </Animated.View>
+      <Image
+        source={layer.source}
+        style={StyleSheet.absoluteFill}
+        contentFit={layer.uri ? "cover" : "contain"}
+        transition={0}
+        accessibilityLabel={layer.label}
+      />
     </Animated.View>
   );
 }
@@ -138,6 +136,7 @@ export function AlbumCover({
   instant,
   onShown,
   glowStyle,
+  glowCornerStyle = cornerStyle,
 }: {
   track: Track | null;
   size: number;
@@ -150,6 +149,8 @@ export function AlbumCover({
   /** The swapped-in cover (of this song) is on screen. */
   onShown?: (song: string | null) => void;
   glowStyle?: StyleProp<AnimatedStyle<ViewStyle>>;
+  /** Corner radius for the resting-open glow, kept off per-frame expansion updates so boxShadow layers aren't rebuilt while hidden. */
+  glowCornerStyle?: StyleProp<AnimatedStyle<ViewStyle>>;
 }) {
   const hooks = useRef({ instant, onShown });
   useLayoutEffect(() => { hooks.current = { instant, onShown }; });
@@ -289,7 +290,7 @@ export function AlbumCover({
   }, [layers]);
 
   return <>
-    <CoverGlow track={track} cornerStyle={cornerStyle} style={glowStyle} />
+    <CoverGlow track={track} cornerStyle={glowCornerStyle} style={glowStyle} />
     {layers.map((layer) => (
       <CoverLayer key={layer.id} layer={layer} size={travel} drop={drop} cornerStyle={cornerStyle} />
     ))}
@@ -297,15 +298,10 @@ export function AlbumCover({
 }
 
 const styles = StyleSheet.create({
-  shadow: {
-    borderRadius: 15,
-    backgroundColor: "black",
-  },
   glow: { borderRadius: 15 },
   clip: {
-    flex: 1,
     overflow: "hidden",
     borderRadius: 15,
-    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    backgroundColor: "#0f0f0f",
   },
 });

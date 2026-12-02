@@ -2,13 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { LinearGradient } from "expo-linear-gradient";
 import { StyleSheet, View, useWindowDimensions, type FlatList, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, { cancelAnimation, Easing, useAnimatedReaction, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { cancelAnimation, Easing, interpolate, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { colors, fill, haptic, radius, springs } from "./theme";
 import { HOLD_MS, PRESS_DELAY_MS, type Frame, type RowLeave } from "./Touchable";
 import { morphY, squash, squish, useFluid } from "./shell/fluid";
 import { listMoving } from "./shell/scrolling";
-import { LAND_MS, RIPPLE_MS, rippleScale } from "./ripple";
+import { LAND_MS, RIPPLE_MS, rippleScale, SettleWash, WASH_RETURN_MS } from "./ripple";
 import { closeMenu, floatingToken, LiftMark, liftedTop, RowRemoval, useLiftSource } from "./shell/ContextMenu";
 import { ROW_HEIGHT } from "./TrackRow";
 
@@ -387,6 +387,8 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     leave: removal.current ?? undefined,
     ripple: reorder ? { at: rippleAt, clock: rippleClock, index: place } : undefined,
   }), [liftMark, reorder, rippleAt, rippleClock, place]);
+  // Set down here, the row's wash stays off until it has landed, then comes back with the ripple.
+  const wash = useDerivedValue(() => place.get() === rippleAt.get() ? interpolate(rippleClock.get(), [LAND_MS, LAND_MS + WASH_RETURN_MS], [0, 1], "clamp") : 1);
   /** The hold building, 0 to 1: the highlight draws in from the screen's edges to the row's. */
   const charge = useSharedValue(0);
   /** Where the row's left edge is on screen, and how wide it is. */
@@ -484,7 +486,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     <GestureDetector gesture={pan}>
       <Animated.View ref={view} collapsable={false} onLayout={event => { size.current = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }; width.set(event.nativeEvent.layout.width); }} style={style}>
         {touched && <HoldHighlight charge={charge} edge={edge} width={width} />}
-        <RowRemoval.Provider value={removal}><LiftMark.Provider value={mark}>{children}</LiftMark.Provider></RowRemoval.Provider>
+        <RowRemoval.Provider value={removal}><LiftMark.Provider value={mark}><SettleWash.Provider value={wash}>{children}</SettleWash.Provider></LiftMark.Provider></RowRemoval.Provider>
       </Animated.View>
     </GestureDetector>
   );

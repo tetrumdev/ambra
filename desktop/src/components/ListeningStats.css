@@ -1,0 +1,193 @@
+.statsBody {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-5);
+    padding: 0 30px 40px;
+}
+
+.statsBody > .settingsSegmented,
+.statsTiles,
+.statsWide {
+    grid-column: 1 / -1;
+}
+
+.statsTiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: var(--space-5);
+}
+
+.statsTile,
+.statsPanel {
+    min-width: 0;
+    padding: 24px;
+    border: 1px solid var(--border-control);
+    border-radius: 18px;
+    background: #090909;
+}
+
+.statsTile {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.statsTileValue {
+    font-size: 2rem;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+}
+
+.statsTileLabel,
+.statsEmpty,
+.statsTopDetail,
+.statsActivityAxis {
+    color: var(--ink-muted);
+}
+
+.statsPanel h2 {
+    margin: 0 0 18px;
+    font-size: var(--text-caption);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-secondary);
+}
+
+.statsEmpty {
+    margin: 0;
+}
+
+.statsActivity {
+    display: flex;
+    align-items: stretch;
+    gap: 3px;
+    height: 120px;
+}
+
+.statsActivitySlot {
+    display: flex;
+    flex: 1;
+    align-items: flex-end;
+    min-width: 0;
+}
+
+.statsActivityBar {
+    width: 100%;
+    min-height: 2px;
+    border-radius: 3px 3px 0 0;
+    background: var(--ink-secondary);
+}
+
+.statsActivitySlot:hover .statsActivityBar {
+    background: var(--ink);
+}
+
+.statsActivityAxis {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 8px;
+    font-size: var(--text-caption);
+}
+
+.statsGenres,
+.statsTopList {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.statsGenres li {
+    display: grid;
+    grid-template-columns: minmax(80px, 180px) minmax(0, 1fr) 3.5em;
+    align-items: center;
+    gap: var(--space-3);
+}
+
+.statsGenreName {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-transform: capitalize;
+}
+
+.statsGenreTrack {
+    height: 8px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-selected);
+    overflow: hidden;
+}
+
+.statsGenreTrack > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent-warm);
+}
+
+.statsGenreShare,
+.statsTopPlays,
+.statsRank {
+    color: var(--ink-secondary);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.statsTopList li {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1.5em auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+    padding-bottom: 6px;
+}
+
+.statsTopList li:not(:has(.statsArtwork)) {
+    grid-template-columns: 1.5em minmax(0, 1fr) auto;
+}
+
+.statsArtwork {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-xs);
+    object-fit: cover;
+}
+
+.statsTopName {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.statsTopName > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.statsTopDetail {
+    font-size: var(--text-small);
+}
+
+.statsTopPlays {
+    font-size: var(--text-small);
+    white-space: nowrap;
+}
+
+/* Each row's share of the leader, as a hairline under it. */
+.statsTopBar {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 2px;
+    border-radius: var(--radius-pill);
+    background: var(--border-control);
+}
+
+@media (width < 900px) {
+    .statsBody {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
