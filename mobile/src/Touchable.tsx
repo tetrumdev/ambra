@@ -1,6 +1,6 @@
 import { useEffect, useMemo, type ReactNode } from "react";
 import { Animated, Easing, Pressable, StyleSheet, useAnimatedValue, type GestureResponderEvent, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
-import { useReducedMotion } from "react-native-reanimated";
+import { useReducedMotion, type SharedValue } from "react-native-reanimated";
 import { colors, disabledOpacity, motion, PRESSED_ALPHA, radius, springs, haptic as feedback } from "./theme";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -16,7 +16,7 @@ export const PRESS_DELAY_MS = 119;
 /** Where a touch landed on screen, so menus can open from it. */
 export type Anchor = { x: number; y: number };
 /** Where something sits on screen, in window coordinates. */
-export type Frame = { x: number; y: number; width: number; height: number; /** Names the row a lifted menu came from. */ token?: number; /** The row is already lifted (held), so its menu copy starts up off the page. */ raised?: boolean; /** Takes the row out of its list as `run` removes it (see SwipeRow). */ leave?: RowLeave };
+export type Frame = { x: number; y: number; width: number; height: number; /** Names the row a lifted menu came from. */ token?: number; /** The row is already lifted (held), so its menu copy starts up off the page. */ raised?: boolean; /** Takes the row out of its list as `run` removes it (see SwipeRow). */ leave?: RowLeave; /** The row's list's set-down ripple (see ripple.ts): set back down by its menu, the row starts it, as a drop does. */ ripple?: { at: SharedValue<number>; clock: SharedValue<number>; index: SharedValue<number> } };
 /**
  * Animates a row away, then runs the removal; a removal that resolves to `false` or fails brings
  * it back. `fold` closes its gap as it goes (the default); `delay` holds it a moment first.

@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
@@ -6,13 +6,14 @@ import { Animated, type FlatList, Platform, StyleSheet, Text, View, useAnimatedV
 import { ListScrollbar } from "./ListScrollbar";
 import { WhenSettled } from "./shell/chrome";
 import { changeQueue, command, currentTrack, type PlaylistContents, type QueueItem, type SessionView, type Track } from "./client";
-import { editUpcoming, removeHistory, replayHistory } from "./queueModel";
+import { editUpcoming, removeHistory, removeUpcoming, replayHistory } from "./queueModel";
+import Reanimated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from "react-native-reanimated";
 import { openMenu } from "./shell/ContextMenu";
 import { Sheet, SheetFlatList } from "./Sheet";
-import { colors, fonts, glass, haptic, radius, space, textSize } from "./theme";
+import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
 import { Touchable, type Frame, type RowLeave } from "./Touchable";
 import { LeavingRows, TrackRow, ROW_HEIGHT, type Bound } from "./TrackRow";
-import { ReorderRow, moved, rowKeys, useReorder, type RowReorder } from "./reorder";
+import { ReorderRow, arrivedNow, followKeys, moved, rowKeys, useReorder, type RowReorder } from "./reorder";
 import type { Swipes } from "./shell/SwipeRow";
 
 /** For the lifted copies of rows: they look like the rows, ⋯ included, but do nothing. */
@@ -43,10 +44,57 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
   const playing = !!view?.playing;
   const byId = useMemo(() => new Map(view?.queue.tracks?.map(track => [track.globalId, track])), [view?.queue.tracks]);
   const upcoming = useMemo(() => view?.queue.upcoming ?? [], [view?.queue.upcoming]);
-  const keys = useMemo(() => rowKeys(upcoming.map(item => item.globalTrackId)), [upcoming]);
+  /**
+   * Rows taken out of the queue, so no other copy of the song inherits their row. Filled before
+   * the queue changes (not as state), so the render that drops the song already knows.
+   */
+  const [gone] = useState(() => new Set<string>());
+  // Each song keeps its row as others come and go, so rows move rather than swap what they show.
+  const [keyed, setKeyed] = useState(() => ({ upcoming, keys: rowKeys(upcoming.map(item => item.globalTrackId)) }));
+  let keys = keyed.keys;
+  if (keyed.upcoming !== upcoming) {
+    keys = followKeys(keyed.upcoming.map(item => item.globalTrackId), keyed.keys, upcoming.map(item => item.globalTrackId), gone);
+    setKeyed({ upcoming, keys });
+  }
+  // The song that just started was up next: it rises from its row into Now Playing, and the rest move up after it.
+  const nowId = now?.globalId ?? null;
+  const [playingNow, setPlayingNow] = useState({ id: nowId, upcoming, steps: 0 });
+  if (playingNow.id !== nowId || playingNow.upcoming !== upcoming) {
+    const steps = playingNow.id !== nowId ? playingNow.upcoming.findIndex(entry => entry.globalTrackId === nowId) + 1 : playingNow.steps;
+    setPlayingNow({ id: nowId, upcoming, steps });
+  }
+  const settle = useSharedValue(0);
+  const moving = useRef<{ key: string; from: number } | null>(null);
+  const movedRow = useSharedValue({ from: -1, to: -1 });
+  const moveLeft = useSharedValue(0);
+  const shift = useMemo(() => ({ moved: movedRow, left: moveLeft }), [movedRow, moveLeft]);
+  useLayoutEffect(() => {
+    const move = moving.current;
+    if (!move) return;
+    const to = keys.indexOf(move.key);
+    if (to === move.from) return;
+    moving.current = null;
+    if (to < 0) return;
+    movedRow.set({ from: move.from, to });
+    moveLeft.set(withSequence(withTiming(1, { duration: 0 }), withSpring(0, springs.settle)));
+  }, [keys, movedRow, moveLeft]);
+  const advancedTo = playingNow.steps > 0 ? nowId : null;
+  const steps = playingNow.steps;
+  useLayoutEffect(() => {
+    if (advancedTo) settle.set(withSequence(withTiming(ROW_HEIGHT * steps, { duration: 0 }), withSpring(0, springs.settle)));
+  }, [advancedTo, steps, settle]);
   const latest = useRef(view);
-  useLayoutEffect(() => { latest.current = view; });
+  const latestRows = useRef({ upcoming, keys, byId, frame: { header: 0, viewport: 0 } });
 
+  /** Where the list is scrolled. */
+  const offset = useRef(0);
+  /** Songs skipped over by playing one further down, fading from where their rows were. */
+  const [ghosts, setGhosts] = useState<{ key: string; track: Track; top: number }[]>([]);
+  useEffect(() => {
+    if (!ghosts.length) return;
+    const timer = setTimeout(() => setGhosts([]), 400);
+    return () => clearTimeout(timer);
+  }, [ghosts]);
   /** Resolves to whether it worked, so a row taken away at once can come back if not. */
   const perform = useCallback((work: () => Promise<void>) => {
     setError(null);
@@ -56,39 +104,70 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
       return false;
     });
   }, []);
-  const edit = useCallback((index: number, action: "play" | "next" | "remove") => {
+  /**
+   * Acts on the row with `key`, wherever it has moved by now: a swipe or menu runs once its row has
+   * animated away, and earlier removals or the queue moving on can have shifted it meanwhile.
+   */
+  const edit = useCallback((key: string, action: "play" | "next" | "remove") => {
+    const { upcoming, keys } = latestRows.current;
+    const index = keys.indexOf(key);
+    // Already gone: nothing left to remove.
+    if (index < 0) return Promise.resolve(action === "remove");
+    if (action === "remove") {
+      const id = upcoming[index].globalTrackId;
+      const occurrence = upcoming.slice(0, index).filter(entry => entry.globalTrackId === id).length;
+      gone.add(key);
+      return perform(() => changeQueue(queue => removeUpcoming(queue, id, occurrence))).then(ok => {
+        if (!ok) gone.delete(key);
+        return ok;
+      });
+    }
+    if (action === "play" && index > 0) {
+      // The songs skipped over fade up and away where they were, rather than vanish.
+      const { frame, byId } = latestRows.current;
+      const top = frame.header - offset.current;
+      setGhosts(upcoming.slice(0, index).flatMap((entry, at) => {
+        const track = byId.get(entry.globalTrackId);
+        const y = top + at * ROW_HEIGHT;
+        return track && y > -ROW_HEIGHT && y < frame.viewport ? [{ key: keys[at], track, top: y }] : [];
+      }));
+    }
+    // Moved to the top, it glides there as the songs above make way (see the effect below).
+    if (action === "next" && index > 0) moving.current = { key, from: index };
     const expected = latest.current?.queueRevision ?? 0;
     return perform(() => changeQueue((queue, revision) => editUpcoming(queue, revision, expected, index, action), action === "play"));
-  }, [perform]);
-  const onPress = useCallback((index: number) => edit(index, "play"), [edit]);
+  }, [perform, gone]);
+  const onPress = useCallback((index: number) => edit(latestRows.current.keys[index], "play"), [edit]);
   const onMore = useCallback((index: number, frame: Frame) => {
     const track = byId.get(latest.current?.queue.upcoming[index]?.globalTrackId ?? "");
+    const key = latestRows.current.keys[index];
     if (!track) return;
     openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: [
-      { label: "Play Next", icon: "playNext", run: () => edit(index, "next") },
-      { label: "Remove from Queue", icon: "remove", destructive: true, removes: true, run: () => edit(index, "remove") },
+      { label: "Play Next", icon: "playNext", run: () => edit(key, "next") },
+      { label: "Remove from Queue", icon: "remove", destructive: true, removes: true, run: () => edit(key, "remove") },
     ] });
   }, [byId, edit]);
-  const swipes = useCallback((index: number): Swipes => ({
-    start: [{ icon: "playNext", label: "Play Next", tone: "primary", run: () => edit(index, "next") }],
-    end: [{ icon: "remove", label: "Remove", tone: "remove", run: () => edit(index, "remove") }],
-  }), [edit]);
+  const swipes = useCallback((index: number): Swipes => {
+    const key = latestRows.current.keys[index];
+    return {
+      start: [{ icon: "playNext", label: "Play Next", tone: "primary", run: () => edit(key, "next") }],
+      end: [{ icon: "remove", label: "Remove", tone: "remove", run: () => edit(key, "remove") }],
+    };
+  }, [edit]);
   // Desktop's "Played songs": collapsed until asked for, the latest just above Now Playing.
   const [playedOpen, setPlayedOpen] = useState(false);
   const played = useMemo(() => (view?.queue.history ?? []).slice(-50), [view?.queue.history]);
   const replay = (historyId: string) => perform(() => changeQueue(queue => replayHistory(queue, historyId), true));
   const forget = (historyId: string) => perform(() => changeQueue(queue => removeHistory(queue, historyId)));
   const toggle = useCallback(() => perform(() => command(latest.current?.playing ? "pause" : "play")), [perform]);
-  /** The upcoming rows mounted now, and where the list is scrolled, so Clear can send off the ones in view. */
+  /** The upcoming rows mounted now, so Clear can send off the ones in view. */
   const rows = useRef(new Map<number, RowLeave>()).current;
-  const offset = useRef(0);
   const [clearing, setClearing] = useState(false);
   /**
    * The songs in view fly off one after another, top to bottom, the list held still meanwhile;
    * then the queue is cleared. If that fails, they come back.
    */
   const clear = () => {
-    const expected = view?.queueRevision;
     const first = Math.floor((offset.current - header) / ROW_HEIGHT);
     const last = Math.ceil((offset.current + viewport - header) / ROW_HEIGHT);
     let done = (_ok: boolean) => {};
@@ -103,10 +182,8 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
     }
     setClearing(true);
     setTimeout(() => {
-      void perform(() => changeQueue((queue, revision) => {
-        if (revision !== expected) throw new Error("The queue changed. Please try again.");
-        return { ...queue, upcoming: [] };
-      })).then(ok => { done(ok); setClearing(false); });
+      // Clears whatever is up next by then, even if the queue moved on during the animation.
+      void perform(() => changeQueue(queue => ({ ...queue, upcoming: [] }))).then(ok => { done(ok); setClearing(false); });
     }, longest + 260);
   };
   const list = useRef<FlatList<unknown>>(null);
@@ -129,16 +206,18 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
 
   // What a row needs of the reorder never changes, so rows can skip redrawing.
   const { from, to, controller, ripple } = reorder;
-  const rowReorder = useMemo(() => ({ from, to, controller, ripple }), [from, to, controller, ripple]);
+  const rowReorder = useMemo(() => ({ from, to, controller, ripple, settle, shift }), [from, to, controller, ripple, settle, shift]);
   // Stable, so a session update (a position report, many a second) redraws no rows at all.
   const renderItem = useCallback(({ item, index }: { item: QueueItem; index: number }) =>
-    <LeavingRows.Provider value={rows}><QueueRow track={byId.get(item.globalTrackId)} index={index} reorder={rowReorder} onPress={onPress} onMenu={onMore} swipes={swipes} /></LeavingRows.Provider>,
-  [byId, rowReorder, onPress, onMore, swipes]);
+    <LeavingRows.Provider value={rows}><QueueRow track={byId.get(item.globalTrackId)} index={index} reorder={rowReorder} onPress={onPress} onMenu={onMore} swipes={swipes} enter={arrivedNow(keys[index] ?? "")} /></LeavingRows.Provider>,
+  [byId, rowReorder, onPress, onMore, swipes, keys]);
+  const [upNextHeading, setUpNextHeading] = useState(40);
 
   const scroll = useAnimatedValue(0);
   const [viewport, setViewport] = useState(0);
   const [header, setHeader] = useState(0);
   const [errorHeight, setErrorHeight] = useState(0);
+  useLayoutEffect(() => { latest.current = view; latestRows.current = { upcoming, keys, byId, frame: { header, viewport } }; });
   // The rows start below the list's header, and below the error while one shows above the list.
   useLayoutEffect(() => { reorder.onRowsLayout(header + (error ? errorHeight : 0)); });
   const insets = useSafeAreaInsets();
@@ -182,7 +261,8 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
           keyExtractor={(_, index) => keys[index]}
           extraData={byId}
           ListHeaderComponent={<View onLayout={event => setHeader(event.nativeEvent.layout.height)}>
-            {played.length > 0 && <Touchable accessibilityRole="button" accessibilityState={{ expanded: playedOpen }} haptic="tick" onPress={() => setPlayedOpen(open => !open)}>
+            {/* Kept once a song plays, even with none played yet, so the first to finish doesn't push the list down. */}
+            {(played.length > 0 || !!now) && <Touchable accessibilityRole="button" accessibilityState={{ expanded: playedOpen, disabled: !played.length }} disabled={!played.length} haptic="tick" onPress={() => setPlayedOpen(open => !open)}>
               <Text style={styles.section}>Played  ·  {played.length}  {playedOpen ? "▾" : "▸"}</Text>
             </Touchable>}
             {playedOpen && played.map((entry, index) => {
@@ -195,14 +275,20 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
                 ] })} />;
             })}
             <Text style={styles.section}>Now Playing</Text>
-            {now
-              ? <TrackRow track={now} index={-1} active playing={playing} onPress={toggle} menuSpace />
-              : <Text style={styles.empty}>Nothing playing</Text>}
-            <Text style={styles.section}>Up Next{upcoming.length ? `  ·  ${upcoming.length}` : ""}</Text>
+            {/* The new song rises from first in Up Next into place as the old one lifts away. */}
+            <View>
+              {now
+                ? <Reanimated.View key={now.globalId} entering={advancedTo === now.globalId ? riseFrom(ROW_HEIGHT * steps + upNextHeading) : FadeIn.duration(220)} exiting={liftAway}>
+                    <TrackRow track={now} index={-1} active playing={playing} onPress={toggle} menuSpace />
+                  </Reanimated.View>
+                : <Reanimated.Text key="none" entering={FadeIn.duration(220)} exiting={FadeOut.duration(160)} style={styles.empty}>Nothing playing</Reanimated.Text>}
+            </View>
+            <Text onLayout={event => setUpNextHeading(event.nativeEvent.layout.height)} style={styles.section}>Up Next{upcoming.length ? `  ·  ${upcoming.length}` : ""}</Text>
           </View>}
           ListEmptyComponent={<Text style={styles.empty}>Nothing up next</Text>}
           renderItem={renderItem}
         />
+        {ghosts.map(ghost => <GhostRow key={ghost.key} track={ghost.track} top={ghost.top} />)}
         </EdgeFade>
         <ListScrollbar scroll={scroll} list={list as never} content={content} viewport={viewport} top={TOP_FADE} bottom={foot} />
         {reorder.overlay}
@@ -211,15 +297,40 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
   );
 }
 
+/** A song skipped over, fading up and away from where its row was. */
+function GhostRow({ track, top }: { track: Track; top: number }) {
+  const gone = useSharedValue(0);
+  useEffect(() => { gone.set(withTiming(1, { duration: 320 })); }, [gone]);
+  const style = useAnimatedStyle(() => ({ opacity: 1 - gone.get(), transform: [{ translateY: -gone.get() * ROW_HEIGHT * 0.4 }, { scale: 1 - gone.get() * 0.04 }] }));
+  return <Reanimated.View pointerEvents="none" style={[styles.ghost, { top }, style]}>
+    <TrackRow track={track} index={-1} active={false} playing={false} onPress={noop} onMenu={noop} />
+  </Reanimated.View>;
+}
+
+/** Now Playing's new song, rising from `from` points below (where it sat in Up Next). */
+const riseFrom = (from: number) => () => {
+  "worklet";
+  return { initialValues: { transform: [{ translateY: from }] }, animations: { transform: [{ translateY: withSpring(0, springs.settle) }] } };
+};
+/** The song that finished lifts up toward Played and fades. */
+const liftAway = () => {
+  "worklet";
+  return {
+    initialValues: { opacity: 1, transform: [{ translateY: 0 }] },
+    animations: { opacity: withTiming(0, { duration: 200 }), transform: [{ translateY: withSpring(-ROW_HEIGHT * 0.5, springs.settle) }] },
+  };
+};
+
 /** One song in the queue, redrawn only when something about it changes. */
-const QueueRow = memo(function QueueRow({ track, index, reorder, onPress, onMenu, swipes }: {
+const QueueRow = memo(function QueueRow({ track, index, reorder, onPress, onMenu, swipes, enter }: {
   track?: Track; index: number; reorder: RowReorder;
   onPress: (index: number) => void; onMenu: (index: number, frame: Frame) => void;
   swipes: (index: number) => Swipes;
+  enter: boolean;
 }) {
   return <ReorderRow index={index} reorder={reorder} onHold={onMenu}>
     {track
-      ? <TrackRow track={track} index={index} active={false} playing={false} onPress={onPress} onMenu={onMenu} swipes={() => swipes(index)} />
+      ? <TrackRow track={track} index={index} active={false} playing={false} onPress={onPress} onMenu={onMenu} swipes={() => swipes(index)} enter={enter} />
       : <Text style={[styles.empty, styles.unavailable]}>Unavailable song</Text>}
   </ReorderRow>;
 });
@@ -284,6 +395,7 @@ const styles = StyleSheet.create({
   maskOpaque: { backgroundColor: "black" },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 20, paddingHorizontal: 8, paddingVertical: 6 },
   empty: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: 20, paddingVertical: 24, paddingHorizontal: 8 },
+  ghost: { position: "absolute", left: 0, right: 0 },
   unavailable: { height: ROW_HEIGHT, paddingVertical: 0, lineHeight: ROW_HEIGHT },
   // .queueSectionTitle in desktop/src/components/Queue.css.
   section: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600", letterSpacing: 0.7, textTransform: "uppercase", paddingHorizontal: 8, paddingTop: 18, paddingBottom: 6 },
