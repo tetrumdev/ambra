@@ -1,15 +1,16 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
-import { scheduleOnRN } from "react-native-worklets";
+import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { Icon, type IconName } from "../Icons";
 import { colors, fonts, haptic, rubberBand, springs, textSize } from "../theme";
-import { Touchable } from "../Touchable";
+import { Touchable, type RowLeave } from "../Touchable";
 import { morph, useFluid } from "./fluid";
 import { usePageGesture } from "./gestures";
 
-export type SwipeAction = { icon: IconName; label: string; run: () => void; tone: keyof typeof tones };
+/** `run` may resolve to whether it worked: a removal that didn't brings its row back. */
+export type SwipeAction = { icon: IconName; label: string; run: () => unknown; tone: keyof typeof tones };
 /** Each side's actions, outermost first: the outermost is what a full swipe does. */
 export type Swipes = { start?: SwipeAction[]; end?: SwipeAction[] };
 
@@ -34,6 +35,22 @@ const fullAt = (width: number, count: number) => {
   return Math.max(opened(count) + 72, width * 0.5);
 };
 
+/** How far a side's buttons are pulled past showing, 0 to 1: the outermost then fills the strip. */
+const stretchOf = (shown: number, width: number, count: number) => {
+  "worklet";
+  return interpolate(shown, [opened(count), fullAt(width, count)], [0, 1], "clamp");
+};
+/** The outermost button's width with `shown` points uncovered: it fills the strip the others leave. */
+const outerWidth = (shown: number, width: number, count: number) => {
+  "worklet";
+  const others = (count - 1) * (GAP + BUTTON * (1 - stretchOf(shown, width, count)));
+  return Math.max(BUTTON, shown - 2 * GAP - others);
+};
+/** A removal under way: which button goes, its width as it started, and where the row was. */
+type Leaving = { side: number; index: number; full: number; from: number };
+const staying: Leaving = { side: 0, index: -1, full: 0, from: 0 };
+const knock = () => haptic.remove();
+
 /** The row that's swiped open, so opening another closes it. */
 let openRow: { token: object; close: () => void } | null = null;
 
@@ -41,13 +58,18 @@ let openRow: { token: object; close: () => void } | null = null;
  * A row you swipe to act on. Drag it aside and round buttons show behind it, outermost first; let
  * go partway and it stays open for a tap. Keep pulling and the outermost stretches across the
  * uncovered strip while the others shrink away; once it fills it, it names what it will do, the
- * phone ticks, and letting go does it.
+ * phone ticks, and letting go does it. Removing snaps the button shut into a circle as if on a
+ * rubber band; the knock sends it and the row flying off, and the gap folds closed behind them.
  */
-export function SwipeRow({ swipes, children, enabled = true }: {
+export function SwipeRow({ swipes, children, enabled = true, identity, leaveRef }: {
   /** Read when a swipe starts, so the actions always match the song's current state. */
   swipes?: () => Swipes;
   children: ReactNode;
   enabled?: boolean;
+  /** What the row shows. A list can hand a removed row's place to another song; it comes back for it. */
+  identity?: string;
+  /** Filled with how to take the row away, for a removal chosen elsewhere (its menu). */
+  leaveRef?: { current: RowLeave | null };
 }) {
   const page = usePageGesture();
   const x = useSharedValue(0);
@@ -59,10 +81,27 @@ export function SwipeRow({ swipes, children, enabled = true }: {
   /** Which side's outermost action a release would run: 1 start, -1 end, 0 none. */
   const armedSide = useSharedValue(0);
   const touching = useSharedValue(false);
+  const leaving = useSharedValue(staying);
+  /** The leaving button snapping shut, 0 to 1. */
+  const snap = useSharedValue(0);
+  /** The knock as it shuts, squashing it for a moment. */
+  const impact = useSharedValue(0);
+  /** The row folding away once it has gone, 0 to 1. */
+  const fold = useSharedValue(0);
+  const rowHeight = useSharedValue(0);
+  const [removing, setRemoving] = useState(false);
   const [actions, setActions] = useState<Swipes | null>(null);
   const [isOpen, setOpen] = useState(false);
   const token = useRef({}).current;
   const current = useRef<Swipes | null>(null);
+  /** A removal chosen from the row's menu, run once the row has gone. */
+  const pending = useRef<(() => unknown) | null>(null);
+  /** What the row showed when it was taken away, while it's away. */
+  const removedAs = useRef<string | undefined | null>(null);
+  /** Taken away with its neighbours (Clear): they all go together, whatever moves between them. */
+  const inBatch = useRef(false);
+  const shows = useRef(identity);
+  useLayoutEffect(() => { shows.current = identity; });
 
   // The buttons are built as the finger lands, frames before a swipe can start, so none pops in.
   const prepare = () => {
@@ -93,20 +132,87 @@ export function SwipeRow({ swipes, children, enabled = true }: {
     if (action.tone === "remove") haptic.remove(); else haptic.tap();
     action.run();
   };
-  const run = (action: SwipeAction) => { close(); act(action); };
+  /** The row has gone from view: the removal runs now, and the row stays away unless it fails. */
+  const removed = (side: number, index: number) => {
+    const work = index < 0 ? pending.current : (side > 0 ? current.current?.start : current.current?.end)?.[index]?.run;
+    pending.current = null;
+    if (!work) { comeBack(); return; }
+    let result: unknown;
+    try { result = work(); } catch { comeBack(); return; }
+    const as = removedAs.current;
+    Promise.resolve(result).then(ok => {
+      if (ok === false) { comeBack(); return; }
+      // Worked, yet the list still shows the song after a good while: it really is still there.
+      setTimeout(() => { if (removedAs.current === as) comeBack(); }, 6000);
+    }, comeBack);
+  };
   const fire = (side: number) => {
     const action = (side > 0 ? current.current?.start : current.current?.end)?.[0];
     if (openRow?.token === token) openRow = null;
     setOpen(false);
     if (action) act(action);
   };
-  // A removed row is gone by then; one still here (the removal failed) comes back.
-  const comeBack = () => setTimeout(() => settle(0), 1500);
+  const beginRemoval = () => { removedAs.current = shows.current; setRemoving(true); };
+  /** A removal that didn't happen: the row slides back in from where it went and opens its place again. */
+  const comeBack = () => {
+    if (removedAs.current === null) return;
+    removedAs.current = null;
+    inBatch.current = false;
+    leaving.set(staying);
+    snap.set(0);
+    armed.set(0);
+    fold.set(withSpring(0, springs.settle));
+    setRemoving(false);
+    settle(0);
+  };
+  // The list gave this row's place to another song (a duplicate moving up): that one shows.
+  useLayoutEffect(() => { if (removedAs.current !== null && !inBatch.current && removedAs.current !== identity) comeBack(); });
+  /** Takes the row away for the `index`th button on `side` (1 start, -1 end). */
+  const leave = (side: number, index: number, closeGap = true, delay = 0) => {
+    "worklet";
+    const width = rowWidth.get();
+    const from = x.get();
+    const count = Math.max(1, side > 0 ? counts.get().start : counts.get().end);
+    const full = index === 0 ? outerWidth(side * from, width, count) : BUTTON;
+    leaving.set({ side, index, full, from });
+    armed.set(withTiming(0, { duration: 120 }));
+    scheduleOnRN(beginRemoval);
+    const reach = full - BUTTON;
+    const snapSeconds = Math.min(0.19, 0.06 + reach * 0.0006);
+    const fly = () => {
+      "worklet";
+      // A removal from the menu had its haptic as it was chosen.
+      if (index >= 0) scheduleOnRN(knock);
+      impact.set(withSequence(withTiming(1, { duration: 60, easing: Easing.out(Easing.quad) }), withSpring(0, springs.bouncy)));
+      // The snap's speed as it shuts carries on into the flight.
+      const speed = Math.max(1400, reach > 4 ? reach * 3 / snapSeconds : 0);
+      const flight = withSpring(side * width * 1.3, { damping: 24, stiffness: 150, mass: 1, velocity: side * speed, overshootClamping: true }, done => {
+        if (done && !closeGap) scheduleOnRN(removed, side, index);
+      });
+      x.set(delay ? withDelay(delay, flight) : flight);
+      if (closeGap) fold.set(withDelay(delay + 110, withSpring(1, springs.settle, done => {
+        if (done) scheduleOnRN(removed, side, index);
+      })));
+    };
+    if (reach <= 4) { snap.set(1); fly(); return; }
+    snap.set(withTiming(1, { duration: snapSeconds * 1000, easing: Easing.in(Easing.cubic) }, done => { if (done) fly(); }));
+  };
+  const run = (action: SwipeAction) => {
+    const sides = current.current;
+    const side = sides?.start?.includes(action) ? 1 : -1;
+    if (action.tone !== "remove") { close(); act(action); return; }
+    if (openRow?.token === token) openRow = null;
+    setOpen(false);
+    scheduleOnUI(leave, side, (side > 0 ? sides?.start : sides?.end)?.indexOf(action) ?? 0);
+  };
+  useLayoutEffect(() => {
+    if (leaveRef) leaveRef.current = (run, options) => { pending.current = run; inBatch.current = options?.fold === false; scheduleOnUI(leave, -1, -1, options?.fold ?? true, options?.delay ?? 0); };
+  });
   const opens = () => { openRow = { token, close }; setOpen(true); };
   const arming = (on: boolean) => { if (on) haptic.firm(); else haptic.tick(); };
 
   const pan = usePanGesture({
-    enabled: enabled && !!swipes,
+    enabled: enabled && !!swipes && !removing,
     activeOffsetX: [-14, 14],
     failOffsetY: [-10, 10],
     block: page ?? undefined,
@@ -142,12 +248,7 @@ export function SwipeRow({ swipes, children, enabled = true }: {
       armedSide.set(0);
       const now = x.get();
       if (side && !event.canceled && (side > 0 ? counts.get().startRemoves : counts.get().endRemoves)) {
-        // Its label stays as the row leaves; a row that comes back lets it go then.
-        armed.set(withDelay(1500, withTiming(0, { duration: 200 })));
-        // Removing carries the row off the side before it leaves the list, rather than snapping it back first.
-        x.set(withTiming(side * rowWidth.get(), { duration: 180, easing: Easing.in(Easing.quad) }, done => {
-          if (done) { scheduleOnRN(fire, side); scheduleOnRN(comeBack); }
-        }));
+        leave(side, 0);
         return;
       }
       armed.set(withSpring(0, springs.snappy));
@@ -177,23 +278,26 @@ export function SwipeRow({ swipes, children, enabled = true }: {
   });
 
   const rowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }] }));
+  // A cap rather than a height, so a row at rest sizes itself.
+  const frameStyle = useAnimatedStyle(() => ({ maxHeight: fold.get() > 0 && rowHeight.get() > 0 ? rowHeight.get() * (1 - fold.get()) : 100000 }));
 
-  if (!swipes) return <>{children}</>;
-  return (
-    <GestureDetector gesture={pan}>
-      <View collapsable={false} style={styles.frame} onLayout={event => rowWidth.set(event.nativeEvent.layout.width)}>
-        {actions && <Sides actions={actions} x={x} armed={armed} rowWidth={rowWidth} run={run} />}
-        <Animated.View style={rowStyle}>
+  const frame = (
+      <Animated.View collapsable={false} style={[styles.frame, frameStyle]} onLayout={event => rowWidth.set(event.nativeEvent.layout.width)}>
+        {actions && <Sides actions={actions} x={x} armed={armed} rowWidth={rowWidth} leaving={leaving} snap={snap} impact={impact} run={run} />}
+        <Animated.View style={rowStyle} onLayout={event => rowHeight.set(event.nativeEvent.layout.height)}>
           {children}
           {/* While open, touching the row closes it rather than playing the song. */}
           {isOpen && <Pressable accessibilityLabel="Close actions" style={StyleSheet.absoluteFill} onPress={close} />}
         </Animated.View>
-      </View>
-    </GestureDetector>
+      </Animated.View>
   );
+  return swipes ? <GestureDetector gesture={pan}>{frame}</GestureDetector> : frame;
 }
 
-type SideProps = { actions: SwipeAction[]; sign: 1 | -1; x: SharedValue<number>; speed: SharedValue<number>; armed: SharedValue<number>; rowWidth: SharedValue<number>; run: (action: SwipeAction) => void };
+type SideProps = {
+  actions: SwipeAction[]; sign: 1 | -1; x: SharedValue<number>; speed: SharedValue<number>; armed: SharedValue<number>; rowWidth: SharedValue<number>;
+  leaving: SharedValue<Leaving>; snap: SharedValue<number>; impact: SharedValue<number>; run: (action: SwipeAction) => void;
+};
 
 /**
  * Both sides' buttons, built only while a swipe is on: a list holds many rows, and each tracking
@@ -215,34 +319,44 @@ function Side(props: SideProps) {
   </View>;
 }
 
-function Button({ action, index, actions, sign, x, speed, armed, rowWidth, run }: SideProps & { action: SwipeAction; index: number }) {
+function Button({ action, index, actions, sign, x, speed, armed, rowWidth, leaving, snap, impact, run }: SideProps & { action: SwipeAction; index: number }) {
   const count = actions.length;
   const outer = index === 0;
   const tone = tones[action.tone];
-  /** How far past its buttons the strip is stretched toward a full swipe, 0 to 1. */
-  const stretch = (shown: number) => {
+  /** This button's width now: snapping shut into a circle while it leaves. */
+  const widthOf = (shown: number) => {
     "worklet";
-    const reach = opened(count);
-    return interpolate(shown, [reach, fullAt(rowWidth.get(), count)], [0, 1], "clamp");
+    const gone = leaving.get();
+    if (gone.side === sign && gone.index === index) return gone.full + (BUTTON - gone.full) * snap.get();
+    if (gone.side === sign) shown = sign * gone.from;
+    return outer ? outerWidth(shown, rowWidth.get(), count) : BUTTON;
   };
   const slot = useAnimatedStyle(() => {
     const shown = Math.max(0, sign * x.get());
+    const gone = leaving.get();
+    if (gone.side === sign && gone.index === index) {
+      // Its edge by the row stays put as the far end snaps in; then it rides off with the row.
+      const width = widthOf(shown);
+      const squash = impact.get();
+      return { width, opacity: 1, transform: [{ translateX: sign * (gone.full - width) + x.get() - gone.from }, { scaleX: 1 - squash * 0.22 }, { scaleY: 1 + squash * 0.16 }] };
+    }
+    if (gone.side === sign) {
+      // The buttons left behind keep their places and shrink away as the row goes.
+      const away = interpolate(Math.abs(x.get() - gone.from), [0, 90], [0, 1], "clamp");
+      const width = outer ? widthOf(shown) : BUTTON * (1 - stretchOf(sign * gone.from, rowWidth.get(), count));
+      return { width, opacity: 1 - away, transform: [{ scale: 1 - away * 0.5 }] };
+    }
     // Grows in as the row uncovers its place, then (all but the outermost) shrinks away.
     const edge = GAP + index * (BUTTON + GAP) + BUTTON;
     const grow = interpolate(shown, [edge - BUTTON, edge], [0, 1], "clamp");
-    const t = stretch(shown);
+    const t = stretchOf(shown, rowWidth.get(), count);
     if (!outer) return { width: BUTTON * (1 - t), opacity: grow * (1 - t), transform: [{ scale: (0.4 + grow * 0.6) * (1 - t * 0.6) }] };
-    // The outermost fills the strip the others leave, up to the row's edge.
-    const others = (count - 1) * (GAP + BUTTON * (1 - t));
-    const width = Math.max(BUTTON, shown - 2 * GAP - others);
-    return { width, opacity: grow, transform: [{ scale: (0.4 + grow * 0.6) * (1 + armed.get() * 0.04) }] };
+    return { width: widthOf(shown), opacity: grow, transform: [{ scale: (0.4 + grow * 0.6) * (1 + armed.get() * 0.04) }] };
   });
   // Armed, the icon slides to the pill's leading side and the label comes out after it.
   const icon = useAnimatedStyle(() => {
     if (!outer) return {};
-    const shown = Math.max(0, sign * x.get());
-    const others = (count - 1) * (GAP + BUTTON * (1 - stretch(shown)));
-    const width = Math.max(BUTTON, shown - 2 * GAP - others);
+    const width = widthOf(Math.max(0, sign * x.get()));
     return { transform: [{ translateX: (width - BUTTON) / 2 * (1 - armed.get()) }] };
   });
   // Liquid while the row moves, the inner ones (further from the finger) a little more.

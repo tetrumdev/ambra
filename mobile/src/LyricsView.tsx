@@ -335,17 +335,11 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
   // that line left the ones above to arrive in batches, each moving everything on screen.
   const [startAt] = useState(() => focus > 2 ? focus : undefined);
   const { list: listRef, motion: scrollMotion, followingUI, record, recordWord, contentSize, failed, realign, glide, aligned } = useLyricScroll({ blocks, focus, time, height, fontSize, running, following, reduced, plain });
-  const resumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seek = useRef(onSeek);
   useEffect(() => { seek.current = onSeek; }, [onSeek]);
-  const stopTimer = useCallback(() => { if (resumeTimer.current) clearTimeout(resumeTimer.current); resumeTimer.current = null; }, []);
-  useEffect(() => () => stopTimer(), [stopTimer]);
-  useEffect(() => { if (!running) stopTimer(); }, [running, stopTimer]);
-  const resume = useCallback(() => { stopTimer(); setFollowing(true); realign(); }, [stopTimer, realign]);
+  const resume = useCallback(() => { setFollowing(true); realign(); }, [realign]);
   const syncPlayback = useCallback(async () => { resume(); try { await resync(); } finally { resume(); } }, [resync, resume]);
-  const armResume = useCallback(() => { stopTimer(); if (!plain && running) resumeTimer.current = setTimeout(() => setFollowing(true), 5000); }, [plain, running, stopTimer]);
   const lineSeek = useCallback((seconds: number) => {
-    stopTimer();
     preview(seconds);
     // The tapped line is the one to centre now, before the clock's next frame says so; otherwise
     // the list goes back to the line that was playing first and only then on to this one.
@@ -353,7 +347,7 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
     glide();
     setFollowing(true);
     seek.current(seconds);
-  }, [preview, stopTimer, plain, lyrics, blocks, glide]);
+  }, [preview, plain, lyrics, blocks, glide]);
   const blurred = useLyricBlur() && !plain && !reduced;
   const renderItem = useCallback(({ item, index }: { item: LyricBlock; index: number }) => <Group block={item} {...{ index, following, time, fontSize, plain, reduced, running, disabled, scrollMotion, followingUI, blurred }} distance={Math.min(4, Math.abs(index - focus))} side={index < focus ? -1 : index === focus ? 0 : 1} offset={lyrics.offsetMs} onSeek={lineSeek} />, [focus, following, time, fontSize, plain, reduced, running, disabled, lyrics.offsetMs, lineSeek, scrollMotion, followingUI, blurred]);
   const contentStyle = useMemo(() => ({ paddingHorizontal: 26, paddingTop: plain ? 24 : height * 0.43, paddingBottom: plain ? 90 : height * 0.57 }), [plain, height]);
@@ -370,7 +364,7 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
     <Animated.View style={[styles.fill, revealStyle]}>
     <FadeMask style={styles.fill} maskElement={<LinearGradient colors={["transparent", "black", "black", "transparent"]} locations={[0, 0.14, 0.82, 1]} style={StyleSheet.absoluteFill} />}>
       <LyricMeasurements record={record} recordWord={recordWord}><LyricList ref={listRef} scrollsToTop={false} data={blocks} keyExtractor={block => block.id} renderItem={renderItem} CellRendererComponent={LyricCell} style={styles.fill} contentContainerStyle={contentStyle} showsVerticalScrollIndicator={false} initialNumToRender={startAt === undefined ? 6 : startAt + 6} maxToRenderPerBatch={5} windowSize={5} removeClippedSubviews={false} scrollEventThrottle={16} onContentSizeChange={contentSize}
-        onScrollBeginDrag={() => { if (!plain) setFollowing(false); stopTimer(); }} onScrollEndDrag={armResume} onMomentumScrollBegin={stopTimer} onMomentumScrollEnd={armResume}
+        onScrollBeginDrag={() => { if (!plain) setFollowing(false); }}
         onScrollToIndexFailed={failed}
         ListHeaderComponent={plain ? <View style={styles.plainNote}><Text style={styles.credit}>Lyrics aren’t time-synced.</Text>{needsLyricsRetry(lyrics) && <Touchable onPress={retry} scale={0.97}><Text style={styles.retryText}>Check for synced lyrics</Text></Touchable>}</View> : undefined}
         ListFooterComponent={<Credits {...{ lyrics, plain, followingUI, reduced }} motion={scrollMotion} index={blocks.length - 1} />}
