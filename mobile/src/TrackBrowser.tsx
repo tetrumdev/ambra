@@ -63,7 +63,6 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
     const track = byId.get(latest.current?.queue.upcoming[index]?.globalTrackId ?? "");
     if (!track) return;
     openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: [
-      { label: "Play from Here", icon: "skip", run: () => edit(index, "play") },
       { label: "Play Next", icon: "playNext", run: () => edit(index, "next") },
       { label: "Remove from Queue", icon: "remove", destructive: true, run: () => edit(index, "remove") },
     ] });

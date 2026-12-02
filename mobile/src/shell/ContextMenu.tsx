@@ -6,11 +6,15 @@ import { Artwork } from "../Artwork";
 import type { Track } from "../client";
 import { Icon, type IconName } from "../Icons";
 import { Sheet, SheetScrollView, type SheetMotion } from "../Sheet";
-import { colors, fill, fonts, radius, sizes, space, springs, textSize } from "../theme";
+import { colors, fill, fonts, radius, space, springs, textSize } from "../theme";
 import { Touchable, type Anchor, type Frame } from "../Touchable";
 import { morphY, useFluid } from "./fluid";
 
-export type MenuAction = { label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => void; section?: boolean };
+export type MenuAction = {
+  label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => void; section?: boolean;
+  /** The main thing to do: a full-width button above everything else. */
+  primary?: boolean;
+};
 export type MenuRequest = {
   /** Where the finger was; the menu grows out of that point. Centered when missing. */
   anchor?: Anchor;
@@ -123,6 +127,19 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
     else if (before !== null && now < before) held.set(withTiming(0, { duration: 160 }));
   });
   const lift = useDerivedValue(() => Math.max(rise.get(), held.get()));
+  /**
+   * The last stretch of the sheet's travel sets the row down in its slot; the rest carries it
+   * there. Going down it's the rise reversed: carried back still on its card, then set down, so
+   * its text never passes over the rows beneath.
+   */
+  const SETTLE = 0.3;
+  /** Below this the row is back and the copy gone, in the same frame. */
+  const HANDOFF = 0.05;
+  /**
+   * How lifted it looks: fully while carried, easing to nothing as it settles, and exactly the
+   * row (no scale, inset, fill or sway) before the row takes over, so the two never show doubled.
+   */
+  const raised = useDerivedValue(() => Math.min(1, Math.max(0, (lift.get() - HANDOFF) / (SETTLE - HANDOFF))));
   const top = useDerivedValue(() => {
     const h = motion.height.get();
     // Until the sheet has measured itself, stay put rather than aim for the wrong place.
@@ -130,24 +147,23 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
     const clear = Math.max(insets.top + space.sm, Math.min(frame.y, screen - h - frame.height - space.lg));
     // Back on its row by the time the row shows again (`covering`), so the frames where both show
     // have them in the same place rather than the copy still a few points above.
-    return frame.y + (clear - frame.y) * Math.min(1, Math.max(0, (rise.get() - 0.03) / 0.97));
+    return frame.y + (clear - frame.y) * Math.min(1, Math.max(0, (rise.get() - SETTLE) / (1 - SETTLE)));
   });
   // Carried up and set down, it gives with its motion as the dragged row does (reorder.tsx).
   const speed = useFluid(top);
-  // Off the page, the copy stands exactly where the row is; it takes over only once it starts to rise.
+  // The row steps out a little after its copy appears and back a little before it goes: the row
+  // can lag its copy by a frame, so both show for a moment rather than neither (a black flicker).
+  // Below `HANDOFF` the copy looks exactly like the row (`raised` is 0), so the overlap can't be seen.
   const live = useDerivedValue(() => lift.get() > 0.004 && !handedOff.get());
-  // The row steps out a little after its copy appears and back a little before it goes, so for a
-  // frame or two both show, in the same place, rather than neither (a blank flicker).
-  const covering = useDerivedValue(() => lift.get() > 0.03 && !handedOff.get());
+  const covering = useDerivedValue(() => lift.get() > HANDOFF && !handedOff.get());
   useAnimatedReaction(() => [top.get(), covering.get()] as const, ([at, floating]) => {
     floatTop.set(at);
     floatToken.set(floating ? frame.token ?? 0 : 0);
   });
   useEffect(() => () => { floatTop.set(-1); floatToken.set(0); }, []);
   const outer = useAnimatedStyle(() => {
-    const l = lift.get();
+    const l = raised.get();
     return {
-      // Shown a little before the row hides and until a little after it's back (see `covering`).
       opacity: live.get() ? 1 : 0,
       left: frame.x + 10 * l,
       width: frame.width - 20 * l,
@@ -158,11 +174,12 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
       elevation: Math.round(20 * l),
       // The card's fill sets down with it, so the row it hands back to never pops out of a box.
       // Rounded: a tiny `l` prints as 1.2e-7, which isn't a valid color and crashes the native side.
+      // Opaque for as long as it's away from its slot; it fades only while settling in place.
       backgroundColor: `rgba(18, 18, 18, ${Math.round(1000 * l) / 1000})`,
     };
   });
-  const card = useAnimatedStyle(() => ({ borderRadius: radius.md * lift.get(), borderColor: `rgba(255, 255, 255, ${Math.round(140 * lift.get()) / 1000})` }));
-  const wash = useAnimatedStyle(() => ({ opacity: lift.get() }));
+  const card = useAnimatedStyle(() => ({ borderRadius: radius.md * raised.get(), borderColor: `rgba(255, 255, 255, ${Math.round(140 * raised.get()) / 1000})` }));
+  const wash = useAnimatedStyle(() => ({ opacity: raised.get() }));
   return (
     <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[styles.lifted, { height: frame.height }, outer]}>
       <Animated.View style={[styles.liftedCard, card]}>
@@ -174,28 +191,37 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
 }
 
 /** Options that keep the song somewhere: shown as their own row of tiles. */
-const keeping: IconName[] = ["add", "playlistAdd", "download", "duplicate"];
+const keeping: IconName[] = ["add", "playlistAdd", "duplicate"];
+/** Options that come after the rest, in a block of their own (below Go to Album and the like). */
+const trailing: IconName[] = ["download"];
+
+type Block = { kind: "hero" | "tiles" | "card"; actions: MenuAction[] };
 
 /**
- * The menu in blocks, as Qobuz's: its first group (playing) as a row of tiles, then the ways to
- * keep it as smaller tiles, then the rest in a rounded card, with anything destructive last.
+ * The menu in blocks: its main action as a full-width button, then its first group (playing) as
+ * a row of tiles, then the ways to keep it as tiles, then the rest in a rounded card, downloads
+ * below that, and anything destructive last.
  */
-function blocks(actions: MenuAction[]) {
+function blocks(actions: MenuAction[]): Block[] {
+  const hero = actions.filter(action => action.primary);
   const groups: MenuAction[][] = [];
-  for (const action of actions) {
+  for (const action of actions.filter(action => !action.primary)) {
     if (action.section || !groups.length) groups.push([]);
     groups[groups.length - 1].push(action);
   }
   const [first, ...rest] = groups;
   const later = rest.flat();
   const keep = later.filter(action => !action.destructive && keeping.includes(action.icon));
-  const out: { kind: "tiles" | "card"; actions: MenuAction[] }[] = [];
+  const out: Block[] = hero.map(action => ({ kind: "hero", actions: [action] }));
   // A menu of one group (a playlist's, say) stays a list; tiles are for the quick choices up top.
   if (rest.length && first.length >= 2 && first.length <= 4) out.push({ kind: "tiles", actions: first });
   else out.push({ kind: "card", actions: first });
   if (keep.length >= 2) out.push({ kind: "tiles", actions: keep });
   const other = later.filter(action => !action.destructive && !(keep.length >= 2 && keep.includes(action)));
-  if (other.length) out.push({ kind: "card", actions: other });
+  const middle = other.filter(action => !trailing.includes(action.icon));
+  const after = other.filter(action => trailing.includes(action.icon));
+  if (middle.length) out.push({ kind: "card", actions: middle });
+  if (after.length) out.push({ kind: "card", actions: after });
   const destructive = later.filter(action => action.destructive);
   if (destructive.length) out.push({ kind: "card", actions: destructive });
   return out;
@@ -211,12 +237,33 @@ function MenuOptions({ actions, close }: { actions: MenuAction[]; close: () => v
   return (
     <SheetScrollView style={styles.options} contentContainerStyle={styles.blocks} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
       {/* Each block follows the sheet up a beat behind the last, so the menu settles rather than appears. */}
-      {blocks(actions).map((block, index) => <Animated.View key={index} entering={appear(index)} style={block.kind === "tiles" ? styles.tiles : styles.card}>
-        {block.kind === "tiles"
+      {blocks(actions).map((block, index) => <Animated.View key={index} entering={appear(index)} style={block.kind === "card" ? styles.card : styles.tiles}>
+        {block.kind === "hero"
+          ? <MenuHero action={block.actions[0]} onPress={() => choose(block.actions[0])} />
+          : block.kind === "tiles"
           ? block.actions.map((action, at) => <MenuTile key={action.label} action={action} wide={at === block.actions.length - 1 && block.actions.length % 2 === 1} onPress={() => choose(action)} />)
           : block.actions.map((action, at) => <MenuItem key={action.label} action={action} rule={at > 0} onPress={() => choose(action)} />)}
       </Animated.View>)}
     </SheetScrollView>
+  );
+}
+
+/** The menu's main action, as the page's own Play button: a full-width pill in ink. */
+function MenuHero({ action, onPress }: { action: MenuAction; onPress: () => void }) {
+  return (
+    <Touchable
+      accessibilityRole="menuitem"
+      accessibilityLabel={action.label}
+      accessibilityState={{ disabled: action.disabled }}
+      disabled={action.disabled}
+      haptic="firm"
+      scale={0.96}
+      onPress={onPress}
+      style={styles.hero}
+    >
+      <Icon name={action.icon} size={16} color={colors.base} optical />
+      <Text style={styles.heroLabel} numberOfLines={1}>{action.label}</Text>
+    </Touchable>
   );
 }
 
@@ -233,7 +280,7 @@ function MenuTile({ action, wide, onPress }: { action: MenuAction; wide: boolean
       onPress={onPress}
       style={[styles.tile, wide && styles.tileWide]}
     >
-      <Icon name={action.icon} size={sizes.icon} color={colors.text} optical />
+      <Icon name={action.icon} size={MENU_ICON} color={colors.text} optical />
       <Text style={styles.tileLabel} numberOfLines={1}>{action.label}</Text>
     </Touchable>
   );
@@ -255,11 +302,16 @@ function MenuItem({ action, rule, onPress }: { action: MenuAction; rule: boolean
       style={styles.item}
     >
       {rule && <View style={styles.rule} />}
-      <Icon name={action.icon} size={sizes.icon} color={tint} optical />
+      <Icon name={action.icon} size={MENU_ICON} color={tint} optical />
       <Text style={[styles.label, { color: tint }]} numberOfLines={1}>{action.label}</Text>
     </Touchable>
   );
 }
+
+/** Menu icons, a touch larger than a list's: each option is a target of its own. */
+const MENU_ICON = 22;
+/** Room either side of an option's content. */
+const INSET = 18;
 
 const appear = (index: number) => FadeInDown.delay(40 + index * 45).springify().damping(springs.settle.damping).stiffness(springs.settle.stiffness).mass(springs.settle.mass);
 
@@ -272,15 +324,19 @@ const styles = StyleSheet.create({
   blocks: { gap: space.md, paddingBottom: space.xs },
   tiles: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
   // Two to a row; an odd last one takes the whole row.
-  tile: { flexBasis: "47%", flexGrow: 1, minHeight: 56, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: 14, borderRadius: radius.md + 2, borderCurve: "continuous", backgroundColor: fill.card },
+  hero: { flexBasis: "100%", flexGrow: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, height: 56, borderRadius: radius.pill, backgroundColor: colors.text },
+  heroLabel: { color: colors.base, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "600" },
+  // Raised a tone above the sheet, with a hairline edge catching the light along the top: surfaces
+  // that sit on the sheet rather than shapes printed on it.
+  tile: { flexBasis: "47%", flexGrow: 1, minHeight: 60, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: INSET, borderRadius: radius.lg + 2, borderCurve: "continuous", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
   tileWide: { flexBasis: "100%" },
-  tileLabel: { flex: 1, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.row, fontWeight: "500" },
-  card: { borderRadius: radius.md + 2, borderCurve: "continuous", overflow: "hidden", backgroundColor: fill.card },
+  tileLabel: { flex: 1, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "500" },
+  card: { borderRadius: radius.lg + 2, borderCurve: "continuous", overflow: "hidden", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
   // Icon and name sit where the tiles' do, so every block lines up down the sheet.
-  item: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 50, paddingHorizontal: 14 },
-  // From the name's edge, as iOS insets a grouped list's separators.
-  rule: { position: "absolute", top: 0, left: 46, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: fill.hairline },
-  label: { flex: 1, fontFamily: fonts.sans, fontSize: textSize.row, fontWeight: "500" },
+  item: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 56, paddingHorizontal: INSET },
+  // From the name's edge, as a grouped list insets its separators.
+  rule: { position: "absolute", top: 0, left: INSET + MENU_ICON + 14, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: fill.hairline },
+  label: { flex: 1, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "500" },
   lifted: { position: "absolute", top: 0, borderCurve: "continuous", shadowColor: colors.pure, shadowRadius: 32, shadowOffset: { width: 0, height: 18 } },
   liftedCard: { flex: 1, overflow: "hidden", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
   liftedWash: { backgroundColor: fill.faint },
