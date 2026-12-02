@@ -18,7 +18,7 @@ import { ReorderRow, moved, rowKeys, useOptimisticOrder, useReorder, type RowReo
 import type { Swipes } from "../shell/SwipeRow";
 import { useSettled } from "../shell/chrome";
 import { CardArt } from "./Cards";
-import { Field } from "../DesignControls";
+import { FilterField } from "../shell/FilterField";
 import { filterTerms, trackMatches } from "../../../desktop/src/utils/trackFilter";
 
 const AnimatedFlatList = Animated.createAnimatedComponent(FlatList<Track>);
@@ -149,8 +149,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
           <Icon name="more" rotation={90} size={18} />
         </Touchable>}
       </View>
-      {kept.length > 0 && <Field value={query} onChangeText={setQuery} placeholder="Filter songs" accessibilityLabel="Filter songs on this page"
-        autoCorrect={false} autoCapitalize="none" clearButtonMode="while-editing" returnKeyType="search" style={styles.filter} />}
+      {kept.length > 0 && <View style={styles.filter}><FilterField value={query} onChangeText={setQuery} placeholder={`Filter ${kept.length} ${kept.length === 1 ? "song" : "songs"}`} accessibilityLabel="Filter songs on this page" /></View>}
       {header}
       {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       {loading && !shown.length && <ActivityIndicator color={colors.muted} style={styles.loading} />}
@@ -220,7 +219,7 @@ const styles = StyleSheet.create({
   shuffleLabel: { color: colors.text, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.row },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 20, paddingHorizontal: 8, paddingVertical: 6 },
   loading: { paddingVertical: 32 },
-  filter: { marginHorizontal: 8, marginBottom: 10 },
+  filter: { marginHorizontal: 8, marginTop: 4, marginBottom: 12 },
   empty: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: 20, paddingVertical: 24, paddingHorizontal: 8, textAlign: "center" },
 });
 

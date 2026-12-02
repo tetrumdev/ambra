@@ -1,4 +1,4 @@
-import { createContext, useCallback, useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Animated, { FadeInDown, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -7,11 +7,13 @@ import type { Track } from "../client";
 import { Icon, type IconName } from "../Icons";
 import { Sheet, SheetScrollView, type SheetMotion } from "../Sheet";
 import { colors, fill, fonts, radius, space, springs, textSize } from "../theme";
-import { Touchable, type Anchor, type Frame } from "../Touchable";
+import { Touchable, type Anchor, type Frame, type RowLeave } from "../Touchable";
 import { morphY, useFluid } from "./fluid";
 
 export type MenuAction = {
-  label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => void; section?: boolean;
+  label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => unknown; section?: boolean;
+  /** Takes the song out of the list it was opened from: its row flies off once the menu has gone. */
+  removes?: boolean;
   /** The main thing to do: a full-width button above everything else. */
   primary?: boolean;
 };
@@ -70,6 +72,8 @@ export function useLiftSource() {
  * step out of the list while its lifted copy floats above the menu.
  */
 export const LiftMark = createContext<((frame: Frame) => Frame) | null>(null);
+/** Where a row inside a ReorderRow leaves how to take it away, for menus its hold opens. */
+export const RowRemoval = createContext<{ current: RowLeave | null } | null>(null);
 export const menuOpen = () => current !== null;
 export function subscribeMenu(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 
@@ -89,9 +93,12 @@ function MenuSheet({ request, onClosed }: { request: MenuRequest; onClosed: () =
   const title = track?.name ?? request.title;
   const subtitle = track ? [track.artist, track.album].filter(Boolean).join("  ·  ") : request.subtitle;
   const { lifted } = request;
+  /** A removal chosen from a lifted row: the row goes once the menu has set it back in its place. */
+  const removal = useRef<MenuAction | null>(null);
+  const leave = lifted?.frame.leave;
   return (
     // A held song floats above its menu, so it is the heading; the sheet keeps room for it.
-    <Sheet label={title ? `Options for ${title}` : "Options"} onClose={onClosed} recede={!lifted}
+    <Sheet label={title ? `Options for ${title}` : "Options"} onClose={() => { onClosed(); if (removal.current && leave) leave(removal.current.run); }} recede={!lifted}
       behind={lifted ? motion => <LiftedRow frame={lifted.frame} motion={motion}>{lifted.node}</LiftedRow> : undefined}
       reserve={lifted ? lifted.frame.height + space.lg + space.sm : 0}
       grip={!lifted && title ? <View style={styles.heading}>
@@ -101,7 +108,7 @@ function MenuSheet({ request, onClosed }: { request: MenuRequest; onClosed: () =
           {subtitle ? <Text numberOfLines={1} style={styles.subtitle}>{subtitle}</Text> : null}
         </View>
       </View> : undefined}>
-      {close => <MenuOptions actions={request.actions} close={close} />}
+      {close => <MenuOptions actions={request.actions} close={close} onRemove={leave ? action => { removal.current = action; } : undefined} />}
     </Sheet>
   );
 }
@@ -227,13 +234,17 @@ function blocks(actions: MenuAction[]): Block[] {
   return out;
 }
 
-function MenuOptions({ actions, close }: { actions: MenuAction[]; close: () => void }) {
+function MenuOptions({ actions, close, onRemove }: { actions: MenuAction[]; close: () => void; onRemove?: (action: MenuAction) => void }) {
   useEffect(() => {
     dismiss = () => close();
     return () => { dismiss = null; };
   }, [close]);
   // The choice runs as the sheet falls, so its result (a sheet, a page) arrives right after.
-  const choose = (action: MenuAction) => { close(); setTimeout(action.run, 90); };
+  const choose = (action: MenuAction) => {
+    if (action.removes && onRemove) { onRemove(action); close(); return; }
+    close();
+    setTimeout(action.run, 90);
+  };
   return (
     <SheetScrollView style={styles.options} contentContainerStyle={styles.blocks} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
       {/* Each block follows the sheet up a beat behind the last, so the menu settles rather than appears. */}

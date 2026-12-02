@@ -10,8 +10,8 @@ import { editUpcoming, removeHistory, replayHistory } from "./queueModel";
 import { openMenu } from "./shell/ContextMenu";
 import { Sheet, SheetFlatList } from "./Sheet";
 import { colors, fonts, glass, haptic, radius, space, textSize } from "./theme";
-import { Touchable, type Frame } from "./Touchable";
-import { TrackRow, ROW_HEIGHT, type Bound } from "./TrackRow";
+import { Touchable, type Frame, type RowLeave } from "./Touchable";
+import { LeavingRows, TrackRow, ROW_HEIGHT, type Bound } from "./TrackRow";
 import { ReorderRow, moved, rowKeys, useReorder, type RowReorder } from "./reorder";
 import type { Swipes } from "./shell/SwipeRow";
 
@@ -47,16 +47,18 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
   const latest = useRef(view);
   useLayoutEffect(() => { latest.current = view; });
 
+  /** Resolves to whether it worked, so a row taken away at once can come back if not. */
   const perform = useCallback((work: () => Promise<void>) => {
     setError(null);
-    void work().catch(reason => {
+    return work().then(() => true, reason => {
       haptic.error();
       setError(message(reason, "Couldn't update the queue."));
+      return false;
     });
   }, []);
   const edit = useCallback((index: number, action: "play" | "next" | "remove") => {
     const expected = latest.current?.queueRevision ?? 0;
-    perform(() => changeQueue((queue, revision) => editUpcoming(queue, revision, expected, index, action), action === "play"));
+    return perform(() => changeQueue((queue, revision) => editUpcoming(queue, revision, expected, index, action), action === "play"));
   }, [perform]);
   const onPress = useCallback((index: number) => edit(index, "play"), [edit]);
   const onMore = useCallback((index: number, frame: Frame) => {
@@ -64,7 +66,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
     if (!track) return;
     openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: [
       { label: "Play Next", icon: "playNext", run: () => edit(index, "next") },
-      { label: "Remove from Queue", icon: "remove", destructive: true, run: () => edit(index, "remove") },
+      { label: "Remove from Queue", icon: "remove", destructive: true, removes: true, run: () => edit(index, "remove") },
     ] });
   }, [byId, edit]);
   const swipes = useCallback((index: number): Swipes => ({
@@ -77,12 +79,35 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
   const replay = (historyId: string) => perform(() => changeQueue(queue => replayHistory(queue, historyId), true));
   const forget = (historyId: string) => perform(() => changeQueue(queue => removeHistory(queue, historyId)));
   const toggle = useCallback(() => perform(() => command(latest.current?.playing ? "pause" : "play")), [perform]);
+  /** The upcoming rows mounted now, and where the list is scrolled, so Clear can send off the ones in view. */
+  const rows = useRef(new Map<number, RowLeave>()).current;
+  const offset = useRef(0);
+  const [clearing, setClearing] = useState(false);
+  /**
+   * The songs in view fly off one after another, top to bottom, the list held still meanwhile;
+   * then the queue is cleared. If that fails, they come back.
+   */
   const clear = () => {
     const expected = view?.queueRevision;
-    perform(() => changeQueue((queue, revision) => {
-      if (revision !== expected) throw new Error("The queue changed. Please try again.");
-      return { ...queue, upcoming: [] };
-    }));
+    const first = Math.floor((offset.current - header) / ROW_HEIGHT);
+    const last = Math.ceil((offset.current + viewport - header) / ROW_HEIGHT);
+    let done = (_ok: boolean) => {};
+    const outcome = new Promise<boolean>(resolve => { done = resolve; });
+    let longest = 0;
+    for (const [index, leave] of rows) {
+      const step = index - Math.max(0, first);
+      const delay = index > last || step < 0 ? 0 : step * 45;
+      longest = Math.max(longest, delay);
+      if (delay || step === 0) setTimeout(() => haptic.tick(), delay);
+      leave(() => outcome, { fold: false, delay });
+    }
+    setClearing(true);
+    setTimeout(() => {
+      void perform(() => changeQueue((queue, revision) => {
+        if (revision !== expected) throw new Error("The queue changed. Please try again.");
+        return { ...queue, upcoming: [] };
+      })).then(ok => { done(ok); setClearing(false); });
+    }, longest + 260);
   };
   const list = useRef<FlatList<unknown>>(null);
   const reorder = useReorder({
@@ -107,7 +132,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
   const rowReorder = useMemo(() => ({ from, to, controller, ripple }), [from, to, controller, ripple]);
   // Stable, so a session update (a position report, many a second) redraws no rows at all.
   const renderItem = useCallback(({ item, index }: { item: QueueItem; index: number }) =>
-    <QueueRow track={byId.get(item.globalTrackId)} index={index} reorder={rowReorder} onPress={onPress} onMenu={onMore} swipes={swipes} />,
+    <LeavingRows.Provider value={rows}><QueueRow track={byId.get(item.globalTrackId)} index={index} reorder={rowReorder} onPress={onPress} onMenu={onMore} swipes={swipes} /></LeavingRows.Provider>,
   [byId, rowReorder, onPress, onMore, swipes]);
 
   const scroll = useAnimatedValue(0);
@@ -130,7 +155,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
           <Text style={styles.title}>Queue</Text>
           <Text style={styles.subtitle} numberOfLines={1}>{view?.output?.deviceName ?? "No output selected"}</Text>
         </View>
-        {upcoming.length > 0 && <Touchable accessibilityRole="button" accessibilityLabel="Clear upcoming songs" haptic="warning" scale={0.9} onPress={clear} style={styles.clear}><Text style={styles.clearLabel}>Clear</Text></Touchable>}
+        {upcoming.length > 0 && <Touchable accessibilityRole="button" accessibilityLabel="Clear upcoming songs" haptic="warning" scale={0.9} disabled={clearing} onPress={clear} style={styles.clear}><Text style={styles.clearLabel}>Clear</Text></Touchable>}
       </View>}
     >
       {() => <WhenSettled>{settled => <View style={[styles.list, { marginBottom: -foot }]} {...reorder.containerProps}>
@@ -140,7 +165,8 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
           ref={list as never}
           scrollsToTop={false}
           {...reorder.listProps}
-          onScroll={event => { reorder.listProps.onScroll(event); scroll.setValue(event.nativeEvent.contentOffset.y); }}
+          onScroll={event => { reorder.listProps.onScroll(event); offset.current = event.nativeEvent.contentOffset.y; scroll.setValue(offset.current); }}
+          scrollEnabled={reorder.listProps.scrollEnabled && !clearing}
           onLayout={event => setViewport(event.nativeEvent.layout.height)}
           showsVerticalScrollIndicator={false}
           // Runs on under the home indicator, so the last song can scroll clear of the fade.
@@ -165,7 +191,7 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
               return <TrackRow key={entry.historyId} track={track} index={index} active={false} playing={false} onPress={() => replay(entry.historyId)}
                 onMenu={(_, frame) => openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: [
                   { label: "Play Again", icon: "skip", run: () => replay(entry.historyId) },
-                  { label: "Remove from History", icon: "remove", destructive: true, run: () => forget(entry.historyId) },
+                  { label: "Remove from History", icon: "remove", destructive: true, removes: true, run: () => forget(entry.historyId) },
                 ] })} />;
             })}
             <Text style={styles.section}>Now Playing</Text>
