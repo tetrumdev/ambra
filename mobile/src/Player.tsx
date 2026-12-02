@@ -331,11 +331,12 @@ function GhostStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripGh
 }
 
 /** One song's title and artist, travelling with its cover on the strip. */
-function StripText({ song, k, pos, frame, lyrics, laid, place, mini, step, veil, width }: {
-  song: Track | null; k: number; pos: SharedValue<number>; frame: SharedValue<TextFrame>; lyrics: SharedValue<number>;
+function StripText({ song, k, pos, active, frame, lyrics, laid, place, mini, step, veil, width }: {
+  song: Track | null; k: number; pos: SharedValue<number>; active: SharedValue<number>; frame: SharedValue<TextFrame>; lyrics: SharedValue<number>;
   laid: number; place: TextPlacer; mini: number; step: number; veil: SharedValue<number>; width: number;
 }) {
   const style = useAnimatedStyle(() => {
+    if (!active.get()) return { opacity: 0 };
     const f = frame.get();
     const placed = place(f, lyrics.get(), laid, (k - pos.get()) * (f.expansion < 0.5 ? mini : step)) as { opacity: number };
     return k === 0 ? { ...placed, opacity: placed.opacity * veil.get() } : placed;
@@ -355,12 +356,15 @@ function ModeText({ laid, unit = 1, frame, lyrics, pos, veil, lag, place, mini, 
 }) {
   const style = useAnimatedStyle(() => {
     const f = frame.get();
+    const wanted = f.textHeader ? 2 : f.textExpanded ? 1 : 0;
+    const v = veil.get();
+    if (laid !== wanted || f.textOpacity <= 0 || v >= 1) return { opacity: 0 };
     // Trails the surface a little as it moves, settling once open.
     const open = Math.min(1, Math.max(0, (f.expansion - 0.15) / 0.5));
     const trail = Math.max(-40, Math.min(40, lag.get() * 0.3 * 0.8)) * open;
     const placed = place(f, lyrics.get(), laid, -pos.get() * (f.expansion < 0.5 ? mini : step), trail) as { opacity: number; transform: Record<string, number>[] };
     const transform = unit === 1 ? placed.transform : placed.transform.map(step => "scale" in step ? { scale: step.scale / unit } : step);
-    return { ...placed, transform, opacity: placed.opacity * (1 - veil.get()) };
+    return { ...placed, transform, opacity: placed.opacity * (1 - v) };
   });
   return <Animated.View pointerEvents="none" accessibilityElementsHidden={!accessible} importantForAccessibility={accessible ? "auto" : "no-hide-descendants"} style={[styles.info, { width }, style]}>
     {children}
@@ -875,30 +879,77 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     const open = Math.min(1, Math.max(0, (frame.get().expansion - 0.15) / 0.5));
     return Math.max(-40, Math.min(40, lag.get() * 0.3 * amount)) * open;
   };
-  const surfaceStyle = useAnimatedStyle(() => {
+  // Pure transforms and uniform radii: animating left/top/width/height ran Yoga every frame, and
+  // uneven top/bottom radii made iOS Fabric build CAShapeLayer masks (offscreen passes growing with
+  // surface height) plus CPU border bitmaps every frame. Two fixed-size views clip top and bottom
+  // with uniform hardware cornerRadius; the content uses two rectangular clips (hardware scissor).
+  const bgBottomClipStyle = useAnimatedStyle(() => {
     const f = frame.get();
-    const corner = (18 + (screenCornerRadius - 18) * f.expansion) * morphSheet(lift.get(), 1).corner;
     return {
-      left: f.left, top: f.top, width: f.width, height: f.height,
-      borderTopLeftRadius: corner, borderTopRightRadius: corner,
-      borderBottomLeftRadius: 18 * (1 - f.expansion), borderBottomRightRadius: 18 * (1 - f.expansion),
+      borderRadius: 18 * (1 - f.expansion),
+      transform: [
+        { translateY: f.top + f.height - height },
+        { scaleX: (f.width / Math.max(1, width)) * morphSheet(lift.get(), 1).scaleX },
+      ],
     };
   });
-  const backgroundStyle = useAnimatedStyle(() => {
-    const p = frame.get().expansion;
+  const bgCardStyle = useAnimatedStyle(() => {
+    const f = frame.get();
+    const p = f.expansion;
+    const corner = (18 + (screenCornerRadius - 18) * p) * morphSheet(lift.get(), 1).corner;
     // A frosted lift off the page in the mini-player, its hairline giving it an edge; opaque
     // black soon after it starts to open, under the swirl.
     // Rounded: a spring creeping toward 1 makes numbers like 1.2e-8, which aren't valid in a
     // color string and crashed the native side.
     const level = Math.round(40 * (1 - p));
     const alpha = Math.round(1000 * Math.min(1, MINI_ALPHA + 4 * p)) / 1000;
+    const miniFade = Math.max(0, 1 - p / 0.16);
+    const borderAlpha = Math.round(140 * (1 - p) * (1 - miniFade)) / 1000;
     return {
+      borderRadius: corner,
       backgroundColor: `rgba(${level}, ${level}, ${level}, ${alpha})`,
-      borderColor: `rgba(255, 255, 255, ${Math.round(140 * (1 - p)) / 1000})`,
-      transform: [{ scaleX: morphSheet(lift.get(), 1).scaleX }],
+      borderColor: `rgba(255, 255, 255, ${borderAlpha})`,
+      transform: [{ translateY: height - f.height }],
     };
   });
+  // Kept at mini-player size and scaled only while visible (p < 0.16), so BlurView never resizes
+  // to full screen during open/close.
+  const miniGlassStyle = useAnimatedStyle(() => {
+    const f = frame.get();
+    if (f.expansion >= 0.16) return { opacity: 0 };
+    const opacity = 1 - f.expansion / 0.16;
+    const baseWidth = Math.max(1, width - 16);
+    const sx = (f.width / baseWidth) * morphSheet(lift.get(), 1).scaleX;
+    const sy = f.height / MINI_HEIGHT;
+    return {
+      opacity,
+      transform: [
+        { translateX: (width - baseWidth * sx) / 2 },
+        { translateY: f.top },
+        { scaleX: sx },
+        { scaleY: sy },
+      ],
+    };
+  });
+  // Two fixed-size rectangular clips intersect to [f.left, f.left + f.width] x [f.top, f.top + f.height]
+  // for both rendering and hit-testing, with zero layout passes and zero rounded-mask offscreen passes.
+  const surfaceTopClipStyle = useAnimatedStyle(() => {
+    const f = frame.get();
+    return { transform: [{ translateX: f.left }, { translateY: f.top }] };
+  });
+  const surfaceBottomClipStyle = useAnimatedStyle(() => {
+    const f = frame.get();
+    return { transform: [{ translateX: -2 * f.left }, { translateY: f.height - height }] };
+  });
+  const surfaceContentStyle = useAnimatedStyle(() => {
+    const f = frame.get();
+    return { transform: [{ translateX: 2 * f.left }, { translateY: height - f.height }] };
+  });
   // Transforms only: moving or resizing with left/top would lay the player out again every frame.
+  // The size apart from the motion, so it's written only when the player comes to rest or leaves
+  // it: a size in a style that runs every frame lays the whole player out again every frame.
+  const artRest = useSharedValue(!startExpanded);
+  useAnimatedReaction(() => atRest(frame.get()), (rest, before) => { if (rest !== before) artRest.set(rest); });
   const artStyle = useAnimatedStyle(() => {
     const f = frame.get();
     const reach = f.expansion < 0.5 ? width - 16 : carouselStep;
@@ -906,22 +957,35 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     // At rest small, drawn at its real size rather than scaled down: a scaled-down cover went
     // coarse on iOS whenever the app behind a sheet was transformed at all. The size changes
     // only there, never frame by frame.
-    const rest = atRest(f);
     return {
       opacity: 1 - skipVeil.get(),
-      width: rest ? f.artSize : layout.coverSize,
-      height: rest ? f.artSize : layout.coverSize,
-      transform: [{ translateX: f.artLeft - skipPos.get() * reach }, { translateY: f.artTop }, { scale: rest ? 1 : f.artScale }],
+      transform: [{ translateX: f.artLeft - skipPos.get() * reach }, { translateY: f.artTop }, { scale: artRest.get() ? 1 : f.artScale }],
     };
+  });
+  const artSizeStyle = useAnimatedStyle(() => {
+    const size = artRest.get() ? MINI_ART_SIZE : layout.coverSize;
+    return { width: size, height: size };
   });
   // The corner follows the cover's size changes but not the pause shrink, so play/pause only moves a transform.
   const artCornerStyle = useAnimatedStyle(() => {
     const f = playerFrame(layout, expansion.get(), 1, lyricsMode.get());
-    return { borderRadius: atRest(f) ? f.artRadius : f.artRadius / f.artScale };
+    return { borderRadius: artRest.get() ? f.artRadius : f.artRadius / f.artScale };
   });
   // The strip's covers, either side of the open player's cover.
   const carouselStyle = useAnimatedStyle(() => ({ opacity: frame.get().expansion > 0.98 && skipActive.get() ? 1 : 0 }));
-  const glowStyle = useAnimatedStyle(() => ({ opacity: skipGlow.get() }));
+  // Only at rest open: the glow's wide soft shadows are drawn again every frame the cover changes
+  // size, and that cost grows with the cover; past about half open it dropped frames. Its corner
+  // follows only lyricsMode so changing expansion never rebuilds its native boxShadow layers.
+  const glowRest = useSharedValue(startExpanded ? 1 : 0);
+  useAnimatedReaction(() => frame.get().expansion > 0.999, (rest, before) => {
+    if (rest !== before) glowRest.set(rest ? withTiming(1, { duration: 220 }) : 0);
+  });
+  const glowStyle = useAnimatedStyle(() => ({ opacity: skipGlow.get() * glowRest.get() }));
+  const glowCornerStyle = useAnimatedStyle(() => {
+    const l = lyricsMode.get();
+    const scale = 1 + (56 / layout.coverSize - 1) * l;
+    return { borderRadius: (15 + (8 - 15) * l) / scale };
+  });
   // The text is laid out at the open player's size and scaled, so its size follows the
   // transition continuously. Its layout width changes only between placements, while invisible.
   // The song's text travels with its cover, and the neighbours' text with theirs, fading in as it
@@ -942,18 +1006,38 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   // Each placement has its own copy of the text, laid out once at its width; the motion shows
   // whichever it is in. Switching one copy's layout mid-motion re-rendered the whole player (a
   // stutter) and hid the text until that render landed.
+  const stripMode: TextMode = expanded ? "expanded" : "mini";
   const textWidth = (mode: TextMode) => (mode === "mini" ? width - 16 - 66 - 96 : mode === "header" ? width - 130 : width - 60) / TEXT_SCALE[mode];
-  const detailStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(frame.get().expansion, [0.35, 0.85], [0, 1], "clamp"),
-    transform: [{ translateY: 24 * (1 - frame.get().expansion) - pull.get() * 0.35 + trail(1) }],
-  }));
+  // Applied per non-overlapping control group instead of the full-screen details wrapper: fading a
+  // full-screen container triggers an iOS group-opacity offscreen pass over the entire window while
+  // 0 < opacity < 1 (from expansion 0.35 to 0.85).
+  const detailMotion = useDerivedValue(() => {
+    const p = frame.get().expansion;
+    const opacity = interpolate(p, [0.35, 0.85], [0, 1], "clamp");
+    return {
+      opacity,
+      y: opacity > 0 ? 24 * (1 - p) - pull.get() * 0.35 + trail(1) : 0,
+    };
+  });
+  const detailItemStyle = useAnimatedStyle(() => {
+    const { opacity, y } = detailMotion.get();
+    return opacity > 0 ? { opacity, transform: [{ translateY: y }] } : { opacity: 0 };
+  });
   const pullHintStyle = useAnimatedStyle(() => ({
     opacity: interpolate(pull.get(), [12, PULL_FOR_QUEUE], [0, 1], "clamp"),
     transform: [{ translateY: -pull.get() * 0.5 }, { scale: interpolate(pull.get(), [PULL_FOR_QUEUE - 8, PULL_FOR_QUEUE + 8], [1, 1.08], "clamp") }],
   }));
   const lyricsStyle = useAnimatedStyle(() => ({ opacity: interpolate(expansion.get(), [0.7, 1], [0, 1], "clamp") * interpolate(lyricsMode.get(), [0.35, 1], [0, 1], "clamp") }));
-  const progressStyle = useAnimatedStyle(() => ({ transform: [{ translateY: (layout.lyricsProgressTop - layout.progressTop) * lyricsMode.get() }] }));
-  const controlsStyle = useAnimatedStyle(() => ({ transform: [{ translateY: (layout.lyricsControlsTop - layout.controlsTop) * lyricsMode.get() }] }));
+  const progressStyle = useAnimatedStyle(() => {
+    const { opacity, y } = detailMotion.get();
+    if (opacity <= 0) return { opacity: 0 };
+    return { opacity, transform: [{ translateY: y + (layout.lyricsProgressTop - layout.progressTop) * lyricsMode.get() }] };
+  });
+  const controlsStyle = useAnimatedStyle(() => {
+    const { opacity, y } = detailMotion.get();
+    if (opacity <= 0) return { opacity: 0 };
+    return { opacity, transform: [{ translateY: y + (layout.lyricsControlsTop - layout.controlsTop) * lyricsMode.get() }] };
+  });
   const miniStyle = useAnimatedStyle(() => ({ opacity: interpolate(frame.get().expansion, [0, 0.16], [1, 0], "clamp") }));
   const dockStyle = useAnimatedStyle(() => ({
     opacity: interpolate(frame.get().expansion, [0, 0.4], [1, 0], "clamp"),
@@ -1029,26 +1113,29 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
           </Animated.View>
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, shadeStyle]} />
         </Animated.View>
-        <Animated.View pointerEvents="none" style={[styles.surface, styles.surfaceBackground, surfaceStyle, backgroundStyle]}>
-          {/* Frosted like the dock under it while small; gone well before the player is open. */}
-          {!restingOpen && <Animated.View style={[StyleSheet.absoluteFill, miniStyle]}>
-            <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={55} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" />
-            <MiniProgress view={view} duration={duration} shown={!expanded} width={width - 16} pos={skipPos} />
-          </Animated.View>}
+        <Animated.View pointerEvents="none" style={[styles.surface, { width, height }, bgBottomClipStyle]}>
+          <Animated.View style={[styles.surface, styles.surfaceBackground, { width, height }, bgCardStyle]} />
         </Animated.View>
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderTopLeftRadius: screenCornerRadius, borderTopRightRadius: screenCornerRadius, overflow: "hidden" }, swirlStyle]}>
+        {/* Frosted like the dock under it while small; fixed at mini height and faded out by 0.16. */}
+        <Animated.View pointerEvents="none" style={[styles.miniGlass, { width: width - 16 }, miniGlassStyle]}>
+          {!restingOpen && <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={55} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" />}
+          <MiniProgress view={view} duration={duration} shown={!expanded} width={width - 16} pos={skipPos} />
+        </Animated.View>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, insets.bottom > 0 ? { borderRadius: screenCornerRadius, borderCurve: "continuous", overflow: "hidden" } : { borderTopLeftRadius: screenCornerRadius, borderTopRightRadius: screenCornerRadius, overflow: "hidden" }, swirlStyle]}>
           {/* Darkened like the desktop lyrics view, and more behind the white controls. */}
-          <Swirl track={track} playing={playing && restingOpen && !covered} darkened />
+          <Swirl track={track} playing={playing && restingOpen && !covered} still={!restingOpen} darkened />
         </Animated.View>
-        <GestureDetector gesture={pan}>
-          <Animated.View collapsable={false} style={[styles.surface, surfaceStyle]} onAccessibilityEscape={expanded ? closePlayer : undefined}>
+        <Animated.View pointerEvents="box-none" style={[styles.surfaceClip, { width, height }, surfaceTopClipStyle]}>
+          <Animated.View pointerEvents="box-none" style={[styles.surfaceClip, { width, height }, surfaceBottomClipStyle]}>
+            <GestureDetector gesture={pan}>
+              <Animated.View collapsable={false} style={[styles.surfaceContent, { width, height }, surfaceContentStyle]} onAccessibilityEscape={expanded ? closePlayer : undefined}>
             {/* Mini-player swipes reveal the neighbouring songs beside it. */}
             {!restingOpen && <GhostStrip strip={strip} pos={skipPos} width={width - 16} veil={skipVeil} />}
             {expanded && !lyricsOpen && <Animated.View pointerEvents="none" style={[styles.carousel, { top: layout.coverTop }, carouselStyle]}>
               <CoverStrip strip={strip} pos={skipPos} step={carouselStep} left={layout.coverLeft} size={layout.coverSize} scale={coverScale} veil={skipVeil} />
             </Animated.View>}
-            <Animated.View pointerEvents="none" accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.cover, artStyle, !track && styles.coverEmpty]}>
-              <AlbumCover track={shownTrack} size={layout.coverSize} travel={expanded ? layout.coverSize : MINI_ART_SIZE} direction={skipDirection} cornerStyle={artCornerStyle} instant={coverInstant} onShown={coverShown} glowStyle={glowStyle} />
+            <Animated.View pointerEvents="none" accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.cover, artSizeStyle, artStyle, !track && styles.coverEmpty]}>
+              <AlbumCover track={shownTrack} size={layout.coverSize} travel={expanded ? layout.coverSize : MINI_ART_SIZE} direction={skipDirection} cornerStyle={artCornerStyle} glowCornerStyle={glowCornerStyle} instant={coverInstant} onShown={coverShown} glowStyle={glowStyle} />
             </Animated.View>
             {TEXT_MODES.map((mode, laid) => {
               // The small player's copy is set at its real size, so at rest it isn't scaled at all:
@@ -1061,22 +1148,25 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
                 <SongText style={[styles.artist, small && styles.miniArtist, shownError && !expanded && { color: colors.error }]} direction={skipDirection} instant={coverInstant}>{shownArtist}</SongText>
               </ModeText>;
             })}
-            {TEXT_MODES.map((mode, laid) => <TextStrip key={mode} strip={strip} pos={skipPos} frame={frame} lyrics={lyricsMode} laid={laid} place={textFrame} mini={width - 16} step={carouselStep} veil={skipVeil} width={textWidth(mode)} />)}
+            {/* Only the placement a swipe can happen in: each copy is restyled every frame of an open or close. */}
+            <TextStrip key={stripMode} strip={strip} pos={skipPos} active={skipActive} frame={frame} lyrics={lyricsMode} laid={TEXT_MODES.indexOf(stripMode)} place={textFrame} mini={width - 16} step={carouselStep} veil={skipVeil} width={textWidth(stripMode)} />
             <Animated.View pointerEvents={expanded && lyricsOpen ? "auto" : "none"} accessibilityElementsHidden={!expanded || !lyricsOpen} importantForAccessibility={expanded && lyricsOpen ? "auto" : "no-hide-descendants"} style={[styles.lyrics, { top: layout.lyricsTop, width, height: layout.lyricsHeight }, lyricsStyle]}>
               {lyricsBuilt && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && !covered} height={layout.lyricsHeight} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
             </Animated.View>
-            <Animated.View pointerEvents={expanded ? "box-none" : "none"} accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.details, { width, height }, detailStyle]}>
+            <View pointerEvents={expanded ? "box-none" : "none"} accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.details, { width, height }]}>
               {/* The cover itself: tap to play or pause, swipe to skip, hold for the song's menu. */}
               {!lyricsOpen && <GestureDetector gesture={coverGestures}>
                 <View collapsable={false} accessible accessibilityRole="button" accessibilityLabel={playing ? "Pause" : "Play"} accessibilityHint="Swipe left or right to skip. Hold for options."
                   onAccessibilityTap={toggle} style={[styles.coverTouch, { left: layout.coverLeft, top: layout.coverTop, width: layout.coverSize, height: layout.coverSize }]} />
               </GestureDetector>}
-              <Touchable accessibilityRole="button" accessibilityLabel="Open settings" scale={0.85} onPress={() => pushFromPlayer({ kind: "settings" })} style={[styles.settingsButton, { top: insets.top }]}><Icon name="settings" size={20} color={colors.secondary} /></Touchable>
+              <Animated.View style={[styles.settingsButton, { top: insets.top }, detailItemStyle]}>
+                <Touchable accessibilityRole="button" accessibilityLabel="Open settings" scale={0.85} onPress={() => pushFromPlayer({ kind: "settings" })} style={styles.footerButton}><Icon name="settings" size={20} color={colors.secondary} /></Touchable>
+              </Animated.View>
               <GestureDetector gesture={headerPan}>
                 {/* In lyrics, the whole band above them closes the player; the lyrics themselves scroll. */}
-                <View collapsable={false} style={lyricsOpen ? [styles.closeBand, { height: layout.lyricsTop, paddingTop: insets.top }] : [styles.collapseGesture, { top: insets.top }]}>
+                <Animated.View collapsable={false} style={[lyricsOpen ? [styles.closeBand, { height: layout.lyricsTop, paddingTop: insets.top }] : [styles.collapseGesture, { top: insets.top }], detailItemStyle]}>
                   <Touchable accessibilityRole="button" accessibilityLabel="Close player" accessibilityHint="You can also swipe down" haptic="tap" scale={0.85} onPress={closePlayer} style={styles.collapse}><View style={styles.grabHandle} /></Touchable>
-                </View>
+                </Animated.View>
               </GestureDetector>
               <Animated.View style={[styles.progress, { top: layout.progressTop, width: width - 60 }, progressStyle]}>
                 <LiveProgress view={view} duration={duration} active={expanded} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />
@@ -1084,7 +1174,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
               <Animated.View style={[styles.controls, { top: layout.controlsTop, width }, controlsStyle]}>
                 <Controls playing={playing} disabled={disabled} onPrevious={() => send("previous")} onToggle={toggle} onNext={() => send("next")} />
               </Animated.View>
-              <View style={[styles.footer, { bottom: insets.bottom + 8 }]}>
+              <Animated.View style={[styles.footer, { bottom: insets.bottom + 8 }, detailItemStyle]}>
                 <View style={styles.footerText}>
                   <Touchable accessibilityRole="button" accessibilityLabel={`Change audio output, currently ${outputName ?? "none selected"}`} scale={0.92} onPress={() => setOutputOpen(true)} style={styles.outputButton}>
                     <Icon name="output" size={14} color={view?.output ? colors.text : colors.muted} />
@@ -1094,14 +1184,14 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
                 </View>
                 <Touchable accessibilityRole="button" accessibilityLabel={lyricsOpen ? "Show artwork" : "Show lyrics"} accessibilityState={{ selected: lyricsOpen }} disabled={!track} scale={0.85} onPress={() => setLyricsOpen(value => !value)} style={[styles.footerButton, lyricsOpen && styles.lyricsSelected]}><Icon name="lyrics" size={22} /></Touchable>
                 <Touchable accessibilityRole="button" accessibilityLabel="Open queue" accessibilityHint="Or pull the player up" scale={0.85} onPress={openQueue} style={styles.footerButton}><Icon name="queue" size={22} /></Touchable>
-              </View>
-            </Animated.View>
+              </Animated.View>
+            </View>
             <Animated.View pointerEvents="none" style={[styles.pullHint, { bottom: insets.bottom + 70 }, pullHintStyle]}>
               {Platform.OS === "ios" && <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={45} />}
               <Icon name="queue" size={14} />
               <Text style={styles.pullHintText}>Release for Up Next{nextTrack ? `: ${nextTrack.name}` : ""}</Text>
             </Animated.View>
-            <Animated.View pointerEvents={expanded ? "none" : "box-none"} accessibilityElementsHidden={expanded} importantForAccessibility={expanded ? "no-hide-descendants" : "auto"} style={[styles.mini, miniStyle]}>
+            <Animated.View pointerEvents={expanded ? "none" : "box-none"} accessibilityElementsHidden={expanded} importantForAccessibility={expanded ? "no-hide-descendants" : "auto"} style={[styles.mini, { width: width - 16 }, miniStyle]}>
               <GestureDetector gesture={miniSkip}>
                 <View collapsable={false} style={styles.miniTrack}>
                   <Touchable accessibilityRole="button" accessibilityLabel={`Open player${track ? `: ${track.name}, ${track.artist}` : ""}`} accessibilityHint="Swipe up to open, sideways to skip" scale={0.98} haptic="soft" onPress={openPlayer} style={StyleSheet.absoluteFill}><View /></Touchable>
@@ -1110,8 +1200,10 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
               <Touchable accessibilityRole="button" accessibilityLabel={`Change audio output, currently ${outputName ?? "none selected"}`} haptic="select" scale={0.8} onPress={() => setOutputOpen(true)} style={styles.miniButton}><Icon name="output" size={16} color={view?.output ? colors.secondary : colors.muted} /></Touchable>
               <PlayPauseButton playing={playing} disabled={disabled} size={17} onToggle={toggle} />
             </Animated.View>
+              </Animated.View>
+            </GestureDetector>
           </Animated.View>
-        </GestureDetector>
+        </Animated.View>
       </Animated.View>
       <QueueHost view={view} openerRef={queueOpener} onCovered={setQueueOpen} />
       {outputOpen && <OutputPicker view={view} onClose={closeOutput} />}
@@ -1133,8 +1225,11 @@ const styles = StyleSheet.create({
   navigation: { position: "absolute", left: 0, right: 0, bottom: 0, justifyContent: "flex-end", paddingHorizontal: 20 },
   settingsButton: { position: "absolute", right: 14, width: 44, height: 44, alignItems: "center", justifyContent: "center", zIndex: 3 },
   shade: { backgroundColor: colors.base },
-  surface: { position: "absolute", overflow: "hidden", borderCurve: "continuous" },
+  surface: { position: "absolute", left: 0, top: 0, overflow: "hidden", borderCurve: "continuous" },
   surfaceBackground: { borderWidth: StyleSheet.hairlineWidth },
+  surfaceClip: { position: "absolute", left: 0, top: 0, overflow: "hidden" },
+  surfaceContent: { position: "absolute", left: 0, top: 0 },
+  miniGlass: { position: "absolute", left: 0, top: 0, height: MINI_HEIGHT, borderRadius: 18, borderCurve: "continuous", overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255, 255, 255, 0.14)", transformOrigin: "top left" },
   collapseGesture: { position: "absolute", alignSelf: "center", height: 44, width: 72, zIndex: 2 },
   closeBand: { position: "absolute", left: 0, right: 0, top: 0, alignItems: "center", zIndex: 2 },
   collapse: { height: 44, width: 72, alignItems: "center", justifyContent: "center" },
@@ -1150,7 +1245,7 @@ const styles = StyleSheet.create({
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 18, marginTop: 4, paddingHorizontal: 4 },
   pullHint: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 8, maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: glass.panel, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge, overflow: "hidden" },
   pullHintText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", flexShrink: 1 },
-  mini: { position: "absolute", left: 0, right: 0, top: 0, height: MINI_HEIGHT, flexDirection: "row", alignItems: "center", paddingRight: 4 },
+  mini: { position: "absolute", left: 0, top: 0, height: MINI_HEIGHT, flexDirection: "row", alignItems: "center", paddingRight: 4 },
   miniTrack: { flex: 1, height: MINI_HEIGHT },
   miniButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   wash: { position: "absolute", left: 0, top: 0, bottom: 0, flexDirection: "row" },
