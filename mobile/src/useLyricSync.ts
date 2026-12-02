@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as SecureStore from "expo-secure-store";
 import type { LyricSyncOverride } from "../../desktop/src/utils/lyricsSyncModel";
-import type { TrackLyrics } from "../../desktop/src/utils/lyricsWire";
+import type { LyricsSource, TrackLyrics } from "../../desktop/src/utils/lyricsWire";
 import { editState, refreshState, stateValue } from "./sharedState";
 import { lyricSyncFor, lyricSyncKeys, lyricSyncStorageKey, parseLyricSync, sharedLyricSync, type LyricSync, type SharedLyricSync } from "./lyricSync";
 
@@ -19,6 +19,13 @@ function saveOverride(trackId: string, override: LyricSyncOverride) {
     if (override.correctionMs !== undefined || override.unsynced || override.source) all[trackId] = override;
     return JSON.stringify(all);
   });
+}
+
+/** The lyrics provider chosen for a song, on any device; undefined picks automatically. */
+export function useLyricSource(trackId: string) {
+  const [state, setState] = useState(shared);
+  useEffect(() => { listeners.add(setState); return () => { listeners.delete(setState); }; }, []);
+  return state?.overrides[trackId]?.source;
 }
 
 /**
@@ -65,5 +72,8 @@ export function useLyricSync(trackId: string, lyrics: TrackLyrics | null) {
     },
     /** Back to auto-sync's timing, or the original when there's none. */
     reset: () => save({ ...current, correctionMs: undefined }),
+    source: current.source,
+    /** Another provider's lines are timed afresh, so the song's timing choices start over, as on desktop. */
+    chooseSource: (source: LyricsSource | undefined) => { if (source !== current.source) save(source ? { source } : {}); },
   };
 }

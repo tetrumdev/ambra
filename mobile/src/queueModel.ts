@@ -90,6 +90,26 @@ export function editUpcoming(queue: QueueSnapshot, revision: number, expected: n
   return { ...queue, history: archive(queue), current: entry, upcoming: queue.upcoming.slice(index + 1) };
 }
 
+type Played = NonNullable<QueueSnapshot["history"]>[number];
+const asItem = ({ globalTrackId, source, shufflePackageId }: Played): QueueItem => ({ globalTrackId, source, shufflePackageId });
+
+/** desktop's replayQueueHistory: the played song plays again, and what followed it comes up next. */
+export function replayHistory(queue: QueueSnapshot, historyId: string): QueueSnapshot {
+  const history = queue.history ?? [];
+  const index = history.findIndex(entry => entry.historyId === historyId);
+  if (index < 0) throw new Error("This song is no longer in the history.");
+  return {
+    ...queue,
+    history: history.slice(0, index),
+    current: asItem(history[index]),
+    upcoming: [...history.slice(index + 1).map(asItem), ...(queue.current ? [queue.current] : []), ...queue.upcoming],
+  };
+}
+
+export function removeHistory(queue: QueueSnapshot, historyId: string): QueueSnapshot {
+  return { ...queue, history: (queue.history ?? []).filter(entry => entry.historyId !== historyId) };
+}
+
 const entryKey = (item: QueueItem) => `${item.source?.kind ?? ""}:${item.source?.id ?? ""}:${item.source?.entryId ?? ""}:${item.globalTrackId}`;
 
 /**

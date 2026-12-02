@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { CatalogAlbum, CatalogArtist, RemoteTrack, ServiceAuthStatus } from "../../desktop/src/api/server";
+import type { AlbumInfo, CatalogAlbum, CatalogArtist, RemoteTrack, ServiceAuthStatus } from "../../desktop/src/api/server";
 import type { ServicePlaylist } from "../../desktop/src/api/playlists";
 import type { Playlist, Track } from "../../desktop/src/types/music";
 import { remoteTrack } from "../../desktop/src/utils/remoteTrack";
@@ -400,6 +400,18 @@ export async function trackCredits(track: Track, signal?: AbortSignal): Promise<
   return request("/api/credits/track", {
     method: "POST", signal, timeoutMs: 30_000,
     body: JSON.stringify({ provider: track.provider, trackId: track.providerTrackId, isrc: track.isrc, title: track.name, artist: track.artist }),
+  });
+}
+
+/** The album's description, label and credits, as desktop's AlbumAbout and album Credits load them. */
+export async function albumInfo(album: CatalogAlbum, track?: Track, signal?: AbortSignal): Promise<AlbumInfo> {
+  if (album.provider === "local") return { source: null, description: null, descriptionSource: null, label: null, copyright: null, credits: [] };
+  return request("/api/credits/album", {
+    method: "POST", signal, timeoutMs: 30_000,
+    body: JSON.stringify({
+      provider: album.provider, albumId: decodeURIComponent(entityId(album.id, album.provider)), title: album.title, upc: album.upc ?? track?.upc ?? null,
+      track: track && track.provider !== "local" ? { provider: track.provider, trackId: track.providerTrackId, isrc: track.isrc, title: track.name, artist: track.artist } : null,
+    }),
   });
 }
 
