@@ -20,7 +20,7 @@ import { services, type Service } from "../servicePreferences";
 import { openMenu, type MenuAction } from "../shell/ContextMenu";
 import { Segmented } from "../shell/Segmented";
 import { PromptSheet, openAlbumCredits, openDownloadSheet } from "../Sheets";
-import { artistBiography } from "../../../desktop/src/utils/artistPage";
+import { artistBiography } from "../../../desktop/src/utils/artistBiography";
 import { colors, fonts, radius, textSize } from "../theme";
 import { Touchable, anchorOf, type Anchor } from "../Touchable";
 import { useTrackMenus } from "../TrackMenus";
