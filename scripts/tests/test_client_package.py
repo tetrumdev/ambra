@@ -9,6 +9,7 @@ import zipfile
 SCANNER = Path(__file__).resolve().parents[1] / "check-client-package.py"
 COMPONENTS = ("ambra-server.exe", "soloist.exe", "VBCABLE_Setup_x64.exe",
               "vbaudio_cable64_win10.sys", "vbaudio_cable64_win10.cat", "vbMmeCable64_win10.inf")
+SERVER_BINARY = b"fixture binary with /api/local/spotify/soloist/pair route"
 
 
 class ClientPackageTests(unittest.TestCase):
@@ -29,6 +30,8 @@ class ClientPackageTests(unittest.TestCase):
                     component.write_bytes(b"must not ship")
                     self.assertNotEqual(self.inspect(app), 0)
                     component.unlink()
+            (contents / "ambra").write_bytes(SERVER_BINARY)
+            self.assertNotEqual(self.inspect(app), 0)
 
     def test_mobile_archives_exclude_server_soloist_and_driver(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -42,6 +45,9 @@ class ClientPackageTests(unittest.TestCase):
                         with zipfile.ZipFile(package, "w") as archive:
                             archive.writestr(f"assets/{name}", b"must not ship")
                         self.assertNotEqual(self.inspect(package), 0)
+                with zipfile.ZipFile(package, "w") as archive:
+                    archive.writestr("assets/ambra.exe", SERVER_BINARY)
+                self.assertNotEqual(self.inspect(package), 0)
 
 
 if __name__ == "__main__":

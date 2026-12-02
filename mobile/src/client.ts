@@ -411,7 +411,7 @@ export async function requestPairing(address: string, name: string, signal?: Abo
       method: "POST", body: JSON.stringify({ clientId: id, clientName: name.slice(0, 64) }), timeoutMs: 30_000, signal,
     });
   }
-  if (!address.trim().startsWith("ambra://pair/")) throw new Error("Paste the pairing link from ambra-server pair qr. Legacy addresses need re-pairing.");
+  if (!address.trim().startsWith("ambra://pair/")) throw new Error("Paste the pairing link from ambra pair qr. Legacy addresses need re-pairing.");
   pairingPayload = address.trim();
   resetSession();
   const epoch = connectionEpoch;

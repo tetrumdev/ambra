@@ -96,7 +96,7 @@ test("Server settings opens optional setup, discovers external servers and accep
     [...container.querySelectorAll("button")].find(button => button.textContent === "Connect")!.click();
   });
   expect(calls).toContain("start_pairing");
-  expect(container.textContent).toContain("ambra-server pair approve 123456");
+  expect(container.textContent).toContain("ambra approve 123456");
   expect(localStorage.getItem("ambra.playlists.v1")).toBe("keep local playlists");
   await act(async () => root.unmount());
 });

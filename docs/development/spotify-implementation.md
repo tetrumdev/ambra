@@ -60,7 +60,7 @@ boundary. Ordinary lossy playback retains preloading when optional lossless is d
 through librespot without advancing the queue or adding another history count. A failed
 capture remains reported unavailable until a subsequent initialization verifies capture.
 
-Consent is explicit through `ambra-server spotify soloist setup`. There is no client setup
+Consent is explicit through `ambra spotify soloist setup`. There is no client setup
 or backend selector. All five official archives were downloaded from Spotify on 2026-10-27
 for the compatibility follow-up. Each contains 1.3.10.20, build timestamp 1793102484,
 and the six existing managed preference keys. Native macOS `--version` and `--help`

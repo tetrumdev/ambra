@@ -11,7 +11,7 @@ import time
 import urllib.request
 
 root = Path(__file__).resolve().parents[1]
-server = Path(os.environ.get("AMBRA_TEST_SERVER_BINARY", root / "server/target/debug/ambra-server"))
+server = Path(os.environ.get("AMBRA_TEST_SERVER_BINARY", root / "server/target/debug/ambra"))
 probe = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else root / "crates/ambra-net/target/debug/examples/pairing_probe"
 with tempfile.TemporaryDirectory(prefix="ambra-network-integration-") as directory:
     environment = os.environ.copy()
@@ -49,16 +49,16 @@ with tempfile.TemporaryDirectory(prefix="ambra-network-integration-") as directo
         assert cli("network", "identity").strip() == pairing["publicKey"]
         assert "ambra://pair/" in cli("pair", "qr")
         assert "Running" in cli("status")
-        cli("config", "set", "name", "Independent test server")
+        cli("set", "name", "Independent test server")
         assert "Independent test server" in cli("config", "show")
-        cli("config", "set", "discovery", "off")
-        assert json.loads(cli("network", "diagnose"))["discovery"] is False
-        cli("config", "set", "discovery", "on")
+        cli("set", "discovery", "off")
+        assert json.loads(cli("network", "status"))["discovery"] is False
+        cli("set", "discovery", "on")
         cli("network", "endpoint", "8.8.8.8:38149")  # Validation only; no connection is made to this hint.
         assert json.loads(config_path.read_text())["publicEndpoint"] == "8.8.8.8:38149"
         cli("network", "endpoint", "auto")
         assert json.loads(config_path.read_text())["publicEndpoint"] is None
-        cli("config", "set", "bind", "lan")
+        cli("set", "bind", "lan")
         assert "bind:" in cli("config", "show")
         synthetic = bytes(range(256)) * 781 + bytes(range(64))
         assert len(synthetic) == 200_000
@@ -66,17 +66,17 @@ with tempfile.TemporaryDirectory(prefix="ambra-network-integration-") as directo
         client = subprocess.Popen([str(probe), pairing["payload"], file_id, "--discover"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         line = client.stdout.readline().strip()
         assert line.startswith("CODE "), (line, client.stderr.read())
-        assert "Paired Native integration probe" in cli("pair", "approve", line.split()[1])
+        assert "Paired Native integration probe" in cli("approve", line.split()[1])
         output, errors = client.communicate(timeout=25)
         assert client.returncode == 0, errors
         print(output.strip())
-        assert "native-integration" in cli("pair", "list")
-        cli("pair", "revoke", "native-integration")
+        assert "native-integration" in cli("list")
+        cli("revoke", "native-integration")
         assert json.loads(cli("network", "status"))["pairedDevices"] == 0
         denied = subprocess.Popen([str(probe), pairing["payload"], file_id, "--deny"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         denial_code = denied.stdout.readline().strip()
         assert denial_code.startswith("CODE "), denial_code
-        assert "Refused" in cli("pair", "deny", denial_code.split()[1])
+        assert "Refused" in cli("deny", denial_code.split()[1])
         denied_output, denied_error = denied.communicate(timeout=20)
         assert denied.returncode == 0, denied_error
         print(denied_output.strip())
