@@ -24,8 +24,7 @@ export function playbackActions(index: number, entries: QueueItem[], tracks: Tra
   return [
     { label: "Play Next", icon: "playNext", run: () => enqueue(true) },
     { label: "Add to Queue", icon: "addToQueue", run: () => enqueue(false) },
-    { label: "Play from Here", icon: "skip", run: () => run(() => changeQueue(queue => playEntries(queue, entries.slice(index), tracks), true)) },
-    { label: "Standalone Play", icon: "play", run: () => run(() => changeQueue(queue => playEntries(queue, [entries[index]], [track]), true)) },
+    { label: "Standalone Play", icon: "play", primary: true, run: () => run(() => changeQueue(queue => playEntries(queue, [entries[index]], [track]), true)) },
   ];
 }
 

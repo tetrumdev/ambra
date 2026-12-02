@@ -71,6 +71,12 @@ timing from it alone left outputs a few milliseconds apart; it remains the fallb
 delay the platform reports (on Linux, ALSA's delay). A phone starts on AVPlayer's host clock at
 an absolute time, so the wait for its main thread doesn't make it late, and keeps within a few
 milliseconds by playing up to 2% faster or slower, pitch-corrected, in steps of 0.1%.
+On macOS another app can play Ambra's sound for it, later: per-app volume and EQ tools such as
+FineTune tap the app's audio, mute it, and play it themselves (FineTune adds about 180 ms). The
+device reports none of that, so while the Mac plays in a synced group and another app plays too,
+it records its own output and every other app's side by side every 30 seconds
+(`native_audio/reroute.rs`) and adds the lag at which its sound turns up in theirs to its latency.
+This needs macOS's system audio recording permission, asked for the first time it runs.
 Delay inside a device that the app can't measure, such as Bluetooth or a receiver, is set per
 output as **Sync latency** in Settings → Outputs; that output then sends its audio that much earlier.
 An output joining a group that already plays prepares from where the group will be and joins
