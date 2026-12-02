@@ -581,7 +581,7 @@ function show() {
     const moved = skipQueue.current?.globalTrackId !== shown.queue.current?.globalTrackId;
     // A new song's position and length don't belong to the old one's; this phone's own player
     // already reports the new song's. A change that keeps the song (a reorder) moves nothing.
-    shown = { ...shown, queue: skipQueue, ...(!moved ? {} : local ? { duration: 0 } : { positionSeconds: 0, duration: 0, playing: false }) };
+    shown = { ...shown, queue: skipQueue, ...(!moved ? {} : local ? { positionSeconds: 0, duration: 0 } : { positionSeconds: 0, duration: 0, playing: false }) };
   }
   for (const listener of listeners) listener();
 }

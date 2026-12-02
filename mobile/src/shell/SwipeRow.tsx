@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { Dimensions, Pressable, StyleSheet, Text, View } from "react-native";
+import { Dimensions, PixelRatio, Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { BlendColor, Blur, Canvas, ColorMatrix, Group, ImageSVG, LinearGradient, Paint, Path, RoundedRect, Skia, rect, rrect, useSVG, vec } from "@shopify/react-native-skia";
 import Animated, { Easing, interpolate, interpolateColor, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
@@ -27,6 +27,7 @@ const GAP = 10;
 const ICON = 18;
 /** The first stretch of a swipe: the phone's edge swells, as it does by a pressed side button. */
 /** How far the edge swells around the first button as it's drawn out, and over how much it eases back into the edge. */
+const PIXEL = PixelRatio.get();
 const SWELL = 10;
 const TAPER = 12;
 /** How far the rim's grey reaches in from the edge before it's at full strength: it fades into the bezel. */
@@ -115,6 +116,8 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
   const frameRef = useRef<ComponentRef<typeof View>>(null);
   /** Arming or disarming the full swipe gives the pill a squash it wobbles out of. */
   const pop = useSharedValue(0);
+  /** The side whose buttons are all out of the edge, 0 for neither. */
+  const outSide = useSharedValue(0);
   /** Gone for a removal: the row may fly past the list's margins to the phone's edge. */
   const [away, setAway] = useState(false);
   /** Folding closed (leaving) or open (arriving, coming back): only then is the fold's style on. */
@@ -261,6 +264,8 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
     onActivate: () => {
       "worklet";
       base.set(x.get());
+      // Caught closed, the buttons will come out fresh and land with their wobble again.
+      if (Math.abs(x.get()) < 1) outSide.set(0);
     },
     onUpdate: event => {
       "worklet";
@@ -273,6 +278,12 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
         : Math.abs(raw) <= free ? raw : Math.sign(raw) * (free + rubberBand(Math.abs(raw) - free, width - free));
       x.set(travel);
       const next = count && Math.abs(travel) >= fullAt(width, count, gutterOf(edges.get(), Math.sign(travel))) ? Math.sign(travel) : 0;
+      // Every button out of the edge: they land with a wobble, long before the full swipe arms.
+      const out = count && !next && Math.abs(travel) >= opened(count, gutterOf(edges.get(), Math.sign(travel))) ? Math.sign(travel) : 0;
+      if (out !== outSide.get()) {
+        if (out) squish(pop, 1);
+        outSide.set(out);
+      }
       if (next !== armedSide.get()) {
         armedSide.set(next);
         armed.set(withSpring(next ? 1 : 0, springs.snappy));
@@ -385,6 +396,8 @@ function buttonAt(p: Geometry) {
   let transit = 0;
   /** How far it has come out of the edge: black with the bezel's grey rim at first, its own colour once out. */
   let ripe = 1;
+  /** The icon: only once the button shows past the one it buds from, fading in as it grows. */
+  let reveal = -1;
   if (leavingSide && gone.index === index) {
     // Its edge by the row stays put as the far end snaps in; then it rides off with the row.
     drawn = gone.full + (BUTTON - gone.full) * p.snap.get();
@@ -411,13 +424,14 @@ function buttonAt(p: Geometry) {
     scale = index === 0 ? 1 : (0.35 + 0.65 * grow) * (1 - t);
     if (grow === 0) scale = 0;
     present = interpolate(grow, [0.3, 0.8], [0, 1], "clamp") * (index === 0 ? 1 : 1 - t);
+    if (index > 0) reveal = interpolate(grow, [0.4, 0.9], [0, 1], "clamp") * (1 - t);
   }
   const moving = Math.min(1, Math.abs(p.speed.get()) * (1 + index * 0.3) / 2200);
-  const popped = index === 0 ? p.pop.get() : 0;
+  const popped = p.pop.get();
   const w = (drawn + BUTTON * (0.3 * moving + 0.35 * transit + 0.12 * popped)) * scale * sx;
   const h = BUTTON * (1 - 0.2 * moving - 0.22 * transit - 0.1 * popped) * scale * sy;
   const span = p.edges.get().width;
-  return { middle: (sign > 0 ? middle : span - middle) + ride, w, h, present, armed, scale, ripe };
+  return { middle: (sign > 0 ? middle : span - middle) + ride, w, h, present, armed, scale, ripe, reveal: reveal < 0 ? present : reveal };
 }
 
 /** The phone's edge swelling where a swipe begins, like a pressed side button; it gives the first button up. */
@@ -485,7 +499,7 @@ function Sides({ actions, ...props }: Omit<SideProps, "actions" | "sign" | "spee
     <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
       {[0, RIM_WIDTH].map(inset => <Group key={inset} layer={goo}>
         {sides.map(([list, sign]) => <Bulge key={sign} {...props} actions={list} sign={sign} speed={speed} inset={inset} />)}
-        {sides.map(([list, sign]) => list.map((action, index) => <Blob key={`${sign}${action.label}`} {...props} actions={list} sign={sign} speed={speed} index={index} inset={inset} color={tones[action.tone].fill} />))}
+        {sides.map(([list, sign]) => list.map((action, index) => <Blob key={`${sign}${action.label}`} {...props} actions={list} sign={sign} speed={speed} index={index} inset={inset} color={tones[action.tone].fill} under={index ? tones[list[index - 1].tone].fill : undefined} />))}
       </Group>)}
       {sides.map(([list, sign]) => list.map((action, index) => <Glyph key={`${sign}${action.label}`} {...props} actions={list} sign={sign} speed={speed} index={index} action={action} />))}
     </Canvas>
@@ -520,18 +534,21 @@ function Bulge(props: SideProps & { inset: number }) {
   return <Path path={shape} color={BEZEL}>{!inset && <LinearGradient start={fade.start} end={fade.end} colors={[BEZEL, RIM]} />}</Path>;
 }
 
-function Blob(props: ButtonProps & { color: string; inset: number }) {
+function Blob(props: ButtonProps & { color: string; under?: string; inset: number }) {
   const g = geometry(props);
-  const { rowHeight, inset, color } = props;
+  const { rowHeight, inset, under } = props;
   const shape = useDerivedValue(() => {
     const at = buttonAt(g);
     return shrunk(at.middle - at.w / 2, rowHeight.get() / 2 + BLEED - at.h / 2, at.w, at.h, at.w > 0 ? inset : 0);
   });
+  // Budding from the one before, it is that one's colour (so nothing shows inside it), fading into
+  // its own as it parts.
+  const own = useDerivedValue(() => under ? interpolateColor(buttonAt(g).reveal, [0, 1], [under, props.color]) : props.color);
   // Coming out of the edge it is the swell's black and grey, taking on its own colour as it parts.
-  const paint = useDerivedValue(() => interpolateColor(buttonAt(g).ripe, [0.35, 1], [BEZEL, color]));
+  const paint = useDerivedValue(() => interpolateColor(buttonAt(g).ripe, [0.35, 1], [BEZEL, own.get()]));
   const rim = useDerivedValue(() => {
     const ripe = buttonAt(g).ripe;
-    return [interpolateColor(ripe, [0.35, 1], [BEZEL, color]), interpolateColor(ripe, [0.35, 1], [RIM, color])];
+    return [interpolateColor(ripe, [0.35, 1], [BEZEL, own.get()]), interpolateColor(ripe, [0.35, 1], [RIM, own.get()])];
   });
   const fade = useRimFade(props);
   return <RoundedRect rect={shape} color={paint}>{!inset && <LinearGradient start={fade.start} end={fade.end} colors={rim} />}</RoundedRect>;
@@ -544,13 +561,16 @@ function Glyph(props: ButtonProps & { action: SwipeAction }) {
   const { rowHeight } = props;
   const box = useDerivedValue(() => {
     const at = buttonAt(g);
-    const size = ICON * Math.min(1, at.scale);
+    const size = ICON * Math.min(1, at.scale) * (0.4 + 0.6 * at.reveal);
     const slide = g.index === 0 ? (at.w - BUTTON) / 2 * at.armed : 0;
-    return rect(at.middle - slide - size / 2, rowHeight.get() / 2 + BLEED - size / 2, size, size);
+    // On whole device pixels: an icon between them draws its strokes at uneven weights.
+    const snap = (v: number) => Math.round(v * PIXEL) / PIXEL;
+    return rect(snap(at.middle - slide - size / 2), snap(rowHeight.get() / 2 + BLEED - size / 2), snap(size), snap(size));
   });
-  const opacity = useDerivedValue(() => buttonAt(g).present);
-  const tint = <Paint><BlendColor color={tones[props.action.tone].ink} mode="srcIn" /></Paint>;
-  return <Group layer={tint} opacity={opacity}><ImageSVG svg={svg} rect={box} /></Group>;
+  const opacity = useDerivedValue(() => buttonAt(g).reveal);
+  // On the layer's paint: a group drawn through a layer leaves its own opacity unapplied.
+  const tint = <Paint opacity={opacity}><BlendColor color={tones[props.action.tone].ink} mode="srcIn" /></Paint>;
+  return <Group layer={tint}><ImageSVG svg={svg} rect={box} /></Group>;
 }
 
 /** What you tap (and, for the pill, the name it shows when armed), over the button's shape. */

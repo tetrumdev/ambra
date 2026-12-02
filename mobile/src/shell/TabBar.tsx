@@ -110,7 +110,8 @@ export function TabBar({ labels, index, page, onSelect, onReselect }: {
 function Label({ label, at, page, selected }: { label: string; at: number; page: SharedValue<number>; selected: boolean }) {
   const style = useAnimatedStyle(() => {
     const near = Math.max(0, 1 - Math.abs(page.get() - at));
-    return { color: interpolateColor(near, [0, 1], [colors.muted, colors.text]), transform: [{ scale: 1 + near * 0.04 }] };
+    // Colour only: a label scaled even slightly went coarse when the app behind a sheet was transformed.
+    return { color: interpolateColor(near, [0, 1], [colors.muted, colors.text]) };
   });
   return (
     <View accessible accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }} style={styles.slot}>

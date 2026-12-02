@@ -28,6 +28,10 @@ const glide = { duration: 500, easing: Easing.bezier(0.4, 0, 0, 1) };
 const WIPE_MS = 750;
 /** A jump back this soon after the song changed is its start arriving. */
 const NEW_SONG_WITHIN_MS = 2000;
+/** A new song's first report counts once it's within this of the start (it may have played a little). */
+const NEW_SONG_START_SECONDS = 5;
+/** Or after this long, so a song chosen to start further in still shows where it is. */
+const NEW_SONG_GIVE_UP_MS = 4000;
 /** A reported position this close to a seek's target (behind, or ahead from playing on) is the seek arriving. */
 const SEEK_SLACK_BEHIND = 1;
 const SEEK_SLACK_AHEAD = 4;
@@ -69,7 +73,17 @@ export function Progress({
   // A seek in the last song doesn't hold this one.
   const held = drop && drop.song === songKey ? drop.fraction : null;
 
-  const reported = duration > 0 ? Math.min(1, position / duration) : 0;
+  // A new song starts at 0 the moment it's chosen: positions still reported from the last song
+  // (the session or this phone's player not yet on the new one) don't count until one is near its start.
+  const [fresh, setFresh] = useState({ key: songKey, stale: false });
+  if (songKey !== undefined && songKey !== fresh.key) setFresh({ key: songKey, stale: fresh.key !== undefined });
+  else if (fresh.stale && position <= NEW_SONG_START_SECONDS) setFresh({ ...fresh, stale: false });
+  useEffect(() => {
+    if (!fresh.stale) return;
+    const timer = setTimeout(() => setFresh(current => current.key === fresh.key ? { ...current, stale: false } : current), NEW_SONG_GIVE_UP_MS);
+    return () => clearTimeout(timer);
+  }, [fresh]);
+  const reported = fresh.stale || duration <= 0 ? 0 : Math.min(1, position / duration);
   const arrived = held !== null && position >= held * duration - SEEK_SLACK_BEHIND && position <= held * duration + SEEK_SLACK_AHEAD;
   useEffect(() => {
     if (held === null) return;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Animated, Easing, Pressable, StyleSheet, useAnimatedValue, type GestureResponderEvent, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import { useReducedMotion, type SharedValue } from "react-native-reanimated";
 import { colors, disabledOpacity, motion, PRESSED_ALPHA, radius, springs, haptic as feedback } from "./theme";
@@ -31,6 +31,8 @@ type Props = Omit<PressableProps, "style" | "children" | "onLongPress"> & {
   scale?: number;
   /** Lights up under a finger, for rows. */
   highlight?: boolean;
+  /** The light reaches past the row's sides to the phone's edges (a full-width list row). */
+  bleed?: boolean;
   haptic?: keyof typeof feedback | null;
   /** Buttons answer on touch; rows wait for the tap, so scrolling a list never buzzes. */
   hapticOnPressIn?: boolean;
@@ -47,7 +49,7 @@ type Props = Omit<PressableProps, "style" | "children" | "onLongPress"> & {
  * with haptic feedback. One you can hold dips, then rises off the page as the hold builds,
  * bigger and casting a shadow, and stays up until the finger lets go.
  */
-export function Touchable({ style, children, scale = 0.95, highlight = false, haptic = "tap", hapticOnPressIn = false, disabled, onPressIn, onPressOut, onPress, onLongPress, liftShape, ...rest }: Props) {
+export function Touchable({ style, children, scale = 0.95, highlight = false, bleed = false, haptic = "tap", hapticOnPressIn = false, disabled, onPressIn, onPressOut, onPress, onLongPress, liftShape, ...rest }: Props) {
   const down = useAnimatedValue(0);
   const reduceMotion = useReducedMotion();
   // Virtualized rows can disappear during press feedback.
@@ -55,8 +57,11 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, ha
   // Native Animated keeps press/recycle lifetimes out of the Worklets runtime.
   const animated = useMemo(() => ({
     ...(!reduceMotion && scale !== 1 ? { transform: [{ scale: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: [1 + (1 - scale) * 0.4, 1, scale, onLongPress ? (highlight ? HELD_SCALE_ROW : HELD_SCALE) : scale - (1 - scale) * 0.6] }) }] } : {}),
-    ...(highlight ? { backgroundColor: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: ["rgba(255, 255, 255, 0)", "rgba(255, 255, 255, 0)", `rgba(255, 255, 255, ${PRESSED_ALPHA})`, `rgba(255, 255, 255, ${PRESSED_ALPHA * 1.6})`], extrapolate: "clamp" }) } : {}),
-  }), [down, scale, highlight, reduceMotion, onLongPress]);
+    ...(highlight && !bleed ? { backgroundColor: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: ["rgba(255, 255, 255, 0)", "rgba(255, 255, 255, 0)", `rgba(255, 255, 255, ${PRESSED_ALPHA})`, `rgba(255, 255, 255, ${PRESSED_ALPHA * 1.6})`], extrapolate: "clamp" }) } : {}),
+  }), [down, scale, highlight, bleed, reduceMotion, onLongPress]);
+  const lit = useMemo(() => ({ backgroundColor: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: ["rgba(255, 255, 255, 0)", "rgba(255, 255, 255, 0)", `rgba(255, 255, 255, ${PRESSED_ALPHA})`, `rgba(255, 255, 255, ${PRESSED_ALPHA * 1.6})`], extrapolate: "clamp" }) }), [down]);
+  /** How far the row's sides are from the phone's, taken where the finger lands. */
+  const [sides, setSides] = useState({ left: 0, right: 0 });
   // Only the rise toward a hold casts it, and it fades with the element coming back down.
   const shadow = useMemo(() => ({ opacity: down.interpolate({ inputRange: [-1, 1, 2], outputRange: [0, 0, 1], extrapolate: "clamp" }) }), [down]);
   const liftable = !!onLongPress && scale !== 1;
@@ -76,6 +81,13 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, ha
       unstable_pressDelay={hapticOnPressIn ? 0 : PRESS_DELAY_MS}
       delayLongPress={HOLD_MS}
       onPressIn={event => {
+        if (bleed) {
+          const { pageX, locationX } = event.nativeEvent;
+          const left = Math.max(0, pageX - locationX);
+          // The row's own width isn't in the event; a full-width row sits as far from either side.
+          const next = { left, right: left };
+          if (next.left !== sides.left) setSides(next);
+        }
         if (reduceMotion) down.setValue(1);
         else {
           // A quick dip, then a slow squeeze that builds toward the hold.
@@ -102,6 +114,7 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, ha
       })}
       style={[style, animated, disabled && { opacity: disabledOpacity }]}
     >
+      {bleed && <Animated.View pointerEvents="none" style={[styles.bleed, { left: -sides.left, right: -sides.right }, lit]} />}
       {liftable && <Animated.View pointerEvents="none" style={[styles.shadow, liftShape ? { height: liftShape.height, bottom: undefined } : null, { borderRadius: corner }, highlight && styles.raised, shadow]} />}
       {children}
     </AnimatedPressable>
@@ -115,6 +128,7 @@ const HELD_SCALE_ROW = 1.03;
 const styles = StyleSheet.create({
   // Black on black, so only its shadow shows, and only past the element's own edge.
   shadow: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.base, borderCurve: "continuous", shadowColor: "#000", shadowOpacity: 0.85, shadowRadius: 22, shadowOffset: { width: 0, height: 14 }, elevation: 16 },
+  bleed: { position: "absolute", top: 0, bottom: 0 },
   // A held row reads as a raised card, where its pressed shade would otherwise go.
   raised: { backgroundColor: colors.raised },
 });
