@@ -24,8 +24,10 @@ import { PerfProfiler } from "./PerfProfiler";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
 import { TrackArtwork } from "./TrackArtwork";
+import { ListeningStats } from "./ListeningStats";
+import type { ListeningEntry } from "../hooks/useListeningHistory";
 
-export type LibrarySection = "overview" | "artists" | "albums" | "tracks" | "downloaded";
+export type LibrarySection = "overview" | "artists" | "albums" | "tracks" | "downloaded" | "stats";
 
 type LibraryViewProps = Omit<
   TrackCollectionViewProps,
@@ -33,6 +35,7 @@ type LibraryViewProps = Omit<
 > & {
   section: LibrarySection;
   playlistStatsTracks: readonly Track[];
+  listeningEntries: readonly ListeningEntry[];
   onSectionChange: (section: LibrarySection) => void;
 };
 
@@ -206,6 +209,7 @@ function LibraryActions({ tracks, className = "libraryMoreBtn" }: { tracks: Trac
 export const LibraryView = memo(function LibraryView({
   section,
   playlistStatsTracks,
+  listeningEntries,
   onSectionChange,
   ...props
 }: LibraryViewProps) {
@@ -219,8 +223,13 @@ export const LibraryView = memo(function LibraryView({
   const downloadedCount = useDownloadedTracks().length;
   const durationTracks = section === "albums" ? statsTracks : props.tracks;
   const duration = useMemo(() => durationTracks.reduce((total, track) => total + track.durationSeconds, 0), [durationTracks]);
+  const listened = useMemo(() => listeningEntries.reduce((total, entry) => {
+    const plays = Math.max(entry.playCount ?? 1, entry.playedAt?.length ?? 0);
+    return { plays: total.plays + plays, seconds: total.seconds + plays * entry.track.durationSeconds };
+  }, { plays: 0, seconds: 0 }), [listeningEntries]);
+  if (section === "stats") return <ListeningStats entries={listeningEntries} registerScrollElement={props.registerScrollElement} />;
   if (section === "overview") {
-    const counts = { artists: artists.length, albums: albums.length, tracks: props.tracks.length, downloaded: downloadedCount };
+    const counts = { artists: artists.length, albums: albums.length, tracks: props.tracks.length, downloaded: downloadedCount, stats: listened.plays };
     return (
       <div className="libraryView smoothScroll" ref={props.registerScrollElement}>
         <div className="libraryHeader">
@@ -234,6 +243,7 @@ export const LibraryView = memo(function LibraryView({
               <span className="libraryOverviewDetail">
                 {id === "tracks" ? `${formatTotalDuration(duration)} of music`
                   : id === "downloaded" ? "Saved on this computer and the server"
+                  : id === "stats" ? `Plays · ${formatTotalDuration(listened.seconds)} listened`
                   : `${label} in your ${statsTracks.length > props.tracks.length ? "library and playlists" : "library"}`}
               </span>
               <span className="libraryOverviewArrow" aria-hidden="true">→</span>

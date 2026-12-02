@@ -28,14 +28,19 @@ const mobileFragmentShader = fragmentShaderSource.replace("void main()", "void s
 /** Desktop's eased color mix (smoothstep) as a curve. */
 const fadeEasing = Easing.bezier(1 / 3, 0, 2 / 3, 1);
 
-type Motion = { playing: boolean; reduced: boolean };
+type Motion = { playing: boolean; reduced: boolean; still: boolean };
 type Journey = { seed: number | null; seconds: number; speed: number; updatedAt: number };
 type Waker = { wake: () => void; halt: () => void };
 
 /** The desktop bigscreen's swirl (desktop/src/utils/swirlShader.ts), colored from the cover. */
-export function Swirl({ track, playing, darkened = false }: {
+export function Swirl({ track, playing, darkened = false, still = false }: {
   track: Track | null;
   playing: boolean;
+  /**
+   * Draws nothing more (only a new palette, once) while true: a full-screen shader drawn every
+   * frame took the GPU from whatever else was moving, like the player opening and closing.
+   */
+  still?: boolean;
   /** Lays the backdrop over the field, so white controls read against any cover. */
   darkened?: boolean;
 }) {
@@ -57,13 +62,14 @@ export function Swirl({ track, playing, darkened = false }: {
   const alphas = useMemo(() => darkened ? backdropAlphas(colors.colors, colors.weights) : [0, 0, 0, 0], [colors, darkened]);
   const target = useMemo(() => [...paletteComponents(colors.colors, colors.weights), ...alphas], [colors, alphas]);
 
-  const motion = useRef<Motion>({ playing: playing && !!track, reduced: false });
+  const motion = useRef<Motion>({ playing: playing && !!track, reduced: false, still });
   const journey = useRef<Journey>({ seed: null, seconds: 0, speed: playing && track ? 1 : 0, updatedAt: 0 });
   const [layers] = useState(() => new Set<Waker>());
   useEffect(() => {
     motion.current.playing = playing && !!track;
-    layers.forEach(layer => layer.wake());
-  }, [playing, track, darkened, layers]);
+    motion.current.still = still;
+    layers.forEach(layer => still ? layer.halt() : layer.wake());
+  }, [playing, track, darkened, still, layers]);
 
   // A new palette is drawn on the hidden one of two fields, which the native driver then fades in.
   // A song change keeps the JS thread busy, and mixing the colors frame by frame there stuttered.
@@ -197,7 +203,7 @@ function SwirlLayer({ index, colors, live, motion, journey, layers, shown }: {
       const now = performance.now();
       const { colors: palette, live: visible } = props.current;
       const swirlTarget = motion.current.playing ? 1 : 0;
-      const moving = visible && (travel.speed > 0 || swirlTarget > 0);
+      const moving = visible && !motion.current.still && (travel.speed > 0 || swirlTarget > 0);
       if (drawn === palette && !moving) return;
       if (drawn === palette && now - lastDrawnAt < MIN_FRAME_INTERVAL_MS) {
         next();

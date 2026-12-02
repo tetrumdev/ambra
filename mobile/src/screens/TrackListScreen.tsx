@@ -105,15 +105,17 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
       setDropped(ids);
       run(() => onReorder!(ids).catch(error => { setDropped(current => current === ids ? null : current); throw error; }), undefined, false);
     },
-    renderLifted: index => shown[index] ? <TrackRow track={shown[index]} index={index} active={nowId === shown[index].globalId} playing={playing} bound={bound.get(shown[index].globalId)} onPress={noop} onMenu={noop} /> : null,
+    renderLifted: index => shown[index] ? <TrackRow track={shown[index]} index={index} active={nowId === shown[index].globalId} playing={playing} bound={bound.get(shown[index].globalId)?.place} bind={bound.get(shown[index].globalId)?.bind} lifted onPress={noop} onMenu={noop} /> : null,
   });
 
   // What a row needs of the reorder never changes, so rows can skip redrawing.
   const { from, to, controller, ripple } = reorder;
   const rowReorder = useMemo(() => ({ from, to, controller, ripple }), [from, to, controller, ripple]);
   // Rows keep stable handlers, so a session update only redraws the rows whose state changed.
-  const latest = useRef({ entries, shown, bound });
-  useLayoutEffect(() => { latest.current = { entries, shown, bound }; });
+  // Only a reorderable list sets a row back down with a ripple, which is what brings its wash back.
+  const reorderable = !!onReorder && !terms.length;
+  const latest = useRef({ entries, shown, bound, reorderable });
+  useLayoutEffect(() => { latest.current = { entries, shown, bound, reorderable }; });
   const onPress = useCallback((index: number) => {
     const { entries, shown } = latest.current;
     const view = sessionView();
@@ -125,7 +127,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     const track = shown[index];
     if (!track) return;
     // The lifted copy matches the row exactly, so it can stand in for it without a visible change.
-    const row = <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} bound={latest.current.bound.get(track.globalId)} onPress={noop} onMenu={noop} />;
+    const row = <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} bound={latest.current.bound.get(track.globalId)?.place} bind={latest.current.bound.get(track.globalId)?.bind} lifted={latest.current.reorderable} onPress={noop} onMenu={noop} />;
     openSong(index, entries, shown, frame, row);
   }, [openSong]);
   const swipes = useCallback((index: number) => songSwipes(index, latest.current.entries, latest.current.shown), [songSwipes]);
@@ -192,8 +194,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         ListEmptyComponent={!rowsIn ? undefined : terms.length && kept.length ? <Text style={styles.empty}>No songs match “{query.trim()}”.</Text> : !loading && !error && empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
         renderItem={({ item, index }) => {
           const active = nowId === item.globalId;
-          return <PlaylistRow track={item} index={index} active={active} playing={active && playing} bound={bound.get(item.globalId)}
-            reorder={onReorder && !terms.length ? rowReorder : undefined} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
+          return <PlaylistRow track={item} index={index} active={active} playing={active && playing} bound={bound.get(item.globalId)?.place} bind={bound.get(item.globalId)?.bind}
+            reorder={reorderable ? rowReorder : undefined} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
         }}
       />
       <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
@@ -236,12 +238,12 @@ const styles = StyleSheet.create({
  * One song in the list, redrawn only when something about it changes: playing a song redraws two
  * rows, not every row in a long playlist.
  */
-const PlaylistRow = memo(function PlaylistRow({ track, index, active, playing, bound, reorder, onPress, onMenu, swipes }: {
-  track: Track; index: number; active: boolean; playing: boolean; bound?: Bound; reorder?: RowReorder;
+const PlaylistRow = memo(function PlaylistRow({ track, index, active, playing, bound, bind, reorder, onPress, onMenu, swipes }: {
+  track: Track; index: number; active: boolean; playing: boolean; bound?: Bound; bind?: string; reorder?: RowReorder;
   onPress: (index: number) => void; onMenu: (index: number, frame: Frame) => void;
   swipes: (index: number) => Swipes;
 }) {
   return <ReorderRow index={index} reorder={reorder} onHold={onMenu}>
-    <TrackRow track={track} index={index} active={active} playing={playing} bound={bound} onPress={onPress} onMenu={onMenu} swipes={() => swipes(index)} />
+    <TrackRow track={track} index={index} active={active} playing={playing} bound={bound} bind={bind} onPress={onPress} onMenu={onMenu} swipes={() => swipes(index)} />
   </ReorderRow>;
 });

@@ -22,14 +22,17 @@ const noop = () => {};
 export { TrackRow };
 const message = (reason: unknown, fallback: string) => reason instanceof Error ? reason.message : fallback;
 
-/** Where each song sits in the songs bound with it; a package with one playable song isn't shown. */
+/**
+ * Where each song sits in the songs bound with it, and which binding (named by its first song);
+ * a package with one playable song isn't shown.
+ */
 export function boundRows(contents: Pick<PlaylistContents, "playlist" | "tracks"> | null) {
-  const rows = new Map<string, Bound>();
+  const rows = new Map<string, { place: Bound; bind: string }>();
   const playable = new Set(contents?.tracks.map(track => track.globalId));
   for (const pack of contents?.playlist.packages ?? []) {
     const shown = pack.filter(id => playable.has(id));
     if (shown.length < 2) continue;
-    shown.forEach((id, at) => rows.set(id, at === 0 ? "first" : at === shown.length - 1 ? "last" : "middle"));
+    shown.forEach((id, at) => rows.set(id, { place: at === 0 ? "first" : at === shown.length - 1 ? "last" : "middle", bind: shown[0] }));
   }
   return rows;
 }
