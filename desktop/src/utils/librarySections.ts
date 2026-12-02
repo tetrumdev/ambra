@@ -8,6 +8,7 @@ export const librarySections: Array<{ id: Exclude<LibrarySection, "overview">; l
   { id: "albums", label: "Albums" },
   { id: "tracks", label: "Tracks" },
   { id: "downloaded", label: "Downloaded" },
+  { id: "stats", label: "Listening Stats" },
 ];
 
 export type LibraryArtist = {

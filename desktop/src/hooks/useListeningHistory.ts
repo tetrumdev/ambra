@@ -7,8 +7,11 @@ import { parseQueueSnapshot } from "../utils/queueStorage";
 import { getServerItem, subscribeServerState } from "../utils/serverState";
 
 const storageKey = "ambra.listening-history.v1";
-/** `playCount` started being kept after listening history did; older entries count one play. */
-export type ListeningEntry = { track: Track; lastPlayedAt: number; playCount?: number };
+/**
+ * `playCount` started being kept after listening history did; older entries count one play.
+ * `playedAt` (oldest first) came later still, so it can hold fewer plays than `playCount`.
+ */
+export type ListeningEntry = { track: Track; lastPlayedAt: number; playCount?: number; playedAt?: number[] };
 export type TrackPlayStats = { plays: number; lastPlayedAt: number };
 
 function parseHistory(raw: string): ListeningEntry[] {
@@ -18,7 +21,9 @@ function parseHistory(raw: string): ListeningEntry[] {
     || !saved.entries.every((entry: ListeningEntry) => entry && isSavedTrack(entry.track)
       && entry.track.globalId.length > 0 && !ids.has(entry.track.globalId) && ids.add(entry.track.globalId)
       && Number.isSafeInteger(entry.lastPlayedAt) && entry.lastPlayedAt > 0 && entry.lastPlayedAt <= 8.64e15
-      && (entry.playCount === undefined || (Number.isSafeInteger(entry.playCount) && entry.playCount > 0)))) {
+      && (entry.playCount === undefined || (Number.isSafeInteger(entry.playCount) && entry.playCount > 0))
+      && (entry.playedAt === undefined || (Array.isArray(entry.playedAt)
+        && entry.playedAt.every(time => Number.isSafeInteger(time) && time > 0 && time <= 8.64e15))))) {
     throw new Error("Invalid listening history");
   }
   return saved.entries;
@@ -84,8 +89,9 @@ export function useListeningHistory(sharedPlayback = false) {
 
   const recordPlay = useCallback((track: Track) => {
     const previous = current.current.find(entry => entry.track.globalId === track.globalId);
+    const now = Date.now();
     save([
-      { track, lastPlayedAt: Date.now(), playCount: (previous?.playCount ?? (previous ? 1 : 0)) + 1 },
+      { track, lastPlayedAt: now, playCount: (previous?.playCount ?? (previous ? 1 : 0)) + 1, playedAt: [...previous?.playedAt ?? [], now] },
       ...current.current.filter(entry => entry !== previous),
     ]);
   }, [save]);
