@@ -46,6 +46,9 @@ const aspect: Partial<Record<IconName, number>> = {
   playlistAdd: 172 / 99, volumeMid: 195 / 213, volumeMuted: 231 / 213, tidal: 124 / 83, more: 51 / 250,
 };
 
+/** Drawn to the scale of another, as they're the same bars and arrow: they match wherever they show. */
+const sameScaleAs: Partial<Record<IconName, IconName>> = { playNext: "addToQueue" };
+
 /**
  * `optical`: the drawings are cropped tight, so fitting each into the same square makes wide ones
  * look small and full squares look big. Optical sizing gives every icon the same area instead,
@@ -57,10 +60,11 @@ export function Icon({ name, size = sizes.icon, color = colors.text, rotation = 
   exact?: boolean;
 }) {
   if (optical) {
-    const ratio = aspect[name] ?? 1;
+    const reference = sameScaleAs[name] ?? name;
+    const ratio = aspect[reference] ?? 1;
     const side = size * 0.84;
     const width = Math.min(size * 1.3, side * Math.sqrt(ratio));
-    const height = Math.min(size * 1.1, side / Math.sqrt(ratio));
+    const height = reference === name ? Math.min(size * 1.1, side / Math.sqrt(ratio)) : width / (aspect[name] ?? 1);
     return (
       <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center", overflow: "visible" }}>
         <Image source={assets[name]} style={{ width, height, transform: [{ rotate: `${rotation}deg` }] }} contentFit="contain" tintColor={color} transition={0} accessible={false} />

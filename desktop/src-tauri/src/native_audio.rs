@@ -20,6 +20,7 @@ mod gain;
 mod loudness;
 pub mod lyric_offset;
 mod output;
+mod reroute;
 mod resync;
 pub mod settings;
 pub(crate) mod sync;
@@ -1341,12 +1342,16 @@ impl<O: AudioOutput> PlaybackEngine<O> {
     /// How long a sample that has left the device's queue takes to be heard: the delay the
     /// platform reports for the device, and the latency set for this output (a receiver, say).
     fn hearing_latency(&self) -> Duration {
-        self.device_latency + self.set_latency()
+        self.device_latency + self.added_latency()
     }
 
-    /// The latency set for this output in its settings (a receiver, say).
-    fn set_latency(&self) -> Duration {
-        Duration::from_millis(u64::from(self.audio_settings.selected().latency_ms))
+    /// Delay after the device that it doesn't report: the latency set for this output (a
+    /// receiver, say), and another app's, when one plays this app's sound for it (`reroute`).
+    fn added_latency(&self) -> Duration {
+        if self.sync.is_some() {
+            reroute::wanted();
+        }
+        Duration::from_millis(u64::from(self.audio_settings.selected().latency_ms)) + reroute::delay()
     }
 
     fn apply_sync(&mut self, command: SyncCommand) {
@@ -1416,7 +1421,9 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         let ready = self.output.is_some();
         let epoch = self.sync.as_ref().map(|sync| sync.epoch);
         let configured = self.audio_settings.selected().resync_delay_ms;
-        let resync = if self.fresh_output { configured } else { 0 };
+        // The group's start also leaves room for another app playing this one's sound late.
+        let rerouted = reroute::delay().as_millis().min(u128::from(u32::MAX)) as u32;
+        let resync = if self.fresh_output { configured } else { 0 } + rerouted;
         update_status(&self.status, |status| {
             status.is_playing = false;
             status.buffering = true;
@@ -1434,7 +1441,7 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         let rate = f64::from(spec.sample_rate);
         let channels = spec.channels;
         let latency = self.hearing_latency();
-        let set_latency = self.set_latency();
+        let added_latency = self.added_latency();
         if self.pcm.is_empty() && self.decoder_ended {
             if let Some(sync) = self.sync.as_mut() { sync.aligned = true; }
             return Ok(false);
@@ -1452,7 +1459,7 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         let head = self.position_base + self.rendered_frames as f64 / rate;
         // Timed exactly where the platform can; otherwise from the queue and reported delay.
         let (latency, queued) = match output.heard_in() {
-            Some(heard_in) => (heard_in + set_latency, 0),
+            Some(heard_in) => (heard_in + added_latency, 0),
             None => (latency, queued),
         };
         let lead = sync::lead_frames(&anchor, head, Instant::now(), latency, queued, spec.sample_rate);
@@ -2149,10 +2156,11 @@ impl<O: AudioOutput> PlaybackEngine<O> {
                 && let Some(anchor) = sync.anchor
                 && self.rendered_frames > queued_frames
             {
-                let set_latency = Duration::from_millis(u64::from(self.audio_settings.selected().latency_ms));
+                let added_latency = Duration::from_millis(u64::from(self.audio_settings.selected().latency_ms)) + reroute::delay();
+                reroute::wanted();
                 let heard = match output.heard_in() {
-                    Some(heard_in) => self.position_base + self.rendered_frames as f64 / f64::from(spec.sample_rate) - (heard_in + set_latency).as_secs_f64(),
-                    None => current_time - (self.device_latency + set_latency).as_secs_f64(),
+                    Some(heard_in) => self.position_base + self.rendered_frames as f64 / f64::from(spec.sample_rate) - (heard_in + added_latency).as_secs_f64(),
+                    None => current_time - (self.device_latency + added_latency).as_secs_f64(),
                 };
                 let now = Instant::now();
                 let error = heard - anchor.position_at(now);
