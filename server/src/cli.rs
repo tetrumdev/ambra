@@ -1,4 +1,4 @@
-//! `ambra-server <command>`: runs the server, or manages the one running on this machine.
+//! `ambra <command>` runs the server or manages the one running on this machine.
 //!
 //! Commands that change a running server go through its local-only API, so pairing state
 //! and settings never disagree with what the server holds in memory. With no server
@@ -14,39 +14,38 @@ const HELP: &str = "\
 Ambra server
 
 USAGE:
-    ambra-server start [--bind <address>]           Start the background server and tray icon
-    ambra-server stop                               Stop the local background server
-    ambra-server serve [--bind <address>]           Run in this terminal (Ctrl+C to stop)
-    ambra-server status                             Is it running, and where
-    ambra-server config show                        Current settings
-    ambra-server config set bind <address>          Where to listen: lan, local, an IP, or IP:port
-    ambra-server config set name <name>             The name clients see
-    ambra-server config set discovery on|off        Whether clients on the network can find it
-    ambra-server network status|diagnose            Native listeners and sanitized network diagnostics
-    ambra-server network identity                   Public cryptographic server identity
-    ambra-server network endpoint <IP:port>|auto    Set a public hint or use signed discovery
-    ambra-server network p2p on|off                 Enable or disable remote networking
-    ambra-server network tailcat on|off             Enable or disable final relay-capable fallback
-    ambra-server network pwnat on|off               Opt in to raw-ICMP fallback (requires helper)
-    ambra-server pair qr                            Public QR pairing link (requires running server)
-    ambra-server pair list                          Devices waiting to pair, and paired devices
-    ambra-server pair approve <code>                Let the device showing <code> use the server
-    ambra-server pair deny <code>                   Refuse a device's request
-    ambra-server pair revoke <device>               Unpair a device, by name or ID
-    ambra-server login spotify|tidal|qobuz          Sign in on the server machine
-    ambra-server login complete tidal|qobuz         Enter the callback URL securely
-    ambra-server logout spotify|tidal|qobuz         Remove a server provider account
-    ambra-server services status                    Provider connection status
-    ambra-server spotify status                     Sanitized playback backend status
-    ambra-server spotify soloist setup              Consent to automatic downloads and updates
-    ambra-server spotify soloist pair|reset|check|sign-out
-    ambra-server spotify soloist key                Enter a personal API key without echo
-    ambra-server spotify soloist driver setup       Optional Windows server audio driver
-    ambra-server spotify soloist disable            Disable optional lossless support
-    ambra-server help                               This message
+    ambra start [--bind <address>]                Start the background server and tray icon
+    ambra stop                                    Stop the local background server
+    ambra serve [--bind <address>]                Run in this terminal (Ctrl+C to stop)
+    ambra status                                  Is it running, and where
+    ambra config show                             Current settings
+    ambra set bind <address>                      Listen on lan, local, an IP, or IP:port
+    ambra set name <name>                         The name clients see
+    ambra set discovery on|off                    Whether clients on the network can find it
+    ambra network status                          Native listeners and network diagnostics
+    ambra network identity                        Public cryptographic server identity
+    ambra network endpoint <IP:port>|auto         Set a public hint or use signed discovery
+    ambra network p2p on|off                      Enable or disable remote networking
+    ambra network tailcat on|off                  Enable or disable final relay-capable fallback
+    ambra network pwnat on|off                    Opt in to raw-ICMP fallback (requires helper)
+    ambra pair qr                                 Public QR pairing link (requires running server)
+    ambra list                                    Devices waiting to pair, and paired devices
+    ambra approve <code>                         Let the device showing <code> use the server
+    ambra deny <code>                            Refuse a device's request
+    ambra revoke <device>                        Unpair a device by name or ID
+    ambra login spotify|tidal|qobuz              Sign in on the server machine
+    ambra login complete tidal|qobuz              Enter the callback URL securely
+    ambra logout spotify|tidal|qobuz             Remove a server provider account
+    ambra services status                        Provider connection status
+    ambra spotify status                         Sanitized playback backend status
+    ambra spotify soloist setup                  Set up lossless Spotify and start pairing
+    ambra spotify soloist reset|check|sign-out
+    ambra spotify soloist driver setup           Optional Windows server audio driver
+    ambra spotify soloist disable                Disable optional lossless support
+    ambra help                                   This message
 
-The server shares itself with the local network by default (`config set bind lan`).
-Use `config set bind local` to keep it to this machine. Changing where it listens takes
+The server shares itself with the local network by default (`ambra set bind lan`).
+Use `ambra set bind local` to keep it to this machine. Changing where it listens takes
 effect when the server restarts; other settings apply at once.";
 
 pub enum Command {
@@ -72,7 +71,7 @@ pub fn parse(arguments: Vec<String>) -> Result<Command, String> {
                     parse_bind(address)?;
                     Some(address.clone())
                 }
-                _ => return Err("Usage: ambra-server start [--bind <address>]".into()),
+                _ => return Err("Usage: ambra start [--bind <address>]".into()),
             };
             if arguments[0] == "start" {
                 Ok(Command::Start { bind })
@@ -90,7 +89,7 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
     match words.as_slice() {
         ["help" | "--help" | "-h"] => Ok(HELP.into()),
         ["status"] => status().await,
-        ["network", "status" | "diagnose"] => {
+        ["network", "status"] => {
             match local("GET", "/api/local/network", None).await {
                 Ok(status) => pretty(status),
                 Err(error) if not_running(&error) => Ok(error),
@@ -129,7 +128,7 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
                 .map_err(|e| e.to_string())?;
             use qrcode::render::unicode::Dense1x2;
             Ok(format!(
-                "{}\n{}\nScan this on the device, or paste the link. Then approve the six-digit code it shows: `ambra-server pair approve <code>`.",
+                "{}\n{}\nScan this on the device, or paste the link. Then approve the six-digit code it shows: `ambra approve <code>`.",
                 // Half blocks draw two rows per line. Terminals are light-on-dark, so the code's
                 // light modules are the drawn ones and its dark modules are the background.
                 code.render::<Dense1x2>()
@@ -145,7 +144,7 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
             let reply = local("POST", &format!("/api/auth/{provider}/start"), None).await?;
             if let Some(url) = reply["loginUrl"].as_str() {
                 Ok(format!(
-                    "Open {url}\nAfter signing in, run `ambra-server login complete {provider}` and paste the callback URL."
+                    "Open {url}\nAfter signing in, run `ambra login complete {provider}` and paste the callback URL."
                 ))
             } else {
                 Ok(format!("{} is already connected.", service_name(provider)))
@@ -190,7 +189,7 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
         [
             "spotify",
             "soloist",
-            action @ ("pair" | "reset" | "check" | "sign-out"),
+            action @ ("reset" | "check" | "sign-out"),
         ] => pretty(
             local(
                 "POST",
@@ -199,29 +198,17 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
             )
             .await?,
         ),
-        ["spotify", "soloist", "key"] => {
-            let key = rpassword::prompt_password("Personal Soloist API key (hidden): ")
-                .map_err(|_| "Could not read the key securely from the terminal")?;
-            local(
-                "POST",
-                "/api/local/spotify/playback",
-                Some(json!({ "apiKey": key })),
-            )
-            .await?;
-            Ok("Soloist API key saved on the server.".into())
-        }
-
         ["stop"] => match local("POST", "/api/local/stop", None).await {
             Ok(_) => Ok("Ambra server is stopping.".into()),
             Err(error) if error == NOT_RUNNING => Err("The Ambra server isn't running on this machine.".into()),
             Err(error) => Err(error),
         },
         ["config"] | ["config", "show"] => config_show().await,
-        ["config", "set", "bind", address] => config_set(json!({ "bind": address })).await,
-        ["config", "set", "name", name @ ..] if !name.is_empty() => {
+        ["set", "bind", address] => config_set(json!({ "bind": address })).await,
+        ["set", "name", name @ ..] if !name.is_empty() => {
             config_set(json!({ "name": name.join(" ") })).await
         }
-        ["config", "set", "discovery", value] => {
+        ["set", "discovery", value] => {
             let on = match *value {
                 "on" | "true" | "yes" => true,
                 "off" | "false" | "no" => false,
@@ -229,8 +216,8 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
             };
             config_set(json!({ "discovery": on })).await
         }
-        ["pair"] | ["pair", "list"] => pair_list().await,
-        ["pair", "approve", code] => {
+        ["list"] => pair_list().await,
+        ["approve", code] => {
             let reply = local(
                 "POST",
                 "/api/local/pairing/approve",
@@ -242,7 +229,7 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
                 reply["paired"].as_str().unwrap_or("the device")
             ))
         }
-        ["pair", "deny", code] => {
+        ["deny", code] => {
             let reply = local(
                 "POST",
                 "/api/local/pairing/deny",
@@ -254,7 +241,7 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
                 reply["denied"].as_str().unwrap_or("the device")
             ))
         }
-        ["pair", "revoke", device @ ..] if !device.is_empty() => {
+        ["revoke", device @ ..] if !device.is_empty() => {
             let reply = local(
                 "POST",
                 "/api/local/pairing/revoke",
@@ -272,7 +259,7 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
 
 /// The help lines for the command's first word, or all of the help when none match.
 fn help_for(words: &[&str]) -> String {
-    let prefix = format!("    ambra-server {} ", words.first().copied().unwrap_or_default());
+    let prefix = format!("    ambra {} ", words.first().copied().unwrap_or_default());
     let lines = HELP.lines().filter(|line| line.starts_with(&prefix)).collect::<Vec<_>>();
     if lines.is_empty() { HELP.into() } else { format!("USAGE:\n{}", lines.join("\n")) }
 }
@@ -293,42 +280,56 @@ fn pretty(value: Value) -> Result<String, String> {
 async fn login_spotify() -> Result<String, String> {
     println!("Signing in through librespot. Complete browser login on the server machine.");
     local("POST", "/api/auth/spotify/start", None).await?;
-    Ok("Spotify connected. High quality is automatic. Optional lossless setup: ambra-server spotify soloist setup".into())
+    Ok("Spotify connected. High quality is automatic. Optional lossless setup: ambra spotify soloist setup".into())
 }
 
 async fn setup_soloist() -> Result<String, String> {
-    println!(
-        "Optional Soloist lossless support downloads Spotify's executable directly to this independent server and maintains automatic updates. Never redistribute that executable."
-    );
-    println!(
-        "Review Spotify's conditions: https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates"
-    );
-    println!(
-        "Soloist playback is supported in normal server builds. Regular High playback remains available when Soloist is not ready."
-    );
-    if !consent("Consent to server-managed Soloist downloads and automatic updates? [y/N] ")? {
-        return Ok("No consent granted. Spotify continues at High through librespot.".into());
+    if local("GET", "/api/auth/status", None).await?["spotify"] != true {
+        return Err("Run `ambra login spotify` before setting up Soloist.".into());
     }
-    local(
-        "POST",
-        "/api/local/spotify/playback",
-        Some(json!({"losslessEnabled": true, "downloadConsent": true})),
-    )
-    .await?;
-    println!(
-        "Automatic installation started. Generate your personal key: https://developer.spotify.com/dashboard/soloist"
-    );
-    let key =
-        rpassword::prompt_password("Personal Soloist API key (hidden; empty to enter later): ")
-            .map_err(|_| "Could not read the key securely")?;
+    let status = local("GET", "/api/spotify/playback/status", None).await?;
+    let consent_required = status["downloadConsent"] != true;
+    if consent_required {
+        println!(
+            "Soloist lossless support downloads and updates Spotify's executable directly on this server. Never redistribute the executable."
+        );
+        println!(
+            "Review Spotify's conditions at https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates"
+        );
+        if !consent("Allow Ambra to download Soloist and install automatic updates? [y/N] ")? {
+            return Ok("Soloist setup cancelled. High quality playback is available.".into());
+        }
+    }
+    println!("Generate a personal Soloist API key at https://developer.spotify.com/dashboard/soloist");
+    let saved_key = status["apiKeyPresent"] == true;
+    let prompt = if saved_key {
+        "Personal Soloist API key (hidden, press Enter to use the saved key): "
+    } else {
+        "Personal Soloist API key (hidden): "
+    };
+    let key = rpassword::prompt_password(prompt).map_err(|_| "Could not read the key securely")?;
+    if !saved_key && key.trim().is_empty() {
+        return Err("A personal Soloist API key is required. Run `ambra spotify soloist setup` again to enter it.".into());
+    }
+    let mut change = json!({"losslessEnabled": true});
+    if consent_required {
+        change["downloadConsent"] = true.into();
+    }
     if !key.trim().is_empty() {
-        local(
-            "POST",
-            "/api/local/spotify/playback",
-            Some(json!({"apiKey": key})),
-        )
-        .await?;
+        change["apiKey"] = key.into();
     }
+    println!("Preparing Soloist. Installation can take a few minutes.");
+    let status = local("POST", SOLOIST_SETUP_PATH, Some(change)).await?;
+    if status["downloadConsent"] != true || status["losslessEnabled"] != true {
+        return Err("Soloist was disabled during setup. Run `ambra spotify soloist setup` to retry.".into());
+    }
+    if status["build"].is_null() || status["state"] == "expired" {
+        let reason = status["error"]["message"]
+            .as_str()
+            .unwrap_or("Soloist installation did not finish.");
+        return Err(format!("{reason} Run `ambra spotify soloist setup` to retry."));
+    }
+
     #[cfg(target_os = "windows")]
     if !crate::soloist::windows_driver::configured() {
         match setup_windows_driver().await {
@@ -338,7 +339,11 @@ async fn setup_soloist() -> Result<String, String> {
             ),
         }
     }
-    Ok("Check `ambra-server spotify status`. When installed, run `ambra-server spotify soloist pair`, then select Ambra Soloist Pairing in Spotify with the same account. Lossless becomes preferred automatically when setup and capture are ready; otherwise High continues.".into())
+    if status["paired"] == true && status["accountMatches"] == true {
+        return Ok("Soloist is already paired with the Spotify account connected to Ambra. Run `ambra spotify status` to check playback readiness.".into());
+    }
+    local("POST", "/api/local/spotify/soloist/pair", None).await?;
+    Ok("To complete setup, open Spotify on the same network with the account you connected to Ambra. Open the device picker and select Ambra Soloist Pairing within five minutes. Run `ambra spotify status` to check the result.".into())
 }
 
 fn consent(prompt: &str) -> Result<bool, String> {
@@ -402,13 +407,15 @@ fn local_url(path: &str) -> String {
     format!("http://127.0.0.1:{port}{path}")
 }
 
+const SOLOIST_SETUP_PATH: &str = "/api/local/spotify/playback?waitForInstall=true";
+
 /// A local-only API call; `Err` says whether the server is running at all.
 async fn local(method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(if path == "/api/auth/spotify/start" {
-            180
-        } else {
-            45
+        .timeout(Duration::from_secs(match path {
+            "/api/auth/spotify/start" => 180,
+            SOLOIST_SETUP_PATH => 360,
+            _ => 45,
         }))
         .build()
         .map_err(|error| error.to_string())?;
@@ -419,7 +426,9 @@ async fn local(method: &str, path: &str, body: Option<Value>) -> Result<Value, S
         _ => client.get(local_url(path)),
     };
     let response = request.send().await.map_err(|error| {
-        if error.is_connect() || error.is_timeout() {
+        if error.is_timeout() && path == SOLOIST_SETUP_PATH {
+            "Timed out waiting for Soloist. Run `ambra spotify status` to check installation, then run setup again.".into()
+        } else if error.is_connect() || error.is_timeout() {
             NOT_RUNNING.to_owned()
         } else {
             error.to_string()
@@ -441,7 +450,7 @@ async fn local(method: &str, path: &str, body: Option<Value>) -> Result<Value, S
 }
 
 const NOT_RUNNING: &str =
-    "The Ambra server isn't running on this machine. Start it with `ambra-server start`.";
+    "The Ambra server isn't running on this machine. Start it with `ambra start`.";
 const OLDER_SERVER: &str =
     "The Ambra server running on this machine is an older version; restart it to use this command.";
 
@@ -478,7 +487,7 @@ async fn status() -> Result<String, String> {
                 let waiting = pairing["pending"].as_array().map_or(0, Vec::len);
                 if waiting > 0 {
                     lines.push(format!(
-                        "{waiting} device(s) waiting to pair; see `ambra-server pair list`."
+                        "{waiting} device(s) waiting to pair; see `ambra list`."
                     ));
                 }
             }
@@ -593,7 +602,7 @@ async fn pair_list() -> Result<String, String> {
                 let left = crate::network::PAIRING_EXPIRES.as_secs()
                     .saturating_sub(device["ageSeconds"].as_u64().unwrap_or(0));
                 lines.push(format!(
-                    "  {}  {} ({}), expires in {} min  — `ambra-server pair approve {}`",
+                    "  {}  {} ({}), expires in {} min  — `ambra approve {}`",
                     device["code"].as_str().unwrap_or("?"),
                     device["clientName"].as_str().unwrap_or("?"),
                     device["address"].as_str().unwrap_or("?"),
@@ -627,10 +636,26 @@ mod tests {
 
     #[test]
     fn an_unknown_command_shows_only_its_own_help() {
-        let pair = help_for(&["pair", "nonsense"]);
-        assert!(pair.contains("pair approve <code>") && !pair.contains("config set"));
+        let settings = help_for(&["set", "nonsense"]);
+        assert!(settings.contains("ambra set bind <address>"));
+        assert!(!settings.contains("ambra approve"));
         assert_eq!(help_for(&["nonsense"]), HELP);
-        assert!(HELP.lines().filter(|line| line.starts_with("    ambra-server ")).all(|line| line.len() < 110));
+        assert!(HELP.lines().filter(|line| line.starts_with("    ambra ")).all(|line| line.len() < 110));
+    }
+
+    #[tokio::test]
+    async fn removed_commands_are_rejected() {
+        for command in [
+            "config set bind local",
+            "network diagnose",
+            "pair list",
+            "spotify soloist key",
+            "spotify soloist pair",
+        ] {
+            let arguments = command.split_whitespace().map(str::to_owned).collect();
+            let error = run(arguments).await.unwrap_err();
+            assert!(error.starts_with(&format!("Unknown command `{command}`.")));
+        }
     }
 
     #[test]
