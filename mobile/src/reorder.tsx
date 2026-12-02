@@ -5,9 +5,9 @@ import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, Easing, useAnimatedReaction, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { colors, fill, haptic, radius, springs } from "./theme";
-import { HOLD_MS, PRESS_DELAY_MS, type Frame } from "./Touchable";
+import { HOLD_MS, PRESS_DELAY_MS, type Frame, type RowLeave } from "./Touchable";
 import { morphY, useFluid } from "./shell/fluid";
-import { closeMenu, floatingToken, LiftMark, liftedTop, useLiftSource } from "./shell/ContextMenu";
+import { closeMenu, floatingToken, LiftMark, liftedTop, RowRemoval, useLiftSource } from "./shell/ContextMenu";
 import { ROW_HEIGHT } from "./TrackRow";
 
 /** Rows are this tall (TrackRow), so a finger's position names the row under it. */
@@ -352,6 +352,10 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
   const touch = useRef({ x: 0, y: 0, grab: 0, frame: { x: 0, y: 0, width: 0, height: ROW_HEIGHT } as Frame, held: false, dragging: false, waiting: false });
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const lifting = useLiftSource();
+  /** How the song inside takes itself away, for a removal chosen from its menu. */
+  const removal = useRef<RowLeave | null>(null);
+  const liftMark = lifting.mark;
+  const mark = useCallback((frame: Frame) => ({ ...liftMark(frame), leave: removal.current ?? undefined }), [liftMark]);
   const view = useRef<ComponentRef<typeof View> | null>(null);
   // The row's place, for its style: a drop renumbers the rows in the same commit that hides the
   // landing one, but a style's own copy of `index` only catches up after paint, which let the moved
@@ -370,7 +374,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     clearTimers();
     if (!touch.current.waiting) return;
     touch.current.waiting = false;
-    const frame = lifting.mark({ ...touch.current.frame, raised: true });
+    const frame = mark({ ...touch.current.frame, raised: true });
     reorder?.controller.current.handOff(frame.token ?? 0);
     onHold?.(index, frame);
   };
@@ -393,7 +397,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
       haptic.hold();
       // The lifted card (or the menu's copy) covers the row by now; the highlight goes unseen.
       charge.set(withDelay(150, withTiming(0, { duration: 0 })));
-      if (!reorder) { onHold?.(index, lifting.mark(frame)); return; }
+      if (!reorder) { onHold?.(index, mark(frame)); return; }
       reorder.controller.current.begin(index, event.absoluteY, event.y, frame, view.current);
       if (!onHold) return;
       touch.current.waiting = true;
@@ -449,7 +453,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     <GestureDetector gesture={pan}>
       <Animated.View ref={view} collapsable={false} onLayout={event => { size.current = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }; width.set(event.nativeEvent.layout.width); }} style={style}>
         {touched && <HoldHighlight charge={charge} edge={edge} width={width} />}
-        <LiftMark.Provider value={lifting.mark}>{children}</LiftMark.Provider>
+        <RowRemoval.Provider value={removal}><LiftMark.Provider value={mark}>{children}</LiftMark.Provider></RowRemoval.Provider>
       </Animated.View>
     </GestureDetector>
   );

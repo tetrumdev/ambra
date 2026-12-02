@@ -40,10 +40,9 @@ const restoredStacks = (): Record<Tab, Entry[]> => {
   if (!saved) return roots;
   return { Home: saved.Home.map(route => ({ id: nextEntry++, route })), Search: saved.Search.map(route => ({ id: nextEntry++, route })), Library: saved.Library.map(route => ({ id: nextEntry++, route })) };
 };
-// Plain JS functions, so the UI-thread swipe can hand them back to JavaScript.
-const tickHaptic = () => haptic.tick();
+// A plain JS function, so the UI-thread swipe can hand it back to JavaScript.
 const tapHaptic = () => haptic.tap();
-/** Pages kept mounted under the top one, so going back returns to the same scroll position. */
+/** Pages kept mounted either side of the one shown, so going back or forward returns to the same scroll position. */
 const KEPT = 8;
 /** How far the page underneath sits to the left while another covers it. */
 const UNDER = 0.28;
@@ -51,6 +50,7 @@ const UNDER = 0.28;
 type Navigation = {
   push(route: Route): void;
   back(): void;
+  forward(): void;
   canGoBack: boolean;
   bottomInset: number;
 };
@@ -87,9 +87,9 @@ export function useNavigation() {
 }
 
 /**
- * The tabs side by side, each with its own stack of pages. Swiping sideways anywhere moves
- * between tabs, with the page following the finger; on a pushed page the same swipe drags it
- * away to go back, revealing the page underneath as it slides out from the left.
+ * The tabs side by side, each with its own stack of pages; only the tab bar moves between tabs.
+ * Swiping right drags the page away to go back, revealing the page underneath as it slides out
+ * from the left; swiping left brings back the page just left, as a browser's Forward does.
  */
 export type Navigator = { push(route: Route): void };
 
@@ -102,12 +102,12 @@ function built(entry: Entry, render: (route: Route) => ReactNode) {
   if (!pages.has(entry)) pages.set(entry, render(entry.route));
   return pages.get(entry);
 }
+const lastOf = (stacks: Record<Tab, Entry[]>) => ({ Home: stacks.Home.length - 1, Search: stacks.Search.length - 1, Library: stacks.Library.length - 1 });
 
 /** Memoized: the player re-renders with every session update, and the pages needn't. */
-export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, popToRoot, onNavigator, render }: {
+export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRoot, onNavigator, render }: {
   tab: Tab;
-  onTab(tab: Tab): void;
-  /** Which tab shows, fractional mid-swipe; the tab bar's lens follows it too. */
+  /** Which tab shows, fractional while the tab bar moves it. */
   page: SharedValue<number>;
   bottomInset: number;
   /** Bumped by tapping the tab that is already chosen. */
@@ -117,33 +117,32 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
   render(route: Route): ReactNode;
 }) {
   const { width } = useWindowDimensions();
+  /** Each tab's pages: those it went back from stay above `tops`, for going forward again. */
   const [stacks, setStacks] = useState<Record<Tab, Entry[]>>(restoredStacks);
-  useEffect(() => { rememberPlace({ stacks: { Home: stacks.Home.map(entry => entry.route), Search: stacks.Search.map(entry => entry.route), Library: stacks.Library.map(entry => entry.route) } }); }, [stacks]);
+  /** The page each tab shows. Set as a slide starts, so the page arriving takes touches at once. */
+  const [tops, setTops] = useState<Record<Tab, number>>(() => lastOf(stacks));
+  useEffect(() => { rememberPlace({ stacks: { Home: stacks.Home.slice(0, tops.Home + 1).map(entry => entry.route), Search: stacks.Search.slice(0, tops.Search + 1).map(entry => entry.route), Library: stacks.Library.slice(0, tops.Library + 1).map(entry => entry.route) } }); }, [stacks, tops]);
   // Each tab's stack position: 2 shows its third page; 1.5 is halfway back to the second.
-  const homeDepth = useSharedValue(stacks.Home.length - 1);
-  const searchDepth = useSharedValue(stacks.Search.length - 1);
-  const libraryDepth = useSharedValue(stacks.Library.length - 1);
+  const homeDepth = useSharedValue(tops.Home);
+  const searchDepth = useSharedValue(tops.Search);
+  const libraryDepth = useSharedValue(tops.Library);
   const depths: Record<Tab, SharedValue<number>> = { Home: homeDepth, Search: searchDepth, Library: libraryDepth };
-  /**
-   * Per tab, the page going back is returning to while the page above it slides away: it takes
-   * touches at once rather than once the slide has come fully to rest.
-   */
-  const [returning, setReturning] = useState<Partial<Record<Tab, number>>>({});
-  const latest = useRef({ tab, stacks, width, onTab, returning });
-  useLayoutEffect(() => { latest.current = { tab, stacks, width, onTab, returning }; });
-  const topOf = (name: Tab) => returning[name] ?? stacks[name].length - 1;
+  const latest = useRef({ tab, stacks, tops });
+  useLayoutEffect(() => { latest.current = { tab, stacks, tops }; });
 
   const entering = useRef<{ tab: Tab; to: number } | null>(null);
   const push = useCallback((next: Route) => {
-    const current = latest.current.tab;
-    // Opened while going back: the page sliding away is gone at once, and the new one takes its place.
-    const length = (latest.current.returning[current] ?? latest.current.stacks[current].length - 1) + 1;
+    const { tab: current, stacks, tops } = latest.current;
+    // Opening a page drops the ones ahead, and one still sliding away is gone at once.
+    const length = tops[current] + 1;
     const entry = { id: nextEntry++, route: next };
     // The new page mounts a whole width to the right; it slides in once it is built (see below),
     // so building it never shares a frame with the slide.
     entering.current = { tab: current, to: length };
-    setReturning(all => ({ ...all, [current]: undefined }));
-    setStacks(all => ({ ...all, [current]: [...all[current].slice(0, length), entry] }));
+    const pages = { ...stacks, [current]: [...stacks[current].slice(0, length), entry] };
+    latest.current = { ...latest.current, stacks: pages, tops: { ...tops, [current]: length } };
+    setStacks(pages);
+    setTops(latest.current.tops);
   }, []);
   // In the commit that builds the page, so the slide starts on the next frame rather than after paint.
   useLayoutEffect(() => {
@@ -155,31 +154,19 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stacks]);
   useEffect(() => { onNavigator?.({ push }); }, [onNavigator, push]);
-  /** The slide back has come to rest: the pages above `to` go. */
-  const pop = useCallback((which: Tab, to: number) => {
-    setReturning(all => ({ ...all, [which]: undefined }));
-    setStacks(all => all[which].length > to + 1 ? { ...all, [which]: all[which].slice(0, to + 1) } : all);
+  /** Shows the current tab's page `to` (back below it, forward above), sliding there from wherever it is. */
+  const go = useCallback((to: number, velocity = 0) => {
+    const { tab: current, stacks, tops } = latest.current;
+    if (to < 0 || to >= stacks[current].length || to === tops[current]) return;
+    latest.current = { ...latest.current, tops: { ...tops, [current]: to } };
+    setTops(latest.current.tops);
+    depths[current].set(withSpring(to, { ...springs.settle, velocity }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  /** A slide back was called off (dragged back out): the page above takes touches again. */
-  const stay = useCallback((which: Tab) => setReturning(all => ({ ...all, [which]: undefined })), []);
-  const back = useCallback((velocity = 0) => {
-    const current = latest.current.tab;
-    const length = latest.current.stacks[current].length;
-    if (length < 2) return;
-    const to = length - 2;
-    setReturning(all => ({ ...all, [current]: to }));
-    depths[current].set(withSpring(to, { ...springs.settle, velocity }, done => { if (done) scheduleOnRN(pop, current, to); }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pop]);
-  useEffect(() => {
-    if (!popToRoot) return;
-    const current = latest.current.tab;
-    if (latest.current.stacks[current].length < 2) return;
-    setReturning(all => ({ ...all, [current]: 0 }));
-    depths[current].set(withSpring(0, springs.settle, done => { if (done) scheduleOnRN(pop, current, 0); }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [popToRoot]);
-  const canGoBack = stacks[tab].length > 1;
+  const back = useCallback((velocity = 0) => go(latest.current.tops[latest.current.tab] - 1, velocity), [go]);
+  const forward = useCallback((velocity = 0) => go(latest.current.tops[latest.current.tab] + 1, velocity), [go]);
+  useEffect(() => { if (popToRoot) go(0); }, [popToRoot, go]);
+  const canGoBack = tops[tab] > 0;
   useEffect(() => {
     if (!canGoBack) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => { back(); return true; });
@@ -189,75 +176,53 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
   // The swipe runs on the UI thread, so pages follow the finger even while JavaScript is busy
   // (a list filling in, a session update). What it needs of React state is mirrored here.
   const tabDepths = [depths[tabs[0]], depths[tabs[1]], depths[tabs[2]]];
-  const nav = useSharedValue({ tab: tabs.indexOf(tab), lengths: tabs.map(name => stacks[name].length), width });
-  useLayoutEffect(() => { nav.set({ tab: tabs.indexOf(tab), lengths: tabs.map(name => stacks[name].length), width }); }, [nav, tab, stacks, width]);
-  const selectTab = useCallback((index: number) => latest.current.onTab(tabs[index]), []);
-  const drag = useSharedValue({ back: false, start: 0, slot: 0, from: 0 });
-  const begin = (edge: boolean) => {
+  const nav = useSharedValue({ tab: tabs.indexOf(tab), tops: tabs.map(name => tops[name]), lengths: tabs.map(name => stacks[name].length), width });
+  useLayoutEffect(() => { nav.set({ tab: tabs.indexOf(tab), tops: tabs.map(name => tops[name]), lengths: tabs.map(name => stacks[name].length), width }); }, [nav, tab, stacks, tops, width]);
+  const drag = useSharedValue({ top: 0, from: 0, lo: 0, hi: 0 });
+  const begin = () => {
     "worklet";
-    const { tab: current, lengths } = nav.get();
-    const deep = lengths[current] > 1;
-    // A drag that catches a page mid-animation carries on from where it is, not from its rest.
-    drag.set(deep || edge
-      ? { back: true, start: lengths[current] - 1, slot: 0, from: tabDepths[current].get() }
-      : { back: false, start: page.get(), slot: Math.round(page.get()), from: 0 });
+    const { tab: current, tops, lengths } = nav.get();
+    const top = tops[current];
+    // A drag that catches a page mid-slide carries on from where it is, not from its rest.
+    drag.set({ top, from: tabDepths[current].get(), lo: top > 0 ? top - 1 : top, hi: top < lengths[current] - 1 ? top + 1 : top });
   };
   const move = (translationX: number) => {
     "worklet";
     const { tab: current, width: w } = nav.get();
-    const now = drag.get();
-    if (now.back) {
-      const { start, from } = now;
-      const at = from - translationX / w;
-      // Past the page's rest it gives a little, as before.
-      tabDepths[current].set(Math.max(start - 1, at <= start ? at : Math.min(start + 0.04, start + rubberBand((at - start) * w, 30) / w)));
-      return;
-    }
-    const raw = now.start - translationX / w;
-    const last = tabDepths.length - 1;
-    const value = raw < 0 ? rubberBand(raw * w, w * 0.4) / w : raw > last ? last + rubberBand((raw - last) * w, w * 0.4) / w : raw;
-    page.set(value);
-    const slot = Math.round(Math.min(last, Math.max(0, value)));
-    if (slot !== now.slot) { drag.set({ ...now, slot }); scheduleOnRN(tickHaptic); }
+    const { from, lo, hi } = drag.get();
+    const at = from - translationX / w;
+    // With no page that way, it gives a little and no more.
+    tabDepths[current].set(at < lo ? lo - Math.min(0.04, rubberBand((lo - at) * w, 30) / w) : at > hi ? hi + Math.min(0.04, rubberBand((at - hi) * w, 30) / w) : at);
   };
-  const end = (translationX: number, velocityX: number, canceled: boolean) => {
+  const end = (velocityX: number, canceled: boolean) => {
     "worklet";
-    const { tab: current, width: w, lengths } = nav.get();
-    const now = drag.get();
-    if (now.back) {
-      const length = lengths[current];
-      if (length < 2) { tabDepths[current].set(withSpring(0, springs.settle)); return; }
-      // Decided by where the page is, so one caught mid-way finishes the way it's nearest.
-      const backed = length - 1 - tabDepths[current].get();
-      const going = !canceled && (velocityX > 500 || (backed > 0.4 && velocityX > -500));
-      if (going) { scheduleOnRN(tapHaptic); scheduleOnRN(back, velocityX / w); }
-      else { scheduleOnRN(stay, tabs[current]); tabDepths[current].set(withSpring(length - 1, { ...springs.settle, velocity: -velocityX / w })); }
-      return;
-    }
-    const start = Math.round(now.start);
-    const projected = page.get() - (canceled ? 0 : velocityX / w * 0.25);
-    const target = Math.min(tabDepths.length - 1, Math.max(0, Math.min(start + 1, Math.max(start - 1, Math.round(projected)))));
-    page.set(withSpring(target, { ...springs.settle, velocity: -velocityX / w }));
-    if (target !== current) scheduleOnRN(selectTab, target);
+    const { tab: current, width: w } = nav.get();
+    const { top, lo, hi } = drag.get();
+    // Decided by where the page is, so one caught mid-way finishes the way it's nearest.
+    const moved = top - tabDepths[current].get();
+    const backing = !canceled && lo < top && moved >= 0 && (velocityX > 500 || (moved > 0.4 && velocityX > -500));
+    const forwarding = !canceled && hi > top && moved <= 0 && (velocityX < -500 || (moved < -0.4 && velocityX < 500));
+    if (backing || forwarding) { scheduleOnRN(tapHaptic); scheduleOnRN(go, backing ? lo : hi, -velocityX / w); return; }
+    tabDepths[current].set(withSpring(top, { ...springs.settle, velocity: -velocityX / w }));
   };
   const pagePan = usePanGesture({
     activeOffsetX: [-12, 12],
     failOffsetY: [-12, 12],
-    onActivate: () => { "worklet"; begin(false); },
+    onActivate: () => { "worklet"; begin(); },
     onUpdate: event => { "worklet"; move(event.translationX); },
-    onDeactivate: event => { "worklet"; end(event.translationX, event.velocityX, event.canceled); },
+    onDeactivate: event => { "worklet"; end(event.velocityX, event.canceled); },
   });
   // Pushed pages can always be dragged back from the screen's left edge, even over swipeable rows.
   const edgePan = usePanGesture({
     enabled: canGoBack,
     activeOffsetX: 6,
     failOffsetY: [-16, 16],
-    onActivate: () => { "worklet"; begin(true); },
+    onActivate: () => { "worklet"; begin(); },
     onUpdate: event => { "worklet"; move(event.translationX); },
-    onDeactivate: event => { "worklet"; end(event.translationX, event.velocityX, event.canceled); },
+    onDeactivate: event => { "worklet"; end(event.velocityX, event.canceled); },
   });
 
-  const value = useMemo(() => ({ push, back: () => back(), canGoBack, bottomInset }), [push, back, canGoBack, bottomInset]);
+  const value = useMemo(() => ({ push, back: () => back(), forward: () => forward(), canGoBack, bottomInset }), [push, back, forward, canGoBack, bottomInset]);
   return (
     <NavigationContext.Provider value={value}>
       <PageGestureContext.Provider value={pagePan}>
@@ -266,7 +231,7 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
             {tabs.map((name, index) => (
               <TabColumn key={name} index={index} page={page} width={width} active={name === tab}>
                 {stacks[name].map((entry, at) => (
-                  <StackPage key={entry.id} index={at} depth={depths[name]} width={width} top={at === topOf(name)} front={name === tab && at === topOf(name)} toTop={popToRoot} kept={at >= stacks[name].length - KEPT}>
+                  <StackPage key={entry.id} index={at} depth={depths[name]} width={width} top={at === tops[name]} front={name === tab && at === tops[name]} toTop={popToRoot} kept={Math.abs(at - tops[name]) < KEPT}>
                     {built(entry, render)}
                   </StackPage>
                 ))}
@@ -419,21 +384,27 @@ export function useNowPlaying() {
   }, [key]);
 }
 
-/** Runs a change, telling the listener how it went; playback needs an output first, as desktop's player does. */
+/**
+ * Runs a change, telling the listener how it went; playback needs an output first, as desktop's
+ * player does. Resolves to whether it worked, so a row taken away at once can come back if not.
+ */
 export function useRun() {
-  return useCallback((work: () => Promise<unknown>, done?: string, needsOutput = true) => {
+  return useCallback((work: () => Promise<unknown>, done?: string, needsOutput = true): Promise<boolean> => {
     if (needsOutput && !sessionView()?.output) {
       haptic.warning();
       showToast("Choose an output in the player first", true);
-      return;
+      return Promise.resolve(false);
     }
-    void work().then(() => {
-      if (!done) return;
-      haptic.success();
-      showToast(done);
-    }).catch(error => {
+    return work().then(() => {
+      if (done) {
+        haptic.success();
+        showToast(done);
+      }
+      return true;
+    }, error => {
       haptic.error();
       showToast(reason(error, "Something went wrong. Please try again."), true);
+      return false;
     });
   }, []);
 }
