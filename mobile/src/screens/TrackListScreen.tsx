@@ -18,6 +18,8 @@ import { ReorderRow, moved, rowKeys, useOptimisticOrder, useReorder, type RowReo
 import type { Swipes } from "../shell/SwipeRow";
 import { useSettled } from "../shell/chrome";
 import { CardArt } from "./Cards";
+import { Field } from "../DesignControls";
+import { filterTerms, trackMatches } from "../../../desktop/src/utils/trackFilter";
 
 const AnimatedFlatList = Animated.createAnimatedComponent(FlatList<Track>);
 
@@ -68,7 +70,11 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   const scroll = useAnimatedValue(0);
   const visible = useMemo(() => tracks.filter(track => serviceAllowed(track.provider, enabled)), [tracks, enabled]);
   // A drop shows at once and holds until the saved order matches it, so a stale refresh in between never shows.
-  const [shown, setDropped] = useOptimisticOrder(visible, trackId);
+  const [kept, setDropped] = useOptimisticOrder(visible, trackId);
+  // Desktop's page filter: every word must start a word of the song's details.
+  const [query, setQuery] = useState("");
+  const terms = useMemo(() => filterTerms(query), [query]);
+  const shown = useMemo(() => terms.length ? kept.filter(track => trackMatches(track, terms)) : kept, [kept, terms]);
   const keys = useMemo(() => rowKeys(shown.map(trackId)), [shown]);
   const entries = useMemo<QueueItem[]>(() => packages
     ? playlistEntries({ id: source.id, name: title, trackIds: shown.map(track => track.globalId), packages }, shown)
@@ -143,6 +149,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
           <Icon name="more" rotation={90} size={18} />
         </Touchable>}
       </View>
+      {kept.length > 0 && <Field value={query} onChangeText={setQuery} placeholder="Filter songs" accessibilityLabel="Filter songs on this page"
+        autoCorrect={false} autoCapitalize="none" clearButtonMode="while-editing" returnKeyType="search" style={styles.filter} />}
       {header}
       {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       {loading && !shown.length && <ActivityIndicator color={colors.muted} style={styles.loading} />}
@@ -173,11 +181,11 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         removeClippedSubviews={Platform.OS === "android"}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => { haptic.tap(); setRefreshing(true); Promise.resolve(onRefresh()).finally(() => setRefreshing(false)); }} tintColor={colors.text} colors={[colors.text]} progressBackgroundColor={colors.raised} /> : undefined}
         ListHeaderComponent={listHeader}
-        ListEmptyComponent={!loading && !error && empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
+        ListEmptyComponent={terms.length && kept.length ? <Text style={styles.empty}>No songs match “{query.trim()}”.</Text> : !loading && !error && empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
         renderItem={({ item, index }) => {
           const active = nowId === item.globalId;
           return <PlaylistRow track={item} index={index} active={active} playing={active && playing} bound={bound.get(item.globalId)}
-            reorder={onReorder ? rowReorder : undefined} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
+            reorder={onReorder && !terms.length ? rowReorder : undefined} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
         }}
       />
       <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
@@ -212,6 +220,7 @@ const styles = StyleSheet.create({
   shuffleLabel: { color: colors.text, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.row },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 20, paddingHorizontal: 8, paddingVertical: 6 },
   loading: { paddingVertical: 32 },
+  filter: { marginHorizontal: 8, marginBottom: 10 },
   empty: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: 20, paddingVertical: 24, paddingHorizontal: 8, textAlign: "center" },
 });
 

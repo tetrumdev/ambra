@@ -6,7 +6,7 @@ import { Animated, type FlatList, Platform, StyleSheet, Text, View, useAnimatedV
 import { ListScrollbar } from "./ListScrollbar";
 import { WhenSettled } from "./shell/chrome";
 import { changeQueue, command, currentTrack, type PlaylistContents, type QueueItem, type SessionView, type Track } from "./client";
-import { editUpcoming } from "./queueModel";
+import { editUpcoming, removeHistory, replayHistory } from "./queueModel";
 import { openMenu } from "./shell/ContextMenu";
 import { Sheet, SheetFlatList } from "./Sheet";
 import { colors, fonts, glass, haptic, radius, space, textSize } from "./theme";
@@ -71,6 +71,11 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
     start: [{ icon: "playNext", label: "Play Next", tone: "primary", run: () => edit(index, "next") }],
     end: [{ icon: "remove", label: "Remove", tone: "remove", run: () => edit(index, "remove") }],
   }), [edit]);
+  // Desktop's "Played songs": collapsed until asked for, the latest just above Now Playing.
+  const [playedOpen, setPlayedOpen] = useState(false);
+  const played = useMemo(() => (view?.queue.history ?? []).slice(-50), [view?.queue.history]);
+  const replay = (historyId: string) => perform(() => changeQueue(queue => replayHistory(queue, historyId), true));
+  const forget = (historyId: string) => perform(() => changeQueue(queue => removeHistory(queue, historyId)));
   const toggle = useCallback(() => perform(() => command(latest.current?.playing ? "pause" : "play")), [perform]);
   const clear = () => {
     const expected = view?.queueRevision;
@@ -151,6 +156,18 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
           keyExtractor={(_, index) => keys[index]}
           extraData={byId}
           ListHeaderComponent={<View onLayout={event => setHeader(event.nativeEvent.layout.height)}>
+            {played.length > 0 && <Touchable accessibilityRole="button" accessibilityState={{ expanded: playedOpen }} haptic="tick" onPress={() => setPlayedOpen(open => !open)}>
+              <Text style={styles.section}>Played  ·  {played.length}  {playedOpen ? "▾" : "▸"}</Text>
+            </Touchable>}
+            {playedOpen && played.map((entry, index) => {
+              const track = byId.get(entry.globalTrackId);
+              if (!track) return null;
+              return <TrackRow key={entry.historyId} track={track} index={index} active={false} playing={false} onPress={() => replay(entry.historyId)}
+                onMenu={(_, frame) => openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: [
+                  { label: "Play Again", icon: "skip", run: () => replay(entry.historyId) },
+                  { label: "Remove from History", icon: "remove", destructive: true, run: () => forget(entry.historyId) },
+                ] })} />;
+            })}
             <Text style={styles.section}>Now Playing</Text>
             {now
               ? <TrackRow track={now} index={-1} active playing={playing} onPress={toggle} menuSpace />

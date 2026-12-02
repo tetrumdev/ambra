@@ -134,6 +134,12 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
       <Button title="Cancel" onPress={cancelSignIn} style={styles.button} />
     </View>}
     {serviceMessage && <Text accessibilityRole="alert" style={styles.note}>{serviceMessage}</Text>}
+    <Text accessibilityRole="header" style={styles.sectionTitle}>Audio</Text>
+    <View style={styles.card}>
+      <Text style={styles.name}>Computers’ outputs</Text>
+      <Text style={styles.detail}>DSP preset, mode, resync delay and sync latency, as desktop sets them.</Text>
+      <Button title="Audio settings" onPress={() => push({ kind: "audio" })} style={styles.button} />
+    </View>
     <Text accessibilityRole="header" style={styles.sectionTitle}>Lyrics</Text>
     <View style={[styles.card, styles.service]}>
       <View style={styles.serviceText}>
@@ -156,7 +162,7 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
 }
 
 /** The app's switch. A bare Switch as a row child sits high on newer iOS; a wrapping view centers it. */
-function Toggle(props: Omit<React.ComponentProps<typeof Switch>, "trackColor" | "thumbColor">) {
+export function Toggle(props: Omit<React.ComponentProps<typeof Switch>, "trackColor" | "thumbColor">) {
   return <View><Switch {...props} trackColor={{ false: "#262626", true: "#876428" }} thumbColor={colors.text} /></View>;
 }
 

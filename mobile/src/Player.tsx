@@ -53,6 +53,7 @@ import { Swirl } from "./Swirl";
 import { Icon } from "./Icons";
 import { QueueSheet } from "./TrackBrowser";
 import { TabPager, ToastHost, reason, showToast, tabs, type Navigator, type Route, type Tab } from "./navigation";
+import { AudioScreen } from "./AudioScreen";
 import { AlbumScreen, ArtistScreen, DownloadsScreen, HomeScreen, LibraryScreen, MixScreen, PlaylistScreen, SectionScreen } from "./screens/Pages";
 import { SheetHosts } from "./Sheets";
 import { OutputPicker } from "./OutputPicker";
@@ -618,6 +619,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
       case "album": return <AlbumScreen album={route.album} />;
       case "artist": return <ArtistScreen artist={route.artist} />;
       case "downloads": return <DownloadsScreen collection={route.collection} />;
+      case "audio": return <AudioScreen />;
     }
   }, []);
   return (
