@@ -21,6 +21,7 @@ export type Route =
   | { kind: "library" }
   | { kind: "search" }
   | { kind: "settings" }
+  | { kind: "audio" }
   | { kind: "section"; section: "artists" | "albums" | "tracks" }
   | { kind: "playlist"; id: string; provider?: Service; name: string }
   | { kind: "mix"; provider: Service; mix: RecommendationMix }

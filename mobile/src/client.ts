@@ -1,6 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import { AppState } from "react-native";
-import { parseTrackLyrics, type TrackLyrics } from "../../desktop/src/utils/lyricsWire";
+import { parseTrackLyrics, type LyricsSource, type TrackLyrics } from "../../desktop/src/utils/lyricsWire";
 import { networkCall, nativeNetworkAvailable } from "../modules/ambra-network/src";
 import { SessionClock } from "./sessionClock";
 import { artworkPalettePath, parseArtworkPalette } from "../../desktop/src/utils/artworkPalette";
@@ -235,6 +235,14 @@ export async function sessions(signal?: AbortSignal): Promise<Session[]> {
   }
 }
 export const createSession = (name: string) => request<Session>("/api/sessions", { method: "POST", body: JSON.stringify({ name }) });
+export const renameSession = (id: string, name: string) =>
+  request<Session[]>(`/api/sessions/${encodeURIComponent(id)}/rename`, { method: "POST", body: JSON.stringify({ name }) });
+/** Removes a session; this phone goes back to the first one when it was following it. */
+export async function removeSession(id: string) {
+  const left = await request<Session[]>(`/api/sessions/${encodeURIComponent(id)}/delete`, { method: "POST", body: "{}" });
+  if (id === session) setSession(MAIN_SESSION);
+  return left;
+}
 export const setStages = (id: string, stages: Stage[], active?: string) =>
   request<Session[]>(`/api/sessions/${encodeURIComponent(id)}/stages`, { method: "POST", body: JSON.stringify({ stages, active }) });
 
@@ -296,11 +304,12 @@ export function forSharing(text: string) {
 export const serverAddress = () => baseUrl;
 
 /** Uses the same provider lookup and wire validation as desktop, through the paired server. */
-export async function trackLyrics(track: Track, signal: AbortSignal): Promise<TrackLyrics> {
+export async function trackLyrics(track: Track, signal: AbortSignal, source?: LyricsSource): Promise<TrackLyrics> {
   const query = new URLSearchParams({ trackName: track.name, artistName: track.artist, albumName: track.album, durationSeconds: String(track.durationSeconds) });
   if (track.isrc) query.set("isrc", track.isrc);
   if (track.version) query.set("version", track.version);
   if (track.provider === "spotify" && track.providerTrackId) query.set("spotifyId", track.providerTrackId);
+  if (source) query.set("source", source);
   // Names the recording, so lyrics come back with line endings from the server's vocal analysis.
   if (track.providerTrackId && ["tidal", "qobuz", "spotify"].includes(track.provider)) {
     query.set("provider", track.provider);
