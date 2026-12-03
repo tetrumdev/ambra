@@ -1,15 +1,16 @@
 import { Image } from "expo-image";
-import { useCallback, useRef, useState, type ReactElement } from "react";
-import { Animated, FlatList, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { Animated, FlatList, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { GestureDetector, ScrollView, usePanGesture } from "react-native-gesture-handler";
 import Reanimated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { usePageGesture } from "../shell/gestures";
+import { noteScroll } from "../shell/scrolling";
 import { useFrontPageScroll } from "../navigation";
 import { ListScrollbar, useScrollFrame } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fonts, space, textSize } from "../theme";
 import { LiftHold, STICKER_PAD, type Lifted } from "../shell/ContextMenu";
-import { ShapeHighlight, raiseOrder, useHoldCharge } from "../reorder";
+import { MENU_DELAY_MS, ShapeHighlight, raiseOrder, useHoldCharge } from "../reorder";
 import { HOLD_MS, Touchable } from "../Touchable";
 import { Icon, type IconName } from "../Icons";
 
@@ -31,8 +32,8 @@ export type Card = {
 };
 
 /** A cover, or desktop's four-cover mosaic. */
-export function CardArt({ image, images, size, round = false, label, icon }: { image: string | null; images?: string[]; size: number; round?: boolean; label?: string; icon?: IconName }) {
-  const frame = { width: size, height: size, borderRadius: round ? size / 2 : Math.max(8, size / 14) };
+export function CardArt({ image, images, size, round = false, label, icon, fill = false }: { image: string | null; images?: string[]; size: number; round?: boolean; label?: string; icon?: IconName; /** Fills its parent, which clips and rounds it (a lifted card's art as it resizes). */ fill?: boolean }) {
+  const frame = fill ? styles.fill : { width: size, height: size, borderRadius: round ? size / 2 : Math.max(8, size / 14) };
   if (!image && images && images.length >= 4) {
     return <View style={[styles.image, styles.mosaic, frame]}>
       {images.slice(0, 4).map(url => <Image key={url} source={url} contentFit="cover" enforceEarlyResizing cachePolicy="disk" transition={0} style={styles.tile} />)}
@@ -50,11 +51,15 @@ export function CardArt({ image, images, size, round = false, label, icon }: { i
 }
 
 function CardView({ card, width, moving }: { card: Card; width: number; moving?: () => boolean }) {
-  const art = { height: width, radius: card.round ? width / 2 : Math.max(8, width / 14) };
-  const body = <>
-    <CardArt image={card.image} images={card.images} size={width} round={card.round} label={card.title} icon={card.icon} />
+  const caption = <>
     <Text numberOfLines={1} style={[styles.title, card.round && styles.centered]}>{card.title}</Text>
     {card.subtitle && <Text numberOfLines={1} style={[styles.subtitle, card.round && styles.centered]}>{card.subtitle}</Text>}
+  </>;
+  const art = { height: width, radius: card.round ? width / 2 : Math.max(8, width / 14),
+    cover: <CardArt image={card.image} images={card.images} size={width} round={card.round} label={card.title} icon={card.icon} fill />, caption };
+  const body = <>
+    <CardArt image={card.image} images={card.images} size={width} round={card.round} label={card.title} icon={card.icon} />
+    {caption}
   </>;
   // Caught while its row is still moving, the press never registers (the row takes the touch), so a longer hold lifts it instead.
   const lifter = useRef<(() => void) | null>(null);
@@ -62,16 +67,35 @@ function CardView({ card, width, moving }: { card: Card; width: number; moving?:
   // The whole card's height (art and caption), for the sticker its hold highlight becomes.
   const [height, setHeight] = useState(width);
   const { onLongPress } = card;
+  // Held, it pops up and waits the beat a row waits for a drag before its menu opens (letting go opens it at once).
+  const menuWait = useRef<{ timer: ReturnType<typeof setTimeout>; open: () => void } | null>(null);
+  const openNow = () => { const wait = menuWait.current; if (!wait) return; clearTimeout(wait.timer); wait.open(); };
+  const cancelWait = () => { if (menuWait.current) clearTimeout(menuWait.current.timer); menuWait.current = null; };
+  useEffect(() => cancelWait, []);
+  /** The finger is still on the card: the hold's measuring is async, and may land after it lets go. */
+  const down = useRef(false);
+  const handlers = onLongPress ? {
+    ...hold.handlers,
+    onTouchStart: (event: GestureResponderEvent) => { down.current = true; hold.handlers.onTouchStart(event); },
+    onTouchEnd: () => { down.current = false; hold.handlers.onTouchEnd(); openNow(); },
+    onTouchCancel: () => { down.current = false; hold.handlers.onTouchCancel(); cancelWait(); },
+  } : null;
   // Once it's held, the finger is the card's: moving it scrolls neither the row nor the page behind the menu.
   // The touch itself stays with the card's Touchable, whose hold opens the menu.
   const keep = usePanGesture({ enabled: !!onLongPress, activateAfterLongPress: HOLD_MS, cancelsJSResponder: false });
   return (
     <GestureDetector gesture={keep}>
-    <Reanimated.View {...(onLongPress ? hold.handlers : null)} onLayout={event => setHeight(event.nativeEvent.layout.height)} style={[{ width }, hold.lift]}>
+    <Reanimated.View {...handlers} onLayout={event => setHeight(event.nativeEvent.layout.height)} style={[{ width }, hold.lift]}>
     <LiftHold style={{ width }} charge={hold.charge} holdRef={lifter}
-      behind={hold.touched && <View pointerEvents="none" style={styles.sticker}><ShapeHighlight charge={hold.charge} width={width + STICKER_PAD * 2} height={height + STICKER_PAD * 2} corner={art.radius + STICKER_PAD} reach={CARD_REACH} /></View>} art={art} copy={() => <View style={{ width }}>{body}</View>} onHold={onLongPress && (lift => { hold.held(); onLongPress(lift); })}>
+      behind={<View pointerEvents="none" style={styles.sticker}><ShapeHighlight charge={hold.charge} width={width + STICKER_PAD * 2} height={height + STICKER_PAD * 2} corner={art.radius + STICKER_PAD} reach={CARD_REACH} /></View>} art={art} copy={() => <View style={{ width }}>{body}</View>} onHold={onLongPress && (lift => {
+        hold.held();
+        cancelWait();
+        const open = () => { menuWait.current = null; onLongPress(lift); };
+        if (!down.current) { open(); return; }
+        menuWait.current = { timer: setTimeout(open, MENU_DELAY_MS), open };
+      })}>
       <Touchable accessibilityRole="button" accessibilityLabel={[card.title, card.subtitle].filter(Boolean).join(", ")} scale={0.94} haptic="select"
-        onPress={card.onPress} style={{ width }} liftShape={art} liftShadow={false}>
+        onPress={card.onPress} style={{ width }} liftShape={art} liftShadow={false} sinkOnHold={false}>
         {body}
       </Touchable>
     </LiftHold>
@@ -81,8 +105,8 @@ function CardView({ card, width, moving }: { card: Card; width: number; moving?:
 }
 
 const CARD = 144;
-/** How far a held card's haze starts past its sticker; the row leaves room for both above and below, so neither is cut off. */
-const CARD_REACH = 14;
+/** How far a held card's glow starts past its sticker; the row leaves room for both above and below, so neither is cut off. */
+const CARD_REACH = 24;
 const HOLD_ROOM = STICKER_PAD + CARD_REACH;
 const GAP = 14;
 
@@ -101,7 +125,7 @@ export function CardRow({ title, cards, empty, size = CARD }: { title: string; c
   return (
     <Reanimated.View onTouchStart={() => order.set(raiseOrder())} style={[styles.section, lift]}>
       <Text accessibilityRole="header" style={styles.heading}>{title}</Text>
-      {cards.length ? <ScrollView horizontal scrollsToTop={false} block={page ?? undefined} showsHorizontalScrollIndicator={false} decelerationRate="fast" snapToInterval={size + GAP} snapToAlignment="start" onScroll={() => movedAt.set(Date.now())} scrollEventThrottle={16} style={styles.rowScroll} contentContainerStyle={styles.row}>
+      {cards.length ? <ScrollView horizontal scrollsToTop={false} block={page ?? undefined} showsHorizontalScrollIndicator={false} decelerationRate="fast" snapToInterval={size + GAP} snapToAlignment="start" onScroll={() => { movedAt.set(Date.now()); noteScroll(); }} scrollEventThrottle={16} style={styles.rowScroll} contentContainerStyle={styles.row}>
         {cards.map(card => <CardView key={card.key} card={card} width={size} moving={moving} />)}
       </ScrollView> : empty ? <Text style={styles.empty}>{empty}</Text> : null}
     </Reanimated.View>
@@ -148,8 +172,9 @@ const styles = StyleSheet.create({
   grid: { flex: 1 },
   heading: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.heading, fontWeight: "600", paddingHorizontal: 20, paddingBottom: 12 },
   row: { gap: GAP, paddingHorizontal: 20, paddingVertical: HOLD_ROOM },
-  // Room above and below for a held card's sticker and haze, taken back so the row lays out as before.
-  rowScroll: { marginVertical: -HOLD_ROOM },
+  // Room above and below for a held card's sticker and glow, taken back so the row lays out as before.
+  // Not clipped either (iOS): the glow's blurred edge runs on past that room.
+  rowScroll: { marginVertical: -HOLD_ROOM, overflow: "visible" },
   gridRow: { gap: space.lg, marginBottom: 20 },
   image: { backgroundColor: colors.raised, borderCurve: "continuous", overflow: "hidden" },
   // The placeholder is black on black; a hairline keeps it reading as a tile.
@@ -158,6 +183,7 @@ const styles = StyleSheet.create({
   initial: { color: colors.secondary, fontFamily: fonts.serif, fontWeight: "500" },
   gridHeader: { marginHorizontal: -20 },
   mosaic: { flexDirection: "row", flexWrap: "wrap" },
+  fill: { width: "100%", height: "100%" },
   tile: { width: "50%", height: "50%" },
   title: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.small, fontWeight: "500", marginTop: 8 },
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.caption, marginTop: 3 },

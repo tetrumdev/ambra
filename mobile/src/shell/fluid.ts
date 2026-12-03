@@ -80,8 +80,10 @@ export function useLag(position: SharedValue<number>) {
   return useDerivedValue(() => follow.get() - position.get());
 }
 
-/** Loose enough to wobble a couple of times: a soft body coming to rest. */
-const GEL = { damping: 7, stiffness: 320, mass: 0.6 };
+/** Wobbles twice as it comes to rest: something picked up, carried or set down (holds, drags, menus). */
+const GEL = { damping: 9, stiffness: 320, mass: 0.6 };
+/** Looser, wobbling a third time: a swiped row's action popping. */
+export const LOOSE_GEL = { damping: 7, stiffness: 320, mass: 0.6 };
 
 /**
  * A soft body's squash: picked up (-1) it draws up tall and thin, set down (1) it spreads flat,
@@ -89,11 +91,12 @@ const GEL = { damping: 7, stiffness: 320, mass: 0.6 };
  */
 export function squash(amount: number) {
   "worklet";
-  return [{ scaleX: 1 + 0.045 * amount }, { scaleY: 1 - 0.08 * amount }];
+  return [{ scaleX: 1 + 0.036 * amount }, { scaleY: 1 - 0.064 * amount }];
 }
-export function squish(value: SharedValue<number>, toward: 1 | -1) {
+export function squish(value: SharedValue<number>, toward: 1 | -1, spring?: typeof GEL) {
   "worklet";
-  value.set(withSequence(withTiming(toward, { duration: 70 }), withSpring(0, GEL)));
+  // The fallback in the body, not a default parameter: the worklet only captures what its body uses.
+  value.set(withSequence(withTiming(toward, { duration: 70 }), withSpring(0, spring ?? GEL)));
 }
 
 /** The same along y, for things carried up and down (a lifted row): taller and narrower. */

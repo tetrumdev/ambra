@@ -1,4 +1,4 @@
-import { useCallback, type ReactNode } from "react";
+import { useCallback } from "react";
 import type { Track } from "../../desktop/src/types/music";
 import { albumForTrack, artistForTrack } from "../../desktop/src/utils/browse";
 import { changeQueue, offlineActive, sessionView, type QueueItem } from "./client";
@@ -9,7 +9,7 @@ import { enqueueEntries, playEntries } from "./queueModel";
 import { openMenu, type Lifted, type MenuAction } from "./shell/ContextMenu";
 import type { Swipes } from "./shell/SwipeRow";
 import { openCredits, openDownloadSheet, openPlaylistPicker } from "./Sheets";
-import type { Anchor, Frame } from "./Touchable";
+import type { Anchor } from "./Touchable";
 
 export type { MenuAction };
 /** Where the song is listed, for the edit menu's Remove action ("Remove from Playlist"…). */
@@ -46,25 +46,22 @@ export function editActions(track: Track, push: (route: Route) => void, run: Run
 }
 
 /**
- * Desktop's two song menus, opened where the finger is: holding a song offers playback, its
- * ⋯ button the edit menu.
+ * Desktop's song menus, opened where the finger is.
  */
 export function useTrackMenus(remove?: RemoveAction) {
   const { push } = useNavigation();
   const run = useRun();
   // Read when used, so the menus don't re-render with every session update.
   const queueEmpty = () => !sessionView()?.queue.current;
-  const openPlayback = useCallback((index: number, entries: QueueItem[], tracks: Track[], lifted?: Lifted) =>
-    openMenu({ lifted, track: tracks[index], actions: playbackActions(index, entries, tracks, run, queueEmpty()) }), [run]);
   const openEdit = useCallback((track: Track, anchor?: Anchor) =>
     openMenu({ anchor, track, actions: editActions(track, push, run, remove) }), [push, run, remove]);
   /**
-   * The song's whole menu, as both holding a song and its ⋯ open it: playback first, then
-   * editing. `row` is the song lifted above the dimmed screen at `frame`.
+   * The song's whole menu, wherever it's held: playback first, then editing. `lifted` is the song
+   * as it floats above the dimmed screen.
    */
-  const openSong = useCallback((index: number, entries: QueueItem[], tracks: Track[], frame: Frame, row: ReactNode) => {
+  const openSong = useCallback((index: number, entries: QueueItem[], tracks: Track[], lifted: Lifted) => {
     const edits = editActions(tracks[index], push, run, remove);
-    openMenu({ lifted: { frame, node: row }, track: tracks[index], actions: [
+    openMenu({ lifted, track: tracks[index], actions: [
       ...playbackActions(index, entries, tracks, run, queueEmpty()),
       ...edits.map((action, at) => at === 0 ? { ...action, section: true } : action),
     ] });
@@ -91,5 +88,5 @@ export function useTrackMenus(remove?: RemoveAction) {
       ],
     };
   }, [enqueue, run, remove]);
-  return { openPlayback, openEdit, openSong, enqueue, swipes };
+  return { openEdit, openSong, enqueue, swipes };
 }

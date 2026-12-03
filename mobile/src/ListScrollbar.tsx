@@ -107,8 +107,8 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
     };
     wake.current = show;
     const listener = scroll.addListener(({ value }) => {
+      noteScroll(value - offset.current);
       offset.current = value;
-      noteScroll();
       // An offset the launch didn't set is a hand on the list: it takes over.
       if (fling.current && !recent.current.some(at => Math.abs(at - value) < 1)) stopFling(fling);
       show();

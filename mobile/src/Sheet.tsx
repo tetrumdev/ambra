@@ -163,8 +163,11 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
     return () => { uncover.current(); cancelAnimation(shown); cancelAnimation(drag); };
   }, [shown, drag, recede]);
   const finish = useCallback(() => { uncover.current(); onClose(); }, [onClose]);
-  /** Falls away on a spring that keeps a flick's speed; `chosen` closes for a choice, which can't be caught back. */
-  const fallAway = useCallback((velocity: number, chosen: boolean) => {
+  /**
+   * Falls away on a spring that keeps a flick's speed; `chosen` closes for a choice, which can't be
+   * caught back; `gentle` (tapped off, Back) goes at an easier pace, with no flick to keep up with.
+   */
+  const fallAway = useCallback((velocity: number, chosen: boolean, gentle = false) => {
     "worklet";
     if (closing.get()) return;
     closing.set(true);
@@ -172,10 +175,10 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
     scheduleOnRN(release);
     // The sheet sits at travel·(1 − shown) + drag·shown, so the finger's speed in points becomes speed in `shown`.
     const span = Math.max(1, height.get() + OVERDRAW - drag.get());
-    shown.set(withSpring(0, { ...motion.sheetOut, velocity: -Math.max(0, velocity) / span }, done => { if (done) scheduleOnRN(finish); }));
+    shown.set(withSpring(0, { ...(gentle ? motion.sheetAway : motion.sheetOut), velocity: -Math.max(0, velocity) / span }, done => { if (done) scheduleOnRN(finish); }));
   }, [closing, catchable, release, height, drag, shown, finish]);
   const close = useCallback(() => fallAway(0, true), [fallAway]);
-  const dismiss = useCallback(() => fallAway(0, false), [fallAway]);
+  const dismiss = useCallback(() => fallAway(0, false, true), [fallAway]);
   useEffect(() => {
     const back = BackHandler.addEventListener("hardwareBackPress", () => { dismiss(); return true; });
     return () => back.remove();
