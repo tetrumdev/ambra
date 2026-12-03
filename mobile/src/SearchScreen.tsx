@@ -20,6 +20,7 @@ import { Touchable, type Frame } from "./Touchable";
 import { ReorderRow } from "./reorder";
 import { colors, fonts, haptic, radius, space, textSize } from "./theme";
 import { LinearGradient } from "expo-linear-gradient";
+import { FluidCell, useFluidList } from "./shell/fluidList";
 
 /** Songs shown before the sections that follow them, when the query is after songs. */
 const LEADING_SONGS = 5;
@@ -49,6 +50,9 @@ export function SearchScreen() {
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const scroll = useAnimatedValue(0);
   const list = useRef<FlatList<Track>>(null);
+  const fluid = useFluidList();
+  const { attach } = fluid;
+  const listRef = useCallback((node: FlatList<Track> | null) => { list.current = node; attach(node); }, [attach]);
   const bar = useScrollFrame();
   const front = useFrontPageScroll(list);
   // Arriving at Search is arriving to type; leaving it puts the keyboard away.
@@ -100,7 +104,7 @@ export function SearchScreen() {
   const withSections = (index: number, song: React.ReactElement) => index !== belowAt || !below.length ? song
     : <View>{song}{below}{results.length > LEADING_SONGS && <Text style={styles.songsHeading}>More songs</Text>}</View>;
   return <View style={styles.screen}>
-    <AnimatedFlatList ref={list} scrollsToTop={front} data={results} keyExtractor={track => track.globalId} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+    {fluid.wrap(<AnimatedFlatList ref={listRef} CellRendererComponent={FluidCell} scrollsToTop={front} data={results} keyExtractor={track => track.globalId} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange}
       scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
       contentContainerStyle={{ paddingTop: insets.top + titleHeight + 136, paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
@@ -115,7 +119,7 @@ export function SearchScreen() {
         {results.length > 0 && <Text style={styles.songsHeading}>Songs</Text>}
       </View>}
       ListEmptyComponent={!snapshot.isSearching && !snapshot.error ? <Text style={styles.empty}>{query.trim() ? "No results" : "Find songs, artists and albums across your library and services."}</Text> : undefined}
-      ListFooterComponent={snapshot.isSearching ? <ActivityIndicator accessibilityLabel="Searching music services" color={colors.muted} style={styles.loading} /> : undefined} />
+      ListFooterComponent={snapshot.isSearching ? <ActivityIndicator accessibilityLabel="Searching music services" color={colors.muted} style={styles.loading} /> : undefined} />)}
     <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + titleHeight + 124} bottom={bottomInset} />
     {/* The header floats over the results; scrolling slides the title up behind the field. */}
     <Animated.View style={[styles.header, { paddingTop: insets.top + 28, transform: [{ translateY: scroll.interpolate({ inputRange: [0, titleHeight], outputRange: [0, -titleHeight], extrapolate: "clamp" }) }] }]}>

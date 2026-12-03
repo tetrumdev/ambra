@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useOptimistic, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { ScrollView } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
@@ -15,11 +15,14 @@ type Item<T extends string> = { value: T; label: string };
  */
 export function Segmented<T extends string>({ items, value, onChange, label }: { items: Item<T>[]; value: T; onChange(value: T): void; label: string }) {
   const page = usePageGesture();
+  // The pill goes to a choice the moment it's tapped, however long what it changes takes to
+  // build; a change the page turns down puts it back.
+  const [chosen, choose] = useOptimistic(value);
   const [frames, setFrames] = useState<Record<string, { x: number; width: number }>>({});
   const left = useSharedValue(0);
   const right = useSharedValue(0);
   const ready = useRef(false);
-  const frame = frames[value];
+  const frame = frames[chosen];
   useEffect(() => {
     if (!frame) return;
     const end = frame.x + frame.width;
@@ -38,9 +41,9 @@ export function Segmented<T extends string>({ items, value, onChange, label }: {
         <Animated.View pointerEvents="none" style={[styles.pill, pill, !frame && styles.hidden]} />
         <View style={styles.items}>
           {items.map(item => {
-            const on = item.value === value;
+            const on = item.value === chosen;
             return <Touchable key={item.value} accessibilityRole="radio" accessibilityState={{ checked: on }} haptic={null} scale={0.9}
-              onPress={() => { if (!on) { haptic.tick(); onChange(item.value); } }}
+              onPress={() => { if (!on) { haptic.tick(); startTransition(() => { choose(item.value); onChange(item.value); }); } }}
               onLayout={event => { const { x, width } = event.nativeEvent.layout; setFrames(current => current[item.value]?.x === x && current[item.value]?.width === width ? current : { ...current, [item.value]: { x, width } }); }}
               style={styles.item}>
               <Text numberOfLines={1} style={[styles.text, on && styles.textOn]}>{item.label}</Text>

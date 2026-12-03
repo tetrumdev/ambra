@@ -73,7 +73,7 @@ import { loadServicePreferences } from "./servicePreferences";
 import { ContextMenuHost, menuOpen, openMenu, subscribeMenu } from "./shell/ContextMenu";
 import { HoldWarmup } from "./reorder";
 import { sheetDepth } from "./shell/chrome";
-import { morphSheet, useFluid, useLag } from "./shell/fluid";
+import { morph, morphSheet, useFluid, useLag } from "./shell/fluid";
 import { TabBar } from "./shell/TabBar";
 import { editActions } from "./TrackMenus";
 import { rememberPlace, restoredPlace } from "./place";
@@ -110,6 +110,8 @@ const NO_BLUR = Platform.OS === "android" && Number(Platform.Version) < 31;
 const MINI_ALPHA = NO_BLUR ? 0.9 : 0.4;
 /** Pulling the open player up this far, then letting go, opens the queue. */
 const PULL_FOR_QUEUE = 72;
+/** The time, read outside the component: the compiler takes a clock read in it for one during render. */
+const clock = () => Date.now();
 // MaskedView 0.3.2's constructor intersection loses React component props with TypeScript 6.
 const DockMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
 
@@ -453,7 +455,8 @@ const atRest = (f: { expansion: number }) => { "worklet"; return f.expansion < 0
 /** A first launch opens the player, as before; later ones open where the app was left. */
 const startExpanded = restoredPlace.expanded ?? true;
 
-export function Player({ connectionError = null, onChangeServer }: { connectionError?: string | null; onChangeServer: () => void }) {
+/** Memoized: the app above it re-renders for downloads and reachability, which the player needn't. */
+export const Player = memo(function Player({ connectionError = null, onChangeServer }: { connectionError?: string | null; onChangeServer: () => void }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const layout = playerLayout(width, height, insets.top, insets.bottom);
@@ -750,6 +753,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const [frozen, setFrozen] = useState<(SkipStrip & { released: boolean }) | null>(null);
   const frozenRef = useRef(frozen);
   const landedRef = useRef<number | null>(null);
+  const landedAt = useRef(0);
   const recoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const liveRef = useRef({ strip: liveStrip, track });
   useLayoutEffect(() => { liveRef.current = { strip: liveStrip, track }; });
@@ -836,9 +840,14 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     if (!held) return;
     const index = live ? held.songs.findIndex(song => song?.globalId === live) : -1;
     const target = index - held.at;
-    const stuck = index < 0 || target === landedRef.current;
+    // Where the strip landed, only the player's own cover is still loading: the strip keeps
+    // showing the song until it's in. Giving up here showed the last song's cover, then this one's.
+    if (index >= 0 && target === landedRef.current && clock() - landedAt.current < 8000) {
+      recoverTimer.current = setTimeout(recoverSkip, 1000);
+      return;
+    }
     landedRef.current = null;
-    if (stuck) scheduleOnUI(abandonSkip);
+    if (index < 0) scheduleOnUI(abandonSkip);
     else scheduleOnUI(settleOn, target);
   };
   function skipLanded(target: number, seq: number) {
@@ -851,6 +860,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
       return;
     }
     landedRef.current = target;
+    landedAt.current = clock();
     if (!held.released) holdStrip({ ...held, released: true });
     recoverTimer.current = setTimeout(recoverSkip, 2500);
     tryReveal();
@@ -1003,20 +1013,33 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   });
   // Kept at mini-player size and scaled only while visible (p < 0.16), so BlurView never resizes
   // to full screen during open/close.
+  // Swiped to skip, the mini-player gives with the swipe: it leans and stretches the way it's
+  // thrown, its trailing corners drawn in, and jiggles back into shape as the songs settle.
+  const skipSpeed = useFluid(skipPos, width - 16);
   const miniGlassStyle = useAnimatedStyle(() => {
     const f = frame.get();
     if (f.expansion >= 0.16) return { opacity: 0 };
     const opacity = 1 - f.expansion / 0.16;
     const baseWidth = Math.max(1, width - 16);
-    const sx = (f.width / baseWidth) * morphSheet(lift.get(), 1).scaleX;
-    const sy = f.height / MINI_HEIGHT;
+    // Opposite the strip's motion: + on the strip is toward the next song, which comes in from the right.
+    const give = morph(-skipSpeed.get(), MINI_HEIGHT, 0.35);
+    const [stretchX, stretchY, skew] = give.transform as [{ scaleX: number }, { scaleY: number }, { skewX: string }];
+    const sx = (f.width / baseWidth) * morphSheet(lift.get(), 1).scaleX * stretchX.scaleX;
+    const sy = (f.height / MINI_HEIGHT) * stretchY.scaleY;
+    // Leaning about its middle, not its top-left corner (where it's scaled from).
+    const lean = Math.tan((parseFloat(skew.skewX) * Math.PI) / 180) * MINI_HEIGHT / 2 * sx;
     return {
       opacity,
+      borderTopLeftRadius: give.borderTopLeftRadius,
+      borderBottomLeftRadius: give.borderBottomLeftRadius,
+      borderTopRightRadius: give.borderTopRightRadius,
+      borderBottomRightRadius: give.borderBottomRightRadius,
       transform: [
-        { translateX: (width - baseWidth * sx) / 2 },
-        { translateY: f.top },
+        { translateX: (width - baseWidth * sx) / 2 - lean },
+        { translateY: f.top + (f.height - MINI_HEIGHT * sy) / 2 },
         { scaleX: sx },
         { scaleY: sy },
+        { skewX: skew.skewX },
       ],
     };
   });
@@ -1307,7 +1330,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
       <StatusDot message={connectionError} offline={offlineActive()} hidden={expanded} />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   screen: { flex: 1, overflow: "hidden", backgroundColor: colors.base },

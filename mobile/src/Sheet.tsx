@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useMemo, use
 import { BlurView } from "expo-blur";
 import { BackHandler, Platform, Pressable, StyleSheet, View, useAnimatedValue, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { FlatList, GestureDetector, ScrollView, usePanGesture, type PanGesture } from "react-native-gesture-handler";
-import Animated, { cancelAnimation, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
+import Animated, { cancelAnimation, useAnimatedKeyboard, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { morphSheet, useFluid, useLag } from "./shell/fluid";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
@@ -250,8 +250,12 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
   const sheetMotion = useMemo(() => ({ shown, drag, height }), [shown, drag, height]);
   const scrollContext = useMemo(() => ({ pan, onScrolled: (offset: number) => { scrolled.set(offset); } }), [pan, scrolled]);
 
+  // A text field on the sheet raises the keyboard: the sheet rides up on it, in step with it,
+  // rather than staying under it (a new playlist's name field showed only the keyboard).
+  const keyboard = useAnimatedKeyboard();
   // Dragged away, the sheet travels from where the finger left it to fully hidden.
-  const top = useDerivedValue(() => (height.get() + OVERDRAW) * (1 - shown.get()) + drag.get() * shown.get());
+  const top = useDerivedValue(() => (height.get() + OVERDRAW) * (1 - shown.get()) + drag.get() * shown.get()
+    - Math.max(0, keyboard.height.get() - insets.bottom));
   // Rising, falling or dragged, the sheet's edge gives with its motion and settles when it stops.
   const speed = useFluid(top);
   const sheetStyle = useAnimatedStyle(() => {
