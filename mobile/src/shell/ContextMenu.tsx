@@ -14,6 +14,7 @@ import { colors, fill, fonts, radius, space, springs, textSize } from "../theme"
 import { Touchable, type Anchor, type Frame, type RowLeave } from "../Touchable";
 import { morphY, squash, squish, useFluid } from "./fluid";
 import { ROW_HEIGHT } from "../TrackRow";
+import { UnderTopBar } from "../navigation";
 
 export type MenuAction = {
   label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => unknown; section?: boolean;
@@ -160,7 +161,8 @@ function MenuSheet({ request, under, onClosed }: { request: MenuRequest; under: 
     <Sheet label={title ? `Options for ${title}` : "Options"} onClose={() => { onClosed(); if (removal.current && leave) leave(removal.current.run); }} recede={!lifted}
       // Cut off at the slim player's top: an item held behind it rises out from behind it, rather than popping in front (it never ends up there).
       behind={lifted ? motion => <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: under, overflow: "hidden" }]}>
-        <LiftedRow frame={lifted.frame} art={lifted.art} row={lifted.row} shaded={lifted.shaded} motion={motion}>{lifted.node}</LiftedRow>
+        {/* Under the page's top bar, as the item was: near the top it stays faded behind it rather than popping in front. */}
+        <UnderTopBar><LiftedRow frame={lifted.frame} art={lifted.art} row={lifted.row} shaded={lifted.shaded} motion={motion}>{lifted.node}</LiftedRow></UnderTopBar>
       </View> : undefined}
       reserve={lifted ? (lifted.row ? ROW_HEIGHT : lifted.frame.height) + space.lg + space.sm : 0}
       grip={!lifted && title ? <View style={styles.heading}>

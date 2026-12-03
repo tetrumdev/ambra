@@ -1,7 +1,8 @@
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
-import { Animated as RNAnimated, BackHandler, Platform, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import MaskedView from "@react-native-masked-view/masked-view";
+import { Animated as RNAnimated, BackHandler, Platform, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { FadeIn, FadeOut, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -413,11 +414,40 @@ const COMPACT_ROW = 48;
 const COMPACT_FADE = 48;
 
 /** The bar that settles over a scrolled page: Back, and the title once the large one has gone. */
+// MaskedView 0.3.2's constructor intersection loses React component props with TypeScript 6.
+const BarMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
+/** How far the front page's bar shows (0 to 1), for something drawn over the page that should stay behind it. */
+let frontBar: RNAnimated.AnimatedInterpolation<number> | null = null;
+
+/**
+ * Draws its children as if behind the front page's bar: faded out under it as the page's rows are,
+ * so a row lifted out of its list near the top doesn't pop out in front of it.
+ */
+export function UnderTopBar({ children }: { children: ReactNode }) {
+  const insets = useSafeAreaInsets();
+  const [shown] = useState(() => frontBar);
+  if (!shown) return children;
+  const band = insets.top + COMPACT_ROW + COMPACT_FADE;
+  return <BarMask style={StyleSheet.absoluteFill} maskElement={<View style={StyleSheet.absoluteFill}>
+    <View style={[styles.maskFill, { top: band }]} />
+    <RNAnimated.View style={[styles.maskFill, { height: band, opacity: RNAnimated.subtract(1, shown) }]} />
+    <RNAnimated.View style={[styles.maskFill, { height: band, opacity: shown }]}>
+      <LinearGradient colors={["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 1)"]} locations={[0, (insets.top + COMPACT_ROW) / band, 1]} style={StyleSheet.absoluteFill} />
+    </RNAnimated.View>
+  </View>}>{children}</BarMask>;
+}
+
 export function CompactBar({ title, scroll, threshold = 60, right }: { title?: string; scroll: RNAnimated.Value; threshold?: number; /** Stays in reach once the page's own buttons scroll away, like desktop's stuck header. */ right?: ReactNode }) {
   const insets = useSafeAreaInsets();
   const { back } = useNavigation();
   const canGoBack = useContext(PageIndexContext) > 0;
-  const shown = scroll.interpolate({ inputRange: [threshold - 20, threshold + 10], outputRange: [0, 1], extrapolate: "clamp" });
+  const { front } = useContext(FrontPageContext);
+  const shown = useMemo(() => scroll.interpolate({ inputRange: [threshold - 20, threshold + 10], outputRange: [0, 1], extrapolate: "clamp" }), [scroll, threshold]);
+  useEffect(() => {
+    if (!front) return;
+    frontBar = shown;
+    return () => { if (frontBar === shown) frontBar = null; };
+  }, [front, shown]);
   return (
     <View pointerEvents="box-none" style={[styles.compact, { height: insets.top + COMPACT_ROW }]}>
       {/* Solid through the bar, then a plain linear fade into the rows below it, as the queue's edges do. */}
@@ -526,6 +556,7 @@ const styles = StyleSheet.create({
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail },
   compact: { position: "absolute", left: 0, right: 0, top: 0 },
   compactFill: { position: "absolute", left: 0, right: 0, top: 0 },
+  maskFill: { position: "absolute", left: 0, right: 0, top: 0, backgroundColor: "#000" },
   compactRight: { position: "absolute", right: 10, flexDirection: "row", gap: 8 },
   // Kept centred, clear of the buttons on the right.
   compactTitleNarrow: { left: 104, right: 104 },

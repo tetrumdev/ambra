@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { needsLyricsRetry, type LyricsSource, type TrackLyrics } from "../../desktop/src/utils/lyricsWire";
-import { serverAddress, trackLyrics, type Track } from "./client";
+import { lyricOffset, serverAddress, trackLyrics, type Track } from "./client";
 import { lyricsKey } from "./lyricsModel";
 
 const cache = new Map<string, { lyrics: TrackLyrics; expires: number }>();
@@ -31,6 +31,8 @@ function load(track: Track, key: string, source?: LyricsSource): Promise<TrackLy
   return request;
 }
 
+const VOCAL_POLL_MS = 5_000;
+
 /** Loads lyrics ahead of being shown: the playing song's and the next one's. */
 export function prefetchLyrics(track: Track | null | undefined) {
   if (!track) return;
@@ -58,6 +60,26 @@ export function useLyrics(track: Track | null, active: boolean, source?: LyricsS
   }, [key, active, attempt]);
   const cached = cachedLyrics(key);
   const current = result.key === key && result.attempt === attempt ? result : undefined;
-  return { key, lyrics: cached ?? current?.lyrics, error: current?.error, loading: active && !cached && !current,
+  const lyrics = cached ?? current?.lyrics;
+  // While the server measures the song's vocals, check back, then load the lyrics again so their
+  // timing comes from the vocals, as desktop does (lyricsCache.ts).
+  const measuring = active && lyrics?.vocalTiming === "pending";
+  useEffect(() => {
+    if (!measuring || !track) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const abort = new AbortController();
+    const check = () => { timer = setTimeout(() => void lyricOffset(track, [], abort.signal).then(state => {
+      if (abort.signal.aborted) return;
+      if (state === "pending") return check();
+      if (state === null) return;
+      cache.delete(key);
+      setRetry(value => ({ key, attempt: value.key === key ? value.attempt + 1 : 1 }));
+    }).catch(() => { if (!abort.signal.aborted) check(); }), VOCAL_POLL_MS); };
+    check();
+    return () => { abort.abort(); clearTimeout(timer); };
+    // The key names the track; a new object for the same song doesn't restart the wait.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [measuring, key]);
+  return { key, lyrics, error: current?.error, loading: active && !cached && !current,
     retry: () => { cache.delete(key); setRetry(value => ({ key, attempt: value.key === key ? value.attempt + 1 : 1 })); } };
 }

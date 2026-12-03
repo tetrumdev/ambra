@@ -112,10 +112,10 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   const { from, to, controller, ripple } = reorder;
   const rowReorder = useMemo(() => ({ from, to, controller, ripple }), [from, to, controller, ripple]);
   // Rows keep stable handlers, so a session update only redraws the rows whose state changed.
-  // Only a reorderable list sets a row back down with a ripple, which is what brings its wash back.
+  // Every list lifts and sets rows down the same way; only a reorderable one lets them be dragged.
   const reorderable = !!onReorder && !terms.length;
-  const latest = useRef({ entries, shown, bound, reorderable });
-  useLayoutEffect(() => { latest.current = { entries, shown, bound, reorderable }; });
+  const latest = useRef({ entries, shown, bound });
+  useLayoutEffect(() => { latest.current = { entries, shown, bound }; });
   const onPress = useCallback((index: number) => {
     const { entries, shown } = latest.current;
     const view = sessionView();
@@ -127,7 +127,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     const track = shown[index];
     if (!track) return;
     // The lifted copy matches the row exactly, so it can stand in for it without a visible change.
-    const row = <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} bound={latest.current.bound.get(track.globalId)?.place} bind={latest.current.bound.get(track.globalId)?.bind} lifted={latest.current.reorderable} onPress={noop} onMenu={noop} />;
+    const row = <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} bound={latest.current.bound.get(track.globalId)?.place} bind={latest.current.bound.get(track.globalId)?.bind} lifted onPress={noop} onMenu={noop} />;
     openSong(index, entries, shown, { frame, node: row });
   }, [openSong]);
   const swipes = useCallback((index: number) => songSwipes(index, latest.current.entries, latest.current.shown), [songSwipes]);
@@ -195,7 +195,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         renderItem={({ item, index }) => {
           const active = nowId === item.globalId;
           return <PlaylistRow track={item} index={index} active={active} playing={active && playing} bound={bound.get(item.globalId)?.place} bind={bound.get(item.globalId)?.bind}
-            reorder={reorderable ? rowReorder : undefined} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
+            reorder={rowReorder} drag={reorderable} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
         }}
       />
       <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
@@ -238,12 +238,12 @@ const styles = StyleSheet.create({
  * One song in the list, redrawn only when something about it changes: playing a song redraws two
  * rows, not every row in a long playlist.
  */
-const PlaylistRow = memo(function PlaylistRow({ track, index, active, playing, bound, bind, reorder, onPress, onMenu, swipes }: {
-  track: Track; index: number; active: boolean; playing: boolean; bound?: Bound; bind?: string; reorder?: RowReorder;
+const PlaylistRow = memo(function PlaylistRow({ track, index, active, playing, bound, bind, reorder, drag, onPress, onMenu, swipes }: {
+  track: Track; index: number; active: boolean; playing: boolean; bound?: Bound; bind?: string; reorder: RowReorder; drag: boolean;
   onPress: (index: number) => void; onMenu: (index: number, frame: Frame) => void;
   swipes: (index: number) => Swipes;
 }) {
-  return <ReorderRow index={index} reorder={reorder} onHold={onMenu}>
+  return <ReorderRow index={index} reorder={reorder} drag={drag} onHold={onMenu}>
     <TrackRow track={track} index={index} active={active} playing={playing} bound={bound} bind={bind} onPress={onPress} onMenu={onMenu} swipes={() => swipes(index)} />
   </ReorderRow>;
 });
