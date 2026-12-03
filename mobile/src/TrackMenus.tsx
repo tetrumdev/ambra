@@ -6,7 +6,7 @@ import { isDownloadable, onPhone, onServer, removePhoneDownloads, removeServerDo
 import { addToLibrary, inLibrary } from "./library";
 import { useNavigation, useRun, type Route } from "./navigation";
 import { enqueueEntries, playEntries } from "./queueModel";
-import { openMenu, type MenuAction } from "./shell/ContextMenu";
+import { openMenu, type Lifted, type MenuAction } from "./shell/ContextMenu";
 import type { Swipes } from "./shell/SwipeRow";
 import { openCredits, openDownloadSheet, openPlaylistPicker } from "./Sheets";
 import type { Anchor, Frame } from "./Touchable";
@@ -14,7 +14,7 @@ import type { Anchor, Frame } from "./Touchable";
 export type { MenuAction };
 /** Where the song is listed, for the edit menu's Remove action ("Remove from Playlist"…). */
 export type RemoveAction = { label: string; run: (track: Track) => Promise<unknown> };
-export type Run = (work: () => Promise<unknown>, done?: string, needsOutput?: boolean) => void;
+export type Run = (work: () => Promise<unknown>, done?: string, needsOutput?: boolean) => Promise<boolean>;
 
 /** Desktop's playback menu (TrackPlaybackMenu): what holding a song offers. */
 export function playbackActions(index: number, entries: QueueItem[], tracks: Track[], run: Run, queueEmpty: boolean): MenuAction[] {
@@ -41,7 +41,7 @@ export function editActions(track: Track, push: (route: Route) => void, run: Run
     ...(!offline && streaming ? [{ label: "Credits", icon: "credits" as const, run: () => openCredits(track) }] : []),
     ...(onPhone(track.globalId) ? [{ label: "Remove Download", icon: "remove" as const, destructive: true, run: () => run(() => removePhoneDownloads([track.globalId]), "Removed from this phone", false) }] : []),
     ...(!offline && onServer(track.globalId) ? [{ label: "Remove from Server Downloads", icon: "remove" as const, destructive: true, run: () => run(() => removeServerDownloads([track.globalId]), "Removed from the server", false) }] : []),
-    ...(remove && !offline ? [{ label: remove.label, icon: "remove" as const, destructive: true, run: () => run(() => remove.run(track), undefined, false) }] : []),
+    ...(remove && !offline ? [{ label: remove.label, icon: "remove" as const, destructive: true, removes: true, run: () => run(() => remove.run(track), undefined, false) }] : []),
   ];
 }
 
@@ -54,8 +54,8 @@ export function useTrackMenus(remove?: RemoveAction) {
   const run = useRun();
   // Read when used, so the menus don't re-render with every session update.
   const queueEmpty = () => !sessionView()?.queue.current;
-  const openPlayback = useCallback((index: number, entries: QueueItem[], tracks: Track[], anchor?: Anchor) =>
-    openMenu({ anchor, track: tracks[index], actions: playbackActions(index, entries, tracks, run, queueEmpty()) }), [run]);
+  const openPlayback = useCallback((index: number, entries: QueueItem[], tracks: Track[], lifted?: Lifted) =>
+    openMenu({ lifted, track: tracks[index], actions: playbackActions(index, entries, tracks, run, queueEmpty()) }), [run]);
   const openEdit = useCallback((track: Track, anchor?: Anchor) =>
     openMenu({ anchor, track, actions: editActions(track, push, run, remove) }), [push, run, remove]);
   /**

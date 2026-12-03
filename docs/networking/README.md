@@ -28,7 +28,7 @@ The winning transport carries the same HTTP/2 API and audio stream. The connecti
 ## Diagnose a connection
 
 ```sh
-ambra-server network status
+ambra network status
 cargo run --locked --manifest-path crates/ambra-net/Cargo.toml --example network_diagnose
 ```
 

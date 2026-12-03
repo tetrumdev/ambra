@@ -13,7 +13,7 @@ Paired remote clients receive sanitized status and existing server streams.
 
 ## Automatic quality
 
-After `ambra-server login spotify`, playback requests **High** through librespot
+After `ambra login spotify`, playback requests **High** through librespot
 (160 kbps preferred). No Soloist executable, API key, pairing, or consent is required.
 The legacy `AMBRA_SPOTIFY_QUALITY` override no longer controls this automatic policy.
 Existing internal lossy tiers remain available to other callers.
@@ -54,24 +54,21 @@ Captured S32LE PCM does **not** prove Spotify delivered 24-bit or even lossless 
 Run these commands in a terminal on the independently running server:
 
 ```sh
-ambra-server start
-ambra-server login spotify
-ambra-server spotify soloist setup
-ambra-server spotify status
-ambra-server spotify soloist pair
+ambra start
+ambra login spotify
+ambra spotify soloist setup
 ```
 
 The standard `bun run server:install` command installs a release server with Soloist
 support. No separate development build is needed. Soloist itself remains a separate,
 consented direct download from Spotify; it is never bundled in Ambra distributions.
 
-`setup` explains direct downloads and automatic maintenance, links Spotify's conditions,
-and requests explicit consent. Declining leaves ordinary High playback available. After
-consent, installation runs in the background. Enter your personal key through the hidden
-prompt; `key` also supports entering it later. Once status shows installation complete,
-run `pair`. Open the official Spotify application on the same network, using the same
-Spotify account, and select **Ambra Soloist Pairing**. Pairing has a five-minute deadline.
-No backend or quality switch follows pairing.
+`setup` requests consent for downloads and automatic updates, prompts for your personal
+Soloist API key without echoing it, and starts pairing as soon as installation is ready.
+If you already saved a key, press Enter to reuse it. When prompted, open Spotify on the
+same network and sign in with the account you connected to Ambra. Open Spotify's device
+picker and select **Ambra Soloist Pairing** within five minutes. Run `ambra spotify status`
+to check pairing and playback readiness. You can rerun `setup` if the pairing window expires.
 
 On Windows, `setup` separately offers an optional signed VB-CABLE driver. Declining this
 offer leaves Spotify and all other server functions available; Spotify uses High until a
@@ -79,7 +76,7 @@ lossless route is ready. To install or configure the driver later, run this comm
 terminal on the Windows server:
 
 ```powershell
-ambra-server spotify soloist driver setup
+ambra spotify soloist driver setup
 ```
 
 The CLI requests explicit consent to download/install the driver and dedicate its base
@@ -101,10 +98,10 @@ remain administrator actions through the vendor; automatic Soloist updates remai
 Other commands:
 
 ```sh
-ambra-server spotify soloist check       # Inspect current capability and maintenance state
-ambra-server spotify soloist reset       # Remove pairing; retain personal key
-ambra-server spotify soloist sign-out    # Remove pairing/key; disable optional lossless
-ambra-server spotify soloist disable     # Disable lossless and revoke future download consent
+ambra spotify soloist check       # Inspect current capability and maintenance state
+ambra spotify soloist reset       # Remove pairing; retain personal key
+ambra spotify soloist sign-out    # Remove pairing/key; disable optional lossless
+ambra spotify soloist disable     # Disable lossless and revoke future download consent
 ```
 
 There is no manual Soloist executable path, binary install, refresh, quality, or backend command/API.

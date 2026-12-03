@@ -11,6 +11,7 @@ import Animated, {
 import Svg, { G, Path } from "react-native-svg";
 import { playerTiming } from "./playerMotion";
 import { colors, haptic as feedback, motion, springs } from "./theme";
+import { PRESS_DELAY_MS } from "./Touchable";
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
@@ -160,12 +161,14 @@ function ControlButton({
       accessibilityLabel={label}
       disabled={disabled}
       hitSlop={8}
-      onPressIn={() => {
-        down.set(withTiming(1, press));
-        feedback[haptic]();
-      }}
+      // As a track row: a touch that turns into a scroll or a swipe meanwhile neither sinks nor buzzes.
+      unstable_pressDelay={PRESS_DELAY_MS}
+      onPressIn={() => down.set(withTiming(1, press))}
       onPressOut={() => down.set(withSpring(0, springs.release))}
-      onPress={onPress}
+      onPress={() => {
+        feedback[haptic]();
+        onPress();
+      }}
       style={[styles.button, compact && styles.compact, disabled && styles.disabled]}
     >
       <Animated.View style={icon}>{children}</Animated.View>

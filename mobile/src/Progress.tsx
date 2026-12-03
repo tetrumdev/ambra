@@ -28,6 +28,15 @@ const glide = { duration: 500, easing: Easing.bezier(0.4, 0, 0, 1) };
 const WIPE_MS = 750;
 /** A jump back this soon after the song changed is its start arriving. */
 const NEW_SONG_WITHIN_MS = 2000;
+/** A new song's first report counts once it's within this of the start (it may have played a little). */
+const NEW_SONG_START_SECONDS = 5;
+/** Or after this long, so a song chosen to start further in still shows where it is. */
+const NEW_SONG_GIVE_UP_MS = 4000;
+/** A reported position this close to a seek's target (behind, or ahead from playing on) is the seek arriving. */
+const SEEK_SLACK_BEHIND = 1;
+const SEEK_SLACK_AHEAD = 4;
+/** A seek the session hasn't reached by then isn't coming: the bar follows the session again. */
+const SEEK_GIVE_UP_MS = 5000;
 
 /**
  * Scrubs like Apple Music: holding grows the bar, and the playhead moves by how far the thumb
@@ -58,18 +67,34 @@ export function Progress({
   const texture = useRef({ x: 0, at: 0 });
   const [scrub, setScrub] = useState<number | null>(null);
   const [showRemaining, setShowRemaining] = useState(true);
-  // After letting go, the bar stays where it was dropped until the server confirms the seek.
-  const [held, setHeld] = useState<{
-    fraction: number;
-    revision: number;
-  } | null>(null);
+  // After letting go, the bar stays where it was dropped until the session reports a position
+  // there: reports still on their way from before the seek would pull it back, then forward again.
+  const [drop, setHeld] = useState<{ fraction: number; song: string | undefined } | null>(null);
+  // A seek in the last song doesn't hold this one.
+  const held = drop && drop.song === songKey ? drop.fraction : null;
 
-  const reported = duration > 0 ? Math.min(1, position / duration) : 0;
-  const fraction =
-    scrub ?? (held?.revision === revision ? held.fraction : null) ?? reported;
-  const latest = useRef({ fraction, duration, revision, onSeek });
+  // A new song starts at 0 the moment it's chosen: positions still reported from the last song
+  // (the session or this phone's player not yet on the new one) don't count until one is near its start.
+  const [fresh, setFresh] = useState({ key: songKey, stale: false });
+  if (songKey !== undefined && songKey !== fresh.key) setFresh({ key: songKey, stale: fresh.key !== undefined });
+  else if (fresh.stale && position <= NEW_SONG_START_SECONDS) setFresh({ ...fresh, stale: false });
+  useEffect(() => {
+    if (!fresh.stale) return;
+    const timer = setTimeout(() => setFresh(current => current.key === fresh.key ? { ...current, stale: false } : current), NEW_SONG_GIVE_UP_MS);
+    return () => clearTimeout(timer);
+  }, [fresh]);
+  const reported = fresh.stale || duration <= 0 ? 0 : Math.min(1, position / duration);
+  const arrived = held !== null && position >= held * duration - SEEK_SLACK_BEHIND && position <= held * duration + SEEK_SLACK_AHEAD;
+  useEffect(() => {
+    if (held === null) return;
+    // Arrived, or the seek never took (it failed, or the song changed): the session's position again.
+    const timer = setTimeout(() => setHeld(null), arrived ? 0 : SEEK_GIVE_UP_MS);
+    return () => clearTimeout(timer);
+  }, [held, arrived]);
+  const fraction = scrub ?? (held !== null && !arrived ? held : null) ?? reported;
+  const latest = useRef({ fraction, duration, revision, onSeek, songKey });
   useLayoutEffect(() => {
-    latest.current = { fraction, duration, revision, onSeek };
+    latest.current = { fraction, duration, revision, onSeek, songKey };
   });
 
   const pressed = useSharedValue(0);
@@ -145,8 +170,8 @@ export function Progress({
       pressed.set(withSpring(0, grow));
       setScrub(null);
       if (!drag.current.moved || event.canceled) return;
-      const { duration, revision, onSeek } = latest.current;
-      setHeld({ fraction: drag.current.value, revision });
+      const { duration, onSeek, songKey: song } = latest.current;
+      setHeld({ fraction: drag.current.value, song });
       onSeek(drag.current.value * duration);
       haptic.tap();
     },

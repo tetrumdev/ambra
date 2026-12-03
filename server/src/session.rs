@@ -931,8 +931,12 @@ impl Core {
                 let id = track["globalId"].clone();
                 let previous = entries.iter().position(|entry| entry["track"]["globalId"] == id).map(|index| entries.remove(index));
                 // Entries from before play counts were kept count as one play.
-                let plays = previous.map_or(0, |entry| entry["playCount"].as_u64().unwrap_or(1)) + 1;
-                let entry = json!({ "track": track, "lastPlayedAt": now_ms(), "playCount": plays });
+                let plays = previous.as_ref().map_or(0, |entry| entry["playCount"].as_u64().unwrap_or(1)) + 1;
+                let now = now_ms();
+                // When each play happened, for listening stats over a timeframe; newest last.
+                let mut played_at: Vec<Value> = previous.and_then(|entry| entry["playedAt"].as_array().cloned()).unwrap_or_default();
+                played_at.push(json!(now));
+                let entry = json!({ "track": track, "lastPlayedAt": now, "playCount": plays, "playedAt": played_at });
                 entries.insert(0, entry.clone());
                 // Apps holding the history are sent this one entry, not every song ever played:
                 // it goes first, in place of any entry for the same song.

@@ -1,5 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { BlurView } from "expo-blur";
+import { LinearGradient } from "expo-linear-gradient";
 import { Animated as RNAnimated, BackHandler, Platform, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { FadeIn, FadeOut, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
@@ -29,8 +30,32 @@ export type Route =
   | { kind: "artist"; artist: CatalogArtist }
   | { kind: "downloads"; collection?: string };
 
+/** What a page shows, so the same one is never open twice: opening it again goes to the copy already open. */
+function routeKey(route: Route) {
+  switch (route.kind) {
+    case "playlist": return `playlist:${route.provider ?? ""}:${route.id}`;
+    case "mix": return `mix:${route.provider}:${route.mix.id}`;
+    case "album": return `album:${route.album.provider}:${route.album.id}`;
+    case "artist": return `artist:${route.artist.provider}:${route.artist.id}`;
+    case "section": return `section:${route.section}`;
+    case "downloads": return `downloads:${route.collection ?? ""}`;
+    default: return route.kind;
+  }
+}
+
 export type Tab = "Home" | "Search" | "Library";
 export const tabs: Tab[] = ["Home", "Library", "Search"];
+
+/** The tab the tab bar is taking the pages to, known the moment it's chosen rather than when the slide settles. */
+let heading: Tab | null = null;
+const headingListeners = new Set<() => void>();
+export function headTo(tab: Tab) {
+  if (heading === tab) return;
+  heading = tab;
+  headingListeners.forEach(listener => listener());
+}
+const subscribeHeading = (listener: () => void) => { headingListeners.add(listener); return () => { headingListeners.delete(listener); }; };
+const currentHeading = () => heading;
 type Entry = { id: number; route: Route };
 let nextEntry = 3;
 const roots: Record<Tab, Entry[]> = { Home: [{ id: 0, route: { kind: "home" } }], Search: [{ id: 1, route: { kind: "search" } }], Library: [{ id: 2, route: { kind: "library" } }] };
@@ -40,8 +65,7 @@ const restoredStacks = (): Record<Tab, Entry[]> => {
   if (!saved) return roots;
   return { Home: saved.Home.map(route => ({ id: nextEntry++, route })), Search: saved.Search.map(route => ({ id: nextEntry++, route })), Library: saved.Library.map(route => ({ id: nextEntry++, route })) };
 };
-// Plain JS functions, so the UI-thread swipe can hand them back to JavaScript.
-const tickHaptic = () => haptic.tick();
+// A plain JS function, so the UI-thread swipe can hand it back to JavaScript.
 const tapHaptic = () => haptic.tap();
 /** Pages kept mounted under the top one, so going back returns to the same scroll position. */
 const KEPT = 8;
@@ -50,6 +74,8 @@ const UNDER = 0.28;
 
 type Navigation = {
   push(route: Route): void;
+  /** Opens a page from the page `from` (its entry id): once it has opened one, it opens no more until it is in front again. */
+  pushFrom(from: number, route: Route): void;
   back(): void;
   canGoBack: boolean;
   bottomInset: number;
@@ -59,7 +85,7 @@ const NavigationContext = createContext<Navigation | null>(null);
 /** Where a page sits in its tab's stack; headers show Back on every page but the first. */
 const PageIndexContext = createContext(0);
 /** Whether a page is the one in front (top of the chosen tab), and how often its tab was tapped again. */
-const FrontPageContext = createContext({ front: false, toTop: 0 });
+const FrontPageContext = createContext({ front: false, top: false, tab: "Home" as Tab, toTop: 0 });
 type Scrollable = { scrollTo?(options: { y: number; animated: boolean }): void; scrollToOffset?(options: { offset: number; animated: boolean }): void };
 
 /**
@@ -80,6 +106,14 @@ export function useFrontPageScroll(list: { current: unknown }) {
   }, [toTop, front, list]);
   return front;
 }
+/**
+ * Whether the keyboard should be up for this page: it's the top page of the tab the bar is heading to,
+ * which holds from the moment the tab is chosen, not once the slide to it has come to rest.
+ */
+export function useKeyboardWanted() {
+  const { top, tab } = useContext(FrontPageContext);
+  return useSyncExternalStore(subscribeHeading, currentHeading) === tab && top;
+}
 export function useNavigation() {
   const navigation = useContext(NavigationContext);
   if (!navigation) throw new Error("Screens need the navigation stack");
@@ -87,9 +121,9 @@ export function useNavigation() {
 }
 
 /**
- * The tabs side by side, each with its own stack of pages. Swiping sideways anywhere moves
- * between tabs, with the page following the finger; on a pushed page the same swipe drags it
- * away to go back, revealing the page underneath as it slides out from the left.
+ * The tabs side by side, each with its own stack of pages; only the tab bar moves between tabs.
+ * On a pushed page, swiping right anywhere drags it away to go back, revealing the page
+ * underneath as it slides out from the left.
  */
 export type Navigator = { push(route: Route): void };
 
@@ -104,16 +138,17 @@ function built(entry: Entry, render: (route: Route) => ReactNode) {
 }
 
 /** Memoized: the player re-renders with every session update, and the pages needn't. */
-export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, popToRoot, onNavigator, render }: {
+export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRoot, onNavigator, onShow, render }: {
   tab: Tab;
-  onTab(tab: Tab): void;
-  /** Which tab shows, fractional mid-swipe; the tab bar's lens follows it too. */
+  /** Which tab shows, fractional while the tab bar moves it. */
   page: SharedValue<number>;
   bottomInset: number;
   /** Bumped by tapping the tab that is already chosen. */
   popToRoot: number;
   /** Lets surfaces outside the pages (the player) open pages. */
   onNavigator?: (navigator: Navigator) => void;
+  /** Takes the tab bar and pages to a tab, for opening a page that is already open there. */
+  onShow?: (tab: Tab) => void;
   render(route: Route): ReactNode;
 }) {
   const { width } = useWindowDimensions();
@@ -129,13 +164,46 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
    * touches at once rather than once the slide has come fully to rest.
    */
   const [returning, setReturning] = useState<Partial<Record<Tab, number>>>({});
-  const latest = useRef({ tab, stacks, width, onTab, returning });
-  useLayoutEffect(() => { latest.current = { tab, stacks, width, onTab, returning }; });
+  const latest = useRef({ tab, stacks, returning });
+  useLayoutEffect(() => { latest.current = { tab, stacks, returning }; });
   const topOf = (name: Tab) => returning[name] ?? stacks[name].length - 1;
 
   const entering = useRef<{ tab: Tab; to: number } | null>(null);
-  const push = useCallback((next: Route) => {
-    const current = latest.current.tab;
+  /** Bumped by every push and back: a slide back that finishes after a newer move takes nothing away. */
+  const generation = useRef(0);
+  /** Pages that have opened one above them and aren't in front again: a repeated tap on a lagging page opens nothing more. */
+  const opening = useRef(new Set<number>());
+  /** The slide back has come to rest: the pages above `to` go, unless something has moved since. */
+  const pop = useCallback((which: Tab, to: number, at: number) => {
+    if (at !== generation.current) return;
+    setReturning(all => ({ ...all, [which]: undefined }));
+    setStacks(all => all[which].length > to + 1 ? { ...all, [which]: all[which].slice(0, to + 1) } : all);
+  }, []);
+  /** Slides tab `name` back to its page `to`; the pages above go once it has come to rest. */
+  const slideBack = useCallback((name: Tab, to: number) => {
+    const at = ++generation.current;
+    setReturning(all => ({ ...all, [name]: to }));
+    depths[name].set(withSpring(to, springs.settle, done => { if (done) scheduleOnRN(pop, name, to, at); }));
+    // depths is a fixed set of shared values.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pop]);
+  const pushFrom = useCallback((from: number | undefined, next: Route) => {
+    const { stacks: now, tab: chosen, returning: back } = latest.current;
+    const owner = from === undefined ? undefined : tabs.find(name => now[name].some(entry => entry.id === from));
+    const current = owner ?? chosen;
+    const source = from ?? now[current][back[current] ?? now[current].length - 1]?.id;
+    if (entering.current || (source !== undefined && opening.current.has(source))) return;
+    // Already open somewhere (this tab or another): go to that page rather than opening a second copy.
+    const key = routeKey(next);
+    for (const name of tabs) {
+      const at = now[name].findIndex(entry => routeKey(entry.route) === key);
+      if (at < 0) continue;
+      onShow?.(name);
+      if (at < now[name].length - 1) slideBack(name, at);
+      return;
+    }
+    if (source !== undefined) opening.current.add(source);
+    generation.current += 1;
     // Opened while going back: the page sliding away is gone at once, and the new one takes its place.
     const length = (latest.current.returning[current] ?? latest.current.stacks[current].length - 1) + 1;
     const entry = { id: nextEntry++, route: next };
@@ -144,7 +212,15 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
     entering.current = { tab: current, to: length };
     setReturning(all => ({ ...all, [current]: undefined }));
     setStacks(all => ({ ...all, [current]: [...all[current].slice(0, length), entry] }));
-  }, []);
+  }, [onShow, slideBack]);
+  const push = useCallback((next: Route) => pushFrom(undefined, next), [pushFrom]);
+  // A page that is in front again may open pages once more.
+  useLayoutEffect(() => {
+    for (const name of tabs) {
+      const front = latest.current.stacks[name][topOf(name)]?.id;
+      if (front !== undefined && !entering.current) opening.current.delete(front);
+    }
+  });
   // In the commit that builds the page, so the slide starts on the next frame rather than after paint.
   useLayoutEffect(() => {
     const next = entering.current;
@@ -155,11 +231,6 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stacks]);
   useEffect(() => { onNavigator?.({ push }); }, [onNavigator, push]);
-  /** The slide back has come to rest: the pages above `to` go. */
-  const pop = useCallback((which: Tab, to: number) => {
-    setReturning(all => ({ ...all, [which]: undefined }));
-    setStacks(all => all[which].length > to + 1 ? { ...all, [which]: all[which].slice(0, to + 1) } : all);
-  }, []);
   /** A slide back was called off (dragged back out): the page above takes touches again. */
   const stay = useCallback((which: Tab) => setReturning(all => ({ ...all, [which]: undefined })), []);
   const back = useCallback((velocity = 0) => {
@@ -167,16 +238,16 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
     const length = latest.current.stacks[current].length;
     if (length < 2) return;
     const to = length - 2;
+    const at = ++generation.current;
     setReturning(all => ({ ...all, [current]: to }));
-    depths[current].set(withSpring(to, { ...springs.settle, velocity }, done => { if (done) scheduleOnRN(pop, current, to); }));
+    depths[current].set(withSpring(to, { ...springs.settle, velocity }, done => { if (done) scheduleOnRN(pop, current, to, at); }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pop]);
   useEffect(() => {
     if (!popToRoot) return;
     const current = latest.current.tab;
     if (latest.current.stacks[current].length < 2) return;
-    setReturning(all => ({ ...all, [current]: 0 }));
-    depths[current].set(withSpring(0, springs.settle, done => { if (done) scheduleOnRN(pop, current, 0); }));
+    slideBack(current, 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [popToRoot]);
   const canGoBack = stacks[tab].length > 1;
@@ -191,73 +262,53 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
   const tabDepths = [depths[tabs[0]], depths[tabs[1]], depths[tabs[2]]];
   const nav = useSharedValue({ tab: tabs.indexOf(tab), lengths: tabs.map(name => stacks[name].length), width });
   useLayoutEffect(() => { nav.set({ tab: tabs.indexOf(tab), lengths: tabs.map(name => stacks[name].length), width }); }, [nav, tab, stacks, width]);
-  const selectTab = useCallback((index: number) => latest.current.onTab(tabs[index]), []);
-  const drag = useSharedValue({ back: false, start: 0, slot: 0, from: 0 });
-  const begin = (edge: boolean) => {
+  const drag = useSharedValue({ start: 0, from: 0 });
+  const begin = () => {
     "worklet";
     const { tab: current, lengths } = nav.get();
-    const deep = lengths[current] > 1;
     // A drag that catches a page mid-animation carries on from where it is, not from its rest.
-    drag.set(deep || edge
-      ? { back: true, start: lengths[current] - 1, slot: 0, from: tabDepths[current].get() }
-      : { back: false, start: page.get(), slot: Math.round(page.get()), from: 0 });
+    drag.set({ start: lengths[current] - 1, from: tabDepths[current].get() });
   };
   const move = (translationX: number) => {
     "worklet";
     const { tab: current, width: w } = nav.get();
-    const now = drag.get();
-    if (now.back) {
-      const { start, from } = now;
-      const at = from - translationX / w;
-      // Past the page's rest it gives a little, as before.
-      tabDepths[current].set(Math.max(start - 1, at <= start ? at : Math.min(start + 0.04, start + rubberBand((at - start) * w, 30) / w)));
-      return;
-    }
-    const raw = now.start - translationX / w;
-    const last = tabDepths.length - 1;
-    const value = raw < 0 ? rubberBand(raw * w, w * 0.4) / w : raw > last ? last + rubberBand((raw - last) * w, w * 0.4) / w : raw;
-    page.set(value);
-    const slot = Math.round(Math.min(last, Math.max(0, value)));
-    if (slot !== now.slot) { drag.set({ ...now, slot }); scheduleOnRN(tickHaptic); }
+    const { start, from } = drag.get();
+    const at = from - translationX / w;
+    // Past the page's rest it gives a little, as before.
+    tabDepths[current].set(Math.max(start - 1, at <= start ? at : Math.min(start + 0.04, start + rubberBand((at - start) * w, 30) / w)));
   };
-  const end = (translationX: number, velocityX: number, canceled: boolean) => {
+  const end = (velocityX: number, canceled: boolean) => {
     "worklet";
     const { tab: current, width: w, lengths } = nav.get();
-    const now = drag.get();
-    if (now.back) {
-      const length = lengths[current];
-      if (length < 2) { tabDepths[current].set(withSpring(0, springs.settle)); return; }
-      // Decided by where the page is, so one caught mid-way finishes the way it's nearest.
-      const backed = length - 1 - tabDepths[current].get();
-      const going = !canceled && (velocityX > 500 || (backed > 0.4 && velocityX > -500));
-      if (going) { scheduleOnRN(tapHaptic); scheduleOnRN(back, velocityX / w); }
-      else { scheduleOnRN(stay, tabs[current]); tabDepths[current].set(withSpring(length - 1, { ...springs.settle, velocity: -velocityX / w })); }
-      return;
-    }
-    const start = Math.round(now.start);
-    const projected = page.get() - (canceled ? 0 : velocityX / w * 0.25);
-    const target = Math.min(tabDepths.length - 1, Math.max(0, Math.min(start + 1, Math.max(start - 1, Math.round(projected)))));
-    page.set(withSpring(target, { ...springs.settle, velocity: -velocityX / w }));
-    if (target !== current) scheduleOnRN(selectTab, target);
+    const length = lengths[current];
+    if (length < 2) { tabDepths[current].set(withSpring(0, springs.settle)); return; }
+    // Decided by where the page is, so one caught mid-way finishes the way it's nearest.
+    const backed = length - 1 - tabDepths[current].get();
+    const going = !canceled && (velocityX > 500 || (backed > 0.4 && velocityX > -500));
+    if (going) { scheduleOnRN(tapHaptic); scheduleOnRN(back, velocityX / w); }
+    else { scheduleOnRN(stay, tabs[current]); tabDepths[current].set(withSpring(length - 1, { ...springs.settle, velocity: -velocityX / w })); }
   };
+  // Only rightward, and only on a pushed page: a leftward swipe is left to what's under it.
   const pagePan = usePanGesture({
-    activeOffsetX: [-12, 12],
+    enabled: canGoBack,
+    activeOffsetX: 12,
+    failOffsetX: -12,
     failOffsetY: [-12, 12],
-    onActivate: () => { "worklet"; begin(false); },
+    onActivate: () => { "worklet"; begin(); },
     onUpdate: event => { "worklet"; move(event.translationX); },
-    onDeactivate: event => { "worklet"; end(event.translationX, event.velocityX, event.canceled); },
+    onDeactivate: event => { "worklet"; end(event.velocityX, event.canceled); },
   });
   // Pushed pages can always be dragged back from the screen's left edge, even over swipeable rows.
   const edgePan = usePanGesture({
     enabled: canGoBack,
     activeOffsetX: 6,
     failOffsetY: [-16, 16],
-    onActivate: () => { "worklet"; begin(true); },
+    onActivate: () => { "worklet"; begin(); },
     onUpdate: event => { "worklet"; move(event.translationX); },
-    onDeactivate: event => { "worklet"; end(event.translationX, event.velocityX, event.canceled); },
+    onDeactivate: event => { "worklet"; end(event.velocityX, event.canceled); },
   });
 
-  const value = useMemo(() => ({ push, back: () => back(), canGoBack, bottomInset }), [push, back, canGoBack, bottomInset]);
+  const value = useMemo(() => ({ push, pushFrom, back: () => back(), canGoBack, bottomInset }), [push, pushFrom, back, canGoBack, bottomInset]);
   return (
     <NavigationContext.Provider value={value}>
       <PageGestureContext.Provider value={pagePan}>
@@ -266,7 +317,7 @@ export const TabPager = memo(function TabPager({ tab, onTab, page, bottomInset, 
             {tabs.map((name, index) => (
               <TabColumn key={name} index={index} page={page} width={width} active={name === tab}>
                 {stacks[name].map((entry, at) => (
-                  <StackPage key={entry.id} index={at} depth={depths[name]} width={width} top={at === topOf(name)} front={name === tab && at === topOf(name)} toTop={popToRoot} kept={at >= stacks[name].length - KEPT}>
+                  <StackPage key={entry.id} entry={entry.id} tab={name} index={at} depth={depths[name]} width={width} top={at === topOf(name)} front={name === tab && at === topOf(name)} toTop={popToRoot} kept={at >= stacks[name].length - KEPT}>
                     {built(entry, render)}
                   </StackPage>
                 ))}
@@ -299,8 +350,11 @@ function TabColumn({ index, page, width, active, children }: { index: number; pa
   );
 }
 
-function StackPage({ index, depth, width, top, front, toTop, kept, children }: { index: number; depth: SharedValue<number>; width: number; top: boolean; front: boolean; toTop: number; kept: boolean; children: ReactNode }) {
-  const frontPage = useMemo(() => ({ front, toTop }), [front, toTop]);
+function StackPage({ entry, tab, index, depth, width, top, front, toTop, kept, children }: { entry: number; tab: Tab; index: number; depth: SharedValue<number>; width: number; top: boolean; front: boolean; toTop: number; kept: boolean; children: ReactNode }) {
+  const frontPage = useMemo(() => ({ front, top, tab, toTop }), [front, top, tab, toTop]);
+  // The page's own push, so a tap on it counts against it and not against whichever page is in front by then.
+  const outer = useContext(NavigationContext);
+  const own = useMemo(() => outer && { ...outer, push: (route: Route) => outer.pushFrom(entry, route) }, [outer, entry]);
   const style = useAnimatedStyle(() => {
     const offset = index - depth.get();
     if (offset >= 0) return { transform: [{ translateX: Math.min(1, offset) * width }], opacity: 1 };
@@ -314,7 +368,7 @@ function StackPage({ index, depth, width, top, front, toTop, kept, children }: {
   if (!kept) return null;
   return (
     <Animated.View pointerEvents={top ? "auto" : "none"} accessibilityElementsHidden={!top} importantForAccessibility={top ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, styles.page, style]}>
-      <SettledContext.Provider value={settled}><PageIndexContext.Provider value={index}><FrontPageContext.Provider value={frontPage}>{children}</FrontPageContext.Provider></PageIndexContext.Provider></SettledContext.Provider>
+      <NavigationContext.Provider value={own}><SettledContext.Provider value={settled}><PageIndexContext.Provider value={index}><FrontPageContext.Provider value={frontPage}>{children}</FrontPageContext.Provider></PageIndexContext.Provider></SettledContext.Provider></NavigationContext.Provider>
       {index > 0 && <Animated.View pointerEvents="none" style={[styles.pageEdge, edge]} />}
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, shade]} />
     </Animated.View>
@@ -354,6 +408,10 @@ export function PageHeader({ title, subtitle, right, scroll, large = true }: {
   );
 }
 
+/** The compact bar's height below the status bar, and how far past it the fill fades into the page. */
+const COMPACT_ROW = 48;
+const COMPACT_FADE = 48;
+
 /** The bar that settles over a scrolled page: Back, and the title once the large one has gone. */
 export function CompactBar({ title, scroll, threshold = 60, right }: { title?: string; scroll: RNAnimated.Value; threshold?: number; /** Stays in reach once the page's own buttons scroll away, like desktop's stuck header. */ right?: ReactNode }) {
   const insets = useSafeAreaInsets();
@@ -361,11 +419,19 @@ export function CompactBar({ title, scroll, threshold = 60, right }: { title?: s
   const canGoBack = useContext(PageIndexContext) > 0;
   const shown = scroll.interpolate({ inputRange: [threshold - 20, threshold + 10], outputRange: [0, 1], extrapolate: "clamp" });
   return (
-    <View pointerEvents="box-none" style={[styles.compact, { height: insets.top + 48 }]}>
-      <RNAnimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.compactFill, { opacity: shown }]} />
-      <RNAnimated.Text numberOfLines={1} style={[styles.compactTitle, right ? styles.compactTitleNarrow : null, { top: insets.top + 13, opacity: shown, transform: [{ translateY: shown.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>{title}</RNAnimated.Text>
-      {canGoBack && <BackButton onPress={back} top={insets.top + 2} />}
-      {right && <RNAnimated.View pointerEvents="box-none" style={[styles.compactRight, { top: insets.top + 4, opacity: shown, transform: [{ scale: shown.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) }] }]}>{right}</RNAnimated.View>}
+    <View pointerEvents="box-none" style={[styles.compact, { height: insets.top + COMPACT_ROW }]}>
+      {/* Solid through the bar, then a plain linear fade into the rows below it, as the queue's edges do. */}
+      <RNAnimated.View pointerEvents="none" style={[styles.compactFill, { bottom: -COMPACT_FADE, opacity: shown }]}>
+        <LinearGradient
+          colors={["rgba(0, 0, 0, 1)", "rgba(0, 0, 0, 1)", "rgba(0, 0, 0, 0)"]}
+          locations={[0, (insets.top + COMPACT_ROW) / (insets.top + COMPACT_ROW + COMPACT_FADE), 1]}
+          style={StyleSheet.absoluteFill}
+        />
+      </RNAnimated.View>
+      {/* Everything on the bar is centred on one line, with the same margin either side. */}
+      <RNAnimated.Text numberOfLines={1} style={[styles.compactTitle, right ? styles.compactTitleNarrow : null, { top: insets.top + COMPACT_ROW / 2 - 11, opacity: shown, transform: [{ translateY: shown.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>{title}</RNAnimated.Text>
+      {canGoBack && <BackButton onPress={back} top={insets.top + (COMPACT_ROW - 44) / 2} />}
+      {right && <RNAnimated.View pointerEvents="box-none" style={[styles.compactRight, { top: insets.top + (COMPACT_ROW - 40) / 2, opacity: shown, transform: [{ scale: shown.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) }] }]}>{right}</RNAnimated.View>}
     </View>
   );
 }
@@ -419,21 +485,27 @@ export function useNowPlaying() {
   }, [key]);
 }
 
-/** Runs a change, telling the listener how it went; playback needs an output first, as desktop's player does. */
+/**
+ * Runs a change, telling the listener how it went; playback needs an output first, as desktop's
+ * player does. Resolves to whether it worked, so a row taken away at once can come back if not.
+ */
 export function useRun() {
-  return useCallback((work: () => Promise<unknown>, done?: string, needsOutput = true) => {
+  return useCallback((work: () => Promise<unknown>, done?: string, needsOutput = true): Promise<boolean> => {
     if (needsOutput && !sessionView()?.output) {
       haptic.warning();
       showToast("Choose an output in the player first", true);
-      return;
+      return Promise.resolve(false);
     }
-    void work().then(() => {
-      if (!done) return;
-      haptic.success();
-      showToast(done);
-    }).catch(error => {
+    return work().then(() => {
+      if (done) {
+        haptic.success();
+        showToast(done);
+      }
+      return true;
+    }, error => {
       haptic.error();
       showToast(reason(error, "Something went wrong. Please try again."), true);
+      return false;
     });
   }, []);
 }
@@ -453,11 +525,11 @@ const styles = StyleSheet.create({
   title: { color: colors.text, fontFamily: fonts.serif, fontSize: textSize.page, fontWeight: "500" },
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail },
   compact: { position: "absolute", left: 0, right: 0, top: 0 },
-  compactFill: { backgroundColor: colors.base, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
-  compactRight: { position: "absolute", right: 12, flexDirection: "row", gap: 8 },
+  compactFill: { position: "absolute", left: 0, right: 0, top: 0 },
+  compactRight: { position: "absolute", right: 10, flexDirection: "row", gap: 8 },
   // Kept centred, clear of the buttons on the right.
   compactTitleNarrow: { left: 104, right: 104 },
-  compactTitle: { position: "absolute", left: 60, right: 60, textAlign: "center", color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "600" },
+  compactTitle: { position: "absolute", left: 60, right: 60, textAlign: "center", color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, lineHeight: 22, fontWeight: "600" },
   toast: { position: "absolute", alignSelf: "center", backgroundColor: glass.panel, borderColor: glass.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 10, maxWidth: "90%", overflow: "hidden" },
   toastText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", textAlign: "center" },
 });

@@ -8,7 +8,7 @@ import type { Track } from "../../desktop/src/types/music";
 import { changeQueue, command, currentTrack, sessionView, type QueueItem } from "./client";
 import { TrackRow } from "./TrackRow";
 import { playEntries } from "./queueModel";
-import { useFrontPageScroll, useNavigation, useNowPlaying, useRun } from "./navigation";
+import { useFrontPageScroll, useKeyboardWanted, useNavigation, useNowPlaying, useRun } from "./navigation";
 import { useTrackMenus } from "./TrackMenus";
 import { CardRow } from "./screens/Cards";
 import { albumCard, artistCard } from "./screens/Pages";
@@ -52,7 +52,8 @@ export function SearchScreen() {
   const bar = useScrollFrame();
   const front = useFrontPageScroll(list);
   // Arriving at Search is arriving to type; leaving it puts the keyboard away.
-  useEffect(() => { if (front) input.current?.focus(); else input.current?.blur(); }, [front]);
+  const keyboard = useKeyboardWanted();
+  useEffect(() => { if (keyboard) input.current?.focus(); else input.current?.blur(); }, [keyboard]);
   const focus = useAnimatedValue(0);
   useEffect(() => { Animated.spring(focus, { toValue: focused ? 1 : 0, damping: 22, stiffness: 260, mass: 0.7, useNativeDriver: true }).start(); }, [focused, focus]);
   const searchKey = JSON.stringify([query.trim(), selected, provider, attempt]);

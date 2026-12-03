@@ -428,6 +428,18 @@ export function reorderPlaylist(playlistId: string, visibleIds: string[]) {
   }));
 }
 
+/**
+ * Moves a playlist in its group's shared order (`ids` as listed, services' as `service:<name>:<id>`),
+ * as dragging does in desktop's sidebar.
+ */
+export async function reorderPlaylists(group: "ambra" | Service, ids: string[]) {
+  const rank = new Map(ids.map((id, index) => [id, index]));
+  const place = <T,>(items: T[], id: (item: T) => string) => [...items].sort((a, b) => (rank.get(id(a)) ?? ids.length) - (rank.get(id(b)) ?? ids.length));
+  if (group === "ambra") publish({ playlists: place(snapshot.playlists, playlist => playlist.id) });
+  else publish({ servicePlaylists: { ...snapshot.servicePlaylists, [group]: place(snapshot.servicePlaylists[group], playlist => `service:${group}:${playlist.id}`) } });
+  await editState(PLAYLIST_ORDER_KEY, raw => JSON.stringify({ ...parseJson<Record<string, unknown>>(raw, {}), [group]: ids }));
+}
+
 /** Moves a song in the library's shared order, as dragging does on desktop. */
 export async function reorderLibrary(visibleIds: string[]) {
   const ids = new Set(visibleIds);
