@@ -128,7 +128,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     if (!track) return;
     // The lifted copy matches the row exactly, so it can stand in for it without a visible change.
     const row = <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} bound={latest.current.bound.get(track.globalId)?.place} bind={latest.current.bound.get(track.globalId)?.bind} lifted={latest.current.reorderable} onPress={noop} onMenu={noop} />;
-    openSong(index, entries, shown, frame, row);
+    openSong(index, entries, shown, { frame, node: row });
   }, [openSong]);
   const swipes = useCallback((index: number) => songSwipes(index, latest.current.entries, latest.current.shown), [songSwipes]);
 

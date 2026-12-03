@@ -12,11 +12,13 @@ export const HOLD_MS = 323;
  * scroll or a swipe meanwhile never sinks or buzzes. A quick tap still lands at once.
  */
 export const PRESS_DELAY_MS = 119;
+/** The least a control's touch area spans each way: a smaller one reaches past its edges to this, so a thumb doesn't miss it. */
+const MIN_TARGET = 48;
 
 /** Where a touch landed on screen, so menus can open from it. */
 export type Anchor = { x: number; y: number };
 /** Where something sits on screen, in window coordinates. */
-export type Frame = { x: number; y: number; width: number; height: number; /** Names the row a lifted menu came from. */ token?: number; /** The row is already lifted (held), so its menu copy starts up off the page. */ raised?: boolean; /** Takes the row out of its list as `run` removes it (see SwipeRow). */ leave?: RowLeave; /** The row's list's set-down ripple (see ripple.ts): set back down by its menu, the row starts it, as a drop does. */ ripple?: { at: SharedValue<number>; clock: SharedValue<number>; index: SharedValue<number> } };
+export type Frame = { x: number; y: number; width: number; height: number; /** Names the row a lifted menu came from. */ token?: number; /** The row is already lifted (held), so its menu copy starts up off the page. */ raised?: boolean; /** Takes the row out of its list as `run` removes it (see SwipeRow). */ leave?: RowLeave; /** The row's list's set-down ripple (see ripple.ts): set back down by its menu, the row starts it, as a drop does. */ ripple?: { at: SharedValue<number>; clock: SharedValue<number>; index: SharedValue<number> }; /** A card set back down by its menu sinks a touch and eases back (0 to 1 and back): its copy starts it as it lands, the card itself finishes it. */ sink?: SharedValue<number> };
 /**
  * Animates a row away, then runs the removal; a removal that resolves to `false` or fails brings
  * it back. `fold` closes its gap as it goes (the default); `delay` holds it a moment first.
@@ -44,6 +46,8 @@ type Props = Omit<PressableProps, "style" | "children" | "onLongPress"> & {
   liftShadow?: boolean;
   /** Changing it puts the control straight back at rest, mid-spring or not (it's hidden under a lifted copy of itself). */
   restKey?: number;
+  /** false: it doesn't sink while pressed or held (something around it pops it up); a tap sinks it as a quick pulse once it lands. */
+  sinkOnHold?: boolean;
 };
 
 /**
@@ -51,21 +55,28 @@ type Props = Omit<PressableProps, "style" | "children" | "onLongPress"> & {
  * with haptic feedback. One you can hold dips, then rises off the page as the hold builds,
  * bigger and casting a shadow, and stays up until the finger lets go.
  */
-export function Touchable({ style, children, scale = 0.95, highlight = false, bleed = false, haptic = "tap", disabled, onPressIn, onPressOut, onPress, onLongPress, liftShape, liftShadow = true, restKey, ...rest }: Props) {
+export function Touchable({ style, children, scale = 0.95, highlight = false, bleed = false, haptic = "tap", disabled, onPressIn, onPressOut, onPress, onLongPress, liftShape, liftShadow = true, restKey, sinkOnHold = true, ...rest }: Props) {
   const down = useAnimatedValue(0);
+  /** A tap's sink, for a control that doesn't sink while pressed (`sinkOnHold` false). */
+  const tap = useAnimatedValue(0);
   const reduceMotion = useReducedMotion();
   // Virtualized rows can disappear during press feedback.
-  useEffect(() => () => down.stopAnimation(), [down]);
+  useEffect(() => () => { down.stopAnimation(); tap.stopAnimation(); }, [down, tap]);
   // Scaled views draw their text and images as a stretched bitmap on iOS, so it must be at rest by the time it shows again.
   useEffect(() => { if (restKey) { down.stopAnimation(); down.setValue(0); } }, [restKey, down]);
   // Native Animated keeps press/recycle lifetimes out of the Worklets runtime.
   const animated = useMemo(() => ({
-    ...(!reduceMotion && scale !== 1 ? { transform: [{ scale: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: [1 + (1 - scale) * 0.4, 1, scale, onLongPress ? (highlight ? HELD_SCALE_ROW : HELD_SCALE) : scale - (1 - scale) * 0.6] }) }] } : {}),
+    ...(!reduceMotion && scale !== 1 ? { transform: [
+      ...(sinkOnHold ? [{ scale: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: [1 + (1 - scale) * 0.4, 1, scale, onLongPress ? (highlight ? HELD_SCALE_ROW : HELD_SCALE) : scale - (1 - scale) * 0.6] }) }] : []),
+      { scale: tap.interpolate({ inputRange: [0, 1], outputRange: [1, scale] }) },
+    ] } : {}),
     ...(highlight && !bleed ? { backgroundColor: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: ["rgba(255, 255, 255, 0)", "rgba(255, 255, 255, 0)", `rgba(255, 255, 255, ${PRESSED_ALPHA})`, `rgba(255, 255, 255, ${PRESSED_ALPHA * 1.6})`], extrapolate: "clamp" }) } : {}),
-  }), [down, scale, highlight, bleed, reduceMotion, onLongPress]);
+  }), [down, tap, scale, highlight, bleed, reduceMotion, onLongPress, sinkOnHold]);
   const lit = useMemo(() => ({ backgroundColor: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: ["rgba(255, 255, 255, 0)", "rgba(255, 255, 255, 0)", `rgba(255, 255, 255, ${PRESSED_ALPHA})`, `rgba(255, 255, 255, ${PRESSED_ALPHA * 1.6})`], extrapolate: "clamp" }) }), [down]);
   /** How far the row's sides are from the phone's, taken where the finger lands. */
   const [sides, setSides] = useState({ left: 0, right: 0 });
+  /** How far its touch area reaches past its edges to be at least MIN_TARGET across, once it has laid out. */
+  const [slop, setSlop] = useState<{ top: number; bottom: number; left: number; right: number } | undefined>(undefined);
   // Only the rise toward a hold casts it, and it fades with the element coming back down.
   const shadow = useMemo(() => ({ opacity: down.interpolate({ inputRange: [-1, 1, 2], outputRange: [0, 0, 1], extrapolate: "clamp" }) }), [down]);
   const liftable = !!onLongPress && scale !== 1 && liftShadow;
@@ -79,11 +90,22 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, bl
   return (
     <AnimatedPressable
       {...rest}
+      hitSlop={rest.hitSlop ?? slop}
+      onLayout={event => {
+        rest.onLayout?.(event);
+        if (rest.hitSlop !== undefined) return;
+        const { width, height } = event.nativeEvent.layout;
+        const x = Math.max(0, Math.ceil((MIN_TARGET - width) / 2));
+        const y = Math.max(0, Math.ceil((MIN_TARGET - height) / 2));
+        const next = x || y ? { top: y, bottom: y, left: x, right: x } : undefined;
+        if (next?.top !== slop?.top || next?.left !== slop?.left) setSlop(next);
+      }}
       collapsable={false}
       disabled={disabled}
       // Anything that might be scrolled past waits, so a touch that turns into a scroll never sinks or buzzes.
       unstable_pressDelay={PRESS_DELAY_MS}
-      delayLongPress={HOLD_MS}
+      // A hold counts from the touch, as a held row's does (ReorderRow), not from when the press shows.
+      delayLongPress={HOLD_MS - PRESS_DELAY_MS}
       onPressIn={event => {
         if (bleed) {
           const { pageX, locationX } = event.nativeEvent;
@@ -97,7 +119,7 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, bl
           // A quick dip, then a slow squeeze that builds toward the hold.
           Animated.sequence([
             Animated.timing(down, { toValue: 1, ...press, useNativeDriver: true, isInteraction: false }),
-            ...(onLongPress ? [Animated.timing(down, { toValue: 2, duration: HOLD_MS, easing: Easing.in(Easing.quad), useNativeDriver: true, isInteraction: false })] : []),
+            ...(onLongPress ? [Animated.timing(down, { toValue: 2, duration: HOLD_MS - PRESS_DELAY_MS - motion.press.duration, easing: Easing.in(Easing.quad), useNativeDriver: true, isInteraction: false })] : []),
           ]).start();
         }
         onPressIn?.(event);
@@ -108,6 +130,10 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, bl
       }}
       onPress={onPress && (event => {
         if (haptic) feedback[haptic]();
+        if (!sinkOnHold && !reduceMotion && scale !== 1) Animated.sequence([
+          Animated.timing(tap, { toValue: 1, ...press, useNativeDriver: true, isInteraction: false }),
+          Animated.spring(tap, { toValue: 0, damping: 12, stiffness: 320, mass: 0.6, useNativeDriver: true, isInteraction: false }),
+        ]).start();
         onPress(event);
       })}
       onLongPress={onLongPress && (event => {

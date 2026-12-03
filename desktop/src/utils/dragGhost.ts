@@ -22,9 +22,12 @@ const GAP = 12;
 /** The widest a card's title runs before it truncates. */
 const TITLE_MAX = 300;
 const LIFT_MS = 240;
-export const LAND_MS = 260;
+/** Quick, as on mobile (ripple.ts), so a drop feels instant. */
+export const LAND_MS = 200;
 /** How far a dropped row sinks as it's set down, the ripple's depth at its centre. */
 export const LAND_DIP = 0.02;
+/** The row width the dip is sized for across: a wider row gives no more across than a phone's does. */
+export const PHONE_ROW_WIDTH = 400;
 /** Pieces the card ends up covering (left of its right edge) fade over this first part of the shrink. */
 const EARLY = 0.35;
 
@@ -32,7 +35,8 @@ type Piece = { el: HTMLElement; left: number; top: number; width: number; height
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 const lerp = (from: number, to: number, t: number) => from + (to - from) * t;
-const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+/** The set-down curve, mobile's `Easing.out(Easing.cubic)`: it moves at once and eases into its slot. */
+const ease = (t: number) => 1 - (1 - t) ** 3;
 
 /** Copies every computed style onto the clone, so it looks the same away from the list's rules. */
 function freeze(source: Element, clone: HTMLElement) {
@@ -152,6 +156,8 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
   let pointer = { x: pointerX, y: pointerY };
   /** A brief swell as it's picked up and a give as it lands, so both moments land. */
   let pop = 1;
+  /** Across, the landing sink only gives as much as on a phone-wide row, as the ripple it hands over to does. */
+  let popX = 1;
   let landing: { from: { x: number; y: number }; to: DOMRect | null; width: number; height: number; pieces: number; start: number; done: () => void } | null = null;
   const lifted = performance.now();
   let last = lifted;
@@ -173,7 +179,7 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
     // Swept fast, it stretches along the move and thins; its trailing corners draw in like a drop's tail.
     const a = Math.max(-1, Math.min(1, lean.at));
     const stretch = Math.abs(a);
-    root.style.transform = `translate(${x}px, ${y}px) scale(${pop * (1 + 0.1 * stretch)}, ${pop * (1 - 0.07 * stretch)})`;
+    root.style.transform = `translate(${x}px, ${y}px) scale(${popX * (1 + 0.1 * stretch)}, ${pop * (1 - 0.07 * stretch)})`;
     // Corners bulge while the frame is still pouring in, elliptical and uneven, then settle round.
     const base = 18 * e;
     const pour = Math.min(h / 2, Math.max(0, bulge.at));
@@ -228,6 +234,7 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
       // It sinks as it's set down, coming to rest at the bottom of the dip; its row rebounds from there.
       pop = 1 - LAND_DIP * k;
       const to = landing.to;
+      popX = 1 - LAND_DIP * k * Math.min(1, PHONE_ROW_WIDTH / Math.max(1, to?.width ?? PHONE_ROW_WIDTH));
       if (to) {
         x = lerp(landing.from.x, to.left, k);
         y = lerp(landing.from.y, to.top, k);
@@ -241,7 +248,7 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
       spring(pieces_, 1, 220, 24, dt);
       progress = Math.max(progress, clamp(width_.at));
       spring(bulge, Math.abs(width_.speed) * 5 + Math.abs(height_.speed) * 3, 260, 26, dt);
-      pop = 1 + 0.05 * Math.sin(Math.PI * t);
+      pop = popX = 1 + 0.05 * Math.sin(Math.PI * t);
       const sweep = dt > 0 ? (pointer.x - lastX) / dt : 0;
       spring(lean, Math.max(-1, Math.min(1, sweep / 2400)), 300, 24, dt);
       lastX = pointer.x;
