@@ -6,7 +6,7 @@ import { isDownloadable, onPhone, onServer, removePhoneDownloads, removeServerDo
 import { addToLibrary, inLibrary } from "./library";
 import { useNavigation, useRun, type Route } from "./navigation";
 import { enqueueEntries, playEntries } from "./queueModel";
-import { openMenu, type MenuAction } from "./shell/ContextMenu";
+import { openMenu, type Lifted, type MenuAction } from "./shell/ContextMenu";
 import type { Swipes } from "./shell/SwipeRow";
 import { openCredits, openDownloadSheet, openPlaylistPicker } from "./Sheets";
 import type { Anchor, Frame } from "./Touchable";
@@ -54,8 +54,8 @@ export function useTrackMenus(remove?: RemoveAction) {
   const run = useRun();
   // Read when used, so the menus don't re-render with every session update.
   const queueEmpty = () => !sessionView()?.queue.current;
-  const openPlayback = useCallback((index: number, entries: QueueItem[], tracks: Track[], anchor?: Anchor) =>
-    openMenu({ anchor, track: tracks[index], actions: playbackActions(index, entries, tracks, run, queueEmpty()) }), [run]);
+  const openPlayback = useCallback((index: number, entries: QueueItem[], tracks: Track[], lifted?: Lifted) =>
+    openMenu({ lifted, track: tracks[index], actions: playbackActions(index, entries, tracks, run, queueEmpty()) }), [run]);
   const openEdit = useCallback((track: Track, anchor?: Anchor) =>
     openMenu({ anchor, track, actions: editActions(track, push, run, remove) }), [push, run, remove]);
   /**
