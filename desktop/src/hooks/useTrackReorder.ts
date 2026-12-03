@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { moveTrackId, type DropPosition } from "../utils/trackCollectionOrder";
 import { haptic, settleHaptic } from "../utils/haptics";
-import { LAND_DIP, LAND_MS, liftRow, type Ghost } from "../utils/dragGhost";
+import { LAND_DIP, LAND_MS, PHONE_ROW_WIDTH, liftRow, type Ghost } from "../utils/dragGhost";
 
 type DropTarget = { trackId: string; position: DropPosition };
 
 /** If the list never takes a drop's order (it failed), the row goes back after this. */
 const DROP_TIMEOUT_MS = 4000;
+/** How far out (in rows) a drop's ripple reaches, as on mobile. */
+const RIPPLE_ROWS = 6;
 
 /**
  * A set-down sends a ripple through the list like a stone dropped in water, starting as the copy is
@@ -17,20 +19,25 @@ function ripple(row: HTMLElement) {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const rows = Array.from(row.parentElement?.children ?? []).filter((element): element is HTMLElement => element instanceof HTMLElement && "trackId" in element.dataset);
   const origin = rows.indexOf(row);
+  // Mobile's ripple (ripple.ts) on rows a phone wide: wider rows give no more across than those do,
+  // or a whole-width row visibly lurches instead of rippling.
+  const across = Math.min(1, PHONE_ROW_WIDTH / Math.max(1, row.offsetWidth));
+  // Mobile's `smooth` (a cosine ease) for every step but the dropped row's sink.
+  const smooth = "cubic-bezier(0.37, 0, 0.63, 1)";
   rows.forEach((element, index) => {
     const distance = Math.abs(index - origin);
     const size = LAND_DIP * Math.exp(-distance / 2.5);
-    if (size < 0.0015) return;
+    if (size < 0.0015 || distance > RIPPLE_ROWS) return;
+    const scale = (by: number) => `scale(${1 + by * across}, ${1 + by})`;
     // The dropped row sinks on the copy's own landing curve, so it picks up exactly where the copy leaves off.
     const sink = distance === 0 ? LAND_MS : 160;
     const rebound = 220 + distance * 15;
     const settle = 260 + distance * 25;
     const total = sink + rebound + settle;
-    const easeOut = "cubic-bezier(0.33, 0, 0.2, 1)";
     element.animate([
-      { transform: "scale(1)", easing: distance === 0 ? "cubic-bezier(0.65, 0, 0.35, 1)" : "ease-in-out" },
-      { transform: `scale(${1 - size})`, offset: sink / total, easing: easeOut },
-      { transform: `scale(${1 + size * 0.35})`, offset: (sink + rebound) / total, easing: easeOut },
+      { transform: "scale(1)", easing: distance === 0 ? "cubic-bezier(0.33, 1, 0.68, 1)" : smooth },
+      { transform: scale(-size), offset: sink / total, easing: smooth },
+      { transform: scale(size * 0.35), offset: (sink + rebound) / total, easing: smooth },
       { transform: "scale(1)" },
     ], { duration: total, delay: LAND_MS + distance * 45 - sink });
   });

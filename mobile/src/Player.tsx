@@ -71,6 +71,7 @@ import { SearchScreen } from "./SearchScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { loadServicePreferences } from "./servicePreferences";
 import { ContextMenuHost, openMenu } from "./shell/ContextMenu";
+import { HoldWarmup } from "./reorder";
 import { sheetDepth } from "./shell/chrome";
 import { morphSheet, useFluid, useLag } from "./shell/fluid";
 import { TabBar } from "./shell/TabBar";
@@ -962,7 +963,8 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const bgBottomClipStyle = useAnimatedStyle(() => {
     const f = frame.get();
     return {
-      borderRadius: 18 * (1 - f.expansion),
+      // The bottom corners as round as the top ones (bgCardStyle) all the way, never squaring off as it grows.
+      borderRadius: (18 + (screenCornerRadius - 18) * f.expansion) * morphSheet(lift.get(), 1).corner,
       transform: [
         { translateY: f.top + f.height - height },
         { scaleX: (f.width / Math.max(1, width)) * morphSheet(lift.get(), 1).scaleX },
@@ -978,7 +980,8 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     // Rounded: a spring creeping toward 1 makes numbers like 1.2e-8, which aren't valid in a
     // color string and crashed the native side.
     const level = Math.round(40 * (1 - p));
-    const alpha = Math.round(1000 * Math.min(1, MINI_ALPHA + 4 * p)) / 1000;
+    // Opaque by 6% open, while the mini-player's frost (faded out by 16%) still covers it: the app never shows through.
+    const alpha = Math.round(1000 * Math.min(1, MINI_ALPHA + (1 - MINI_ALPHA) * p / 0.06)) / 1000;
     const miniFade = Math.max(0, 1 - p / 0.16);
     const borderAlpha = Math.round(140 * (1 - p) * (1 - miniFade)) / 1000;
     return {
@@ -1100,10 +1103,13 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     return { opacity, transform: [{ translateY: y + (layout.lyricsControlsTop - layout.controlsTop) * lyricsMode.get() }] };
   });
   const miniStyle = useAnimatedStyle(() => ({ opacity: interpolate(frame.get().expansion, [0, 0.16], [1, 0], "clamp") }));
-  const dockStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(frame.get().expansion, [0, 0.4], [1, 0], "clamp"),
-    transform: [{ translateY: interpolate(frame.get().expansion, [0, 0.5], [0, 30], "clamp") }],
-  }));
+  // The tab bar stays put and frosted, darkening with the app, as the player rises over it; hidden only once covered.
+  const dockStyle = useAnimatedStyle(() => ({ opacity: frame.get().expansion > 0.999 ? 0 : 1 }));
+  // The tabs themselves drift down a little and fade over the first part of the open; the frost behind them stays.
+  const tabsStyle = useAnimatedStyle(() => {
+    const t = interpolate(frame.get().expansion, [0, 0.35], [0, 1], "clamp");
+    return { opacity: 1 - t, transform: [{ translateY: 16 * t }] };
+  });
   // The library steps back and darkens as the player covers it, and returns as it contracts.
   const libraryStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 - frame.get().expansion * 0.06 }] }));
   const shadeStyle = useAnimatedStyle(() => ({ opacity: frame.get().expansion * 0.7 }));
@@ -1165,18 +1171,25 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
           <BlurTargetView ref={libraryBackdrop} collapsable={false} style={StyleSheet.absoluteFill}>
             <TabPager tab={tab} page={page} bottomInset={layout.miniBottom + MINI_HEIGHT} popToRoot={popToRoot} onNavigator={takeNavigator} onShow={showTab} render={render} />
           </BlurTargetView>
-          <Animated.View pointerEvents={expanded ? "none" : "box-none"} style={[styles.dock, { height: dockHeight }, dockStyle]}>
-            <DockMask pointerEvents="none" style={StyleSheet.absoluteFill} maskElement={
-              <LinearGradient colors={DOCK_FADE_COLORS} locations={dockFadeLocations(dockHeight)} style={StyleSheet.absoluteFill} />
-            }>
-              <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={65} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" />
-              <View style={[StyleSheet.absoluteFill, styles.dockTint]} />
-            </DockMask>
-            <View style={[styles.navigation, { height: layout.navigationHeight, paddingBottom: layout.navigationMargin, paddingHorizontal: layout.navigationMargin }]}>
-              <TabBar labels={tabs} index={tabs.indexOf(tab)} page={page} heading={heading} onSelect={followPager} onReselect={() => setPopToRoot(value => value + 1)} />
-            </View>
-          </Animated.View>
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, shadeStyle]} />
+        </Animated.View>
+        {/* Outside the app as it steps back, so it doesn't shrink into a box with it. */}
+        <Animated.View pointerEvents={expanded ? "none" : "box-none"} style={[styles.dock, { height: dockHeight }, dockStyle]}>
+          <DockMask pointerEvents="none" style={StyleSheet.absoluteFill} maskElement={
+            <LinearGradient colors={DOCK_FADE_COLORS} locations={dockFadeLocations(dockHeight)} style={StyleSheet.absoluteFill} />
+          }>
+            <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={65} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" />
+            <View style={[StyleSheet.absoluteFill, styles.dockTint]} />
+          </DockMask>
+          <Animated.View style={[styles.navigation, { height: layout.navigationHeight, paddingBottom: layout.navigationMargin, paddingHorizontal: layout.navigationMargin }, tabsStyle]}>
+            <TabBar labels={tabs} index={tabs.indexOf(tab)} page={page} heading={heading} onSelect={followPager} onReselect={() => setPopToRoot(value => value + 1)} />
+          </Animated.View>
+          {/* Darkened with the app, buttons and all (solid, never see-through), inside the dock's own fade so its edge isn't darkened twice. */}
+          <DockMask pointerEvents="none" style={StyleSheet.absoluteFill} maskElement={
+            <LinearGradient colors={DOCK_FADE_COLORS} locations={dockFadeLocations(dockHeight)} style={StyleSheet.absoluteFill} />
+          }>
+            <Animated.View style={[StyleSheet.absoluteFill, styles.shade, shadeStyle]} />
+          </DockMask>
         </Animated.View>
         <Animated.View pointerEvents="none" style={[styles.surface, { width, height }, bgBottomClipStyle]}>
           <Animated.View style={[styles.surface, styles.surfaceBackground, { width, height }, bgCardStyle]} />
@@ -1253,7 +1266,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
             <Animated.View pointerEvents="none" style={[styles.pullHint, { bottom: insets.bottom + 70 }, pullHintStyle]}>
               {Platform.OS === "ios" && <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={45} />}
               <Icon name="queue" size={14} />
-              <Text style={styles.pullHintText}>Release for Up Next{nextTrack ? `: ${nextTrack.name}` : ""}</Text>
+              <Text style={styles.pullHintText}>Queue</Text>
             </Animated.View>
             <Animated.View pointerEvents={expanded ? "none" : "box-none"} accessibilityElementsHidden={expanded} importantForAccessibility={expanded ? "no-hide-descendants" : "auto"} style={[styles.mini, { width: width - 16 }, miniStyle]}>
               <GestureDetector gesture={miniSkip}>
@@ -1272,7 +1285,8 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
       <QueueHost view={view} openerRef={queueOpener} onCovered={setQueueOpen} push={pushFromPlayer} />
       {outputOpen && <OutputPicker view={view} onClose={closeOutput} />}
       {/* Under the sheets a menu opens, so its row settling back goes beneath them. */}
-      <ContextMenuHost />
+      <ContextMenuHost under={expanded ? 0 : layout.miniBottom + MINI_HEIGHT} />
+      <HoldWarmup />
       <SheetHosts />
       <ToastHost bottom={expanded ? insets.bottom + 72 : dockHeight + 8} />
       <StatusDot message={connectionError} offline={offlineActive()} hidden={expanded} />

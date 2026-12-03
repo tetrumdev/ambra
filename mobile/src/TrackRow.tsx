@@ -96,9 +96,9 @@ function DownloadMark({ id }: { id: string }) {
 
 /**
  * A song in a list. Tap plays it; swipe it aside for quick actions (see `SwipeRow`). Holding
- * it (see `ReorderRow`) or tapping ⋯ lifts it and opens its menu beside it.
+ * it (see `ReorderRow`) lifts it and opens its menu beside it.
  */
-export const TrackRow = memo(function TrackRow({ track, index, active, playing, bound, bind = "", lifted = false, detail, swipes, onPress, onMenu, menuSpace, enter }: {
+export const TrackRow = memo(function TrackRow({ track, index, active, playing, bound, bind = "", lifted = false, detail, swipes, onPress, onMenu, enter, shade = true }: {
   track: Track;
   index: number;
   active: boolean;
@@ -114,12 +114,12 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
   /** Quick actions behind the row, read when a swipe starts. */
   swipes?: () => Swipes;
   onPress: (index: number) => void;
-  /** Opens the song's menu beside the row, at `frame` on screen. */
+  /** Opens the song's menu beside the row, at `frame` on screen: for VoiceOver's Options action (a hold does it by touch). */
   onMenu?: (index: number, frame: Frame) => void;
-  /** Leaves the menu button's room without one, so a lone row lines up with rows that have it. */
-  menuSpace?: boolean;
   /** Just joined its list: it opens its place rather than appearing in it. */
   enter?: boolean;
+  /** false: the playing song's shade is left to what it's drawn on (a card turning into this row wears it whole). */
+  shade?: boolean;
 }) {
   const row = useRef<ComponentRef<typeof View>>(null);
   const mark = useContext(LiftMark);
@@ -144,9 +144,18 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
         accessibilityRole="button"
         accessibilityLabel={`${active ? (playing ? "Pause" : "Resume") : "Play"} ${track.name}, ${track.artist}`}
         accessibilityHint={[swipes && "Swipe sideways for quick actions.", onMenu && "Hold for more options."].filter(Boolean).join(" ") || undefined}
+        accessibilityActions={onMenu ? [{ name: "options", label: "Options" }] : undefined}
+        onAccessibilityAction={onMenu && (event => {
+          if (event.nativeEvent.actionName !== "options") return;
+          row.current?.measureInWindow((x, y, width, height) => {
+            const frame = { x, y, width, height };
+            onMenu(index, { ...(mark ? mark(frame) : frame), leave: run => leaveRef.current?.(run) });
+          });
+        })}
         accessibilityState={{ selected: active }}
-        highlight
-        bleed
+        // A row that can be held lights up with its hold's glow (ReorderRow) instead: the flat shade would cover it.
+        highlight={!pressShown}
+        bleed={!pressShown}
         // A scaled row's text is a stretched bitmap on iOS and turns soft; the row only lights up.
         scale={1}
         haptic="select"
@@ -154,7 +163,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
         onPress={() => onPress(index)}
         style={styles.row}
       >
-        {active && <NowPlayingShade />}
+        {active && shade && <NowPlayingShade />}
         {bound && <BoundWash bound={bound} bind={bind} lifted={lifted} />}
         <Artwork track={track} />
         <View style={styles.text}>
@@ -165,14 +174,6 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
           </View>
         </View>
         <Text style={styles.duration}>{clock(track.durationSeconds)}</Text>
-        {onMenu ? <Touchable accessibilityRole="button" accessibilityLabel={`Options for ${track.name}`} haptic="hold" hitSlop={6} scale={0.8}
-          onPress={() => row.current?.measureInWindow((x, y, width, height) => {
-            const frame = { x, y, width, height };
-            onMenu(index, { ...(mark ? mark(frame) : frame), leave: run => leaveRef.current?.(run) });
-          })} style={styles.more}>
-          {/* Desktop's mark: three dots stacked, 15 points tall, in ink. */}
-          <Icon name="more" size={15} color={colors.text} exact />
-        </Touchable> : <View style={menuSpace ? styles.more : styles.moreSpacer} />}
       </Touchable>
       </View>
     </SwipeRow>
@@ -180,7 +181,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
 });
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", gap: space.md, height: ROW_HEIGHT, paddingLeft: 8 },
+  row: { flexDirection: "row", alignItems: "center", gap: space.md, height: ROW_HEIGHT, paddingLeft: 8, paddingRight: 16 },
   wash: { position: "absolute", top: 0, bottom: 0 },
   // The loaded song: a steady shade, as desktop's [data-now-playing], findable while scrolling.
   nowPlaying: { backgroundColor: fill.faint },
@@ -193,6 +194,4 @@ const styles = StyleSheet.create({
   hiRes: { backgroundColor: "#dcc07f" },
   downloading: { width: 13, height: 13, transform: [{ scale: 0.6 }] },
   duration: { color: colors.faint, fontFamily: fonts.sans, fontSize: textSize.caption, fontVariant: ["tabular-nums"] },
-  more: { width: 40, height: 48, alignItems: "center", justifyContent: "center" },
-  moreSpacer: { width: 16 },
 });

@@ -288,18 +288,21 @@ export function QueueSheet({ view, onClose, push }: { view: SessionView | null; 
             {playedOpen && played.map((entry, index) => {
               const track = byId.get(entry.globalTrackId);
               if (!track) return null;
-              return <TrackRow key={entry.historyId} track={track} index={index} active={false} playing={false} onPress={() => replay(entry.historyId)}
-                onMenu={(_, frame) => openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: [
-                  { label: "Play Again", icon: "skip", run: () => replay(entry.historyId) },
-                  { label: "Remove from History", icon: "remove", destructive: true, removes: true, run: () => forget(entry.historyId) },
-                ] })} />;
+              const menu = (_: number, frame: Frame) => openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: [
+                { label: "Play Again", icon: "skip", run: () => replay(entry.historyId) },
+                { label: "Remove from History", icon: "remove", destructive: true, removes: true, run: () => forget(entry.historyId) },
+              ] });
+              // Held for its menu, as every other song is (they can't be reordered).
+              return <ReorderRow key={entry.historyId} index={index} onHold={menu}>
+                <TrackRow track={track} index={index} active={false} playing={false} onPress={() => replay(entry.historyId)} onMenu={menu} />
+              </ReorderRow>;
             })}
             <Text style={styles.section}>Now Playing</Text>
             {/* The new song rises from first in Up Next into place as the old one lifts away. */}
             <View>
               {now
                 ? <Reanimated.View key={now.globalId} entering={advancedTo === now.globalId ? riseFrom(ROW_HEIGHT * steps + upNextHeading) : FadeIn.duration(220)} exiting={liftAway}>
-                    <TrackRow track={now} index={-1} active playing={playing} onPress={toggle} menuSpace />
+                    <TrackRow track={now} index={-1} active playing={playing} onPress={toggle} />
                   </Reanimated.View>
                 : <Reanimated.Text key="none" entering={FadeIn.duration(220)} exiting={FadeOut.duration(160)} style={styles.empty}>Nothing playing</Reanimated.Text>}
             </View>
