@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { memo, startTransition, useContext, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, Animated, RefreshControl, StyleSheet, Text, View, useAnimatedValue, ScrollView, type FlatList } from "react-native";
 import type { AlbumInfo, CatalogAlbum, CatalogArtist } from "../../../desktop/src/api/server";
 import type { Track } from "../../../desktop/src/types/music";
@@ -522,7 +522,7 @@ export function LibraryScreen() {
 }
 
 /** A service's own home: its mixes in their sections, and the albums it suggests. */
-function ProviderHome({ provider }: { provider: Service }) {
+const ProviderHome = memo(function ProviderHome({ provider }: { provider: Service }) {
   const { push } = useNavigation();
   const [value, setValue] = useState<ProviderRecommendations | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -551,7 +551,7 @@ function ProviderHome({ provider }: { provider: Service }) {
     })} />)}
     {albums.length > 0 && <CardRow title={provider === "qobuz" ? "Release Watch" : "Recommended albums"} cards={albums.map(album => albumCard(album, push))} />}
   </>;
-}
+});
 
 /** Desktop's home: what you played, your playlists, what to discover; or a service's own home. */
 export function HomeScreen() {
@@ -572,6 +572,21 @@ export function HomeScreen() {
   const offline = offlineActive();
   const connected = services.filter(service => library.connected?.[service]);
   const shownSource = source !== "ambra" && connected.includes(source) ? source : "ambra";
+  // Each source's home stays built once opened, so going back to one shows it at once. The
+  // services' homes are built ahead, out of sight, once this one has had a moment to settle:
+  // building one as it was picked (and waiting on the service) held the switch up for seconds.
+  const [built, setBuilt] = useState<ReadonlySet<Service>>(() => new Set());
+  const connectedKey = connected.join(",");
+  useEffect(() => {
+    if (offline || !connectedKey) return;
+    const timer = setTimeout(() => startTransition(() => setBuilt(new Set(connectedKey.split(",") as Service[]))), 1500);
+    return () => clearTimeout(timer);
+  }, [offline, connectedKey]);
+  // Segmented makes this a transition: the pill moves at once while the page builds.
+  const pick = (next: "ambra" | Service) => {
+    setSource(next);
+    if (next !== "ambra") setBuilt(current => current.has(next) ? current : new Set([...current, next]));
+  };
   useEffect(() => {
     if (offline) return;
     const abort = new AbortController();
@@ -602,10 +617,14 @@ export function HomeScreen() {
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}>
         <PageHeader title="Home" scroll={scroll}
           right={<RoundButton icon="settings" label="Settings" onPress={() => push({ kind: "settings" })} />} />
-        {!offline && connected.length > 0 && <Segmented<"ambra" | Service> label="Recommendations from" value={shownSource} onChange={setSource}
+        {!offline && connected.length > 0 && <Segmented<"ambra" | Service> label="Recommendations from" value={shownSource} onChange={pick}
           items={[{ value: "ambra" as const, label: "AMBRA" }, ...connected.map(service => ({ value: service, label: musicProviderName(service) }))]} />}
         {offline ? <CardRow title="Downloads" cards={trackCards(downloaded, "downloads")} />
-          : shownSource !== "ambra" ? <ProviderHome key={shownSource} provider={shownSource} /> : <>
+          : <>
+          {connected.filter(service => built.has(service) || service === shownSource).map(service => (
+            <View key={service} style={service === shownSource ? null : styles.hidden}><ProviderHome provider={service} /></View>
+          ))}
+          <View style={shownSource === "ambra" ? null : styles.hidden}>
             <CardRow title="Recently Played" cards={trackCards(recent, "recent")} />
             <CardRow title="Your Playlists" cards={[
               ...library.playlists.map(playlist => ({ key: playlist.id, title: playlist.name, subtitle: songs(playlist.trackIds.length), image: playlist.artwork?.[0] ?? null, images: covers(playlist.trackIds), onPress: () => push({ kind: "playlist", id: playlist.id, name: playlist.name }),
@@ -619,6 +638,7 @@ export function HomeScreen() {
             {older.length > 0 && <CardRow title="Haven’t Played in a While" cards={trackCards(older, "older")} />}
             {(!found || found.tracks.length > 0) && <CardRow title="Discover" cards={trackCards(found?.tracks ?? [], "discover")} empty={discoverError ?? (found ? undefined : "Finding music for you…")} />}
             {downloaded.length > 0 && <CardRow title="On This Phone" cards={trackCards(downloaded, "downloads")} />}
+          </View>
           </>}
       </Animated.ScrollView>
       <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
@@ -632,6 +652,7 @@ export { albumCard, artistCard };
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.base },
+  hidden: { display: "none" },
   headerButtons: { flexDirection: "row", gap: 8, paddingBottom: 6 },
   roundButton: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   overview: { flexDirection: "row", gap: 10, paddingHorizontal: 20, marginBottom: 14 },
