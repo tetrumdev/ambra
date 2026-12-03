@@ -377,7 +377,7 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
 
 export function LyricsView({ track, view, active, height, disabled, onSeek }: { track: Track | null; view: SessionView | null; active: boolean; height: number; disabled: boolean; onSeek: (seconds: number) => void }) {
   const result = useLyrics(track, active, useLyricSource(track?.globalId ?? ""));
-  const sync = useLyricSync(track?.globalId ?? "", result.lyrics ?? null);
+  const sync = useLyricSync(track, result.lyrics ?? null);
   const shiftMs = sync.value.correctionMs + sync.globalMs;
   const lyrics = useMemo(() => result.lyrics && shiftMs ? { ...result.lyrics, offsetMs: result.lyrics.offsetMs + shiftMs } : result.lyrics, [result.lyrics, shiftMs]);
   // Lyrics (or a message) that had to load rise in over the loading text, as on desktop; ones

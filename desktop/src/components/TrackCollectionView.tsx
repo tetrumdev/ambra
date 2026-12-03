@@ -34,7 +34,26 @@ const COLLAPSE_PROPERTIES = [
   "--playlist-current-header-height",
   "--playlist-background-scale",
   "--playlist-compact-reserve",
+  "--playlist-title-size",
 ];
+/** The smallest a long title shrinks to fit before it is cut off after all. */
+const MIN_TITLE_FIT = 0.55;
+
+const easeCollapse = (value: number) => 1 - (1 - value) ** 3 * (1 + 2.55 * value);
+const collapseSegment = (progress: number, start: number, end: number) => Math.min(1, Math.max(0, (progress - start) / (end - start)));
+/** How far the header has collapsed at a scroll progress (0 to 1): the title's size and sideways shift, and the buttons' trade. */
+function headerCollapse(rawProgress: number) {
+  const smooth = (value: number) => value * value * (3 - 2 * value);
+  const artworkProgress = easeCollapse(rawProgress);
+  const titleLag = 16 * rawProgress * rawProgress * (1 - rawProgress) * (1 - rawProgress);
+  const titleProgress = easeCollapse(collapseSegment(rawProgress, 0.04, 1));
+  const actionsProgress = easeCollapse(collapseSegment(rawProgress, 0, 0.48));
+  const detailsProgress = smooth(collapseSegment(rawProgress, 0.48, 1));
+  const artworkSize = 145 - 18 * titleProgress - 70 * detailsProgress - 13 * artworkProgress;
+  const titleScale = 1 - 0.375 * titleProgress;
+  const titleShift = 165 - (artworkSize + 14 + 6 * (1 - artworkProgress) + 15 * titleLag);
+  return { artworkProgress, titleProgress, actionsProgress, detailsProgress, artworkSize, titleScale, titleShift };
+}
 
 type HeaderGeometry = {
   expandedHeight: number;
@@ -126,30 +145,7 @@ export function TrackCollectionView({
       1,
       Math.max(0, element.scrollTop / collapseDistance),
     );
-    const ease = (value: number) =>
-      1 - (1 - value) ** 3 * (1 + 2.55 * value);
-    const smooth = (value: number) => value * value * (3 - 2 * value);
-    const segment = (start: number, end: number) =>
-      Math.min(
-        1,
-        Math.max(0, (rawProgress - start) / (end - start)),
-      );
-    const artworkProgress = ease(rawProgress);
-    const titleLag =
-      16 *
-      rawProgress *
-      rawProgress *
-      (1 - rawProgress) *
-      (1 - rawProgress);
-    const titleProgress = ease(segment(0.04, 1));
-    const actionsProgress = ease(segment(0, 0.48));
-    const detailsProgress = smooth(segment(0.48, 1));
-
-    const artworkSize =
-      145 - 18 * titleProgress - 70 * detailsProgress - 13 * artworkProgress;
-    const titleScale = 1 - 0.375 * titleProgress;
-    const titleShift =
-      165 - (artworkSize + 14 + 6 * (1 - artworkProgress) + 15 * titleLag);
+    const { titleProgress, actionsProgress, detailsProgress, artworkSize, titleScale, titleShift } = headerCollapse(rawProgress);
     const actionsShift =
       geometry.titleHeight * (1 - titleScale) + 8 * titleProgress + 6 * detailsProgress;
     const detailsShift = actionsShift + (geometry.extraHeight + geometry.actionsHeight + 8) * detailsProgress;
@@ -234,6 +230,24 @@ export function TrackCollectionView({
 
     const measure = () => {
       measureFrame = null;
+      // A long title shrinks to fit rather than be cut off, wherever the collapse has it: its room
+      // narrows as the compact buttons come in beside it (and the search bar, over the stuck header).
+      titleElement.style.fontSize = "";
+      const fullSize = parseFloat(getComputedStyle(titleElement).fontSize);
+      const natural = titleText?.offsetWidth ?? 0;
+      const shiftNow = parseFloat(element.style.getPropertyValue("--playlist-title-shift")) || 0;
+      const bodyRight = body.getBoundingClientRect().left + shiftNow + body.clientWidth;
+      const search = document.getElementById("searchBar");
+      const searchLeft = search && !search.hasAttribute("data-away") ? search.getBoundingClientRect().left : Infinity;
+      const reserve = (compactActions?.offsetWidth ?? 0) + 16 + Math.max(0, bodyRight - searchLeft + 16);
+      let fit = 1;
+      for (let step = 0; natural && step <= 20; step++) {
+        const at = headerCollapse(step / 20);
+        fit = Math.min(fit, (body.clientWidth + at.titleShift - reserve * at.actionsProgress) / (natural * at.titleScale));
+      }
+      fit = Math.max(MIN_TITLE_FIT, fit);
+      if (fit < 1) titleElement.style.fontSize = `${fullSize * fit}px`;
+      element.style.setProperty("--playlist-title-size", `${fullSize * fit}px`);
       // Contents retain their intrinsic dimensions; transforms never trigger this observer.
       const bodyHeight = body.getBoundingClientRect().height;
       const expandedHeight = Math.max(145, bodyHeight);
@@ -251,7 +265,7 @@ export function TrackCollectionView({
       // Untransformed, so the compact buttons can follow the title's end as it shrinks.
       if (titleText) element.style.setProperty("--playlist-title-text-width", `${titleText.offsetWidth}px`);
       // The title gives way to the compact row, counts included, once it has room to show.
-      if (compactActions) element.style.setProperty("--playlist-compact-reserve", `${compactActions.offsetWidth + 16}px`);
+      if (compactActions) element.style.setProperty("--playlist-compact-reserve", `${reserve}px`);
       updateCollapsibleHeader(element);
     };
     const scheduleMeasure = () => {
@@ -262,6 +276,9 @@ export function TrackCollectionView({
     resizeObserver.observe(element);
     resizeObserver.observe(body);
     if (compactActions) resizeObserver.observe(compactActions);
+    // The search bar widens over the stuck header as it opens.
+    const search = document.getElementById("searchBar");
+    if (search) resizeObserver.observe(search);
     // Native sticky positioning includes the top spacer and navigation automatically.
     for (let sibling = header.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
       resizeObserver.observe(sibling);
@@ -284,6 +301,7 @@ export function TrackCollectionView({
       if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
       settleTimerRef.current = null;
       element.removeAttribute("data-playlist-actions-settled");
+      titleElement.style.fontSize = "";
       if (actions) actions.inert = false;
       if (compactActions) compactActions.inert = false;
     };
