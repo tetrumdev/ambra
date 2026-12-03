@@ -35,6 +35,7 @@ const COLLAPSE_PROPERTIES = [
   "--playlist-background-scale",
   "--playlist-compact-reserve",
   "--playlist-title-size",
+  "--playlist-body-drop",
 ];
 /** The smallest a long title shrinks to fit before it is cut off after all. */
 const MIN_TITLE_FIT = 0.55;
@@ -63,6 +64,8 @@ type HeaderGeometry = {
   detailsHeight: number;
   /** Header content between the title and the buttons, like an album's byline. */
   extraHeight: number;
+  /** The title's font size before scaling, after shrinking a long one to fit. */
+  titleSize: number;
   actions: HTMLElement | null;
   compactActions: HTMLElement | null;
 };
@@ -159,6 +162,10 @@ export function TrackCollectionView({
     element.style.setProperty("--playlist-title-progress", String(titleProgress));
     element.style.setProperty("--playlist-title-scale", String(titleScale));
     element.style.setProperty("--playlist-title-shift", `${titleShift}px`);
+    // Collapsing, the title row settles centred on the artwork beside it: the title's visual
+    // centre (0.58em, as .libraryCompactActions) meets the artwork's middle.
+    const bodyDrop = (artworkSize / 2 - geometry.titleSize * titleScale * 0.58) * titleProgress;
+    element.style.setProperty("--playlist-body-drop", `${bodyDrop}px`);
     element.style.setProperty("--playlist-actions-progress", String(actionsProgress));
     element.style.setProperty("--playlist-actions-shift", `${actionsShift}px`);
     element.style.setProperty("--playlist-details-shift", `${detailsShift}px`);
@@ -258,6 +265,7 @@ export function TrackCollectionView({
         actionsHeight: actions?.offsetHeight ?? 0,
         detailsHeight: details?.offsetHeight ?? 0,
         extraHeight: extra?.offsetHeight ?? 0,
+        titleSize: fullSize * fit,
         actions,
         compactActions,
       };
