@@ -1,9 +1,15 @@
 name: iOS SideStore IPA
+run-name: ${{ inputs.message || 'iOS SideStore IPA' }}
 
 # The same build as mobile/.eas/build/sidestore.yml, on GitHub's macOS runners: an unsigned
 # IPA that SideStore signs on install. Started by hand (Actions tab or `gh workflow run`).
 on:
   workflow_dispatch:
+    inputs:
+      message:
+        description: Label shown for this run
+        required: false
+        type: string
 
 permissions:
   contents: read
