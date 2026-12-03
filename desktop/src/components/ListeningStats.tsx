@@ -68,6 +68,19 @@ function activitySlots(timeframe: Timeframe, now: number, times: number[]) {
   });
 }
 
+/**
+ * When each of a song's plays happened. Plays from before times were kept (`playCount` beyond
+ * `playedAt`) are spread evenly between the first play on record and the song's first timed
+ * one, so every range that covers when they could have happened still counts them.
+ */
+function playTimes(entry: ListeningEntry, start: number) {
+  // The last play's time was always kept, even before each play's was.
+  const known = entry.playedAt?.length ? entry.playedAt : [entry.lastPlayedAt];
+  const untimed = Math.max(0, (entry.playCount ?? 1) - known.length);
+  const end = Math.max(start, known[0]);
+  return [...Array.from({ length: untimed }, (_, index) => Math.round(start + (end - start) * (index + 1) / (untimed + 1))), ...known];
+}
+
 function listeningStats(entries: readonly ListeningEntry[], timeframe: Timeframe, now: number): Stats {
   const days = timeframes.find(option => option.value === timeframe)!.days;
   const since = days === undefined ? 0 : now - days * DAY_MS;
@@ -78,11 +91,11 @@ function listeningStats(entries: readonly ListeningEntry[], timeframe: Timeframe
   const times: number[] = [];
   let plays = 0;
   let seconds = 0;
+  const start = entries.reduce((earliest, entry) => Math.min(earliest, entry.playedAt?.[0] ?? entry.lastPlayedAt), now);
   for (const entry of entries) {
-    const inRange = (entry.playedAt ?? []).filter(time => time >= since);
+    const inRange = playTimes(entry, start).filter(time => time >= since);
     times.push(...inRange);
-    // All time also counts plays from before each play's time was kept.
-    const count = days === undefined ? Math.max(entry.playCount ?? 1, inRange.length) : inRange.length;
+    const count = inRange.length;
     if (count === 0) continue;
     const { track } = entry;
     const time = count * track.durationSeconds;

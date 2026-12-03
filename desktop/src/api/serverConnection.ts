@@ -31,7 +31,17 @@ const builtInBaseUrl = (import.meta.env.VITE_AMBRA_SERVER_URL ?? "http://127.0.0
 const hasConfiguredServerUrl = Boolean(import.meta.env.VITE_AMBRA_SERVER_URL);
 export let serverBaseUrl = builtInBaseUrl;
 export let serverOnline = false;
-export function setServerOnline(online: boolean) { serverOnline = online; }
+const onlineListeners = new Set<() => void>();
+/** Lists re-check which songs can play when the server comes and goes, not only on their next render. */
+export function setServerOnline(online: boolean) {
+  if (serverOnline === online) return;
+  serverOnline = online;
+  for (const listener of onlineListeners) listener();
+}
+export function subscribeServerOnline(listener: () => void) {
+  onlineListeners.add(listener);
+  return () => { onlineListeners.delete(listener); };
+}
 export let serverConnection: ServerConnection | null = null;
 export function hasServerConnection() {
   return serverConnection ? Boolean(serverConnection.server) : hasConfiguredServerUrl || serverBaseUrl !== builtInBaseUrl;
@@ -115,8 +125,8 @@ export async function connectToServer() {
   if (current !== reading || JSON.stringify(connection) === JSON.stringify(serverConnection)) return;
   requests.abort();
   requests = new AbortController();
-  serverOnline = false;
   serverConnection = connection;
+  setServerOnline(false);
   // A development build aimed at a particular server keeps it while hosting.
   if (connection.mode === "join" || !import.meta.env.VITE_AMBRA_SERVER_URL) {
     serverBaseUrl = connection.baseUrl.replace(/\/$/, "");

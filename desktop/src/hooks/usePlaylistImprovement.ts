@@ -2,17 +2,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { GlobalTrackId, Playlist, Track } from "../types/music";
 import { findPlaylistUpgrades } from "../utils/playlistImprovement";
 import { playlistTracks } from "../utils/playlists";
-import { useServiceAvailability } from "./useServiceAvailability";
+import { isTrackAvailable, useServiceAvailability } from "./useServiceAvailability";
 
 export type PlaylistUpgrade = { from: Track; to: Track };
 
 /** Upgrades made since the playlist was last left, or why a requested scan stopped. */
-export type PlaylistImprovementReport = { upgrades: PlaylistUpgrade[]; error?: string };
+export type PlaylistImprovementReport = { upgrades: PlaylistUpgrade[]; error?: string; missing?: boolean };
 
-/** A scan the user asked for; background scans report only what they changed. */
-export type PlaylistImprovementProgress = { playlistId: string; done: number; total: number };
+/** Better copies a background scan found, waiting for the user to approve or dismiss them. */
+export type PlaylistSuggestions = Record<string, PlaylistUpgrade[]>;
+
+/** A scan the user asked for; background scans only suggest. */
+export type PlaylistImprovementProgress = { playlistId: string; done: number; total: number; missing?: boolean };
 
 const SCANS_KEY = "ambra.playlist-improvement-scans.v1";
+const SUGGESTIONS_KEY = "ambra.playlist-suggestions.v1";
+const DISMISSED_KEY = "ambra.playlist-dismissed-upgrades.v1";
 // Searching every song on every service is heavy, so each playlist is rechecked twice a day.
 const RESCAN_AFTER_MS = 12 * 60 * 60_000;
 const CHECK_EVERY_MS = 15 * 60_000;
@@ -26,6 +31,21 @@ function lastScans(): Record<string, number> {
     return {};
   }
 }
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+    return value !== null && typeof value === "object" ? value as T : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(key: string, value: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Kept for this session only. */ }
+}
+
+const upgradeKey = (upgrade: { from: Track; to: Track }) => `${upgrade.from.globalId}>${upgrade.to.globalId}`;
 
 function rememberScan(playlistId: string, playlists: Playlist[]) {
   const scans = lastScans();
@@ -51,7 +71,8 @@ function mergeUpgrades(previous: PlaylistUpgrade[], next: PlaylistUpgrade[]) {
 
 /**
  * Keeps AMBRA playlists on the best-sounding copy of each song: playlists are rescanned in
- * the background, one at a time, and the user can ask for one now.
+ * the background, one at a time, and what they find waits as suggestions to approve or
+ * dismiss; the user can also improve one now, or find copies for its missing songs.
  */
 export function usePlaylistImprovement(
   playlists: Playlist[],
@@ -62,43 +83,65 @@ export function usePlaylistImprovement(
   const connectedServices = useServiceAvailability();
   const [progress, setProgress] = useState<PlaylistImprovementProgress | null>(null);
   const [reports, setReports] = useState<Record<string, PlaylistImprovementReport>>({});
+  const [suggestions, setSuggestions] = useState<PlaylistSuggestions>(() => readJson(SUGGESTIONS_KEY, {}));
+  const updateSuggestions = useCallback((playlistId: string, upgrades: PlaylistUpgrade[]) => {
+    setSuggestions(current => {
+      const { [playlistId]: _, ...rest } = current;
+      const next = upgrades.length ? { ...rest, [playlistId]: upgrades } : rest;
+      writeJson(SUGGESTIONS_KEY, next);
+      return next;
+    });
+  }, []);
   const running = useRef<{ controller: AbortController; requested: boolean } | null>(null);
   const latest = useRef({ playlists, savedTracks, replaceTracks });
   latest.current = { playlists, savedTracks, replaceTracks };
 
-  const report = useCallback((playlistId: string, upgrades: PlaylistUpgrade[], error?: string) => {
-    setReports(current => ({ ...current, [playlistId]: { upgrades: mergeUpgrades(current[playlistId]?.upgrades ?? [], upgrades), error } }));
+  const report = useCallback((playlistId: string, upgrades: PlaylistUpgrade[], error?: string, missing?: boolean) => {
+    setReports(current => ({ ...current, [playlistId]: { upgrades: mergeUpgrades(current[playlistId]?.upgrades ?? [], upgrades), error, missing } }));
   }, []);
 
-  const scan = useCallback(async (playlistId: string, requested: boolean) => {
+  /**
+   * Background scans suggest; one the user asked for applies what it finds. `missing` searches
+   * only for the songs that can't play, on every service, even worse-sounding copies.
+   */
+  const scan = useCallback(async (playlistId: string, requested: boolean, missing = false) => {
     const playlist = latest.current.playlists.find(item => item.id === playlistId);
     if (!playlist) return;
-    const tracks = playlistTracks(playlist, latest.current.savedTracks);
+    const all = playlistTracks(playlist, latest.current.savedTracks);
+    const tracks = missing ? all.filter(track => !isTrackAvailable(track)) : all;
+    if (!tracks.length) return;
     const controller = new AbortController();
     running.current = { controller, requested };
-    if (requested) setProgress({ playlistId, done: 0, total: tracks.length });
+    if (requested) setProgress({ playlistId, done: 0, total: tracks.length, missing });
     try {
       const found = await findPlaylistUpgrades(tracks, done => {
-        if (requested) setProgress({ playlistId, done, total: tracks.length });
+        if (requested) setProgress({ playlistId, done, total: tracks.length, missing });
       }, controller.signal, playlist.packages, requested);
       controller.signal.throwIfAborted();
       const upgrades = [...found].map(([from, to]) => ({ from: tracks.find(track => track.globalId === from)!, to }));
+      if (!requested) {
+        const dismissed = new Set(readJson<string[]>(DISMISSED_KEY, []));
+        updateSuggestions(playlistId, upgrades.filter(upgrade => !dismissed.has(upgradeKey(upgrade))));
+        return rememberScan(playlistId, latest.current.playlists);
+      }
       if (upgrades.length && !latest.current.replaceTracks(playlistId, found)) {
-        if (requested) report(playlistId, [], "Could not save the improved playlist. Please try again.");
+        if (requested) report(playlistId, [], "Could not save the improved playlist. Please try again.", missing);
         return false;
       }
-      const remembered = rememberScan(playlistId, latest.current.playlists);
+      // What was asked for supersedes what the background suggested; a missing-song search leaves the rest standing.
+      if (!missing) updateSuggestions(playlistId, []);
+      const remembered = missing || rememberScan(playlistId, latest.current.playlists);
       // An empty report still tells someone who asked that nothing better exists.
-      if (upgrades.length || requested) report(playlistId, upgrades);
+      if (upgrades.length || requested) report(playlistId, upgrades, undefined, missing);
       return remembered;
     } catch {
-      if (requested && !controller.signal.aborted) report(playlistId, [], "Could not reach your music services. Please try again.");
+      if (requested && !controller.signal.aborted) report(playlistId, [], "Could not reach your music services. Please try again.", missing);
       return false;
     } finally {
       if (running.current?.controller === controller) running.current = null;
       if (requested) setProgress(null);
     }
-  }, [report]);
+  }, [report, updateSuggestions]);
 
   // Background scans take the stalest playlist first and leave the rest for later checks.
   useEffect(() => {
@@ -130,6 +173,32 @@ export function usePlaylistImprovement(
     void scan(playlistId, true);
   }, [scan]);
 
+  const findMissing = useCallback((playlistId: string) => {
+    if (running.current?.requested) return;
+    running.current?.controller.abort();
+    void scan(playlistId, true, true);
+  }, [scan]);
+
+  /** Applies a playlist's suggestions to the songs still in it. */
+  const approve = useCallback((playlistId: string) => {
+    const playlist = latest.current.playlists.find(item => item.id === playlistId);
+    const upgrades = (suggestions[playlistId] ?? []).filter(upgrade => playlist?.trackIds.includes(upgrade.from.globalId));
+    if (upgrades.length && !latest.current.replaceTracks(playlistId, new Map(upgrades.map(upgrade => [upgrade.from.globalId, upgrade.to])))) {
+      report(playlistId, [], "Could not save the improved playlist. Please try again.");
+      return;
+    }
+    updateSuggestions(playlistId, []);
+    report(playlistId, upgrades);
+  }, [suggestions, report, updateSuggestions]);
+
+  /** Drops a playlist's suggestions, and never suggests those same moves again. */
+  const dismiss = useCallback((playlistId: string) => {
+    const dismissed = new Set(readJson<string[]>(DISMISSED_KEY, []));
+    for (const upgrade of suggestions[playlistId] ?? []) dismissed.add(upgradeKey(upgrade));
+    writeJson(DISMISSED_KEY, [...dismissed]);
+    updateSuggestions(playlistId, []);
+  }, [suggestions, updateSuggestions]);
+
   /** Leaving a playlist clears what it reported. */
   const clear = useCallback((playlistId: string) => {
     setReports(current => {
@@ -139,5 +208,5 @@ export function usePlaylistImprovement(
     });
   }, []);
 
-  return { progress, reports, improve, clear };
+  return { progress, reports, suggestions, improve, findMissing, approve, dismiss, clear };
 }

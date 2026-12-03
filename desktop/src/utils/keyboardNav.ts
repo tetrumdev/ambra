@@ -16,7 +16,6 @@ const NAV_ITEMS = [
   ".searchEntity",
   ".searchShowAll",
   ".homeCardButton",
-  ".libraryOverviewCard",
   ".libraryEntityButton",
   ".artistTextAction",
 ].join(", ");

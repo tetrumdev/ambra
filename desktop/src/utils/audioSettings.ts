@@ -13,7 +13,8 @@ export type OutputSettings = { id: string; name: string; enabled: boolean; exclu
 /** One constant gain per song or album; never compression or limiting. */
 export type NormalizationMode = "off" | "track" | "album";
 export type AudioSettings = { version: 1; selectedOutputId: string; outputs: OutputSettings[]; presets: DspPreset[]; normalization: NormalizationMode; normalizationTargetLufs: number };
-export type NativeAudioDevice = { id: string; name: string; isDefault: boolean };
+/** `volume` is the output's own level, as an output reports it to the server (absent from older ones). */
+export type NativeAudioDevice = { id: string; name: string; isDefault: boolean; volume?: number };
 export type DspStatus = { presetName: string | null; active: boolean; sampleRate: number | null; peakDbfs: number | null; clippedSamples: number; warnings: string[] };
 
 

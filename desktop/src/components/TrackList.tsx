@@ -16,6 +16,7 @@ import {
 } from "../utils/trackMenu";
 import { showTrackCredits } from "../utils/trackCredits";
 import { isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
+import { showTrackVersions } from "../utils/trackVersions";
 import { TrackArtwork } from "./TrackArtwork";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { ArtistLinks } from "./ArtistLinks";
@@ -64,6 +65,8 @@ export type TrackListProps = {
   addToQueue: (trackId: GlobalTrackId) => void;
   playNext: (trackId: GlobalTrackId) => void;
   removeTracks?: (trackIds: GlobalTrackId[]) => void;
+  /** Puts another copy of a song in its place, offered through Versions. */
+  replaceTrack?: (trackId: GlobalTrackId, copy: Track) => void;
   removalLabel?: string;
   playlistOptions?: PlaylistMenuOptions;
   addToLibrary?: (trackId: GlobalTrackId) => void;
@@ -103,6 +106,7 @@ export function TrackList({
   addToQueue,
   playNext,
   removeTracks,
+  replaceTrack,
   removalLabel = "Remove from collection",
   addToLibrary,
   playlistOptions,
@@ -432,6 +436,11 @@ export function TrackList({
             }] : []),
             ...(onOpenEntity && menuTrack && isTrackAvailable(menuTrack, connected) && hiddenColumns.includes("album") ? [{
               label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuTrack), revealTrack: { trackId: menuTrack.globalId } }),
+            }] : []),
+            // Offered for a missing song too: another service's copy is how it comes back.
+            ...(replaceTrack && menuTrack && menuTrack.provider !== "local" ? [{
+              label: "Versions", icon: "/sparkle.svg", whenUnavailable: true,
+              onSelect: () => showTrackVersions({ track: menuTrack, onReplace: copy => replaceTrack(menuTrack.globalId, copy) }),
             }] : []),
             ...(openMenu.kind === "collection" ? [{ label: "Credits", icon: "/credits.svg", onSelect: () => showTrackCredits(menuTrack ?? null) }] : []),
           ]}

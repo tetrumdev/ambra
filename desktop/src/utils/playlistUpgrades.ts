@@ -26,7 +26,7 @@ async function withPlayback(services: UpgradeServices, track: Track, signal: Abo
 }
 
 /** The song as it is, then every other copy of its recording found on the connected services. */
-async function copiesOf(services: UpgradeServices, track: Track, providers: StreamingProvider[], signal: AbortSignal): Promise<Track[]> {
+export async function copiesOf(services: UpgradeServices, track: Track, providers: StreamingProvider[], signal: AbortSignal): Promise<Track[]> {
   const query = `${searchTrackTitle(track.name)} ${track.artist}`;
   const searches = providers.map(provider => ({ provider, query }));
   // A title search stops at 20 results, which a popular song's compilations can fill before its
