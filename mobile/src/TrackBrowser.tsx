@@ -9,6 +9,8 @@ import { changeQueue, command, currentTrack, type PlaylistContents, type QueueIt
 import { editUpcoming, removeHistory, removeUpcoming, replayHistory } from "./queueModel";
 import Reanimated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from "react-native-reanimated";
 import { openMenu } from "./shell/ContextMenu";
+import { useRun, type Route } from "./navigation";
+import { editActions, playbackActions } from "./TrackMenus";
 import { Sheet, SheetFlatList } from "./Sheet";
 import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
 import { Touchable, type Frame, type RowLeave } from "./Touchable";
@@ -43,7 +45,8 @@ export function boundRows(contents: Pick<PlaylistContents, "playlist" | "tracks"
  */
 const EMPTY: never[] = [];
 
-export function QueueSheet({ view, onClose }: { view: SessionView | null; onClose: () => void }) {
+export function QueueSheet({ view, onClose, push }: { view: SessionView | null; onClose: () => void; /** Opens a page from a song's menu (Go to Album…). */ push: (route: Route) => void }) {
+  const run = useRun();
   const [error, setError] = useState<string | null>(null);
   const now = currentTrack(view);
   const playing = !!view?.playing;
@@ -149,15 +152,21 @@ export function QueueSheet({ view, onClose }: { view: SessionView | null; onClos
     return perform(() => changeQueue((queue, revision) => editUpcoming(queue, revision, expected, index, action), action === "play"));
   }, [perform, gone]);
   const onPress = useCallback((index: number) => edit(latestRows.current.keys[index], "play"), [edit]);
+  // The song's own menu, as anywhere else (playback, then editing), with Remove taking it out of the queue.
   const onMore = useCallback((index: number, frame: Frame) => {
-    const track = byId.get(latest.current?.queue.upcoming[index]?.globalTrackId ?? "");
-    const key = latestRows.current.keys[index];
+    const { upcoming, keys, byId } = latestRows.current;
+    const track = byId.get(upcoming[index]?.globalTrackId ?? "");
+    const key = keys[index];
     if (!track) return;
+    const tracks = upcoming.map(item => byId.get(item.globalTrackId)) as unknown as Parameters<typeof playbackActions>[2];
+    // A song already in the queue moves up rather than being queued again.
+    const playback = playbackActions(index, upcoming, tracks, run, false).map(action => action.icon === "playNext" ? { ...action, run: () => edit(key, "next") } : action);
+    const edits = editActions(track as unknown as Parameters<typeof editActions>[0], push, run, { label: "Remove from Queue", run: () => edit(key, "remove") });
     openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: [
-      { label: "Play Next", icon: "playNext", run: () => edit(key, "next") },
-      { label: "Remove from Queue", icon: "remove", destructive: true, removes: true, run: () => edit(key, "remove") },
+      ...playback,
+      ...edits.map((action, at) => at === 0 ? { ...action, section: true } : action),
     ] });
-  }, [byId, edit]);
+  }, [edit, run, push]);
   const swipes = useCallback((index: number): Swipes => {
     const key = latestRows.current.keys[index];
     return {
