@@ -118,7 +118,7 @@ export class PhonePlayback {
   constructor(private host: Host) {}
 
   /** The system volume when this phone has one in reach (its buttons may have moved it), else the player's. */
-  private currentVolume() {
+  currentVolume() {
     const system = this.host.systemVolume?.();
     return system === undefined || !Number.isFinite(system) ? this.volume : Math.round(system * 100);
   }

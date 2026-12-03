@@ -1,6 +1,7 @@
 import { configuredSearchProviders, resolveTrackPlayback, searchServerCatalog } from "../api/server";
 import type { GlobalTrackId, Track } from "../types/music";
-import { findUpgrades, type UpgradeServices } from "./playlistUpgrades";
+import { copiesOf, findUpgrades, type UpgradeServices } from "./playlistUpgrades";
+import { compareSoundQuality } from "./searchRanking";
 
 export { packageCopies, unifyAlbumServices } from "./playlistUpgrades";
 
@@ -19,4 +20,10 @@ export function findPlaylistUpgrades(
   restoreUnavailable = false,
 ): Promise<Map<GlobalTrackId, Track>> {
   return findUpgrades(desktopServices, tracks, onProgress, signal, packages, restoreUnavailable);
+}
+
+/** Every copy of a song's recording on the connected services, best-sounding first; the song's own copy leads its equals. */
+export async function findTrackVersions(track: Track, signal: AbortSignal): Promise<Track[]> {
+  const copies = await copiesOf(desktopServices, track, await desktopServices.providers(signal), signal);
+  return copies.sort((a, b) => compareSoundQuality(b, a) || Number(b.globalId === track.globalId) - Number(a.globalId === track.globalId));
 }

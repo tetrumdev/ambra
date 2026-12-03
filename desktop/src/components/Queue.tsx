@@ -1,9 +1,9 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { QueueEntry, QueueHistoryEntry, QueueId, Track } from "../types/music";
 import { useRangeSelection } from "../hooks/useRangeSelection";
-import { useTrackReorder } from "../hooks/useTrackReorder";
+import { useOptimisticOrder, useTrackReorder } from "../hooks/useTrackReorder";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
-import { queueEntryKey, type QueueEntryRef } from "../utils/queueNavigation";
+import type { QueueEntryRef } from "../utils/queueNavigation";
 import { formatTotalDuration } from "../utils/totalDuration";
 import { TrackArtwork } from "./TrackArtwork";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
@@ -50,29 +50,57 @@ type MenuKind = "playback" | "collection";
 type RowAction = "select" | MenuKind | "play";
 type EntryAction = (action: RowAction, event: React.MouseEvent<HTMLElement>, entry: DisplayEntry) => void;
 
-function queueEntry(entry: QueueEntry, current = false): DisplayEntry {
-  return {
-    id: queueEntryKey(entry),
-    track: entry.track,
-    queueId: entry.queueId,
-    current,
-  };
+/**
+ * Rows keyed by the song and where it came from, not its queue id: that's its position, which
+ * a reorder changes, and a drop must land on the same row it picked up. Repeats count up.
+ */
+function queueEntries(entries: QueueEntry[]): DisplayEntry[] {
+  const seen = new Map<string, number>();
+  return entries.map(entry => {
+    const key = `queue:${entry.track.globalId}:${entry.source.kind}:${entry.source.id}:${entry.source.entryId}`;
+    const repeat = seen.get(key) ?? 0;
+    seen.set(key, repeat + 1);
+    return { id: `${key}:${repeat}`, track: entry.track, queueId: entry.queueId };
+  });
 }
+
+const entryId = (entry: DisplayEntry) => entry.id;
 
 /** The whole queue as one track list: the player's queue panel (BigscreenQueue in App). */
 export function Queue(props: QueueProps) {
   const connectedServices = useServiceAvailability();
-  const current = useMemo(() => props.currentEntry ? queueEntry(props.currentEntry, true) : undefined, [props.currentEntry]);
-  const upcoming = useMemo(() => props.upcomingEntries.map(entry => queueEntry(entry)), [props.upcomingEntries]);
-  const history = useMemo(() => props.historyEntries.map(entry => ({
+  const current = useMemo<DisplayEntry | undefined>(() => props.currentEntry ? {
+    id: `current:${props.currentEntry.track.globalId}`, track: props.currentEntry.track, queueId: props.currentEntry.queueId, current: true,
+  } : undefined, [props.currentEntry]);
+  const queuedUpcoming = useMemo(() => queueEntries(props.upcomingEntries), [props.upcomingEntries]);
+  const queuedHistory = useMemo(() => props.historyEntries.map((entry): DisplayEntry => ({
     id: `history:${entry.historyId}`, track: entry.track, historyId: entry.historyId, played: true,
   })), [props.historyEntries]);
+  const entries = useMemo(() => [...queuedHistory, ...(current ? [current] : []), ...queuedUpcoming], [current, queuedUpcoming, queuedHistory]);
+  // History and upcoming reorder as one list; whatever lands behind now playing is history, the rest is up next.
+  const reorder = useCallback((orderedIds: string[]) => {
+    const refs = new Map<string, QueueEntryRef>();
+    for (const entry of entries) {
+      if (entry.historyId !== undefined) refs.set(entry.id, { historyId: entry.historyId });
+      else if (entry.queueId !== undefined && !entry.current) refs.set(entry.id, { queueId: entry.queueId });
+    }
+    const split = current ? orderedIds.indexOf(current.id) : orderedIds.length;
+    const others = orderedIds.filter(id => id !== current?.id);
+    if (split < 0 || others.some(id => !refs.has(id))) return;
+    props.reorderEntries(others.slice(0, split).map(id => refs.get(id)!), others.slice(split).map(id => refs.get(id)!));
+  }, [entries, current, props.reorderEntries]);
+  // A drop shows at once, and the next drag starts from it, while the queue edit is on its way.
+  const [shown, reorderShown] = useOptimisticOrder(entries, entryId, reorder);
+  const { history, upcoming } = useMemo(() => {
+    const at = current ? shown.findIndex(entry => entry.id === current.id) : -1;
+    if (at < 0) return { history: queuedHistory, upcoming: queuedUpcoming };
+    return { history: shown.slice(0, at).map(entry => entry.played ? entry : { ...entry, played: true }), upcoming: shown.slice(at + 1) };
+  }, [shown, current, queuedHistory, queuedUpcoming]);
   // History starts folded into a single row above now playing, so the queue opens on what is playing.
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyShown = historyOpen && history.length > 0;
-  const entries = useMemo(() => [...history, ...(current ? [current] : []), ...upcoming], [current, upcoming, history]);
-  const ids = useMemo(() => entries.map(entry => entry.id), [entries]);
-  const selectableIds = useMemo(() => entries.filter(entry => entry.id !== current?.id && isTrackAvailable(entry.track, connectedServices)).map(entry => entry.id), [entries, current?.id, connectedServices]);
+  const ids = useMemo(() => [...history, ...(current ? [current] : []), ...upcoming].map(entry => entry.id), [history, current, upcoming]);
+  const selectableIds = useMemo(() => [...history, ...upcoming].filter(entry => isTrackAvailable(entry.track, connectedServices)).map(entry => entry.id), [history, upcoming, connectedServices]);
   const selection = useRangeSelection(selectableIds);
   const [menu, setMenu] = useState<{ kind: MenuKind; entry: DisplayEntry; x: number; y: number; flipY: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -141,20 +169,8 @@ export function Queue(props: QueueProps) {
     const shift = Math.min(grown, Math.max(0, scroller.clientHeight / 2 - before));
     scroller.scrollTop += grown - shift;
   }, [historyOpen]);
-  // History and upcoming reorder as one list; whatever lands behind now playing is history, the rest is up next.
-  const reorder = useCallback((orderedIds: string[]) => {
-    const refs = new Map<string, QueueEntryRef>();
-    for (const entry of entries as DisplayEntry[]) {
-      if (entry.historyId !== undefined) refs.set(entry.id, { historyId: entry.historyId });
-      else if (entry.queueId !== undefined && !entry.current) refs.set(entry.id, { queueId: entry.queueId });
-    }
-    const split = current ? orderedIds.indexOf(current.id) : orderedIds.length;
-    const others = orderedIds.filter(id => id !== current?.id);
-    if (split < 0 || others.some(id => !refs.has(id))) return;
-    props.reorderEntries(others.slice(0, split).map(id => refs.get(id)!), others.slice(split).map(id => refs.get(id)!));
-  }, [entries, current, props.reorderEntries]);
   const { draggedTrackId, suppressClick, onPointerDown } = useTrackReorder(
-    ids, reorder, () => setMenu(null), scrollRef, scrollRef,
+    ids, reorderShown, () => setMenu(null), scrollRef, scrollRef,
   );
   useQueueMotion(scrollRef, ids.join("|"), draggedTrackId);
   // Up next rows count from 0, but sit after history and now playing in the shared list.
@@ -205,7 +221,7 @@ export function Queue(props: QueueProps) {
   };
   const onAction = useCallback<EntryAction>((action, event, entry) => actions.current(action, event, entry), []);
   const rowProps = { selecting: selection.isSelecting, selectedIds: selection.selectedIds, menuEntryId: menu?.entry.id, menuKind: menu?.kind, onAction, onOpenEntity: props.onOpenEntity };
-  const duration = props.upcomingEntries.reduce((total, entry) => total + entry.track.durationSeconds, 0);
+  const duration = upcoming.reduce((total, entry) => total + entry.track.durationSeconds, 0);
 
   return (
     <PerfProfiler id="queue">
@@ -223,7 +239,7 @@ export function Queue(props: QueueProps) {
       {selection.isSelecting && (
         <div className="selectionActionMenu" role="group" aria-label="Selected queue entries">
           <button type="button" className="selectionRemoveAction" disabled={!selection.selectedIds.size}
-            onClick={() => removeEntries(entries.filter(entry => selection.selectedIds.has(entry.id)))}>Remove</button>
+            onClick={() => removeEntries([...history, ...upcoming].filter(entry => selection.selectedIds.has(entry.id)))}>Remove</button>
           <button type="button" onClick={selection.clear}>Cancel</button>
         </div>
       )}

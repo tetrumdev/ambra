@@ -154,7 +154,9 @@ export function ExtraCtrls({
       ? coreOutput
       : null;
   // The Ambra device list sets the height of both panels while this menu is open.
-  const endpoints = useEndpoints(audioMenuOpen && core !== null, true);
+  // Also while other computers' or phones' outputs play, so their levels show as they change.
+  const playsElsewhere = coreOutputs(core).some(output => output.endpointId !== serverConnection?.clientId);
+  const endpoints = useEndpoints((audioMenuOpen || playsElsewhere) && core !== null, true);
   // Stages: the session's named groups of outputs, played on together in step, each with its
   // own volumes and target loudness. General is the one whose outputs are picked in the list.
   const {
@@ -246,6 +248,19 @@ export function ExtraCtrls({
       clearInterval(timer);
     };
   }, [remoteMembersKey, ambraPanelOpen]);
+  // Outputs report their own levels to the server, so one moved there (a phone's buttons) shows here within a second.
+  useEffect(() => {
+    const reported: Record<string, number> = {};
+    for (const member of remoteMembers) {
+      const endpoint = endpoints.find(other => other.id === member.endpointId);
+      const level = (endpoint?.availableDevices ?? endpoint?.devices)?.find(device => device.id === member.deviceId)?.volume;
+      const recent = recentLevels.current.get(outputKey(member));
+      // A level just set here wins over a report that may predate it.
+      if (typeof level === "number" && Number.isFinite(level) && !(recent && performance.now() - recent.at < 2500)) reported[outputKey(member)] = level;
+    }
+    if (Object.keys(reported).length === 0) return;
+    setRemoteVolumes(current => Object.entries(reported).every(([key, level]) => current[key] === level) ? current : { ...current, ...reported });
+  }, [endpoints, remoteMembersKey]);
   const localVolume = (deviceId: string) =>
     volumePreview?.outputId === deviceId
       ? volumePreview.volume

@@ -30,6 +30,9 @@ export const LAND_DIP = 0.02;
 export const PHONE_ROW_WIDTH = 400;
 /** Pieces the card ends up covering (left of its right edge) fade over this first part of the shrink. */
 const EARLY = 0.35;
+/** Speeds (px/s) at which the stretch is most of the way to its limit; it eases off well before. */
+const SWEEP_X = 1800;
+const SWEEP_Y = 1100;
 
 type Piece = { el: HTMLElement; left: number; top: number; width: number; height: number; kind: "cover" | "title" | "other" };
 
@@ -135,7 +138,7 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
   // However it was grabbed, the card settles centred on the pointer.
   const compactGrabX = compactWidth / 2;
   const compactGrabY = compactHeight / 2;
-  let lastX = pointerX;
+  let lastPointer = { x: pointerX, y: pointerY };
 
   /**
    * The draw-in runs on springs, a touch under-damped, rather than a fixed curve: the width leads,
@@ -145,8 +148,19 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
   const width_ = { at: 0, speed: 0 };
   const height_ = { at: 0, speed: 0 };
   const pieces_ = { at: 0, speed: 0 };
-  /** How hard it's being swept sideways (−1 to 1), followed with a jelly lag. */
-  const lean = { at: 0, speed: 0 };
+  /** The pointer's speed, smoothed over a few frames so uneven pointer events don't jolt it. */
+  const velocity = { x: 0, y: 0 };
+  /**
+   * How far it's stretched along each axis, chasing a saturating curve of the speed on loose,
+   * under-damped springs: it gives easily at first and stiffens, and when the move stops it
+   * overshoots into a squash before it settles, like jelly.
+   */
+  const stretchX = { at: 0, speed: 0 };
+  const stretchY = { at: 0, speed: 0 };
+  /** A slight swing about the pointer as it's swept sideways, on its own pendulum spring. */
+  const tilt = { at: 0, speed: 0 };
+  /** The card trails the pointer on a stiff spring instead of being bolted to it. */
+  const position = { x: { at: rect.left, speed: 0 }, y: { at: rect.top, speed: 0 } };
   /** How far the corners bulge, followed smoothly so they never snap as the motion changes. */
   const bulge = { at: 0, speed: 0 };
   /** How far along the draw-in is, only ever moving one way, so the pieces it hides only fade. */
@@ -168,6 +182,13 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
     value.at += value.speed * dt;
   }
 
+  /** Springs the stretch and swing toward the current speed (all back to rest once it stops). */
+  function jiggle(dt: number) {
+    spring(stretchX, Math.abs(Math.tanh(velocity.x / SWEEP_X)), 320, 15, dt);
+    spring(stretchY, Math.abs(Math.tanh(velocity.y / SWEEP_Y)), 320, 15, dt);
+    spring(tilt, 3 * Math.tanh(velocity.x / SWEEP_X), 200, 12, dt);
+  }
+
   function draw() {
     const ew = width_.at;
     const eh = height_.at;
@@ -176,18 +197,24 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
     const h = lerp(height, compactHeight, eh);
     root.style.width = `${w}px`;
     root.style.height = `${h}px`;
-    // Swept fast, it stretches along the move and thins; its trailing corners draw in like a drop's tail.
-    const a = Math.max(-1, Math.min(1, lean.at));
-    const stretch = Math.abs(a);
-    root.style.transform = `translate(${x}px, ${y}px) scale(${popX * (1 + 0.1 * stretch)}, ${pop * (1 - 0.07 * stretch)})`;
+    // Swept fast, it stretches along the move and thins across it (a squash when the overshoot runs
+    // negative); its trailing corners draw in like a drop's tail.
+    const sx = Math.max(-0.6, Math.min(1, stretchX.at));
+    const sy = Math.max(-0.6, Math.min(1, stretchY.at));
+    const ax = Math.tanh(velocity.x / SWEEP_X);
+    const ay = Math.tanh(velocity.y / SWEEP_Y);
+    const scaleX = popX * (1 + 0.1 * sx - 0.06 * sy);
+    const scaleY = pop * (1 + 0.16 * sy - 0.07 * sx);
+    root.style.transform = `translate(${x}px, ${y}px) rotate(${tilt.at.toFixed(2)}deg) scale(${scaleX}, ${scaleY})`;
     // Corners bulge while the frame is still pouring in, elliptical and uneven, then settle round.
     const base = 18 * e;
     const pour = Math.min(h / 2, Math.max(0, bulge.at));
-    const tail = 1 - 0.5 * stretch;
-    const left = a > 0 ? tail : 1;
-    const right = a < 0 ? tail : 1;
+    const left = ax > 0 ? 1 - 0.5 * ax : 1;
+    const right = ax < 0 ? 1 + 0.5 * ax : 1;
+    const top = ay > 0 ? 1 - 0.5 * ay : 1;
+    const bottom = ay < 0 ? 1 + 0.5 * ay : 1;
     const rx = (side: number, bulge: number) => `${Math.max(0, (base + bulge) * side).toFixed(1)}px`;
-    root.style.borderRadius = `${rx(left, pour * 0.4)} ${rx(right, pour)} ${rx(right, pour)} ${rx(left, pour * 0.4)} / ${rx(1, pour * 0.6)} ${rx(1, pour * 0.8)} ${rx(1, pour * 0.8)} ${rx(1, pour * 0.6)}`;
+    root.style.borderRadius = `${rx(left * top, pour * 0.4)} ${rx(right * top, pour)} ${rx(right * bottom, pour)} ${rx(left * bottom, pour * 0.4)} / ${rx(top * left, pour * 0.6)} ${rx(top * right, pour * 0.8)} ${rx(bottom * right, pour * 0.8)} ${rx(bottom * left, pour * 0.6)}`;
     // Frosted glass over the list rather than a solid block.
     root.style.backgroundColor = `color-mix(in srgb, rgb(34 34 34 / 0.5) ${Math.round(e * 100)}%, ${background})`;
     const frost = `blur(${18 * e}px) saturate(${1 + 0.4 * e})`;
@@ -229,7 +256,8 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
       pieces_.at = landing.pieces * (1 - k);
       width_.speed = height_.speed = 0;
       progress = Math.min(progress, clamp(width_.at));
-      spring(lean, 0, 300, 24, dt);
+      velocity.x = velocity.y = 0;
+      jiggle(dt);
       spring(bulge, 0, 260, 26, dt);
       // It sinks as it's set down, coming to rest at the bottom of the dip; its row rebounds from there.
       pop = 1 - LAND_DIP * k;
@@ -249,12 +277,17 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
       progress = Math.max(progress, clamp(width_.at));
       spring(bulge, Math.abs(width_.speed) * 5 + Math.abs(height_.speed) * 3, 260, 26, dt);
       pop = popX = 1 + 0.05 * Math.sin(Math.PI * t);
-      const sweep = dt > 0 ? (pointer.x - lastX) / dt : 0;
-      spring(lean, Math.max(-1, Math.min(1, sweep / 2400)), 300, 24, dt);
-      lastX = pointer.x;
-      const grab = clamp(width_.at);
-      x = pointer.x - lerp(grabX, compactGrabX, grab);
-      y = pointer.y - lerp(grabY, compactGrabY, clamp(height_.at));
+      if (dt > 0) {
+        const smooth = 1 - Math.exp(-dt / 0.045);
+        velocity.x = lerp(velocity.x, (pointer.x - lastPointer.x) / dt, smooth);
+        velocity.y = lerp(velocity.y, (pointer.y - lastPointer.y) / dt, smooth);
+      }
+      lastPointer = pointer;
+      jiggle(dt);
+      spring(position.x, pointer.x - lerp(grabX, compactGrabX, clamp(width_.at)), 900, 48, dt);
+      spring(position.y, pointer.y - lerp(grabY, compactGrabY, clamp(height_.at)), 900, 48, dt);
+      x = position.x.at;
+      y = position.y.at;
       draw();
     }
     frame = requestAnimationFrame(tick);
