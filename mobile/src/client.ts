@@ -1,6 +1,7 @@
 import * as SecureStore from "expo-secure-store";
 import { AppState } from "react-native";
 import { parseTrackLyrics, type LyricsSource, type TrackLyrics } from "../../desktop/src/utils/lyricsWire";
+import type { OffsetEvidence } from "../../desktop/src/utils/lyricsSyncModel";
 import { networkCall, nativeNetworkAvailable } from "../modules/ambra-network/src";
 import { SessionClock } from "./sessionClock";
 import { artworkPalettePath, parseArtworkPalette } from "../../desktop/src/utils/artworkPalette";
@@ -316,6 +317,28 @@ export async function trackLyrics(track: Track, signal: AbortSignal, source?: Ly
     query.set("trackId", track.providerTrackId);
   }
   return parseTrackLyrics(await request<unknown>(`/api/lyrics?${query}`, { signal, timeoutMs: 30_000 }));
+}
+
+/** The recording the server measures vocals for, as `trackLyrics` names it; null for one it doesn't. */
+const vocalRef = (track: Track) => track.providerTrackId && ["tidal", "qobuz", "spotify"].includes(track.provider) ? { provider: track.provider, trackId: track.providerTrackId } : null;
+
+/**
+ * Lyric auto-sync, run by the server against the song's isolated vocals, as desktop runs it on
+ * the audio: "pending" while it is still measuring them, null when it can't (vocal timing off).
+ * Given no windows, it only says whether the vocals are measured yet.
+ */
+export async function lyricOffset(track: Track, windows: { startMs: number; endMs: number }[], signal?: AbortSignal): Promise<OffsetEvidence | "pending" | null> {
+  const ref = vocalRef(track);
+  if (!ref) return null;
+  try {
+    const result = await request<{ state: "pending" } | { state: "ready"; offset: OffsetEvidence }>(`/api/vocal-timing/tracks/${encodeURIComponent(ref.provider)}/${encodeURIComponent(ref.trackId)}/offset`, {
+      method: "POST", body: JSON.stringify({ windows }), signal, timeoutMs: 30_000,
+    });
+    return result.state === "ready" ? { ...result.offset, vocal: true } : "pending";
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return null;
+    throw error;
+  }
 }
 
 /**

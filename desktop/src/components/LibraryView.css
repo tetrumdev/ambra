@@ -250,7 +250,7 @@
 .libraryCompactActions {
     position: absolute;
     /* The serif's capitals sit a little below the middle of its line box; centre on them instead. */
-    top: calc(4rem * 1.08 * var(--playlist-title-scale) / 2 + 1.5px);
+    top: calc(var(--playlist-title-size, 4rem) * 1.08 * var(--playlist-title-scale) / 2 + 1.5px);
     left: calc(
         min(
             var(--playlist-title-text-width, 0px) * var(--playlist-title-scale),
