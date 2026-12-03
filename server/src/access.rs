@@ -52,6 +52,14 @@ pub fn lan_http_allowed(ip: std::net::IpAddr) -> bool {
     *ENABLED.get_or_init(|| env::var("AMBRA_ALLOW_LAN_HTTP").is_ok_and(|value| value == "1")) && private_lan(ip)
 }
 
+/// Developer switch on top of `AMBRA_ALLOW_LAN_HTTP`: `AMBRA_AUTO_APPROVE_LAN_PAIRING=1` pairs
+/// devices on private networks without approving their code. Off by default: with it on, anyone
+/// on that network can pair.
+pub fn lan_pairing_auto_approved(ip: std::net::IpAddr) -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    lan_http_allowed(ip) && *ENABLED.get_or_init(|| env::var("AMBRA_AUTO_APPROVE_LAN_PAIRING").is_ok_and(|value| value == "1"))
+}
+
 fn private_lan(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
