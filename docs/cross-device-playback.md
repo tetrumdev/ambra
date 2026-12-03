@@ -33,7 +33,7 @@ player visible. No server is selected implicitly, and clients never start a serv
 
 Connect through Settings → Server → Connect to Ambra Server. LAN discovery, manual addresses,
 and server-generated `ambra://pair/` links use encrypted pairing. Approve the code with
-`ambra-server pair approve <code>` on the server machine. Joining, switching, and disconnecting
+`ambra approve <code>` on the server machine. Joining, switching, and disconnecting
 preserve device files, playlists, history, and settings. See [ownership and migration](local-clients.md).
 
 ## Synced outputs
@@ -85,7 +85,7 @@ in step. Spotify's lossless stream reaches one output, so a group plays Spotify 
 ## Install and start the independent server
 
 In the desktop app, Settings → Server → **Run a server on this computer** downloads the
-`ambra-server` build matching the app's release and adds it to PATH (`~/.local/bin` through
+`ambra` build matching the app's release and adds it to PATH (`~/.local/bin` through
 `~/.zprofile` on macOS, `%LOCALAPPDATA%\Ambra\bin` on Windows). The app package itself never
 contains the server. Each GitHub release also offers the server as a separate download.
 
@@ -95,31 +95,34 @@ From the repository, install the standalone command once:
 bun run server:install
 ```
 
-This runs `cargo install --path server --locked` and installs `ambra-server` into Cargo's
+This runs `cargo install --path server --locked` and installs `ambra` into Cargo's
 bin directory (`~/.cargo/bin`). That directory must be on PATH. You can then run this from
 any directory, including your home directory:
 
 ```powershell
-ambra-server start
+ambra start
 ```
 
 The command returns after the background server starts; the terminal can be closed.
-Use `ambra-server stop` or the tray menu to stop it.
-`ambra-server serve` is available for foreground diagnostics and headless use.
+Use `ambra stop` or the tray menu to stop it.
+`ambra serve` is available for foreground diagnostics and headless use.
 With no arguments the command shows help. Configuration, accounts and imported music use
 the user's application-data directories, independently of the terminal's current directory.
 
 The CLI can manage a running server from the server machine:
 
 ```powershell
-ambra-server status
-ambra-server stop
-ambra-server config show
-ambra-server config set bind lan
-ambra-server config set bind 192.168.1.20:38147
-ambra-server pair list
-ambra-server pair approve 123456
-ambra-server pair revoke Laptop
+ambra status
+ambra stop
+ambra config show
+ambra set bind lan
+ambra set bind 192.168.1.20:38147
+ambra set name Living Room
+ambra set discovery off
+ambra list
+ambra approve 123456
+ambra deny 456789
+ambra revoke Laptop
 ```
 
 Binding changes take effect after stopping and starting the server. Opening, closing or
@@ -137,7 +140,7 @@ server processes from opening the same library concurrently.
 
 ## Disconnecting a music service
 
-`ambra-server logout spotify|tidal|qobuz` signs the selected service out of this server for every
+`ambra logout spotify|tidal|qobuz` signs the selected service out of this server for every
 connected device. It deletes Ambra's saved credentials and pending login, drops the active
 session, and prevents automatic reauthorization after restart (including environment tokens).
 It does not delete playlists in the service account or change native Ambra playlists.

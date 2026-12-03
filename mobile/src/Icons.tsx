@@ -38,6 +38,8 @@ const assets = {
 };
 
 export type IconName = keyof typeof assets;
+/** The icon's own SVG, for drawing it outside React Native views (Skia). */
+export const iconAsset = (name: IconName): number => assets[name];
 
 /** Each drawing's width over its height (its SVG viewBox), for sizing them by eye. */
 const aspect: Partial<Record<IconName, number>> = {

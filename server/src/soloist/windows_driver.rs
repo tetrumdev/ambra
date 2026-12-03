@@ -219,9 +219,9 @@ pub(crate) async fn install() -> Result<String, Error> {
     }
     if super::capture::driver_present() {
         super::capture::configure_driver()?;
-        Ok("Optional server driver installed and configured. Reboot this server to finish driver installation, then check `ambra-server spotify status`.".into())
+        Ok("Optional server driver installed and configured. Reboot this server to finish driver installation, then check `ambra spotify status`.".into())
     } else {
-        Ok("Driver installer completed. Reboot this server, then run `ambra-server spotify soloist driver setup` to configure the available driver. Spotify uses High until capture is ready.".into())
+        Ok("Driver installer completed. Reboot this server, then run `ambra spotify soloist driver setup` to configure the available driver. Spotify uses High until capture is ready.".into())
     }
 }
 

@@ -3,6 +3,10 @@ name = "ambra-server"
 version = "0.5.1"
 edition = "2024"
 
+[[bin]]
+name = "ambra"
+path = "src/main.rs"
+
 [dependencies]
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ambra-net = { path = "../crates/ambra-net" }

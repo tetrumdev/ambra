@@ -493,6 +493,7 @@ async fn status_requires_pairing_but_administration_stays_host_only() {
     assert!(!text.contains(root.to_str().unwrap()));
     for route in [
         "/api/local/spotify/playback",
+        "/api/local/spotify/playback?waitForInstall=true",
         "/api/local/spotify/soloist/pair",
         "/api/local/spotify/soloist/reset",
         "/api/local/spotify/soloist/check",
@@ -532,6 +533,35 @@ async fn status_requires_pairing_but_administration_stays_host_only() {
     );
     task.abort();
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn setup_can_wait_for_the_managed_build_to_be_inspected() {
+    use axum::{body::Body, http::Request};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let manager = manager(root.path(), false);
+    updater::migrate(&manager.paths.install, &fixture()).await.unwrap();
+    let maintenance = manager.maintenance.lock().await;
+    let app: Router = router(manager.clone());
+    let request = Request::post("/api/local/spotify/playback?waitForInstall=true")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"losslessEnabled":true}"#))
+        .unwrap();
+    let mut response = Box::pin(app.oneshot(request));
+    assert!(futures_util::poll!(response.as_mut()).is_pending());
+    drop(maintenance);
+
+    let response = response.await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let status: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status["losslessEnabled"], true);
+    assert_eq!(status["downloadConsent"], false);
+    assert!(status["build"].is_object());
 }
 
 #[test]

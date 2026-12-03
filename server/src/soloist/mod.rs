@@ -17,7 +17,7 @@ use crate::live_pcm::StreamInfo;
 use axum::{
     Json, Router,
     body::Body,
-    extract::{Extension, Path as RoutePath, State as RouteState},
+    extract::{Extension, Path as RoutePath, Query, State as RouteState},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -609,6 +609,9 @@ impl Manager {
         let Ok(_maintenance) = self.maintenance.try_lock() else {
             return;
         };
+        self.refresh_installation().await;
+    }
+    async fn refresh_installation(&self) {
         let mut config = self.config();
         // Import the old configured executable once. Never grant network consent implicitly.
         if let Some(source) = &config.migration_executable {
@@ -1231,6 +1234,13 @@ struct SettingsChange {
     api_key: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigureQuery {
+    #[serde(default)]
+    wait_for_install: bool,
+}
+
 pub fn router<S: Clone + Send + Sync + 'static>(manager: Arc<Manager>) -> Router<S> {
     Router::new()
         .route("/api/spotify/playback/status", get(status))
@@ -1253,10 +1263,16 @@ async fn settings(RouteState(manager): RouteState<Arc<Manager>>) -> Json<serde_j
 }
 async fn configure(
     RouteState(manager): RouteState<Arc<Manager>>,
+    Query(query): Query<ConfigureQuery>,
     Json(change): Json<SettingsChange>,
 ) -> Result<Json<Status>, Error> {
     manager.configure(change).await?;
-    manager.schedule_refresh();
+    if query.wait_for_install {
+        let _maintenance = manager.maintenance.lock().await;
+        manager.refresh_installation().await;
+    } else {
+        manager.schedule_refresh();
+    }
     Ok(Json(manager.status()))
 }
 async fn pair(RouteState(manager): RouteState<Arc<Manager>>) -> Result<Json<Status>, Error> {

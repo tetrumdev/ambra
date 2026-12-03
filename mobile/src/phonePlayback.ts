@@ -3,6 +3,7 @@ import { RATE_HOLD_MS, REALIGN_ABOVE, SyncTrim, carriedOver, positionAt, type Sy
 
 export const PHONE_DEVICE_ID = "system";
 export type PhonePlayer = Pick<AudioPlayer, "playing" | "isLoaded" | "volume" | "currentTime" | "duration" | "play" | "pause" | "seekTo" | "remove" | "setActiveForLockScreen" | "updateLockScreenMetadata"> & {
+  isBuffering?: AudioPlayer["isBuffering"];
   /** Missing from players that never join a synced group. */
   setPlaybackRate?: AudioPlayer["setPlaybackRate"];
   /** Swaps the song in place; without it every song gets a new player. */
@@ -300,8 +301,10 @@ export class PhonePlayback {
       currentSource: this.source,
       currentTime: this.player?.currentTime ?? 0,
       duration: this.player?.duration ?? 0,
-      isPlaying: !this.ended && (this.native?.playing ?? false),
-      buffering: !!this.source && !this.error && (this.busy || this.skipping || !this.native?.isLoaded || !!this.native?.isBuffering || (!!this.sync && (!this.sync.anchor || !!this.sync.startTimer))),
+      // Read from the player itself: its status reports come up to half a second apart, and a
+      // play or pause has to show the moment it's pressed.
+      isPlaying: !this.ended && (this.player?.playing ?? this.native?.playing ?? false),
+      buffering: !!this.source && !this.error && (this.busy || this.skipping || !this.native?.isLoaded || !!(this.player?.isBuffering ?? this.native?.isBuffering) || (!!this.sync && (!this.sync.anchor || !!this.sync.startTimer))),
       ended: this.ended,
       error: this.error ?? this.native?.error ?? null,
       ...(this.control.seq > 0 ? { control: { ...this.control } } : {}),

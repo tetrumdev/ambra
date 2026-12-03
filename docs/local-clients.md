@@ -102,20 +102,18 @@ this migration cannot reconstruct deleted playlists.
 ## Server administration
 
 Hosting, network settings, QR generation, approval, denial, revocation, provider sign-out,
-and optional Spotify playback setup run through `ambra-server`. Provider controls include:
+and optional Spotify playback setup run through `ambra`. Provider controls include:
 
 ```sh
-ambra-server login spotify
-ambra-server login tidal
-ambra-server login qobuz
-ambra-server login complete tidal
-ambra-server login complete qobuz
-ambra-server logout spotify
-ambra-server services status
-ambra-server spotify soloist setup
-ambra-server spotify soloist key
-ambra-server spotify soloist pair
-ambra-server spotify status
+ambra login spotify
+ambra login tidal
+ambra login qobuz
+ambra login complete tidal
+ambra login complete qobuz
+ambra logout spotify
+ambra services status
+ambra spotify soloist setup
+ambra spotify status
 ```
 
 Callback URLs and Soloist API keys use hidden terminal input. Soloist setup requests consent
