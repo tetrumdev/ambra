@@ -1,21 +1,22 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
+import { Canvas, Group, Path, Skia } from "@shopify/react-native-skia";
 import Animated, {
   Easing,
-  useAnimatedProps,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withSpring,
   withTiming,
+  type SharedValue,
 } from "react-native-reanimated";
-import Svg, { G, Path } from "react-native-svg";
 import { playerTiming } from "./playerMotion";
 import { colors, haptic as feedback, motion, springs } from "./theme";
 import { PRESS_DELAY_MS } from "./Touchable";
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
-
 // The desktop's controls (desktop/src/components/PlayerControls.tsx), drawn natively.
+// Drawn with Skia from shared values, so the morphs run on the UI thread alone: animating an SVG
+// path's `d` committed the whole React tree every frame, which stuttered and lagged behind presses.
 type Point = [number, number];
 // Play is split down the middle into two halves that fold into the pause bars,
 // so every corner has a partner and the icon morphs instead of swapping.
@@ -50,33 +51,31 @@ const PAUSE: Point[][] = [
 
 function morph(half: number, progress: number) {
   "worklet";
-  return (
-    PLAY[half]
-      .map(([x, y], index) => {
-        const [toX, toY] = PAUSE[half][index];
-        return `${index ? "L" : "M"}${x + (toX - x) * progress} ${y + (toY - y) * progress}`;
-      })
-      .join("") + "Z"
-  );
+  const path = Skia.PathBuilder.Make();
+  PLAY[half].forEach(([x, y], index) => {
+    const [toX, toY] = PAUSE[half][index];
+    const px = x + (toX - x) * progress;
+    const py = y + (toY - y) * progress;
+    if (index) path.lineTo(px, py);
+    else path.moveTo(px, py);
+  });
+  path.close();
+  return path.build();
 }
 
-function PlayPauseIcon({ playing, size }: { playing: boolean; size: number }) {
-  const progress = useSharedValue(playing ? 1 : 0);
-  useEffect(() => {
-    progress.set(
-      withTiming(playing ? 1 : 0, {
-        duration: 320,
-        easing: Easing.inOut(Easing.poly(4)),
-      }),
-    );
-  }, [playing, progress]);
-  const left = useAnimatedProps(() => ({ d: morph(0, progress.value) }));
-  const right = useAnimatedProps(() => ({ d: morph(1, progress.value) }));
+const morphTiming = { duration: 320, easing: Easing.inOut(Easing.poly(4)) };
+
+function PlayPauseIcon({ progress, size }: { progress: SharedValue<number>; size: number }) {
+  const left = useDerivedValue(() => morph(0, progress.get()));
+  const right = useDerivedValue(() => morph(1, progress.get()));
+  // The icon's box is 3..21 of the desktop's 24-unit grid.
   return (
-    <Svg width={size} height={size} viewBox="3 3 18 18">
-      <AnimatedPath animatedProps={left} fill={colors.text} />
-      <AnimatedPath animatedProps={right} fill={colors.text} />
-    </Svg>
+    <Canvas pointerEvents="none" style={{ width: size, height: size }}>
+      <Group transform={[{ scale: size / 18 }, { translateX: -3 }, { translateY: -3 }]}>
+        <Path path={left} color={colors.text} />
+        <Path path={right} color={colors.text} />
+      </Group>
+    </Canvas>
   );
 }
 
@@ -88,50 +87,51 @@ function triangle(left: number, scale: number) {
   const centerX = left + 119.375;
   const x = (value: number) => centerX + (value - centerX) * scale;
   const y = (value: number) => 138 + (value - 138) * scale;
-  return `M${x(left)} ${y(0)}L${x(left + 238.75)} ${y(138)}L${x(left)} ${y(276)}Z`;
+  const path = Skia.PathBuilder.Make();
+  path.moveTo(x(left), y(0));
+  path.lineTo(x(left + 238.75), y(138));
+  path.lineTo(x(left), y(276));
+  path.close();
+  return path.build();
 }
 
 function SkipIcon({
   backwards = false,
-  activation,
+  roll,
   width,
 }: {
   backwards?: boolean;
-  activation: number;
+  roll: SharedValue<number>;
   width: number;
 }) {
-  const roll = useSharedValue(1);
-  useEffect(() => {
-    if (activation === 0) return;
-    roll.set(0);
-    roll.set(
-      withTiming(1, playerTiming),
-    );
-  }, [activation, roll]);
   // At rest (roll 1) the shapes match the starting arrangement, so the next roll begins without a jump.
-  const entering = useAnimatedProps(() => {
-    const t = roll.value % 1;
-    return { d: triangle(-STEP + STEP * t, t), opacity: t };
+  const entering = useDerivedValue(() => {
+    const t = roll.get() % 1;
+    return triangle(-STEP + STEP * t, t);
   });
-  const middle = useAnimatedProps(() => ({
-    d: triangle(STEP * (roll.value % 1), 1),
-  }));
-  const leaving = useAnimatedProps(() => {
-    const t = roll.value % 1;
-    return { d: triangle(STEP + STEP * t, 1 - t), opacity: 1 - t };
+  const enteringOpacity = useDerivedValue(() => roll.get() % 1);
+  const middle = useDerivedValue(() => triangle(STEP * (roll.get() % 1), 1));
+  const leaving = useDerivedValue(() => {
+    const t = roll.get() % 1;
+    return triangle(STEP + STEP * t, 1 - t);
   });
+  const leavingOpacity = useDerivedValue(() => 1 - (roll.get() % 1));
+  const scale = width / 430;
   return (
-    <Svg width={width} height={(width * 276) / 430} viewBox="0 0 430 276">
-      <G
-        transform={backwards ? "translate(430 276) rotate(180)" : undefined}
-        fill={colors.text}
-      >
-        <AnimatedPath animatedProps={entering} />
-        <AnimatedPath animatedProps={middle} />
-        <AnimatedPath animatedProps={leaving} />
-      </G>
-    </Svg>
+    <Canvas pointerEvents="none" style={{ width, height: (width * 276) / 430 }}>
+      <Group transform={backwards ? [{ scale }, { translateX: 430 }, { translateY: 276 }, { rotate: Math.PI }] : [{ scale }]}>
+        <Path path={entering} opacity={enteringOpacity} color={colors.text} />
+        <Path path={middle} color={colors.text} />
+        <Path path={leaving} opacity={leavingOpacity} color={colors.text} />
+      </Group>
+    </Canvas>
   );
+}
+
+/** Restarts a skip icon's roll, straight from the press rather than after React has re-rendered. */
+function rollOn(roll: SharedValue<number>) {
+  roll.set(0);
+  roll.set(withTiming(1, playerTiming));
 }
 
 const press = { duration: motion.press.duration, easing: Easing.bezier(...motion.press.curve) };
@@ -166,8 +166,8 @@ function ControlButton({
       onPressIn={() => down.set(withTiming(1, press))}
       onPressOut={() => down.set(withSpring(0, springs.release))}
       onPress={() => {
-        feedback[haptic]();
         onPress();
+        feedback[haptic]();
       }}
       style={[styles.button, compact && styles.compact, disabled && styles.disabled]}
     >
@@ -178,9 +178,18 @@ function ControlButton({
 
 /** The open player's play button, also the mini-player's: the same morph, press and haptic. */
 export function PlayPauseButton({ playing, disabled, size, onToggle }: { playing: boolean; disabled: boolean; size: number; onToggle: () => void }) {
+  const progress = useSharedValue(playing ? 1 : 0);
+  const shown = useRef(playing);
+  const morphTo = useCallback((to: boolean) => {
+    if (shown.current === to) return;
+    shown.current = to;
+    progress.set(withTiming(to ? 1 : 0, morphTiming));
+  }, [progress]);
+  // A press morphs at once; the state it leads to (or a change from elsewhere) follows here.
+  useEffect(() => morphTo(playing), [playing, morphTo]);
   return (
-    <ControlButton label={playing ? "Pause" : "Play"} disabled={disabled} haptic="firm" onPress={onToggle} compact={size < 30}>
-      <PlayPauseIcon playing={playing} size={size} />
+    <ControlButton label={playing ? "Pause" : "Play"} disabled={disabled} haptic="firm" onPress={() => { morphTo(!playing); onToggle(); }} compact={size < 30}>
+      <PlayPauseIcon progress={progress} size={size} />
     </ControlButton>
   );
 }
@@ -198,7 +207,8 @@ export function Controls({
   onToggle: () => void;
   onNext: () => void;
 }) {
-  const [activations, setActivations] = useState({ previous: 0, next: 0 });
+  const previous = useSharedValue(1);
+  const next = useSharedValue(1);
   return (
     <View style={styles.row}>
       <ControlButton
@@ -206,14 +216,11 @@ export function Controls({
         disabled={disabled}
         haptic="tap"
         onPress={() => {
-          setActivations((current) => ({
-            ...current,
-            previous: current.previous + 1,
-          }));
+          rollOn(previous);
           onPrevious();
         }}
       >
-        <SkipIcon backwards activation={activations.previous} width={38} />
+        <SkipIcon backwards roll={previous} width={38} />
       </ControlButton>
       <PlayPauseButton playing={playing} disabled={disabled} size={36} onToggle={onToggle} />
       <ControlButton
@@ -221,11 +228,11 @@ export function Controls({
         disabled={disabled}
         haptic="tap"
         onPress={() => {
-          setActivations((current) => ({ ...current, next: current.next + 1 }));
+          rollOn(next);
           onNext();
         }}
       >
-        <SkipIcon activation={activations.next} width={38} />
+        <SkipIcon roll={next} width={38} />
       </ControlButton>
     </View>
   );
