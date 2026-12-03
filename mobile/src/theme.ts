@@ -52,6 +52,8 @@ export const motion = {
   sheetSettle: { damping: 22, stiffness: 300, mass: 0.8 },
   /** A sheet falling away: brisk, and it keeps a flick's speed. */
   sheetOut: { damping: 40, stiffness: 420, mass: 1, overshootClamping: true },
+  /** A sheet let go of without a flick (tapped off, or Back): unhurried, so what it set down is seen going home. */
+  sheetAway: { damping: 30, stiffness: 160, mass: 1, overshootClamping: true },
 };
 
 /**

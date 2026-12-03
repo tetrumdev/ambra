@@ -1,8 +1,10 @@
 import { cloneElement, createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactElement, type ReactNode } from "react";
-import { StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
-import Animated, { Easing, FadeInDown, makeMutable, type SharedValue, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
+import { BlurView } from "expo-blur";
+import { Platform, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
+import Animated, { Easing, FadeInDown, makeMutable, type SharedValue, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
+import { scrolledBy } from "./scrolling";
 import { Artwork } from "../Artwork";
 import { LAND_MS, RIPPLE_MS, rippleScale } from "../ripple";
 import type { Track } from "../client";
@@ -11,6 +13,7 @@ import { Sheet, SheetScrollView, useTrail, type SheetMotion } from "../Sheet";
 import { colors, fill, fonts, radius, space, springs, textSize } from "../theme";
 import { Touchable, type Anchor, type Frame, type RowLeave } from "../Touchable";
 import { morphY, squash, squish, useFluid } from "./fluid";
+import { ROW_HEIGHT } from "../TrackRow";
 
 export type MenuAction = {
   label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => unknown; section?: boolean;
@@ -22,7 +25,20 @@ export type MenuAction = {
 /** An item picked up out of its list: where it sits, a copy of it to float, and for a card its art (the part that casts the shadow). */
 /** How far a held card's sticker (its lifted box, and the highlight that becomes it) reaches past the card. */
 export const STICKER_PAD = 10;
-export type Lifted = { frame: Frame; node: ReactNode; art?: { height: number; radius: number }; /** The copy jiggles as it is picked up (the item wasn't lifted by a drag first). */ pickup?: boolean; /** Floats just above the menu wherever it was held, rather than only rising out of the menu's way. */ follow?: boolean };
+/** A held list row's card: lists stand 12 in from the screen's sides, and the card 10 in from its row (reorder.tsx's INSET). */
+const ROW_INSET = 12 + 10;
+/** Where a row's thumbnail sits (TrackRow, PlaylistLine): 48 points, 8 in from the row's left and top, its corners 6. */
+const ROW_ART = 48;
+const ROW_ART_AT = 8;
+const ROW_ART_RADIUS = 6;
+/** A lifted item is frosted glass over the dimmed app on iOS (the sheet's material, more see-through); Android keeps it solid. */
+const FROSTED = Platform.OS === "ios";
+const LIFT_FILL = FROSTED ? 0.55 : 1;
+/** How far a card sinks as it's set back down by its menu: to 95%. */
+const SET_DOWN_SINK = 0.05;
+/** A card's morph into its row as its menu opens: a little slower than the sheet, overshooting a touch. */
+const MORPH_SPRING = { damping: 23.4, stiffness: 486, mass: 1 };
+export type Lifted = { frame: Frame; node: ReactNode; art?: { height: number; radius: number; /** The card's art alone, filling whatever box it's given: it resizes into the row's thumbnail as the card morphs. */ cover?: ReactNode; /** Its caption alone, which rides under the art as it shrinks, fading. */ caption?: ReactNode }; /** The row it turns into is lit as the song playing: the card's box wears that shade from the start, so its colour never changes. */ shaded?: boolean; /** For a card (`art`): the row it turns into as it rises to its menu, as it looks held in a list, and back into the card as it sets down. */ row?: ReactNode };
 export type MenuRequest = {
   /** Where the finger was; the menu grows out of that point. Centered when missing. */
   anchor?: Anchor;
@@ -100,13 +116,11 @@ export function LiftHold({ copy, art, onHold, style, behind, charge, holdRef, ch
 }) {
   const [view, setView] = useState<ComponentRef<typeof Animated.View> | null>(null);
   const { hidden, mark } = useLiftSource();
-  // Set back down by its menu, it sinks with its copy and springs back, as a dropped row does (see LiftedRow's `ripple`).
-  const rippleAt = useSharedValue(-1);
-  const rippleClock = useSharedValue(RIPPLE_MS);
-  const place = useSharedValue(0);
+  // Set back down by its menu, it sinks a touch and eases back, starting the moment its copy lands (see LiftedRow).
+  const sink = useSharedValue(0);
   // Never fully transparent (as ReorderRow): iOS drops a fully hidden view's drawing, and its image and text come back
   // redrawn coarse for a frame as it shows again. At 2% it's invisible under its copy.
-  const fade = useAnimatedStyle(() => ({ opacity: hidden.get() ? 0.02 : 1, transform: [{ scale: rippleScale(0, rippleAt.get(), rippleClock.get()) }] }));
+  const fade = useAnimatedStyle(() => ({ opacity: hidden.get() ? 0.02 : 1, transform: [{ scale: 1 - SET_DOWN_SINK * sink.get() }] }));
   // Under its floating copy it goes straight back to rest (charge, and its Touchable's held size), so it never shows mid-spring.
   const [rests, setRests] = useState(0);
   useAnimatedReaction(() => hidden.get(), (now, before) => {
@@ -114,17 +128,18 @@ export function LiftHold({ copy, art, onHold, style, behind, charge, holdRef, ch
     if (charge) charge.set(0);
     scheduleOnRN(setRests, Date.now());
   });
-  const hold = useCallback(() => view?.measureInWindow((x, y, width, height) => onHold?.({ frame: { ...mark({ x, y, width, height, raised: true }), ripple: { at: rippleAt, clock: rippleClock, index: place } }, node: copy(), art, pickup: true, follow: true })), [view, onHold, mark, copy, art, rippleAt, rippleClock, place]);
+  const hold = useCallback(() => view?.measureInWindow((x, y, width, height) => onHold?.({ frame: { ...mark({ x, y, width, height, raised: true }), sink }, node: copy(), art })), [view, onHold, mark, copy, art, sink]);
   useLayoutEffect(() => { if (holdRef) holdRef.current = onHold ? hold : null; });
   return <Animated.View ref={setView} collapsable={false} style={[style, fade]}>{behind}{cloneElement(children, { onLongPress: onHold ? hold : undefined, restKey: rests })}</Animated.View>;
 }
 export const menuOpen = () => current !== null;
 export function subscribeMenu(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 
-export function ContextMenuHost() {
+/** `under`: how tall the slim player stands at the screen's bottom; a lifted item stays behind it, as it was. */
+export function ContextMenuHost({ under = 0 }: { under?: number }) {
   const request = useSyncExternalStore(subscribeMenu, () => current);
   if (!request) return null;
-  return <MenuSheet key={request.id} request={request} onClosed={() => { if (current?.id === request.id) publish(null); }} />;
+  return <MenuSheet key={request.id} request={request} under={under} onClosed={() => { if (current?.id === request.id) publish(null); }} />;
 }
 
 /**
@@ -132,7 +147,7 @@ export function ContextMenuHost() {
  * is at the top (or the held song floating above), then its options as full-width rows in their
  * groups. A long menu scrolls.
  */
-function MenuSheet({ request, onClosed }: { request: MenuRequest; onClosed: () => void }) {
+function MenuSheet({ request, under, onClosed }: { request: MenuRequest; under: number; onClosed: () => void }) {
   const { track } = request;
   const title = track?.name ?? request.title;
   const subtitle = track ? [track.artist, track.album].filter(Boolean).join("  ·  ") : request.subtitle;
@@ -143,8 +158,11 @@ function MenuSheet({ request, onClosed }: { request: MenuRequest; onClosed: () =
   return (
     // A held song floats above its menu, so it is the heading; the sheet keeps room for it.
     <Sheet label={title ? `Options for ${title}` : "Options"} onClose={() => { onClosed(); if (removal.current && leave) leave(removal.current.run); }} recede={!lifted}
-      behind={lifted ? motion => <LiftedRow frame={lifted.frame} art={lifted.art} follow={lifted.follow} pickup={lifted.pickup} motion={motion}>{lifted.node}</LiftedRow> : undefined}
-      reserve={lifted ? lifted.frame.height + space.lg + space.sm : 0}
+      // Cut off at the slim player's top: an item held behind it rises out from behind it, rather than popping in front (it never ends up there).
+      behind={lifted ? motion => <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: under, overflow: "hidden" }]}>
+        <LiftedRow frame={lifted.frame} art={lifted.art} row={lifted.row} shaded={lifted.shaded} motion={motion}>{lifted.node}</LiftedRow>
+      </View> : undefined}
+      reserve={lifted ? (lifted.row ? ROW_HEIGHT : lifted.frame.height) + space.lg + space.sm : 0}
       grip={!lifted && title ? <View style={styles.heading}>
         {track ? <Artwork track={track} size={56} /> : null}
         <View style={styles.headingText}>
@@ -158,13 +176,18 @@ function MenuSheet({ request, onClosed }: { request: MenuRequest; onClosed: () =
 }
 
 /**
- * The held row, picked up out of its list: it rises off the page in place, then glides up just
- * far enough to stay clear of the menu, and sinks back into its slot as the menu goes. It moves
+ * The held row, picked up out of its list: it rises off the page in place, then glides to float
+ * just above the menu, and sinks back into its slot as the menu goes. It moves
  * with the sheet, so dragging the menu down sets it down by the same amount.
  */
-function LiftedRow({ frame, art, follow, pickup, motion, children }: { frame: Frame; art?: Lifted["art"]; follow?: boolean; pickup?: boolean; motion: SheetMotion; children: ReactNode }) {
+function LiftedRow({ frame, art, row, shaded = false, motion, children }: { frame: Frame; art?: Lifted["art"]; row?: ReactNode; shaded?: boolean; motion: SheetMotion; children: ReactNode }) {
   const insets = useSafeAreaInsets();
-  const { height: screen } = useWindowDimensions();
+  const { height: screen, width: screenWidth } = useWindowDimensions();
+  /** A card that becomes its row on the way up: its box starts as the sticker around it and ends as the row's lifted card. */
+  const morphs = !!art && !!row;
+  const rowWidth = screenWidth - 2 * ROW_INSET;
+  const artHeight = art?.height ?? 1;
+  const artRadius = art?.radius ?? 0;
   const rise = useDerivedValue(() => {
     const h = motion.height.get();
     const shown = Math.min(1, Math.max(0, motion.shown.get()));
@@ -193,32 +216,61 @@ function LiftedRow({ frame, art, follow, pickup, motion, children }: { frame: Fr
   const raised = useDerivedValue(() => Math.min(1, Math.max(0, (lift.get() - HANDOFF) / (SETTLE - HANDOFF))));
   /** How far the copy has gone from its slot to its place above the menu (0 to 1). */
   const travel = useDerivedValue(() => Math.min(1, Math.max(0, (rise.get() - SETTLE) / (1 - SETTLE))));
+  /**
+   * A morphing card's progress. Opening, it follows the sheet on a spring of its own, a little
+   * behind and overshooting a touch, so the change of shape settles with a give; closing, it keeps
+   * pace with the sheet on an eased curve, back into its slot.
+   */
+  const shape = useSharedValue(0);
+  useAnimatedReaction(() => travel.get(), at => {
+    if (motion.shown.get() < 0.999) shape.set(at < 0.5 ? 4 * at * at * at : 1 - (-2 * at + 2) ** 3 / 2);
+    else shape.set(withSpring(at, MORPH_SPRING));
+  });
+  // A morphing card stays raised (its fill, edge, size and shadow) until its shape is nearly home, however far ahead the sheet is.
+  const up = useDerivedValue(() => morphs ? Math.max(raised.get(), Math.min(1, shape.get() / 0.3)) : raised.get());
+  // The list can be scrolled while the copy is still setting down: it lands where its row is now.
+  const scrolledAt = useSharedValue(scrolledBy.get());
   const top = useDerivedValue(() => {
     const h = motion.height.get();
+    const slot = frame.y - (scrolledBy.get() - scrolledAt.get());
+    if (morphs) {
+      // Its box's top: the sticker's around the card at first, the row's above the menu at the end.
+      const start = slot - STICKER_PAD;
+      if (h >= screen) return start;
+      const clear = Math.max(insets.top + space.sm, screen - h - ROW_HEIGHT - space.lg);
+      return start + (clear - start) * shape.get();
+    }
     // Until the sheet has measured itself, stay put rather than aim for the wrong place.
-    if (h >= screen) return frame.y;
+    if (h >= screen) return slot;
     // A card's sticker reaches past it, so it keeps that much more room above the menu.
     const above = screen - h - frame.height - space.lg - (art ? STICKER_PAD : 0);
-    const clear = Math.max(insets.top + space.sm, follow ? above : Math.min(frame.y, above));
+    // Wherever it was held, it floats just above the menu, rising or coming down to meet it.
+    const clear = Math.max(insets.top + space.sm, above);
     // Back on its row by the time the row shows again (`covering`), so the frames where both show
     // have them in the same place rather than the copy still a few points above.
-    return frame.y + (clear - frame.y) * travel.get();
+    return slot + (clear - slot) * travel.get();
   });
   // Carried up and set down, it gives with its motion as the dragged row does (reorder.tsx).
   const speed = useFluid(top);
   // Picked up off the page it draws up and wobbles; set back down it spreads into its slot.
   const give = useSharedValue(0);
-  useAnimatedReaction(() => raised.get() > 0.5, (up, before) => {
-    if (before !== null && up !== before) {
-      squish(give, up ? -1 : 1);
-    }
-    else if (before === null && up && (!frame.raised || pickup)) squish(give, -1);
+  // Every copy wobbles as it's picked up and carried to the menu, a card the same as a row.
+  useAnimatedReaction(() => raised.get() > 0.5, (up, before) => { if (before === null && up) squish(give, -1); });
+  // It spreads into its slot the moment it gets back there as the menu goes, not once the sheet has
+  // finished settling; a finger dragging the sheet (which keeps it `shown`) never sets it off.
+  useAnimatedReaction(() => motion.shown.get() < 0.999 && (morphs ? shape.get() : travel.get()) <= 0.02, (down, before) => {
+    if (!down || before !== false) return;
+    // A card sinks a touch as it's placed and eases back up, its card carrying on where the copy leaves off.
+    const sink = frame.sink;
+    if (sink) sink.set(withSequence(withTiming(1, { duration: 90, easing: Easing.out(Easing.quad) }), withTiming(0, { duration: 320, easing: Easing.inOut(Easing.quad) })));
+    else squish(give, 1);
   });
   // The row steps out a little after its copy appears and back a little before it goes: the row
   // can lag its copy by a frame, so both show for a moment rather than neither (a black flicker).
   // Below `HANDOFF` the copy looks exactly like the row (`raised` is 0), so the overlap can't be seen.
-  const live = useDerivedValue(() => lift.get() > 0.004 && !handedOff.get());
-  const covering = useDerivedValue(() => lift.get() > HANDOFF && !handedOff.get());
+  // A morphing card, a beat behind the sheet, keeps its item hidden until it has landed too.
+  const live = useDerivedValue(() => (lift.get() > 0.004 || (morphs && shape.get() > 0.02)) && !handedOff.get());
+  const covering = useDerivedValue(() => (lift.get() > HANDOFF || (morphs && shape.get() > 0.02)) && !handedOff.get());
   /**
    * Set down as a dropped card is: the list's ripple starts as the copy reaches the row, the copy
    * sinking with it, and the row takes over only once both have sunk alike (LAND_MS in), so the
@@ -248,7 +300,22 @@ function LiftedRow({ frame, art, follow, pickup, motion, children }: { frame: Fr
   });
   useEffect(() => () => { floatTop.set(-1); floatToken.set(0); }, []);
   const outer = useAnimatedStyle(() => {
-    const l = raised.get();
+    const l = up.get();
+    if (morphs) {
+      const m = shape.get();
+      const lerp = (from: number, to: number) => from + (to - from) * m;
+      return {
+        opacity: frame.token ? (floatToken.get() === frame.token || tail.get() ? 1 : 0) : live.get() ? 1 : 0,
+        left: lerp(frame.x - STICKER_PAD, ROW_INSET),
+        width: lerp(frame.width + 2 * STICKER_PAD, rowWidth),
+        height: lerp(frame.height + 2 * STICKER_PAD, ROW_HEIGHT),
+        borderRadius: lerp(artRadius + STICKER_PAD, radius.md),
+        transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * l) * (1 - SET_DOWN_SINK * (frame.sink?.get() ?? 0)) }, ...morphY(speed.get(), 0.35 * l), ...squash(give.get() * l)],
+        shadowOpacity: 0.8 * l,
+        elevation: Math.round(20 * l),
+        backgroundColor: `rgba(18, 18, 18, ${Math.round(1000 * l * LIFT_FILL) / 1000})`,
+      };
+    }
     return {
       // The copy shows exactly while the row is hidden for it: both read the one token, so they
       // swap in the same frame and are never drawn together. A row with no token goes by the lift.
@@ -259,22 +326,73 @@ function LiftedRow({ frame, art, follow, pickup, motion, children }: { frame: Fr
       width: frame.width - (art ? 0 : 20 * l),
       borderRadius: art ? 0 : radius.md * l,
       // Matches the carried row (reorder.tsx GROW and shadow), so either can take over from the other.
-      transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * l) * (ripple && (holding.get() > 0 || tail.get()) ? rippleScale(0, 0, ripple.clock.get()) : 1) }, ...morphY(speed.get(), 0.35 * l), ...squash(give.get() * l)],
+      transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * l) * (1 - SET_DOWN_SINK * (frame.sink?.get() ?? 0)) * (ripple && (holding.get() > 0 || tail.get()) ? rippleScale(0, 0, ripple.clock.get()) : 1) }, ...morphY(speed.get(), 0.35 * l), ...squash(give.get() * l)],
       shadowOpacity: art ? 0 : 0.8 * l,
       elevation: art ? 0 : Math.round(20 * l),
       // The card's fill sets down with it, so the row it hands back to never pops out of a box.
       // Rounded: a tiny `l` prints as 1.2e-7, which isn't a valid color and crashes the native side.
       // Opaque for as long as it's away from its slot; it fades only while settling in place.
-      backgroundColor: art ? "transparent" : `rgba(18, 18, 18, ${Math.round(1000 * l) / 1000})`,
+      backgroundColor: art ? "transparent" : `rgba(18, 18, 18, ${Math.round(1000 * l * LIFT_FILL) / 1000})`,
     };
   });
-  const card = useAnimatedStyle(() => art ? {} : ({ borderRadius: radius.md * raised.get(), borderColor: `rgba(255, 255, 255, ${Math.round(140 * raised.get()) / 1000})` }));
-  const wash = useAnimatedStyle(() => ({ opacity: raised.get() }));
+  const card = useAnimatedStyle(() => morphs
+    ? { borderRadius: artRadius + STICKER_PAD + (radius.md - artRadius - STICKER_PAD) * shape.get(), borderColor: `rgba(255, 255, 255, ${Math.round(140 * up.get()) / 1000})` }
+    : art ? {} : ({ borderRadius: radius.md * raised.get(), borderColor: `rgba(255, 255, 255, ${Math.round(140 * raised.get()) / 1000})` }));
+  /**
+   * Morphing, the card's art is one piece, resized (never scaled, which iOS draws as a stretched
+   * bitmap) from the card's art into the row's thumbnail, in its place; it stays over the row
+   * throughout, so the row's own thumbnail beneath never shows doubled. Only the words cross-fade:
+   * the caption goes early, where it is, and the row's text comes in after.
+   */
+  const coverBox = useAnimatedStyle(() => {
+    const m = shape.get();
+    const size = artHeight + (ROW_ART - artHeight) * m;
+    return {
+      left: STICKER_PAD + (ROW_ART_AT - STICKER_PAD) * m,
+      top: STICKER_PAD + (ROW_ART_AT - STICKER_PAD) * m,
+      width: size,
+      height: size,
+      borderRadius: artRadius + (ROW_ART_RADIUS - artRadius) * m,
+    };
+  });
+  const smooth = (t: number) => {
+    "worklet";
+    const c = Math.min(1, Math.max(0, t));
+    return c * c * (3 - 2 * c);
+  };
+  // The caption hangs under the art wherever it is, and fades early; the row comes in once the box is nearly its own shape.
+  const captionCopy = useAnimatedStyle(() => {
+    const m = shape.get();
+    const at = STICKER_PAD + (ROW_ART_AT - STICKER_PAD) * m;
+    return { left: at, top: at + artHeight + (ROW_ART - artHeight) * m, opacity: 1 - smooth(m / 0.35) };
+  });
+  const rowCopy = useAnimatedStyle(() => ({ opacity: smooth((shape.get() - 0.6) / 0.35) }));
+  const wash = useAnimatedStyle(() => ({ opacity: up.get() }));
+  // The frost comes and goes with the lift, so the item is plain again by the time it's back in its spot.
+  const frost = useAnimatedStyle(() => ({ opacity: up.get() }));
+  const frosted = FROSTED && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, frost]}><BlurView tint="dark" intensity={40} style={StyleSheet.absoluteFill} /></Animated.View>;
   const sticker = useAnimatedStyle(() => ({ opacity: raised.get(), shadowOpacity: 0.8 * raised.get(), elevation: Math.round(20 * raised.get()) }));
+  if (morphs) return (
+    <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[styles.lifted, outer]}>
+      <Animated.View style={[styles.liftedCard, card]}>
+        {frosted}
+        {/* The whole box wears the shade, at one strength from start to end (the row is drawn without its own). */}
+        {shaded && <View style={[StyleSheet.absoluteFill, styles.liftedWash]} />}
+        <Animated.View style={[styles.morphCaption, { width: frame.width }, captionCopy]}>{art?.caption}</Animated.View>
+        <Animated.View style={[styles.morphRow, { width: rowWidth }, rowCopy]}>{row}</Animated.View>
+        <Animated.View style={[styles.morphCover, coverBox]}>{art?.cover}</Animated.View>
+        <Animated.View style={[StyleSheet.absoluteFill, styles.liftedWash, wash]} />
+      </Animated.View>
+    </Animated.View>
+  );
   return (
     <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[styles.lifted, { height: frame.height }, outer]}>
-      {art && <Animated.View style={[styles.sticker, { borderRadius: art.radius + STICKER_PAD }, sticker]}><View style={[StyleSheet.absoluteFill, styles.liftedWash, { borderRadius: art.radius + STICKER_PAD }]} /></Animated.View>}
+      {art && <Animated.View style={[styles.sticker, { borderRadius: art.radius + STICKER_PAD }, sticker]}>
+        {FROSTED && <View style={[StyleSheet.absoluteFill, styles.clip, { borderRadius: art.radius + STICKER_PAD }]}><BlurView tint="dark" intensity={40} style={StyleSheet.absoluteFill} /></View>}
+        <View style={[StyleSheet.absoluteFill, styles.liftedWash, { borderRadius: art.radius + STICKER_PAD }]} />
+      </Animated.View>}
       <Animated.View style={[styles.liftedCard, art && styles.liftedArt, card]}>
+        {!art && frosted}
         {children}
         {!art && <Animated.View style={[StyleSheet.absoluteFill, styles.liftedWash, wash]} />}
       </Animated.View>
@@ -443,7 +561,12 @@ const styles = StyleSheet.create({
   liftedCard: { flex: 1, overflow: "hidden", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
   // Black on black, so only a card's shadow shows (as Touchable's does while it is held).
   // A held card's sticker: the lifted song's card (fill, edge, wash and shadow), around the art and its caption, for contrast.
-  sticker: { position: "absolute", top: -STICKER_PAD, left: -STICKER_PAD, right: -STICKER_PAD, bottom: -STICKER_PAD, backgroundColor: "rgb(18, 18, 18)", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255, 255, 255, 0.14)", shadowColor: colors.pure, shadowRadius: 32, shadowOffset: { width: 0, height: 18 } },
+  sticker: { position: "absolute", top: -STICKER_PAD, left: -STICKER_PAD, right: -STICKER_PAD, bottom: -STICKER_PAD, backgroundColor: `rgba(18, 18, 18, ${LIFT_FILL})`, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255, 255, 255, 0.14)", shadowColor: colors.pure, shadowRadius: 32, shadowOffset: { width: 0, height: 18 } },
   liftedArt: { overflow: "visible", borderWidth: 0 },
   liftedWash: { backgroundColor: fill.faint },
+  clip: { overflow: "hidden", borderCurve: "continuous" },
+  // A morphing card's two forms, laid over each other in its box.
+  morphCaption: { position: "absolute" },
+  morphCover: { position: "absolute", overflow: "hidden", borderCurve: "continuous" },
+  morphRow: { position: "absolute", top: 0, left: 0, height: ROW_HEIGHT },
 });

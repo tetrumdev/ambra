@@ -85,7 +85,7 @@ export function SearchScreen() {
     const view = sessionView();
     const track = results[index];
     if (!track) return;
-    openSong(index, entries, results, frame, <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} detail={musicProviderName(track.provider)} onPress={noop} onMenu={noop} />);
+    openSong(index, entries, results, { frame, node: <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} detail={musicProviderName(track.provider)} onPress={noop} onMenu={noop} /> });
   }, [openSong]);
   // The sections in the order the query asks for them: those before the songs sit above the
   // list, those after follow its first few songs (or the header, when there are no songs).

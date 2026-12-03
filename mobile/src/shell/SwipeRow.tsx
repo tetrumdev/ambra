@@ -7,7 +7,7 @@ import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { iconAsset, type IconName } from "../Icons";
 import { colors, fonts, haptic, rubberBand, springs, textSize } from "../theme";
 import type { RowLeave } from "../Touchable";
-import { squish, useFluid } from "./fluid";
+import { LOOSE_GEL, squish, useFluid } from "./fluid";
 import { usePageGesture } from "./gestures";
 
 /** `run` may resolve to whether it worked: a removal that didn't brings its row back. */
@@ -283,13 +283,13 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
       // Every button out of the edge: they land with a wobble, long before the full swipe arms.
       const out = count && !next && Math.abs(travel) >= opened(count, gutterOf(edges.get(), Math.sign(travel))) ? Math.sign(travel) : 0;
       if (out !== outSide.get()) {
-        if (out) squish(pop, 1);
+        if (out) squish(pop, 1, LOOSE_GEL);
         outSide.set(out);
       }
       if (next !== armedSide.get()) {
         armedSide.set(next);
         armed.set(withSpring(next ? 1 : 0, springs.snappy));
-        squish(pop, next ? 1 : -1);
+        squish(pop, next ? 1 : -1, LOOSE_GEL);
         scheduleOnRN(arming, next !== 0);
       }
     },

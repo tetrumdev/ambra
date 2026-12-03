@@ -4,7 +4,7 @@ import type { AlbumInfo, CatalogAlbum, CatalogArtist } from "../../../desktop/sr
 import type { Track } from "../../../desktop/src/types/music";
 import { musicProviderName } from "../../../desktop/src/utils/musicProviderName";
 import { sortAlbumTracks, tracksForEntity } from "../../../desktop/src/utils/browse";
-import { changeQueue, directMode, offlineActive, playlistArtwork, thumbnailArtwork } from "../client";
+import { changeQueue, currentTrack, directMode, offlineActive, playlistArtwork, sessionView, thumbnailArtwork } from "../client";
 import { pickCover, type PickedCover } from "../coverPicker";
 import { phoneTrack, removePhoneDownloads, useDownloads, type DownloadedCollection } from "../downloads";
 import { Icon, type IconName } from "../Icons";
@@ -23,7 +23,7 @@ import { PromptSheet, openAlbumCredits, openDownloadSheet } from "../Sheets";
 import { artistBiography } from "../../../desktop/src/utils/artistBiography";
 import { colors, fonts, radius, textSize } from "../theme";
 import { ReorderRow, moved, useOptimisticOrder, useReorder, type RowReorder } from "../reorder";
-import { PressShown } from "../TrackRow";
+import { PressShown, TrackRow } from "../TrackRow";
 import { Touchable, type Frame } from "../Touchable";
 import { useTrackMenus } from "../TrackMenus";
 import { ListScrollbar, useScrollFrame } from "../ListScrollbar";
@@ -31,6 +31,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CardArt, CardGrid, CardRow, type Card } from "./Cards";
 import { CollectionArt, TrackListScreen } from "./TrackListScreen";
 import { exportPlaylist, importMusic, improvePlaylist } from "../playlistTools";
+
+const noop = () => {};
 
 const albumCard = (album: CatalogAlbum, push: (route: Route) => void): Card => ({
   key: album.id, title: album.title, subtitle: [album.artist, album.releaseDate?.slice(0, 4)].filter(Boolean).join(" · "), image: album.imageUrl,
@@ -375,7 +377,7 @@ function PlaylistRow({ entry, index, reorder, onPress, onMenu }: { entry: Playli
 /** Inside its ReorderRow, so the row hears when the touch shows as a press (its hold's highlight starts then). */
 function PlaylistTouch({ entry, onPress }: { entry: PlaylistEntry; onPress(): void }) {
   const pressShown = useContext(PressShown);
-  return <Touchable accessibilityRole="button" accessibilityLabel={`${entry.name}, ${entry.detail}`} accessibilityHint="Hold for options, or drag to reorder." highlight bleed scale={1} haptic="select"
+  return <Touchable accessibilityRole="button" accessibilityLabel={`${entry.name}, ${entry.detail}`} accessibilityHint="Hold for options, or drag to reorder." highlight={!pressShown} bleed={!pressShown} scale={1} haptic="select"
     onPressIn={() => pressShown?.()} onPress={onPress} style={styles.playlistTouch}>
     <PlaylistLine entry={entry} />
   </Touchable>;
@@ -397,7 +399,7 @@ function PlaylistGroup({ group, entries, push, menu, onDragging }: { group: "amb
   const { from, to, controller, ripple, dragging } = reorder;
   const rowReorder = useMemo(() => ({ from, to, controller, ripple }), [from, to, controller, ripple]);
   useEffect(() => { onDragging(dragging !== null); }, [dragging, onDragging]);
-  const open = (entry: PlaylistEntry, frame: Frame) => menu.open({ id: entry.id, name: entry.name, provider: entry.provider, editable: entry.editable }, { frame, node: <PlaylistLine entry={entry} />, follow: true });
+  const open = (entry: PlaylistEntry, frame: Frame) => menu.open({ id: entry.id, name: entry.name, provider: entry.provider, editable: entry.editable }, { frame, node: <PlaylistLine entry={entry} /> });
   return <View {...reorder.containerProps} style={styles.playlists}>
     {shown.map((entry, index) => <PlaylistRow key={entry.key} entry={entry} index={index} reorder={rowReorder} onMenu={open}
       onPress={() => push(entry.provider ? { kind: "playlist", id: entry.id, provider: entry.provider, name: entry.name } : { kind: "playlist", id: entry.id, name: entry.name })} />)}
@@ -543,7 +545,7 @@ export function HomeScreen() {
   const { phone } = useDownloads();
   const { push, bottomInset } = useNavigation();
   const run = useRun();
-  const { openPlayback } = useTrackMenus();
+  const { openSong } = useTrackMenus();
   const scroll = useAnimatedValue(0);
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const bar = useScrollFrame();
@@ -565,7 +567,12 @@ export function HomeScreen() {
   const trackCards = (tracks: Track[], id: string): Card[] => tracks.map((track, index) => ({
     key: track.globalId, title: track.name, subtitle: track.artist, image: thumbnailArtwork(track),
     onPress: () => run(() => changeQueue(queue => playEntries(queue, entriesFor(tracks, id).slice(index), tracks), true)),
-    onLongPress: lift => openPlayback(index, entriesFor(tracks, id), tracks, lift),
+    // The same menu as a song held in a playlist, the card turning into that song's row to make room for it.
+    onLongPress: lift => {
+      const view = sessionView();
+      const current = currentTrack(view)?.globalId === track.globalId;
+      openSong(index, entriesFor(tracks, id), tracks, { ...lift, shaded: current, row: <TrackRow track={track} index={index} active={current} playing={current && !!view?.playing} shade={false} onPress={noop} /> });
+    },
   }));
   const ordered = useMemo(() => [...library.history].sort((a, b) => b.lastPlayedAt - a.lastPlayedAt), [library.history]);
   // Desktop's split: the last month, and older songs worth coming back to.
@@ -587,9 +594,12 @@ export function HomeScreen() {
             <CardRow title="Recently Played" cards={trackCards(recent, "recent")} />
             <CardRow title="Your Playlists" cards={[
               ...library.playlists.map(playlist => ({ key: playlist.id, title: playlist.name, subtitle: songs(playlist.trackIds.length), image: playlist.artwork?.[0] ?? null, images: covers(playlist.trackIds), onPress: () => push({ kind: "playlist", id: playlist.id, name: playlist.name }),
-                onLongPress: (lift: Lifted) => playlistMenu.open({ id: playlist.id, name: playlist.name, editable: true }, lift) })),
+                // The card turns into its row in the library as its menu opens, as it is held there.
+                onLongPress: (lift: Lifted) => playlistMenu.open({ id: playlist.id, name: playlist.name, editable: true }, { ...lift, row: <PlaylistLine entry={{ key: playlist.id, id: playlist.id, name: playlist.name, detail: `AMBRA · ${songs(playlist.trackIds.length)}`, editable: true,
+                  art: <CardArt image={playlist.artwork?.[0] ?? null} images={covers(playlist.trackIds)} size={48} /> }} /> }) })),
               ...services.flatMap(service => library.servicePlaylists[service].map(playlist => ({ key: `${service}:${playlist.id}`, title: playlist.name, subtitle: musicProviderName(service), image: null, images: playlist.artwork?.map(url => playlistArtwork(service, url)), icon: service, onPress: () => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name }),
-                onLongPress: (lift: Lifted) => playlistMenu.open({ id: playlist.id, name: playlist.name, provider: service, editable: playlist.editable }, lift) }))),
+                onLongPress: (lift: Lifted) => playlistMenu.open({ id: playlist.id, name: playlist.name, provider: service, editable: playlist.editable }, { ...lift, row: <PlaylistLine entry={{ key: `service:${service}:${playlist.id}`, id: playlist.id, name: playlist.name, detail: songs(playlist.trackCount), provider: service, editable: playlist.editable,
+                  art: <CardArt image={null} images={playlist.artwork?.map(url => playlistArtwork(service, url))} size={48} icon={service} /> }} /> }) }))),
             ]} />
             {older.length > 0 && <CardRow title="Haven’t Played in a While" cards={trackCards(older, "older")} />}
             {(!found || found.tracks.length > 0) && <CardRow title="Discover" cards={trackCards(found?.tracks ?? [], "discover")} empty={discoverError ?? (found ? undefined : "Finding music for you…")} />}
