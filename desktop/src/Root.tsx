@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import App from "./App";
 import { AudioSettingsProvider } from "./hooks/AudioSettingsContext";
@@ -62,7 +62,8 @@ export function Root() {
   // actual reachability below, so unavailable remote tracks cannot start playing.
   const reachable = connected || settling;
   const showServerLibrary = reachable || recoveringSharedPlayback;
-  setServerOnline(reachable);
+  // After render: telling subscribed lists during it would update them mid-render.
+  useLayoutEffect(() => setServerOnline(reachable));
   useStartupWindow(ready);
 
   const applySharedPlayback = useCallback((shared: boolean) => {

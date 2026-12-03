@@ -3,7 +3,7 @@ import { entityProvider, type BrowseEntity } from "../utils/browse";
 import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { TrackCollectionMenu } from "./TrackCollectionMenu";
-import { isDownloadable, openDownloadDialog, useDownloadedTracks } from "../utils/offlineDownloads";
+import { isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
 import type { Track } from "../types/music";
 import { ArtistPortrait } from "./ArtistPortrait";
 import { prefetchArtistPage } from "../utils/artistPage";
@@ -19,7 +19,6 @@ import {
   type TrackCollectionViewProps,
 } from "./TrackCollectionView";
 import { ArtworkImage } from "./ArtworkImage";
-import { formatTotalDuration } from "../utils/totalDuration";
 import { PerfProfiler } from "./PerfProfiler";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
@@ -27,7 +26,7 @@ import { TrackArtwork } from "./TrackArtwork";
 import { ListeningStats } from "./ListeningStats";
 import type { ListeningEntry } from "../hooks/useListeningHistory";
 
-export type LibrarySection = "overview" | "artists" | "albums" | "tracks" | "downloaded" | "stats";
+export type LibrarySection = "artists" | "albums" | "tracks" | "downloaded" | "stats";
 
 type LibraryViewProps = Omit<
   TrackCollectionViewProps,
@@ -36,7 +35,6 @@ type LibraryViewProps = Omit<
   section: LibrarySection;
   playlistStatsTracks: readonly Track[];
   listeningEntries: readonly ListeningEntry[];
-  onSectionChange: (section: LibrarySection) => void;
 };
 
 const VIRTUALIZE_AFTER_ENTITIES = 80;
@@ -210,7 +208,6 @@ export const LibraryView = memo(function LibraryView({
   section,
   playlistStatsTracks,
   listeningEntries,
-  onSectionChange,
   ...props
 }: LibraryViewProps) {
   const statsTracks = useMemo(() => {
@@ -220,39 +217,9 @@ export const LibraryView = memo(function LibraryView({
   }, [props.tracks, playlistStatsTracks]);
   const artists = useMemo(() => libraryArtists(statsTracks), [statsTracks]);
   const albums = useMemo(() => libraryAlbums(statsTracks), [statsTracks]);
-  const downloadedCount = useDownloadedTracks().length;
   const durationTracks = section === "albums" ? statsTracks : props.tracks;
   const duration = useMemo(() => durationTracks.reduce((total, track) => total + track.durationSeconds, 0), [durationTracks]);
-  const listened = useMemo(() => listeningEntries.reduce((total, entry) => {
-    const plays = Math.max(entry.playCount ?? 1, entry.playedAt?.length ?? 0);
-    return { plays: total.plays + plays, seconds: total.seconds + plays * entry.track.durationSeconds };
-  }, { plays: 0, seconds: 0 }), [listeningEntries]);
   if (section === "stats") return <ListeningStats entries={listeningEntries} registerScrollElement={props.registerScrollElement} />;
-  if (section === "overview") {
-    const counts = { artists: artists.length, albums: albums.length, tracks: props.tracks.length, downloaded: downloadedCount, stats: listened.plays };
-    return (
-      <div className="libraryView smoothScroll" ref={props.registerScrollElement}>
-        <div className="libraryHeader">
-          <h1 className="libraryTitle">My Library</h1>
-        </div>
-        <nav className="libraryOverview" aria-label="Library sections">
-          {librarySections.map(({ id, label }) => (
-            <button type="button" className="libraryOverviewCard" key={id} onClick={() => onSectionChange(id)}>
-              <span className="libraryOverviewTitle">{label}</span>
-              <span className="libraryOverviewCount">{counts[id]}</span>
-              <span className="libraryOverviewDetail">
-                {id === "tracks" ? `${formatTotalDuration(duration)} of music`
-                  : id === "downloaded" ? "Saved on this computer and the server"
-                  : id === "stats" ? `Plays · ${formatTotalDuration(listened.seconds)} listened`
-                  : `${label} in your ${statsTracks.length > props.tracks.length ? "library and playlists" : "library"}`}
-              </span>
-              <span className="libraryOverviewArrow" aria-hidden="true">→</span>
-            </button>
-          ))}
-        </nav>
-      </div>
-    );
-  }
   const content =
     section === "artists" ? (
       <ArtistSection artists={artists} onOpenEntity={props.onOpenEntity} />

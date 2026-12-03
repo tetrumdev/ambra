@@ -166,7 +166,7 @@ function readNavigation(value: unknown): NavigationPreferences | undefined {
     playerReturnScreen,
     entity,
     playlistId: typeof value.playlistId === "string" ? value.playlistId : null,
-    section: value.section === "artists" || value.section === "albums" || value.section === "tracks" || value.section === "stats" ? value.section : "overview",
+    section: ["artists", "albums", "tracks", "downloaded", "stats"].includes(value.section as string) ? value.section as LibrarySection : "tracks",
     settingsTab: ["appearance", "lyrics", "outputs", "dsp", "services", "server", "local", "keyboard", "about"].includes(value.settingsTab as string)
       ? value.settingsTab as SettingsTab : "general",
     sidebar: {

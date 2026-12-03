@@ -2,7 +2,6 @@
    speed (utils/motion.ts). :where() keeps this from overriding a control's own transition. */
 :where(
     .libraryItem,
-    .libraryOverviewCard,
     .menuItem,
     .uiMenuOption,
     .selectionActionMenu button,
@@ -30,7 +29,6 @@
 
 :where(
     .libraryItem,
-    .libraryOverviewCard,
     .menuItem,
     .uiMenuOption,
     .selectionActionMenu button,

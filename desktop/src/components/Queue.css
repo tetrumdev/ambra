@@ -254,19 +254,6 @@
     --queue-row-shade: var(--surface-selection);
 }
 
-/* Over the ⋯ (or with its menu open), the shade leaves its cell, as the library's black cell
-   does, so the button reads apart from the row. */
-.bigscreenQueue .queueItem:not([data-selecting="true"]):has(.trackCollectionMenuTrigger:hover),
-.bigscreenQueue .queueItem:has(.trackCollectionMenuTrigger[data-collection-menu-open="true"]) {
-    background: linear-gradient(to left, transparent 40px, var(--queue-row-shade) 40px);
-}
-
-.bigscreenQueue .trackCollectionMenuTrigger,
-.bigscreenQueue .libraryItem:not([data-selecting="true"]) .trackCollectionMenuTrigger:hover,
-.bigscreenQueue .trackCollectionMenuTrigger[data-collection-menu-open="true"] {
-    background-color: transparent;
-}
-
 .queueView .queueItem[data-current="true"] .trackTitleText {
     color: var(--ink);
 }
