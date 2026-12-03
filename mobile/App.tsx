@@ -1,6 +1,6 @@
 import { StatusBar } from "expo-status-bar";
 import { useFonts } from "expo-font";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AppState, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -35,6 +35,7 @@ export default function App() {
   const [saved, setSaved] = useState<Saved | null>(null);
   const [changingServer, setChangingServer] = useState(false);
   const paired = !!saved?.paired && !changingServer;
+  const changeServer = useCallback(() => { setNetworkError(null); setChangingServer(true); }, []);
   usePhoneOutput(paired);
   const [unreachableSince, setUnreachableSince] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -120,7 +121,7 @@ export default function App() {
       <SafeAreaProvider style={{ flex: 1 }}>
         <StatusBar style="light" />
         {!saved || (!fontsLoaded && !fontError) ? <View style={{ flex: 1 }} /> : paired
-          ? <Player connectionError={networkError} onChangeServer={() => { setNetworkError(null); setChangingServer(true); }} />
+          ? <Player connectionError={networkError} onChangeServer={changeServer} />
           : <Pairing savedAddress={changingServer ? null : saved.address} initialError={networkError}
             onCancel={changingServer ? () => {
               void restore().then(value => { setSaved(value); setNetworkError(null); setChangingServer(false); }).catch(error => setNetworkError(String(error)));

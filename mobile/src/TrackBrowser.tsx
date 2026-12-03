@@ -17,6 +17,7 @@ import { Touchable, type Frame, type RowLeave } from "./Touchable";
 import { LeavingRows, TrackRow, ROW_HEIGHT, type Bound } from "./TrackRow";
 import { ReorderRow, arrivedNow, followKeys, moved, rowKeys, useReorder, type RowReorder } from "./reorder";
 import type { Swipes } from "./shell/SwipeRow";
+import { FluidCell, useFluidList } from "./shell/fluidList";
 
 /** For the lifted copies of rows: they look like the rows, ⋯ included, but do nothing. */
 const noop = () => {};
@@ -207,6 +208,9 @@ export function QueueSheet({ view, onClose, push }: { view: SessionView | null; 
     }, longest + 260);
   };
   const list = useRef<FlatList<unknown>>(null);
+  const fluid = useFluidList();
+  const { attach } = fluid;
+  const listRef = useCallback((node: FlatList<unknown> | null) => { list.current = node; attach(node); }, [attach]);
   const reorder = useReorder({
     data: upcoming,
     list,
@@ -260,8 +264,9 @@ export function QueueSheet({ view, onClose, push }: { view: SessionView | null; 
       {() => <WhenSettled>{settled => <View style={[styles.list, styles.bleed, { marginBottom: -foot }]} {...reorder.containerProps}>
         {error && <Text accessibilityRole="alert" onLayout={event => setErrorHeight(event.nativeEvent.layout.height)} style={[styles.error, { marginHorizontal: space.lg }]}>{error}</Text>}
         <EdgeFade scroll={scroll} range={content - viewport}>
-        <SheetFlatList
-          ref={list as never}
+        {fluid.wrap(<SheetFlatList
+          ref={listRef as never}
+          CellRendererComponent={FluidCell}
           scrollsToTop={false}
           {...reorder.listProps}
           onScroll={event => { reorder.listProps.onScroll(event); offset.current = event.nativeEvent.contentOffset.y; scroll.setValue(offset.current); }}
@@ -310,7 +315,7 @@ export function QueueSheet({ view, onClose, push }: { view: SessionView | null; 
           </View>}
           ListEmptyComponent={rowsIn ? <Text style={styles.empty}>Nothing up next</Text> : undefined}
           renderItem={renderItem}
-        />
+        />)}
         {ghosts.map(ghost => <GhostRow key={ghost.key} track={ghost.track} top={ghost.top} />)}
         </EdgeFade>
         <ListScrollbar scroll={scroll} list={list as never} content={content} viewport={viewport} top={TOP_FADE} bottom={foot} />
