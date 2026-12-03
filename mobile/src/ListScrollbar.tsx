@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { Animated, Easing, StyleSheet, View, useAnimatedValue, type LayoutChangeEvent } from "react-native";
 import { GestureDetector, usePanGesture, type PanGesture } from "react-native-gesture-handler";
+import { cancelAnimation, scrollTo, useAnimatedReaction, useAnimatedRef, useSharedValue, withTiming } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { haptic, springs } from "./theme";
 import { HOLD_MS } from "./Touchable";
 import { noteScroll } from "./shell/scrolling";
@@ -15,31 +17,21 @@ const GRAB = 28;
 /** A launched list slows as a flung scroll view does: its speed kept per millisecond. */
 const FRICTION = 0.997;
 
-type Fling = { current: { frame: number; end: () => void } | null };
-function stopFling(fling: Fling) {
-  const state = fling.current;
-  if (!state) return;
-  cancelAnimationFrame(state.frame);
-  fling.current = null;
-  state.end();
-}
-/** Let go moving, the list carries on at the thumb's speed and slows to a stop as a fling would. */
-function launch(fling: Fling, seek: (to: number) => void, from: number, velocity: number, range: number, end: () => void) {
-  let at = from;
-  let speed = velocity;
-  let last = performance.now();
-  const step = (now: number) => {
-    const ms = Math.min(50, now - last);
-    last = now;
-    speed *= Math.pow(FRICTION, ms);
-    at = Math.min(range, Math.max(0, at + speed * ms / 1000));
-    const state = fling.current;
-    if (!state) return;
-    seek(at);
-    if (Math.abs(speed) < 30 || at <= 0 || at >= range) { fling.current = null; end(); return; }
-    state.frame = requestAnimationFrame(step);
-  };
-  fling.current = { frame: requestAnimationFrame(step), end };
+/** The launch's slowing per millisecond, as a rate. */
+const SLOWING = -Math.log(FRICTION);
+
+/**
+ * Where a list launched at `velocity` (points a second) from `from` comes to rest, and in how many
+ * milliseconds: it slows by FRICTION every millisecond until under 30 points a second, or stops at an end.
+ */
+export function flingPlan(from: number, velocity: number, range: number) {
+  const perMs = velocity / 1000;
+  let duration = Math.max(0, Math.log(Math.abs(velocity) / 30) / SLOWING);
+  // How much of its whole glide it takes to reach the end it is heading for.
+  const reach = ((velocity > 0 ? range : 0) - from) * SLOWING / perMs;
+  if (reach < 1) duration = Math.min(duration, -Math.log(1 - Math.max(0, reach)) / SLOWING);
+  const to = Math.min(range, Math.max(0, from + perMs / SLOWING * (1 - Math.exp(-SLOWING * duration))));
+  return { to, duration };
 }
 
 /** The thumb's length and travel for a list of `content` points seen through `viewport`. */
@@ -81,9 +73,36 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
   const shown = useRef(false);
   const offset = useRef(0);
   const drag = useRef<{ from: number; held: boolean; at: number; velocity: number } | null>(null);
-  /** A launch under way, and the offsets the thumb set lately, to tell them from a hand on the list. */
-  const fling: Fling = useRef(null);
-  const recent = useRef<number[]>([]);
+  /**
+   * A launch glides on the UI thread, so it stays smooth while JavaScript builds the rows it
+   * passes (driven from JavaScript, it stuttered whenever they took a frame).
+   */
+  const nativeList = useAnimatedRef();
+  const flingY = useSharedValue(0);
+  const flingOn = useSharedValue(false);
+  useAnimatedReaction(() => flingOn.get() ? flingY.get() : null, y => { if (y !== null) scrollTo(nativeList, 0, y, false); });
+  const stopFling = () => {
+    if (!flingOn.get()) return;
+    cancelAnimation(flingY);
+    flingOn.set(false);
+    setFlinging(false);
+  };
+  const launch = (from: number, velocity: number, range: number) => {
+    const target = list?.current;
+    if (!target) return;
+    const { to, duration } = flingPlan(from, velocity, range);
+    if (duration < 16) return;
+    nativeList(target as never);
+    const total = 1 - Math.exp(-SLOWING * duration);
+    flingY.set(from);
+    flingOn.set(true);
+    setFlinging(true);
+    flingY.set(withTiming(to, { duration, easing: (t: number) => { "worklet"; return (1 - Math.exp(-SLOWING * duration * t)) / total; } }, () => {
+      flingOn.set(false);
+      scheduleOnRN(setFlinging, false);
+    }));
+  };
+  const showAt = useRef(0);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Shows the thumb and restarts its hide timer. */
   const wake = useRef(() => {});
@@ -109,17 +128,18 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
     const listener = scroll.addListener(({ value }) => {
       noteScroll(value - offset.current);
       offset.current = value;
-      // An offset the launch didn't set is a hand on the list: it takes over.
-      if (fling.current && !recent.current.some(at => Math.abs(at - value) < 1)) stopFling(fling);
+      // Every scroll event re-arming the hide timer cost two timer calls a frame; a few a second is enough.
+      const now = Date.now();
+      if (shown.current && now - showAt.current < 150) return;
+      showAt.current = now;
       show();
     });
-    return () => { scroll.removeListener(listener); if (hide.current) clearTimeout(hide.current); stopFling(fling); };
-  }, [scroll, opacity]);
+    return () => { scroll.removeListener(listener); if (hide.current) clearTimeout(hide.current); cancelAnimation(flingY); flingOn.set(false); };
+  }, [scroll, opacity, flingY, flingOn]);
 
   const seek = (to: number) => {
     const target = list?.current;
     if (!target) return;
-    recent.current = [...recent.current.slice(-5), to];
     if ("scrollToOffset" in target) target.scrollToOffset({ offset: to, animated: false });
     else target.scrollTo({ y: to, animated: false });
   };
@@ -140,7 +160,7 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
     minDistance: 0,
     block: blocks ?? undefined,
     onBegin: () => {
-      stopFling(fling);
+      stopFling();
       const from = Math.min(geometry?.range ?? 0, Math.max(0, offset.current));
       drag.current = { from, held: false, at: from, velocity: 0 };
       // Stops a fling where it is.
@@ -164,7 +184,7 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
       const { at, velocity, held } = drag.current;
       drag.current = null;
       // Let go still moving, it's launched; a thumb set down still stays put.
-      if (held && geometry && Math.abs(velocity) > 120 * geometry.range / Math.max(1, geometry.travel)) { launch(fling, seek, at, velocity, geometry.range, () => setFlinging(false)); setFlinging(true); }
+      if (held && geometry && Math.abs(velocity) > 120 * geometry.range / Math.max(1, geometry.travel)) launch(at, velocity, geometry.range);
       widen(0);
       // Lingers a moment after letting go.
       wake.current();
@@ -180,7 +200,7 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
   const scaleY = scroll.interpolate({ inputRange, outputRange: [SQUISHED / thumb, 1, 1, SQUISHED / thumb], extrapolate: "clamp" });
   const follow = scroll.interpolate({ inputRange: [0, range], outputRange: [0, travel], extrapolate: "clamp" });
   return <>
-    {flinging && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill} onTouchStart={() => stopFling(fling)} />}
+    {flinging && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill} onTouchStart={stopFling} />}
     <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
       style={[styles.thumb, { top: top + INSET, height: thumb, opacity, transform: [{ translateY }, { scaleY }] }]}>
       <Animated.View style={[styles.pill, {
