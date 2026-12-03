@@ -584,10 +584,14 @@ function lead(queue: SessionView["queue"]) {
   skipQueue = queue;
   show();
 }
+/** Commands held back until the server has heard of this phone's own skip (see `command`). */
+const caughtUpWaiters = new Set<() => void>();
 function caughtUp() {
   if (awaiting) clearTimeout(awaiting.timer);
   awaiting = null;
   if (unansweredSkips === 0) skipQueue = null;
+  for (const resolve of caughtUpWaiters) resolve();
+  caughtUpWaiters.clear();
 }
 
 /**
@@ -919,7 +923,12 @@ export function command(action: string, details: Record<string, unknown> = {}) {
     // The last answer is in: the server's queue now includes every skip.
     if (unansweredSkips === 0 && !awaiting) { skipQueue = null; show(); }
   };
+  // This phone skipped by itself and the server hears of it only from the phone's report: a
+  // command sent before then acts on the song the phone already left (a next landing on the
+  // song already playing, so the screen jumped back a song and on again).
+  const behind = awaiting ? new Promise<void>(resolve => caughtUpWaiters.add(resolve)) : null;
   return inOrder(async () => {
+    if (behind) await behind;
     assertConnection(epoch);
     accept(await request<ArrivingView>(inSession(`/api/session/command${view ? `?queue=${view.queueRevision}&patches=1` : ""}`), {
       method: "POST",
@@ -1011,7 +1020,10 @@ export function changeQueue(change: (queue: QueueSnapshot, revision: number) => 
     unansweredSkips -= 1;
     if (unansweredSkips === 0 && !awaiting) { skipQueue = null; show(); }
   };
+  // As with commands: changed after the server hears of this phone's own skip, not before.
+  const behind = awaiting ? new Promise<void>(resolve => caughtUpWaiters.add(resolve)) : null;
   return inOrder(async () => {
+    if (behind) await behind;
     assertConnection(epoch);
     for (let attempt = 0; attempt < 4; attempt++) {
       if (!view) accept(await request<ArrivingView>(inSession("/api/session")));

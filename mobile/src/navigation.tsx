@@ -109,11 +109,17 @@ export function useFrontPageScroll(list: { current: unknown }) {
 }
 /**
  * Whether the keyboard should be up for this page: it's the top page of the tab the bar is heading to,
- * which holds from the moment the tab is chosen, not once the slide to it has come to rest.
+ * which holds from the moment the tab is chosen, not once the slide to it has come to rest. Only
+ * choosing the tab raises it: coming back to the page from one opened on it leaves it down.
  */
 export function useKeyboardWanted() {
   const { top, tab } = useContext(FrontPageContext);
-  return useSyncExternalStore(subscribeHeading, currentHeading) === tab && top;
+  const headed = useSyncExternalStore(subscribeHeading, currentHeading) === tab;
+  const [wanted, setWanted] = useState(headed && top);
+  const [seen, setSeen] = useState(headed);
+  if (seen !== headed) { setSeen(headed); setWanted(headed && top); }
+  else if (wanted && !top) setWanted(false);
+  return wanted && top;
 }
 export function useNavigation() {
   const navigation = useContext(NavigationContext);
@@ -411,7 +417,22 @@ export function PageHeader({ title, subtitle, right, scroll, large = true }: {
 
 /** The compact bar's height below the status bar, and how far past it the fill fades into the page. */
 const COMPACT_ROW = 48;
-const COMPACT_FADE = 48;
+const COMPACT_FADE = 56;
+const FADE_STEPS = Array.from({ length: 13 }, (_, i) => i / 12);
+type Stops = readonly [string, string, ...string[]];
+type Places = readonly [number, number, ...number[]];
+/**
+ * A mask over the bar's band (`solid` is where the bar itself ends, as a share of the band): fully
+ * there through the bar, then easing out (smootherstep) into the page, as the dock's top edge eases
+ * in. `invert` gives the page's side of the same edge.
+ */
+function barFade(solid: number, invert = false) {
+  const alpha = (t: number) => { const eased = t * t * t * (t * (t * 6 - 15) + 10); return Math.round((invert ? eased : 1 - eased) * 1000) / 1000; };
+  return {
+    colors: [`rgba(0, 0, 0, ${alpha(0)})`, ...FADE_STEPS.map(t => `rgba(0, 0, 0, ${alpha(t)})`)] as unknown as Stops,
+    locations: [0, ...FADE_STEPS.map(t => solid + (1 - solid) * t)] as unknown as Places,
+  };
+}
 
 /** The bar that settles over a scrolled page: Back, and the title once the large one has gone. */
 // MaskedView 0.3.2's constructor intersection loses React component props with TypeScript 6.
@@ -432,7 +453,7 @@ export function UnderTopBar({ children }: { children: ReactNode }) {
     <View style={[styles.maskFill, { top: band }]} />
     <RNAnimated.View style={[styles.maskFill, { height: band, opacity: RNAnimated.subtract(1, shown) }]} />
     <RNAnimated.View style={[styles.maskFill, { height: band, opacity: shown }]}>
-      <LinearGradient colors={["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 1)"]} locations={[0, (insets.top + COMPACT_ROW) / band, 1]} style={StyleSheet.absoluteFill} />
+      <LinearGradient {...barFade((insets.top + COMPACT_ROW) / band, true)} style={StyleSheet.absoluteFill} />
     </RNAnimated.View>
   </View>}>{children}</BarMask>;
 }
@@ -450,13 +471,15 @@ export function CompactBar({ title, scroll, threshold = 60, right }: { title?: s
   }, [front, shown]);
   return (
     <View pointerEvents="box-none" style={[styles.compact, { height: insets.top + COMPACT_ROW }]}>
-      {/* Solid through the bar, then a plain linear fade into the rows below it, as the queue's edges do. */}
+      {/* Frosted like the dock and fading into the rows below it the same eased way, so the top of
+          the screen matches the bottom. */}
       <RNAnimated.View pointerEvents="none" style={[styles.compactFill, { bottom: -COMPACT_FADE, opacity: shown }]}>
-        <LinearGradient
-          colors={["rgba(0, 0, 0, 1)", "rgba(0, 0, 0, 1)", "rgba(0, 0, 0, 0)"]}
-          locations={[0, (insets.top + COMPACT_ROW) / (insets.top + COMPACT_ROW + COMPACT_FADE), 1]}
-          style={StyleSheet.absoluteFill}
-        />
+        <BarMask style={StyleSheet.absoluteFill} maskElement={
+          <LinearGradient {...barFade((insets.top + COMPACT_ROW) / (insets.top + COMPACT_ROW + COMPACT_FADE))} style={StyleSheet.absoluteFill} />
+        }>
+          {Platform.OS === "ios" && <BlurView tint="dark" intensity={65} style={StyleSheet.absoluteFill} />}
+          <View style={[StyleSheet.absoluteFill, styles.compactTint]} />
+        </BarMask>
       </RNAnimated.View>
       {/* Everything on the bar is centred on one line, with the same margin either side. */}
       <RNAnimated.Text numberOfLines={1} style={[styles.compactTitle, right ? styles.compactTitleNarrow : null, { top: insets.top + COMPACT_ROW / 2 - 11, opacity: shown, transform: [{ translateY: shown.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>{title}</RNAnimated.Text>
@@ -556,6 +579,8 @@ const styles = StyleSheet.create({
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail },
   compact: { position: "absolute", left: 0, right: 0, top: 0 },
   compactFill: { position: "absolute", left: 0, right: 0, top: 0 },
+  // The dock's tint over its blur (Player); solid where there's no blur.
+  compactTint: { backgroundColor: Platform.OS === "ios" ? "rgba(10, 10, 10, 0.45)" : "rgba(10, 10, 10, 0.92)" },
   maskFill: { position: "absolute", left: 0, right: 0, top: 0, backgroundColor: "#000" },
   compactRight: { position: "absolute", right: 10, flexDirection: "row", gap: 8 },
   // Kept centred, clear of the buttons on the right.
