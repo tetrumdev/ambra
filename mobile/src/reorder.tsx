@@ -5,7 +5,7 @@ import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, Easing, interpolate, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { colors, fill, haptic, radius, springs } from "./theme";
-import { HOLD_MS, PRESS_DELAY_MS, type Frame, type RowLeave } from "./Touchable";
+import { HOLD_MS, type Frame, type RowLeave } from "./Touchable";
 import { morphY, squash, squish, useFluid } from "./shell/fluid";
 import { listMoving, noteScroll, onListScroll } from "./shell/scrolling";
 import { LAND_MS, RIPPLE_MS, rippleScale, SettleWash, WASH_RETURN_MS } from "./ripple";
@@ -27,6 +27,11 @@ const DROP_TIMEOUT_MS = 4000;
 export const MENU_DELAY_MS = 260;
 /** The least the hold's highlight takes to draw in, however late the row shows its press. */
 const MIN_CHARGE_MS = 90;
+/**
+ * How long a touch waits before a hold's glow starts building (and its lifted card is drawn
+ * ahead). Past a plain tap's length, so a tap never shows the hold or re-renders its list.
+ */
+const CHARGE_DELAY_MS = 180;
 /** How far in a lifted row's card stands from its row's sides, and how much it grows. */
 const INSET = 10;
 const GROW = 0.06;
@@ -381,11 +386,13 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
  * can start first; letting go, or holding still, opens it beside the row (`onHold`, with where the
  * row is). Moving the finger while the menu is up closes it and carries the row.
  */
-export function ReorderRow({ index, reorder, enabled = true, onHold, children }: {
+export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold, children }: {
   index: number;
   /** Leave out for lists whose order can't change. */
   reorder?: RowReorder;
   enabled?: boolean;
+  /** false: held, it lifts and sets back down as a reorderable row does, but doesn't follow the finger (a list whose order is fixed). */
+  drag?: boolean;
   onHold?: (index: number, frame: Frame) => void;
   children: ReactNode;
 }) {
@@ -441,7 +448,8 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
   /** Where the touch landed, so a finger that starts to move (a scroll) never lights the row. */
   const landed = useRef({ x: 0, y: 0 });
   const pressShown = useCallback(() => {
-    if (!down.current || catching.current || touch.current.held || charging.current) return;
+    // Also reached from the row's own press-in, which a quick tap fires on release: too early for a hold.
+    if (!down.current || catching.current || touch.current.held || charging.current || Date.now() - began.current < CHARGE_DELAY_MS - 10) return;
     charging.current = true;
     reorder?.controller.current.prepare(index);
     charge.set(withTiming(CHARGE_WAIT, { duration: Math.max(MIN_CHARGE_MS, HOLD_MS - (Date.now() - began.current)), easing: Easing.inOut(Easing.sin) }));
@@ -488,7 +496,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
       });
       // Built from the touch itself, after the press delay, rather than when the row shows the press:
       // inside a scroll view that comes late, which left the highlight a frame or two to draw in.
-      timers.current.push(setTimeout(pressShown, PRESS_DELAY_MS));
+      timers.current.push(setTimeout(pressShown, CHARGE_DELAY_MS));
     },
     onTouchesMove: event => {
       const point = event.allTouches[0];
@@ -516,7 +524,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     },
     onUpdate: event => {
       if (catching.current) return;
-      if (!reorder || touch.current.dragging) { if (touch.current.dragging) reorder?.controller.current.move(event.absoluteY); return; }
+      if (!reorder || !drag || touch.current.dragging) { if (touch.current.dragging) reorder?.controller.current.move(event.absoluteY); return; }
       if (Math.hypot(event.absoluteX - touch.current.x, event.absoluteY - touch.current.y) <= STILL) return;
       touch.current.dragging = true;
       if (touch.current.waiting) {
@@ -707,8 +715,8 @@ export function useHoldCharge({ moving, onCatch }: {
       const hold = HOLD_MS + (catching ? CATCH_EXTRA_MS : 0);
       const timer = setTimeout(() => {
         if (!touch.get().down) return;
-        charge.set(withTiming(CHARGE_WAIT, { duration: hold - PRESS_DELAY_MS, easing: Easing.inOut(Easing.sin) }));
-      }, PRESS_DELAY_MS) as unknown as number;
+        charge.set(withTiming(CHARGE_WAIT, { duration: hold - CHARGE_DELAY_MS, easing: Easing.inOut(Easing.sin) }));
+      }, CHARGE_DELAY_MS) as unknown as number;
       const caught = catching ? setTimeout(() => {
         const now = touch.get();
         if (!now.down || now.held) return;

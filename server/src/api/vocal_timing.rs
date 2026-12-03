@@ -200,6 +200,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/vocal-timing", get(status).put(configure))
         .route("/api/vocal-timing/tracks/{provider}/{track_id}", get(track_curve))
+        .route("/api/vocal-timing/tracks/{provider}/{track_id}/offset", post(track_offset))
 }
 
 pub(super) fn start(state: AppState) {
@@ -431,6 +432,40 @@ async fn track_curve(
         }
         Ok(None) => StatusCode::ACCEPTED.into_response(),
         Err(()) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct OffsetRequest {
+    windows: Vec<ambra_lyric_sync::LyricWindow>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+enum OffsetResponse {
+    /// The vocals are still being measured; ask again shortly.
+    Pending,
+    Ready { offset: ambra_lyric_sync::LyricOffset },
+}
+
+/// Lyric auto-sync for apps that can't hear the song themselves (the phone): the same analysis
+/// desktop runs, matched against the song's isolated vocals. 404 when vocal timing is off or failed.
+async fn track_offset(
+    State(state): State<AppState>,
+    Path((provider, track_id)): Path<(String, String)>,
+    Json(body): Json<OffsetRequest>,
+) -> Response {
+    if body.windows.len() > ambra_lyric_sync::MAX_WINDOWS {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+    let curve = match state.vocal_timing.curve(&provider, &track_id, false) {
+        Ok(Some(curve)) => curve,
+        Ok(None) => return Json(OffsetResponse::Pending).into_response(),
+        Err(()) => return StatusCode::NOT_FOUND.into_response(),
+    };
+    match tokio::task::spawn_blocking(move || ambra_lyric_sync::analyze(curve, &body.windows, "phone")).await {
+        Ok(Ok(offset)) => Json(OffsetResponse::Ready { offset }).into_response(),
+        _ => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
     }
 }
 

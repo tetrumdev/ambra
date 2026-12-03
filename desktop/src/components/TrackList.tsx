@@ -15,6 +15,7 @@ import {
   pauseTrackAction, trackPlaybackActions,
 } from "../utils/trackMenu";
 import { showTrackCredits } from "../utils/trackCredits";
+import { isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
 import { TrackArtwork } from "./TrackArtwork";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { ArtistLinks } from "./ArtistLinks";
@@ -46,7 +47,9 @@ type OpenMenu =
       flipY: number;
       returnFocusTo?: HTMLElement;
       extendSelection?: boolean;
-    };
+    }
+  /** The song menu for every selected song at once. */
+  | { kind: "selection"; x: number; y: number; flipY: number };
 
 export type TrackListProps = {
   tracks: Track[];
@@ -126,7 +129,7 @@ export function TrackList({
     [allTracks, filtering],
   );
   const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
-  const menuTrack = openMenu ? tracks.find(track => track.globalId === openMenu.trackId) : undefined;
+  const menuTrack = openMenu && openMenu.kind !== "selection" ? tracks.find(track => track.globalId === openMenu.trackId) : undefined;
   const showDiscNumbers = useMemo(() => tracks.some(track => (track.discNumber ?? 1) > 1), [tracks]);
   const entityActions = useRef(onOpenEntity);
   entityActions.current = onOpenEntity;
@@ -226,8 +229,20 @@ export function TrackList({
 
   function handleTrackContextMenu(event: React.MouseEvent, index: number) {
     if (!removeTracks) return;
+    if (selection.isSelecting) { showSelectionMenu(event, index); return; }
     selectTrack(event, index);
   }
+
+  /** While selecting, a song's menu is every selected song's: right-clicking one outside the selection adds it first. */
+  function showSelectionMenu(event: React.MouseEvent, index: number) {
+    event.preventDefault();
+    event.stopPropagation();
+    const id = tracks[index]?.globalId;
+    if (id && !selection.selectedIds.has(id)) selection.toggle(selectableIds.indexOf(id), false);
+    setOpenMenu({ kind: "selection", ...songMenuPosition(event as React.MouseEvent<HTMLDivElement>) });
+  }
+  const selectedTracks = tracks.filter(track => selection.selectedIds.has(track.globalId));
+  const selectedIds = selectedTracks.map(track => track.globalId);
 
   const selectionPackaged = [...selection.selectedIds].some(id => packed.has(id));
   function bindSelection() {
@@ -299,6 +314,7 @@ export function TrackList({
   }
 
   function showCombinedMenu(event: React.MouseEvent<HTMLDivElement>, trackId: GlobalTrackId) {
+    if (selection.isSelecting) { showSelectionMenu(event, tracks.findIndex(track => track.globalId === trackId)); return; }
     setOpenMenu({ kind: "combined", trackId, ...songMenuPosition(event), extendSelection: event.shiftKey });
   }
 
@@ -355,7 +371,32 @@ export function TrackList({
           playNext={playNext}
         />
       )}
-      {openMenu && openMenu.kind !== "playback" && (
+      {openMenu?.kind === "selection" && selectedTracks.length > 0 && (
+        <TrackCollectionMenu
+          trackId=""
+          tracks={selectedTracks}
+          playlistOptions={playlistOptions}
+          downloads={false}
+          onClose={() => setOpenMenu(null)}
+          xPos={openMenu.x}
+          yPos={openMenu.y}
+          flipY={openMenu.flipY}
+          actions={[
+            // Played next in reverse, so they come up in the order they're listed.
+            { label: "Play Next", icon: "/play-next.svg", onSelect: () => { for (const id of [...selectedIds].reverse()) playNext(id); selection.clear(); } },
+            { label: "Add to Queue", icon: "/add-to-queue.svg", onSelect: () => { for (const id of selectedIds) addToQueue(id); selection.clear(); } },
+            ...(removeTracks ? [{ label: removalLabel, icon: "/delete.svg", onSelect: removeSelection }] : []),
+            ...(addToLibrary && selectedIds.some(id => !savedTrackIds?.has(id)) ? [{
+              label: "Add to Library", icon: "/add.svg", onSelect: () => { for (const id of selectedIds) if (!savedTrackIds?.has(id)) addToLibrary(id); selection.clear(); },
+            }] : []),
+            ...(bindTracks && selectedIds.length >= 2 ? [{ label: "Bind", icon: "/bind.svg", onSelect: bindSelection }] : []),
+            ...(unbindTracks && selectionPackaged ? [{ label: "Unbind", icon: "/unbind.svg", onSelect: unbindSelection }] : []),
+            ...(selectedIds.some(isDownloadable) ? [{ label: "Download", icon: "/download.svg", onSelect: () => openDownloadDialog(selectedIds, `${selectedIds.length} songs`) }] : []),
+            { label: "Deselect All", icon: "/no-select.svg", onSelect: selection.clear },
+          ]}
+        />
+      )}
+      {openMenu && openMenu.kind !== "playback" && openMenu.kind !== "selection" && (
         <TrackCollectionMenu
           trackId={openMenu.trackId}
           playlistOptions={playlistOptions}
@@ -396,34 +437,6 @@ export function TrackList({
           ]}
         />
       )}
-      {selection.isSelecting && (
-        <div className="selectionActionMenu uiMenu" role="group" aria-label="Selected tracks">
-          <button
-            className="selectionRemoveAction"
-            type="button"
-            disabled={selection.selectedIds.size === 0}
-            aria-label={removalLabel}
-            data-tooltip={removalLabel}
-            onClick={removeSelection}
-          >
-            Remove
-          </button>
-          {bindTracks && (
-            <button type="button" disabled={selection.selectedIds.size < 2} onClick={bindSelection}
-              data-tooltip="Always play these songs together, in order, even when shuffled">
-              Bind
-            </button>
-          )}
-          {unbindTracks && selectionPackaged && (
-            <button type="button" onClick={unbindSelection}>
-              Unbind
-            </button>
-          )}
-          <button type="button" onClick={selection.clear}>
-            Cancel
-          </button>
-        </div>
-      )}
       <TrackColumnHeader headerRef={columnHeaderRef} sort={sort} onSortChange={onSortChange} />
       {virtual.topSpace > 0 && <VirtualSpacer position="top" height={virtual.topSpace} />}
       {tracks.slice(virtual.start, virtual.end).map((track, windowIndex) => {
@@ -436,8 +449,8 @@ export function TrackList({
             selected={selection.selectedIds.has(track.globalId)}
             selecting={selection.isSelecting && isTrackAvailable(track, connected)}
             combinedMenu={combinedMenu}
-            menuOpen={openMenu?.trackId === track.globalId}
-            collectionMenuOpen={openMenu?.trackId === track.globalId && openMenu.kind !== "playback"}
+            menuOpen={openMenu?.kind !== "selection" && openMenu?.trackId === track.globalId}
+            collectionMenuOpen={openMenu?.kind !== "selection" && openMenu?.trackId === track.globalId && openMenu.kind !== "playback"}
             showProviderIcon={showProviderIcon}
             reorderable={Boolean(reorderTracks) && isTrackAvailable(track, connected)}
             dragging={draggedTrackId === track.globalId || Boolean(draggedPackage?.includes(track.globalId))}
