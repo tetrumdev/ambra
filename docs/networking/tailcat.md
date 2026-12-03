@@ -137,7 +137,7 @@ after transport retirement. No ambiguous application request is replayed.
 ## Configuration and builds
 
 Tailcat defaults to enabled when `p2p` remote networking is enabled. Disable only
-this method with `ambra-server network tailcat off`; enable it with `on`.
+this method with `ambra network tailcat off`; enable it with `on`.
 Set `tailcatDerpMapUrl` in protected server configuration, or the existing local
 configuration endpoint, to an HTTPS DERP-map URL for a custom relay environment.
 The default uses Tailcat's public map without operator configuration. The chosen

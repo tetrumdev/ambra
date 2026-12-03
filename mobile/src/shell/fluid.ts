@@ -1,4 +1,4 @@
-import { useAnimatedReaction, useReducedMotion, useSharedValue, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import { useAnimatedReaction, useDerivedValue, useReducedMotion, useSharedValue, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 
 /** Coming to rest after a move: a little under-damped, so a shape jiggles once into its form. */
 const JELLY = { damping: 11, stiffness: 240, mass: 0.6 };
@@ -61,6 +61,39 @@ export function morphSheet(speed: number, radius: number) {
   const amount = Math.max(-1, Math.min(1, -speed / (FULL_SPEED * 1.6)));
   const corner = radius * (amount > 0 ? 1 + 0.7 * amount : 1 + 0.4 * amount);
   return { corner, scaleX: 1 - 0.025 * amount };
+}
+
+/** A soft follower: quick, a little loose, so what rides on a moving surface lags it and jiggles into place. */
+const FOLLOW = { damping: 45, stiffness: 2000, mass: 1 };
+
+/**
+ * How far behind `position` something riding on it would be, if it were soft: a spring follows
+ * the position, and this is the gap. Integrated rather than measured from frame to frame, so it
+ * moves smoothly however unevenly frames arrive. 0 with Reduce Motion.
+ */
+export function useLag(position: SharedValue<number>) {
+  const reduced = useReducedMotion();
+  const follow = useSharedValue(position.get());
+  useAnimatedReaction(() => position.get(), now => {
+    follow.set(reduced ? now : withSpring(now, FOLLOW));
+  }, [reduced]);
+  return useDerivedValue(() => follow.get() - position.get());
+}
+
+/** Loose enough to wobble a couple of times: a soft body coming to rest. */
+const GEL = { damping: 7, stiffness: 320, mass: 0.6 };
+
+/**
+ * A soft body's squash: picked up (-1) it draws up tall and thin, set down (1) it spreads flat,
+ * then it wobbles back to its own shape. `squish` gives the value to animate.
+ */
+export function squash(amount: number) {
+  "worklet";
+  return [{ scaleX: 1 + 0.045 * amount }, { scaleY: 1 - 0.08 * amount }];
+}
+export function squish(value: SharedValue<number>, toward: 1 | -1) {
+  "worklet";
+  value.set(withSequence(withTiming(toward, { duration: 70 }), withSpring(0, GEL)));
 }
 
 /** The same along y, for things carried up and down (a lifted row): taller and narrower. */

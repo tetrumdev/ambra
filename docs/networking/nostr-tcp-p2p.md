@@ -378,7 +378,7 @@ audit of this integration.
 
 Build the updated server and clients. Keep their original network identity files.
 Pair and approve the device using the existing flow before leaving home. Enable
-server P2P with `ambra-server network p2p on`; upgraded paired clients automatically
+server P2P with `ambra network p2p on`; upgraded paired clients automatically
 try the new method after LAN grace. `network status` reports `tcpPunch.running`
 and its last error. Client status reports `ConnectedTcpPunch` only after authorization.
 
@@ -391,7 +391,7 @@ cargo build --manifest-path server/Cargo.toml
 # Use the actual physical IPv4 and absolute repository/binary paths.
 sudo python3 /absolute/ambra/scripts/tcp-punch-bind.py 192.0.2.10 \
   /usr/bin/env AMBRA_DISABLE_PORT_MAPPING=1 \
-  /absolute/ambra/server/target/debug/ambra-server serve
+  /absolute/ambra/server/target/debug/ambra serve
 ```
 
 Do not install the launcher setuid, change host firewall protections, or run the
@@ -417,14 +417,14 @@ relay_capabilities wss://relay.nostr.net
 # The real server must already be running in isolated storage.
 # Enrollment uses an existing pinned encrypted path and owner approval.
 tcp_punch_probe enroll /private/client-profile SERVER_ED_KEY ENROLL_ADDRESS:SECURE_PORT
-ambra-server pair approve CODE
+ambra approve CODE
 
 # Run mode has no LAN/public/DHT/pwnat winner available and asserts TcpPunch.
 RUST_LOG=ambra_net=debug tcp_punch_probe run /private/client-profile SERVER_ED_KEY 5
 ```
 
 The examples above denote built executables under
-`crates/ambra-net/target/debug/examples/`. Run `pair approve` on the server with the
+`crates/ambra-net/target/debug/examples/`. Run `ambra approve` on the server with the
 same isolated storage environment as the serving process. `tcp_punch_probe` keeps
 its token mode 0600, never prints it, uploads an 8 MiB synthetic WAV, checks every
 returned byte, checks ranges and concurrent `/api/session` requests, then closes

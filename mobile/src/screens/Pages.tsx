@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { ActivityIndicator, Animated, RefreshControl, StyleSheet, Text, View, useAnimatedValue, ScrollView } from "react-native";
+import { useContext, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { ActivityIndicator, Animated, RefreshControl, StyleSheet, Text, View, useAnimatedValue, ScrollView, type FlatList } from "react-native";
 import type { AlbumInfo, CatalogAlbum, CatalogArtist } from "../../../desktop/src/api/server";
 import type { Track } from "../../../desktop/src/types/music";
 import { musicProviderName } from "../../../desktop/src/utils/musicProviderName";
@@ -11,18 +11,20 @@ import { Icon, type IconName } from "../Icons";
 import {
   albumInfo, albumTracks, artistAlbums, artistProfile, createPlaylist, deletePlaylist, deleteServicePlaylist, discover, duplicatePlaylist,
   libraryAlbums, libraryArtists, librarySnapshot, playlistSongs, providerRecommendations, recommendationArtwork, recommendationMix, refreshLibrary, removeFromLibrary,
-  removeFromPlaylist, removeFromServicePlaylist, renamePlaylist, renameServicePlaylist, reorderLibrary, setServicePlaylistCover, reorderPlaylist, servicePlaylistContents, useLibrary,
+  removeFromPlaylist, removeFromServicePlaylist, renamePlaylist, renameServicePlaylist, reorderLibrary, reorderPlaylists, setServicePlaylistCover, reorderPlaylist, servicePlaylistContents, useLibrary,
   type ArtistProfile, type Discover, type ProviderRecommendations, type RecommendationMix, type ServicePlaylistContents,
 } from "../library";
 import { CompactBar, PageHeader, reason, showToast, useFrontPageScroll, useNavigation, useRun, type Route } from "../navigation";
 import { playEntries } from "../queueModel";
 import { services, type Service } from "../servicePreferences";
-import { openMenu, type MenuAction } from "../shell/ContextMenu";
+import { openMenu, type Lifted, type MenuAction } from "../shell/ContextMenu";
 import { Segmented } from "../shell/Segmented";
 import { PromptSheet, openAlbumCredits, openDownloadSheet } from "../Sheets";
 import { artistBiography } from "../../../desktop/src/utils/artistBiography";
 import { colors, fonts, radius, textSize } from "../theme";
-import { Touchable, anchorOf, type Anchor } from "../Touchable";
+import { ReorderRow, moved, useOptimisticOrder, useReorder, type RowReorder } from "../reorder";
+import { PressShown } from "../TrackRow";
+import { Touchable, type Frame } from "../Touchable";
 import { useTrackMenus } from "../TrackMenus";
 import { ListScrollbar, useScrollFrame } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -339,10 +341,9 @@ export function DownloadsScreen({ collection: collectionKey }: { collection?: st
   />;
 }
 
-function Row({ title, detail, icon, art, onPress, onLongPress }: { title: string; detail?: string; icon?: IconName; art?: React.ReactNode; onPress(): void; onLongPress?(anchor: Anchor): void }) {
+function Row({ title, detail, icon, art, onPress }: { title: string; detail?: string; icon?: IconName; art?: React.ReactNode; onPress(): void }) {
   return (
-    <Touchable accessibilityRole="button" accessibilityLabel={[title, detail].filter(Boolean).join(", ")} accessibilityHint={onLongPress ? "Hold for options." : undefined} highlight haptic="select" scale={0.98} onPress={onPress}
-      onLongPress={onLongPress && (event => onLongPress(anchorOf(event)))} style={styles.row}>
+    <Touchable accessibilityRole="button" accessibilityLabel={[title, detail].filter(Boolean).join(", ")} highlight haptic="select" scale={0.98} onPress={onPress} style={styles.row}>
       {art ?? (icon && <View style={styles.rowIcon}><Icon name={icon} size={18} color={colors.secondary} /></View>)}
       <View style={styles.rowText}>
         <Text style={styles.rowTitle} numberOfLines={1}>{title}</Text>
@@ -351,6 +352,57 @@ function Row({ title, detail, icon, art, onPress, onLongPress }: { title: string
       <Icon name="back" rotation={180} size={12} color={colors.faint} />
     </Touchable>
   );
+}
+
+/** A playlist as one line of a group: its art, name and where it leads. */
+type PlaylistEntry = { key: string; id: string; name: string; detail: string; art: React.ReactNode; provider?: Service; editable: boolean };
+function PlaylistLine({ entry }: { entry: PlaylistEntry }) {
+  return <View style={styles.playlistLine}>
+    {entry.art}
+    <View style={styles.rowText}>
+      <Text style={styles.rowTitle} numberOfLines={1}>{entry.name}</Text>
+      <Text style={styles.rowDetail} numberOfLines={1}>{entry.detail}</Text>
+    </View>
+    <Icon name="back" rotation={180} size={12} color={colors.faint} />
+  </View>;
+}
+
+function PlaylistRow({ entry, index, reorder, onPress, onMenu }: { entry: PlaylistEntry; index: number; reorder: RowReorder; onPress(): void; onMenu(entry: PlaylistEntry, frame: Frame): void }) {
+  return <ReorderRow index={index} reorder={reorder} onHold={(_, frame) => onMenu(entry, frame)}>
+    <PlaylistTouch entry={entry} onPress={onPress} />
+  </ReorderRow>;
+}
+/** Inside its ReorderRow, so the row hears when the touch shows as a press (its hold's highlight starts then). */
+function PlaylistTouch({ entry, onPress }: { entry: PlaylistEntry; onPress(): void }) {
+  const pressShown = useContext(PressShown);
+  return <Touchable accessibilityRole="button" accessibilityLabel={`${entry.name}, ${entry.detail}`} accessibilityHint="Hold for options, or drag to reorder." highlight bleed scale={1} haptic="select"
+    onPressIn={() => pressShown?.()} onPress={onPress} style={styles.playlistTouch}>
+    <PlaylistLine entry={entry} />
+  </Touchable>;
+}
+
+/** One group of playlists, held and dragged into the order every device shares (desktop's sidebar). */
+function PlaylistGroup({ group, entries, push, menu, onDragging }: { group: "ambra" | Service; entries: PlaylistEntry[]; push(route: Route): void; menu: ReturnType<typeof usePlaylistMenu>; onDragging(dragging: boolean): void }) {
+  const [shown, setPending] = useOptimisticOrder(entries, entry => entry.key);
+  const list = useRef<FlatList<unknown>>(null);
+  const reorder = useReorder({
+    list, data: shown, count: shown.length, scrolls: false,
+    onMove: (from, to) => {
+      const next = moved(shown.map(entry => entry.key), from, to);
+      setPending(next);
+      void reorderPlaylists(group, next).catch(failure => showToast(reason(failure, "Couldn't save the playlist order."), true));
+    },
+    renderLifted: index => shown[index] ? <PlaylistLine entry={shown[index]} /> : null,
+  });
+  const { from, to, controller, ripple, dragging } = reorder;
+  const rowReorder = useMemo(() => ({ from, to, controller, ripple }), [from, to, controller, ripple]);
+  useEffect(() => { onDragging(dragging !== null); }, [dragging, onDragging]);
+  const open = (entry: PlaylistEntry, frame: Frame) => menu.open({ id: entry.id, name: entry.name, provider: entry.provider, editable: entry.editable }, { frame, node: <PlaylistLine entry={entry} />, follow: true });
+  return <View {...reorder.containerProps} style={styles.playlists}>
+    {shown.map((entry, index) => <PlaylistRow key={entry.key} entry={entry} index={index} reorder={rowReorder} onMenu={open}
+      onPress={() => push(entry.provider ? { kind: "playlist", id: entry.id, provider: entry.provider, name: entry.name } : { kind: "playlist", id: entry.id, name: entry.name })} />)}
+    {reorder.overlay}
+  </View>;
 }
 
 function RoundButton({ icon, label, onPress }: { icon: IconName; label: string; onPress(): void }) {
@@ -364,12 +416,12 @@ type PlaylistTarget = { id: string; name: string; provider?: Service; editable: 
  */
 function usePlaylistMenu() {
   const [prompt, setPrompt] = useState<Omit<Parameters<typeof PromptSheet>[0], "onClose"> | null>(null);
-  const open = (playlist: PlaylistTarget, anchor: Anchor) => {
+  const open = (playlist: PlaylistTarget, lifted: Lifted) => {
     if (offlineActive()) return;
     const { id, name, provider, editable } = playlist;
     const ambra = provider ? undefined : librarySnapshot().playlists.find(item => item.id === id);
     const tracks = ambra ? playlistSongs(ambra) : [];
-    openMenu({ anchor, title: name, subtitle: provider ? musicProviderName(provider) : "AMBRA playlist", actions: [
+    openMenu({ lifted, title: name, subtitle: provider ? musicProviderName(provider) : "AMBRA playlist", actions: [
       ...(editable ? [{ label: "Rename Playlist", icon: "edit" as const, run: () => setPrompt({ title: "Rename playlist", initial: name, confirmLabel: "Save",
         onSubmit: (value: string) => (provider ? renameServicePlaylist(provider, id, value).then(refreshLibrary) : renamePlaylist(id, value)) }) }] : []),
       ...(ambra ? [
@@ -397,12 +449,14 @@ export function LibraryScreen() {
   const [prompt, setPrompt] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
+  /** A playlist is held up and being dragged: the page doesn't scroll under it. */
+  const [dragging, setDragging] = useState(false);
   const offline = offlineActive();
   const artists = useMemo(() => libraryArtists(library.tracks).length, [library.tracks]);
   const albums = useMemo(() => libraryAlbums(library.tracks).length, [library.tracks]);
   const covers = (trackIds: string[]) => trackIds.map(id => library.playlistTracks.get(id) ?? library.tracks.find(track => track.globalId === id)).map(track => thumbnailArtwork(track)).filter((url): url is string => !!url).slice(0, 4);
   return <View style={styles.screen}>
-    <Animated.ScrollView ref={list} scrollsToTop={front} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
+    <Animated.ScrollView ref={list} scrollsToTop={front} scrollEnabled={!dragging} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
       onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void refreshLibrary().finally(() => setRefreshing(false)); }} tintColor={colors.text} colors={[colors.text]} progressBackgroundColor={colors.raised} />}>
       <PageHeader title="Library" scroll={scroll}
@@ -432,16 +486,14 @@ export function LibraryScreen() {
       {!offline && <>
         <Text style={styles.group}>Playlists</Text>
         {library.loading && !library.loadedAt && <ActivityIndicator color={colors.muted} style={styles.loading} />}
-        {library.playlists.map(playlist => <Row key={playlist.id} title={playlist.name} detail={`AMBRA · ${songs(playlist.trackIds.length)}`}
-          art={<CardArt image={playlist.artwork?.[0] ?? null} images={covers(playlist.trackIds)} size={48} />}
-          onPress={() => push({ kind: "playlist", id: playlist.id, name: playlist.name })}
-          onLongPress={anchor => playlistMenu.open({ id: playlist.id, name: playlist.name, editable: true }, anchor)} />)}
+        <PlaylistGroup group="ambra" push={push} menu={playlistMenu} onDragging={setDragging}
+          entries={library.playlists.map(playlist => ({ key: playlist.id, id: playlist.id, name: playlist.name, detail: `AMBRA · ${songs(playlist.trackIds.length)}`, editable: true,
+            art: <CardArt image={playlist.artwork?.[0] ?? null} images={covers(playlist.trackIds)} size={48} /> }))} />
         {services.map(service => library.servicePlaylists[service].length > 0 && <View key={service}>
           <Text style={styles.group}>{musicProviderName(service)}</Text>
-          {library.servicePlaylists[service].map(playlist => <Row key={playlist.id} title={playlist.name} detail={songs(playlist.trackCount)}
-            art={<CardArt image={null} images={playlist.artwork?.map(url => playlistArtwork(service, url))} size={48} icon={service} />}
-            onPress={() => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name })}
-            onLongPress={anchor => playlistMenu.open({ id: playlist.id, name: playlist.name, provider: service, editable: playlist.editable }, anchor)} />)}
+          <PlaylistGroup group={service} push={push} menu={playlistMenu} onDragging={setDragging}
+            entries={library.servicePlaylists[service].map(playlist => ({ key: `service:${service}:${playlist.id}`, id: playlist.id, name: playlist.name, detail: songs(playlist.trackCount), provider: service, editable: playlist.editable,
+              art: <CardArt image={null} images={playlist.artwork?.map(url => playlistArtwork(service, url))} size={48} icon={service} /> }))} />
         </View>)}
       </>}
     </Animated.ScrollView>
@@ -513,7 +565,7 @@ export function HomeScreen() {
   const trackCards = (tracks: Track[], id: string): Card[] => tracks.map((track, index) => ({
     key: track.globalId, title: track.name, subtitle: track.artist, image: thumbnailArtwork(track),
     onPress: () => run(() => changeQueue(queue => playEntries(queue, entriesFor(tracks, id).slice(index), tracks), true)),
-    onLongPress: anchor => openPlayback(index, entriesFor(tracks, id), tracks, anchor),
+    onLongPress: lift => openPlayback(index, entriesFor(tracks, id), tracks, lift),
   }));
   const ordered = useMemo(() => [...library.history].sort((a, b) => b.lastPlayedAt - a.lastPlayedAt), [library.history]);
   // Desktop's split: the last month, and older songs worth coming back to.
@@ -535,9 +587,9 @@ export function HomeScreen() {
             <CardRow title="Recently Played" cards={trackCards(recent, "recent")} />
             <CardRow title="Your Playlists" cards={[
               ...library.playlists.map(playlist => ({ key: playlist.id, title: playlist.name, subtitle: songs(playlist.trackIds.length), image: playlist.artwork?.[0] ?? null, images: covers(playlist.trackIds), onPress: () => push({ kind: "playlist", id: playlist.id, name: playlist.name }),
-                onLongPress: (anchor: Anchor) => playlistMenu.open({ id: playlist.id, name: playlist.name, editable: true }, anchor) })),
+                onLongPress: (lift: Lifted) => playlistMenu.open({ id: playlist.id, name: playlist.name, editable: true }, lift) })),
               ...services.flatMap(service => library.servicePlaylists[service].map(playlist => ({ key: `${service}:${playlist.id}`, title: playlist.name, subtitle: musicProviderName(service), image: null, images: playlist.artwork?.map(url => playlistArtwork(service, url)), icon: service, onPress: () => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name }),
-                onLongPress: (anchor: Anchor) => playlistMenu.open({ id: playlist.id, name: playlist.name, provider: service, editable: playlist.editable }, anchor) }))),
+                onLongPress: (lift: Lifted) => playlistMenu.open({ id: playlist.id, name: playlist.name, provider: service, editable: playlist.editable }, lift) }))),
             ]} />
             {older.length > 0 && <CardRow title="Haven’t Played in a While" cards={trackCards(older, "older")} />}
             {(!found || found.tracks.length > 0) && <CardRow title="Discover" cards={trackCards(found?.tracks ?? [], "discover")} empty={discoverError ?? (found ? undefined : "Finding music for you…")} />}
@@ -561,6 +613,10 @@ const styles = StyleSheet.create({
   overviewCard: { flex: 1, borderRadius: radius.lg, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, backgroundColor: colors.raised, padding: 14, gap: 2 },
   overviewTitle: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.detail },
   overviewCount: { color: colors.text, fontFamily: fonts.serif, fontSize: 30, fontVariant: ["tabular-nums"] },
+  // Held rows' frame sits in from the phone's sides, as a song's does, so the lift looks the same.
+  playlists: { marginHorizontal: 12 },
+  playlistTouch: { height: 64 },
+  playlistLine: { flexDirection: "row", alignItems: "center", gap: 14, height: 64, paddingHorizontal: 8 },
   row: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 64, paddingHorizontal: 20, paddingVertical: 8 },
   rowIcon: { width: 48, height: 48, borderRadius: radius.md, borderCurve: "continuous", alignItems: "center", justifyContent: "center", backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   rowText: { flex: 1, gap: 3 },

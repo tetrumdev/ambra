@@ -82,7 +82,7 @@ function JoinFlow({ server, onCancel, onConnected }: { server: { name: string; a
   return <div className="serverJoin" role="status">
     {error ? <p className="settingsError">{error}</p> : pairing ? <>
       <p>Approve this device on <strong>{pairing.serverName}</strong> using its server CLI:</p>
-      <code className="serverJoinCommand">ambra-server pair approve {pairing.code}</code>
+      <code className="serverJoinCommand">ambra approve {pairing.code}</code>
       <p className="serverJoinCode" aria-label={`Code ${pairing.code}`}>{pairing.code.slice(0, 3)} {pairing.code.slice(3)}</p>
       <p className="settingsMuted">Waiting for approval. Your local library and playlists stay on this device.</p>
     </> : <p className="settingsMuted">Asking {server.name}…</p>}
@@ -321,12 +321,12 @@ function ServerCommandInstall() {
   return <div className="settingsGroup">
     <SettingRow label="Run a server on this computer"
       hint={command.installed ? `Installed at ${command.path}` : undefined}
-      help="Downloads the ambra-server command for this computer and adds it to your PATH.">
+      help="Downloads the ambra command for this computer and adds it to your PATH.">
       <button type="button" className="uiButton" disabled={installing} onClick={() => void install()}>
         {installing ? "Downloading…" : command.installed ? "Update" : "Download"}
       </button>
     </SettingRow>
-    {done && <p className="settingsMuted" role="status">Installed. Open a new terminal and run <code>ambra-server start</code>.</p>}
+    {done && <p className="settingsMuted" role="status">Installed. Open a new terminal and run <code>ambra start</code>.</p>}
     {error && <p className="settingsError" role="alert">{error}</p>}
   </div>;
 }

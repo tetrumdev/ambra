@@ -150,7 +150,7 @@ impl Route {
                         found = Some(device);
                     }
                 }
-                found.ok_or_else(|| unavailable("Optional VB-CABLE driver is missing or inactive. Run `ambra-server spotify soloist driver setup` on this server; Spotify continues at High without it."))
+                found.ok_or_else(|| unavailable("Optional VB-CABLE driver is missing or inactive. Run `ambra spotify soloist driver setup` on this server; Spotify continues at High without it."))
             };
             let render = find(eRender, "CABLE Input (")?;
             let capture = find(eCapture, "CABLE Output (")?;
@@ -184,7 +184,7 @@ impl Route {
                     .as_bool()
             {
                 return Err(unavailable(
-                    "VB-CABLE has Listen to this device enabled. Run `ambra-server spotify soloist driver setup` to configure a silent server route.",
+                    "VB-CABLE has Listen to this device enabled. Run `ambra spotify soloist driver setup` to configure a silent server route.",
                 ));
             }
             let client: IAudioClient = self
@@ -213,7 +213,7 @@ impl Route {
             CoTaskMemFree(Some(format.cast()));
             if !valid {
                 return Err(unavailable(
-                    "VB-CABLE needs 44,100 Hz stereo with at least 24-bit precision. Run `ambra-server spotify soloist driver setup`; Ambra will not silently resample.",
+                    "VB-CABLE needs 44,100 Hz stereo with at least 24-bit precision. Run `ambra spotify soloist driver setup`; Ambra will not silently resample.",
                 ));
             }
             Ok(())

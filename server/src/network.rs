@@ -1,7 +1,7 @@
 //! Sharing the server with other devices: pairing clients, and the settings the CLI changes.
 //!
 //! A client on another device asks to pair and is shown a six-digit code; someone at the
-//! server approves that code (`ambra-server pair approve`, or the app on the server machine),
+//! server approves that code (`ambra approve`, or the app on the server machine),
 //! and the client then receives a token it sends with every request. Requests from the server
 //! machine itself are trusted, so that machine's app and the CLI need no token.
 
@@ -525,7 +525,7 @@ async fn revoke(State(network): State<SharedNetwork>, Json(body): Json<ClientBod
                 Ok(())
             }
             _ => Err(format!(
-                "Several devices are called \"{wanted}\"; use its ID from `pair list`"
+                "Several devices are called \"{wanted}\". Use the ID shown by `ambra list`."
             )),
         }
     });
