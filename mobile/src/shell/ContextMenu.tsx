@@ -1,25 +1,33 @@
-import { createContext, useCallback, useEffect, useSyncExternalStore, type ReactNode } from "react";
-import { StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import Animated, { FadeInDown, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming } from "react-native-reanimated";
+import { cloneElement, createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactElement, type ReactNode } from "react";
+import { StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
+import Animated, { Easing, FadeInDown, makeMutable, type SharedValue, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { scheduleOnRN } from "react-native-worklets";
 import { Artwork } from "../Artwork";
+import { LAND_MS, RIPPLE_MS, rippleScale } from "../ripple";
 import type { Track } from "../client";
 import { Icon, type IconName } from "../Icons";
-import { Sheet, SheetScrollView, type SheetMotion } from "../Sheet";
+import { Sheet, SheetScrollView, useTrail, type SheetMotion } from "../Sheet";
 import { colors, fill, fonts, radius, space, springs, textSize } from "../theme";
-import { Touchable, type Anchor, type Frame } from "../Touchable";
-import { morphY, useFluid } from "./fluid";
+import { Touchable, type Anchor, type Frame, type RowLeave } from "../Touchable";
+import { morphY, squash, squish, useFluid } from "./fluid";
 
 export type MenuAction = {
-  label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => void; section?: boolean;
+  label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => unknown; section?: boolean;
+  /** Takes the song out of the list it was opened from: its row flies off once the menu has gone. */
+  removes?: boolean;
   /** The main thing to do: a full-width button above everything else. */
   primary?: boolean;
 };
+/** An item picked up out of its list: where it sits, a copy of it to float, and for a card its art (the part that casts the shadow). */
+/** How far a held card's sticker (its lifted box, and the highlight that becomes it) reaches past the card. */
+export const STICKER_PAD = 10;
+export type Lifted = { frame: Frame; node: ReactNode; art?: { height: number; radius: number }; /** The copy jiggles as it is picked up (the item wasn't lifted by a drag first). */ pickup?: boolean; /** Floats just above the menu wherever it was held, rather than only rising out of the menu's way. */ follow?: boolean };
 export type MenuRequest = {
   /** Where the finger was; the menu grows out of that point. Centered when missing. */
   anchor?: Anchor;
   /** A row lifted above the dimmed screen, with the menu beside it (a held song). */
-  lifted?: { frame: Frame; node: ReactNode };
+  lifted?: Lifted;
   track?: Track;
   title?: string;
   subtitle?: string;
@@ -70,6 +78,46 @@ export function useLiftSource() {
  * step out of the list while its lifted copy floats above the menu.
  */
 export const LiftMark = createContext<((frame: Frame) => Frame) | null>(null);
+/** Where a row inside a ReorderRow leaves how to take it away, for menus its hold opens. */
+export const RowRemoval = createContext<{ current: RowLeave | null } | null>(null);
+/**
+ * Wraps a card or row that opens a menu when held: it is picked up out of its spot (`copy` floats
+ * above the dimmed screen with the menu beside it) and hides while its copy is up. Its child is
+ * the Touchable, which is given the hold (and none when the item has no menu).
+ */
+export function LiftHold({ copy, art, onHold, style, behind, charge, holdRef, children }: {
+  copy: () => ReactNode;
+  art?: Lifted["art"];
+  onHold?: (lift: Lifted) => void;
+  style?: StyleProp<ViewStyle>;
+  /** Drawn behind the item and hidden with it (its hold highlight). */
+  behind?: ReactNode;
+  /** The hold highlight's build, cleared once the copy has taken the item's place, unseen. */
+  charge?: SharedValue<number>;
+  /** Where it leaves its hold, for picking it up some other way than its Touchable's long press. */
+  holdRef?: { current: (() => void) | null };
+  children: ReactElement<{ onLongPress?: () => void; restKey?: number }>;
+}) {
+  const [view, setView] = useState<ComponentRef<typeof Animated.View> | null>(null);
+  const { hidden, mark } = useLiftSource();
+  // Set back down by its menu, it sinks with its copy and springs back, as a dropped row does (see LiftedRow's `ripple`).
+  const rippleAt = useSharedValue(-1);
+  const rippleClock = useSharedValue(RIPPLE_MS);
+  const place = useSharedValue(0);
+  // Never fully transparent (as ReorderRow): iOS drops a fully hidden view's drawing, and its image and text come back
+  // redrawn coarse for a frame as it shows again. At 2% it's invisible under its copy.
+  const fade = useAnimatedStyle(() => ({ opacity: hidden.get() ? 0.02 : 1, transform: [{ scale: rippleScale(0, rippleAt.get(), rippleClock.get()) }] }));
+  // Under its floating copy it goes straight back to rest (charge, and its Touchable's held size), so it never shows mid-spring.
+  const [rests, setRests] = useState(0);
+  useAnimatedReaction(() => hidden.get(), (now, before) => {
+    if (!now || before) return;
+    if (charge) charge.set(0);
+    scheduleOnRN(setRests, Date.now());
+  });
+  const hold = useCallback(() => view?.measureInWindow((x, y, width, height) => onHold?.({ frame: { ...mark({ x, y, width, height, raised: true }), ripple: { at: rippleAt, clock: rippleClock, index: place } }, node: copy(), art, pickup: true, follow: true })), [view, onHold, mark, copy, art, rippleAt, rippleClock, place]);
+  useLayoutEffect(() => { if (holdRef) holdRef.current = onHold ? hold : null; });
+  return <Animated.View ref={setView} collapsable={false} style={[style, fade]}>{behind}{cloneElement(children, { onLongPress: onHold ? hold : undefined, restKey: rests })}</Animated.View>;
+}
 export const menuOpen = () => current !== null;
 export function subscribeMenu(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 
@@ -89,10 +137,13 @@ function MenuSheet({ request, onClosed }: { request: MenuRequest; onClosed: () =
   const title = track?.name ?? request.title;
   const subtitle = track ? [track.artist, track.album].filter(Boolean).join("  ·  ") : request.subtitle;
   const { lifted } = request;
+  /** A removal chosen from a lifted row: the row goes once the menu has set it back in its place. */
+  const removal = useRef<MenuAction | null>(null);
+  const leave = lifted?.frame.leave;
   return (
     // A held song floats above its menu, so it is the heading; the sheet keeps room for it.
-    <Sheet label={title ? `Options for ${title}` : "Options"} onClose={onClosed} recede={!lifted}
-      behind={lifted ? motion => <LiftedRow frame={lifted.frame} motion={motion}>{lifted.node}</LiftedRow> : undefined}
+    <Sheet label={title ? `Options for ${title}` : "Options"} onClose={() => { onClosed(); if (removal.current && leave) leave(removal.current.run); }} recede={!lifted}
+      behind={lifted ? motion => <LiftedRow frame={lifted.frame} art={lifted.art} follow={lifted.follow} pickup={lifted.pickup} motion={motion}>{lifted.node}</LiftedRow> : undefined}
       reserve={lifted ? lifted.frame.height + space.lg + space.sm : 0}
       grip={!lifted && title ? <View style={styles.heading}>
         {track ? <Artwork track={track} size={56} /> : null}
@@ -101,7 +152,7 @@ function MenuSheet({ request, onClosed }: { request: MenuRequest; onClosed: () =
           {subtitle ? <Text numberOfLines={1} style={styles.subtitle}>{subtitle}</Text> : null}
         </View>
       </View> : undefined}>
-      {close => <MenuOptions actions={request.actions} close={close} />}
+      {close => <MenuOptions actions={request.actions} close={close} onRemove={leave ? action => { removal.current = action; } : undefined} />}
     </Sheet>
   );
 }
@@ -111,7 +162,7 @@ function MenuSheet({ request, onClosed }: { request: MenuRequest; onClosed: () =
  * far enough to stay clear of the menu, and sinks back into its slot as the menu goes. It moves
  * with the sheet, so dragging the menu down sets it down by the same amount.
  */
-function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMotion; children: ReactNode }) {
+function LiftedRow({ frame, art, follow, pickup, motion, children }: { frame: Frame; art?: Lifted["art"]; follow?: boolean; pickup?: boolean; motion: SheetMotion; children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const { height: screen } = useWindowDimensions();
   const rise = useDerivedValue(() => {
@@ -140,23 +191,58 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
    * row (no scale, inset, fill or sway) before the row takes over, so the two never show doubled.
    */
   const raised = useDerivedValue(() => Math.min(1, Math.max(0, (lift.get() - HANDOFF) / (SETTLE - HANDOFF))));
+  /** How far the copy has gone from its slot to its place above the menu (0 to 1). */
+  const travel = useDerivedValue(() => Math.min(1, Math.max(0, (rise.get() - SETTLE) / (1 - SETTLE))));
   const top = useDerivedValue(() => {
     const h = motion.height.get();
     // Until the sheet has measured itself, stay put rather than aim for the wrong place.
     if (h >= screen) return frame.y;
-    const clear = Math.max(insets.top + space.sm, Math.min(frame.y, screen - h - frame.height - space.lg));
+    // A card's sticker reaches past it, so it keeps that much more room above the menu.
+    const above = screen - h - frame.height - space.lg - (art ? STICKER_PAD : 0);
+    const clear = Math.max(insets.top + space.sm, follow ? above : Math.min(frame.y, above));
     // Back on its row by the time the row shows again (`covering`), so the frames where both show
     // have them in the same place rather than the copy still a few points above.
-    return frame.y + (clear - frame.y) * Math.min(1, Math.max(0, (rise.get() - SETTLE) / (1 - SETTLE)));
+    return frame.y + (clear - frame.y) * travel.get();
   });
   // Carried up and set down, it gives with its motion as the dragged row does (reorder.tsx).
   const speed = useFluid(top);
+  // Picked up off the page it draws up and wobbles; set back down it spreads into its slot.
+  const give = useSharedValue(0);
+  useAnimatedReaction(() => raised.get() > 0.5, (up, before) => {
+    if (before !== null && up !== before) {
+      squish(give, up ? -1 : 1);
+    }
+    else if (before === null && up && (!frame.raised || pickup)) squish(give, -1);
+  });
   // The row steps out a little after its copy appears and back a little before it goes: the row
   // can lag its copy by a frame, so both show for a moment rather than neither (a black flicker).
   // Below `HANDOFF` the copy looks exactly like the row (`raised` is 0), so the overlap can't be seen.
   const live = useDerivedValue(() => lift.get() > 0.004 && !handedOff.get());
   const covering = useDerivedValue(() => lift.get() > HANDOFF && !handedOff.get());
-  useAnimatedReaction(() => [top.get(), covering.get()] as const, ([at, floating]) => {
+  /**
+   * Set down as a dropped card is: the list's ripple starts as the copy reaches the row, the copy
+   * sinking with it, and the row takes over only once both have sunk alike (LAND_MS in), so the
+   * swap happens with nothing changing under it.
+   */
+  const ripple = frame.ripple;
+  const holding = useSharedValue(0);
+  useAnimatedReaction(() => covering.get(), (shown, before) => {
+    if (!before || shown || handedOff.get() || !ripple) return;
+    ripple.at.set(ripple.index.get());
+    ripple.clock.set(0);
+    ripple.clock.set(withTiming(RIPPLE_MS, { duration: RIPPLE_MS, easing: Easing.linear }));
+    holding.set(1);
+    holding.set(withDelay(LAND_MS, withTiming(0, { duration: 0 })));
+  });
+  const floating = useDerivedValue(() => covering.get() || holding.get() > 0);
+  /** The copy stays a couple of frames after handing back, exactly over the row, which shows a frame after its token clears. */
+  const tail = useSharedValue(0);
+  useAnimatedReaction(() => floating.get(), (on, before) => {
+    if (!before || on || handedOff.get()) return;
+    tail.set(1);
+    requestAnimationFrame(() => requestAnimationFrame(() => tail.set(0)));
+  });
+  useAnimatedReaction(() => [top.get(), floating.get()] as const, ([at, floating]) => {
     floatTop.set(at);
     floatToken.set(floating ? frame.token ?? 0 : 0);
   });
@@ -164,27 +250,33 @@ function LiftedRow({ frame, motion, children }: { frame: Frame; motion: SheetMot
   const outer = useAnimatedStyle(() => {
     const l = raised.get();
     return {
-      opacity: live.get() ? 1 : 0,
-      left: frame.x + 10 * l,
-      width: frame.width - 20 * l,
-      borderRadius: radius.md * l,
+      // The copy shows exactly while the row is hidden for it: both read the one token, so they
+      // swap in the same frame and are never drawn together. A row with no token goes by the lift.
+      opacity: frame.token ? (floatToken.get() === frame.token || tail.get() ? 1 : 0) : live.get() ? 1 : 0,
+      // A card keeps its width; its box is the sticker below, reaching `STICKER_PAD` past it.
+      // A card (which can sit anywhere along a row, even half off screen) glides over to the menu's own edge as it rises.
+      left: art ? frame.x + (space.lg + STICKER_PAD - frame.x) * travel.get() : frame.x + 10 * l,
+      width: frame.width - (art ? 0 : 20 * l),
+      borderRadius: art ? 0 : radius.md * l,
       // Matches the carried row (reorder.tsx GROW and shadow), so either can take over from the other.
-      transform: [{ translateY: top.get() }, { scale: 1 + 0.06 * l }, ...morphY(speed.get(), 0.35 * l)],
-      shadowOpacity: 0.8 * l,
-      elevation: Math.round(20 * l),
+      transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * l) * (ripple && (holding.get() > 0 || tail.get()) ? rippleScale(0, 0, ripple.clock.get()) : 1) }, ...morphY(speed.get(), 0.35 * l), ...squash(give.get() * l)],
+      shadowOpacity: art ? 0 : 0.8 * l,
+      elevation: art ? 0 : Math.round(20 * l),
       // The card's fill sets down with it, so the row it hands back to never pops out of a box.
       // Rounded: a tiny `l` prints as 1.2e-7, which isn't a valid color and crashes the native side.
       // Opaque for as long as it's away from its slot; it fades only while settling in place.
-      backgroundColor: `rgba(18, 18, 18, ${Math.round(1000 * l) / 1000})`,
+      backgroundColor: art ? "transparent" : `rgba(18, 18, 18, ${Math.round(1000 * l) / 1000})`,
     };
   });
-  const card = useAnimatedStyle(() => ({ borderRadius: radius.md * raised.get(), borderColor: `rgba(255, 255, 255, ${Math.round(140 * raised.get()) / 1000})` }));
+  const card = useAnimatedStyle(() => art ? {} : ({ borderRadius: radius.md * raised.get(), borderColor: `rgba(255, 255, 255, ${Math.round(140 * raised.get()) / 1000})` }));
   const wash = useAnimatedStyle(() => ({ opacity: raised.get() }));
+  const sticker = useAnimatedStyle(() => ({ opacity: raised.get(), shadowOpacity: 0.8 * raised.get(), elevation: Math.round(20 * raised.get()) }));
   return (
     <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[styles.lifted, { height: frame.height }, outer]}>
-      <Animated.View style={[styles.liftedCard, card]}>
+      {art && <Animated.View style={[styles.sticker, { borderRadius: art.radius + STICKER_PAD }, sticker]}><View style={[StyleSheet.absoluteFill, styles.liftedWash, { borderRadius: art.radius + STICKER_PAD }]} /></Animated.View>}
+      <Animated.View style={[styles.liftedCard, art && styles.liftedArt, card]}>
         {children}
-        <Animated.View style={[StyleSheet.absoluteFill, styles.liftedWash, wash]} />
+        {!art && <Animated.View style={[StyleSheet.absoluteFill, styles.liftedWash, wash]} />}
       </Animated.View>
     </Animated.View>
   );
@@ -227,25 +319,34 @@ function blocks(actions: MenuAction[]): Block[] {
   return out;
 }
 
-function MenuOptions({ actions, close }: { actions: MenuAction[]; close: () => void }) {
+function MenuOptions({ actions, close, onRemove }: { actions: MenuAction[]; close: () => void; onRemove?: (action: MenuAction) => void }) {
   useEffect(() => {
     dismiss = () => close();
     return () => { dismiss = null; };
   }, [close]);
   // The choice runs as the sheet falls, so its result (a sheet, a page) arrives right after.
-  const choose = (action: MenuAction) => { close(); setTimeout(action.run, 90); };
+  const choose = (action: MenuAction) => {
+    if (action.removes && onRemove) { onRemove(action); close(); return; }
+    close();
+    setTimeout(action.run, 90);
+  };
   return (
     <SheetScrollView style={styles.options} contentContainerStyle={styles.blocks} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
       {/* Each block follows the sheet up a beat behind the last, so the menu settles rather than appears. */}
-      {blocks(actions).map((block, index) => <Animated.View key={index} entering={appear(index)} style={block.kind === "card" ? styles.card : styles.tiles}>
+      {blocks(actions).map((block, index) => <Trailing key={index} index={index}><Animated.View entering={appear(index)} style={block.kind === "card" ? styles.card : styles.tiles}>
         {block.kind === "hero"
           ? <MenuHero action={block.actions[0]} onPress={() => choose(block.actions[0])} />
           : block.kind === "tiles"
           ? block.actions.map((action, at) => <MenuTile key={action.label} action={action} wide={at === block.actions.length - 1 && block.actions.length % 2 === 1} onPress={() => choose(action)} />)
           : block.actions.map((action, at) => <MenuItem key={action.label} action={action} rule={at > 0} onPress={() => choose(action)} />)}
-      </Animated.View>)}
+      </Animated.View></Trailing>)}
     </SheetScrollView>
   );
+}
+
+/** A block of the menu, trailing the sheet's edge a little more than the one above it. */
+function Trailing({ index, children }: { index: number; children: ReactNode }) {
+  return <Animated.View style={useTrail(0.5 * (index + 1))}>{children}</Animated.View>;
 }
 
 /** The menu's main action, as the page's own Play button: a full-width pill in ink. */
@@ -286,7 +387,7 @@ function MenuTile({ action, wide, onPress }: { action: MenuAction; wide: boolean
   );
 }
 
-/** A row in a card: its icon, then its name, a hairline from the one above. */
+/** A row in a card: its icon, then its name, a centred hairline from the one above. */
 function MenuItem({ action, rule, onPress }: { action: MenuAction; rule: boolean; onPress: () => void }) {
   const tint = action.destructive ? colors.error : colors.text;
   return (
@@ -297,7 +398,8 @@ function MenuItem({ action, rule, onPress }: { action: MenuAction; rule: boolean
       // A long menu scrolls, so a press shows only once it isn't a scroll, as the app's rows do.
       highlight
       haptic={action.destructive ? "remove" : "select"}
-      scale={0.985}
+      // Not shrunk, so its light on press runs to the card's edges.
+      scale={1}
       onPress={onPress}
       style={styles.item}
     >
@@ -334,10 +436,14 @@ const styles = StyleSheet.create({
   card: { borderRadius: radius.lg + 2, borderCurve: "continuous", overflow: "hidden", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
   // Icon and name sit where the tiles' do, so every block lines up down the sheet.
   item: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 56, paddingHorizontal: INSET },
-  // From the name's edge, as a grouped list insets its separators.
-  rule: { position: "absolute", top: 0, left: INSET + MENU_ICON + 14, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: fill.hairline },
+  // Inset the same from both sides, so it sits centred in the card.
+  rule: { position: "absolute", top: 0, left: INSET, right: INSET, height: StyleSheet.hairlineWidth, backgroundColor: fill.hairline },
   label: { flex: 1, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "500" },
   lifted: { position: "absolute", top: 0, borderCurve: "continuous", shadowColor: colors.pure, shadowRadius: 32, shadowOffset: { width: 0, height: 18 } },
   liftedCard: { flex: 1, overflow: "hidden", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
+  // Black on black, so only a card's shadow shows (as Touchable's does while it is held).
+  // A held card's sticker: the lifted song's card (fill, edge, wash and shadow), around the art and its caption, for contrast.
+  sticker: { position: "absolute", top: -STICKER_PAD, left: -STICKER_PAD, right: -STICKER_PAD, bottom: -STICKER_PAD, backgroundColor: "rgb(18, 18, 18)", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255, 255, 255, 0.14)", shadowColor: colors.pure, shadowRadius: 32, shadowOffset: { width: 0, height: 18 } },
+  liftedArt: { overflow: "visible", borderWidth: 0 },
   liftedWash: { backgroundColor: fill.faint },
 });

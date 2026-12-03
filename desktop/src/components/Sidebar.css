@@ -384,3 +384,24 @@
     /* Gone at once as its copy lifts off, not faded under it. */
     transition: none;
 }
+
+.sidebarLibraryGroup > summary {
+    text-transform: uppercase;
+}
+
+/* Sets the playlists apart from the library without running edge to edge. */
+.sidebarDivider {
+    height: 0;
+    margin: 2px 24px 14px 0;
+    border: 0;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.sidebarHeading {
+    margin: 0 0 6px;
+    font-size: var(--text-caption);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+}

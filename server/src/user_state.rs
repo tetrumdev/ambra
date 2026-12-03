@@ -167,6 +167,10 @@ impl UserState {
                             if let Some(existing) = merged.iter_mut().find(|existing| existing["track"]["globalId"] == entry["track"]["globalId"]) {
                                 existing["playCount"] = json!(existing["playCount"].as_u64().unwrap_or(1) + entry["playCount"].as_u64().unwrap_or(1));
                                 existing["lastPlayedAt"] = json!(existing["lastPlayedAt"].as_u64().unwrap_or(0).max(entry["lastPlayedAt"].as_u64().unwrap_or(0)));
+                                let mut played_at: Vec<u64> = [&existing["playedAt"], &entry["playedAt"]].into_iter()
+                                    .filter_map(Value::as_array).flatten().filter_map(Value::as_u64).collect();
+                                played_at.sort_unstable();
+                                existing["playedAt"] = json!(played_at);
                             } else { merged.push(entry.clone()); }
                         }
                         merged.sort_by_key(|entry| std::cmp::Reverse(entry["lastPlayedAt"].as_u64().unwrap_or(0)));

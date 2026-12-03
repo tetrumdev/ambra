@@ -1,19 +1,24 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ComponentType, type ReactElement, type ReactNode, type RefObject } from "react";
 import { LinearGradient } from "expo-linear-gradient";
-import { StyleSheet, View, useWindowDimensions, type FlatList, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import MaskedView from "@react-native-masked-view/masked-view";
+import { StyleSheet, View, useWindowDimensions, type FlatList, type GestureResponderEvent, type ViewProps, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, { cancelAnimation, Easing, useAnimatedReaction, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { cancelAnimation, Easing, interpolate, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { colors, fill, haptic, radius, springs } from "./theme";
-import { HOLD_MS, PRESS_DELAY_MS, type Frame } from "./Touchable";
-import { morphY, useFluid } from "./shell/fluid";
-import { closeMenu, floatingToken, LiftMark, liftedTop, useLiftSource } from "./shell/ContextMenu";
-import { ROW_HEIGHT } from "./TrackRow";
+import { HOLD_MS, PRESS_DELAY_MS, type Frame, type RowLeave } from "./Touchable";
+import { morphY, squash, squish, useFluid } from "./shell/fluid";
+import { listMoving } from "./shell/scrolling";
+import { LAND_MS, RIPPLE_MS, rippleScale, SettleWash, WASH_RETURN_MS } from "./ripple";
+import { closeMenu, floatingToken, LiftMark, liftedTop, RowRemoval, useLiftSource } from "./shell/ContextMenu";
+import { PressShown, ROW_HEIGHT } from "./TrackRow";
 
 /** Rows are this tall (TrackRow), so a finger's position names the row under it. */
 export { ROW_HEIGHT };
 /** How close to an edge the finger has to be before the list scrolls by itself. */
 const EDGE = 72;
+/** How far a held row has to move before it counts as dragged, not held for its menu. */
+const MOVED = 10;
 const SCROLL_STEP = 14;
 /** A hold that moves less than this is a plain hold: it opens the menu instead. */
 const STILL = 8;
@@ -21,16 +26,15 @@ const STILL = 8;
 const DROP_TIMEOUT_MS = 4000;
 /** After a hold lifts a row, how long it waits for a drag before its menu opens over the screen. */
 const MENU_DELAY_MS = 260;
+/** The least the hold's highlight takes to draw in, however late the row shows its press. */
+const MIN_CHARGE_MS = 90;
 /** How far in a lifted row's card stands from its row's sides, and how much it grows. */
 const INSET = 10;
 const GROW = 0.06;
-/** The set-down ripple: how long it runs, and how far out (in rows) it reaches before it's gone. */
-const RIPPLE_MS = 1200;
-const RIPPLE_ROWS = 6;
-/** How long a dropped row takes to fly into its slot and shrink back: quick, so a drop feels instant. */
-const LAND_MS = 200;
-/** How far the dropped row sinks as it's set down, the ripple's depth at its centre. */
-const LAND_DIP = 0.02;
+/** How far past a held row (above and below) its highlight starts, before it draws in to the row. */
+const REACH = 26;
+/** How strong the haze is at its widest (the card it becomes is solid). */
+const HAZE = 0.9;
 
 
 type Controller = {
@@ -47,7 +51,12 @@ type Controller = {
 };
 
 /** What a row needs of its list's reorder; all of it stays the same for the list's life. */
-export type RowReorder = Pick<Reorder, "from" | "to" | "controller" | "ripple">;
+export type RowReorder = Pick<Reorder, "from" | "to" | "controller" | "ripple"> & {
+  /** How far the rows sit below their places, easing to 0: a song leaving the top lets them rise. */
+  settle?: SharedValue<number>;
+  /** A song just moved from `from` to `to` outside a drag (Play Next): `left` eases 1 to 0 as rows glide there. */
+  shift?: { moved: SharedValue<{ from: number; to: number }>; left: SharedValue<number> };
+};
 
 export type Reorder = {
   /** Which row is lifted, or null. */
@@ -75,13 +84,15 @@ export type Reorder = {
  * hold, the others slide out of its way, and the list scrolls when it nears an edge. A hold
  * let go without moving opens the song's menu, as before.
  */
-export function useReorder({ list, data, count, onMove, renderLifted }: {
+export function useReorder({ list, data, count, onMove, renderLifted, scrolls = true }: {
   list: RefObject<FlatList<never> | FlatList<unknown> | null>;
   /** The rows' data: a dropped row holds its new place until this changes to match. */
   data: unknown;
   count: number;
   onMove(from: number, to: number): void;
   renderLifted(index: number): ReactNode;
+  /** The list scrolls itself when a held row nears its edge; a short group inside a page that scrolls doesn't. */
+  scrolls?: boolean;
 }): Reorder {
   const from = useSharedValue(-1);
   const to = useSharedValue(-1);
@@ -89,6 +100,8 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
   /** Eases the lifted row from where the menu held it to under the finger. */
   const catchUp = useSharedValue(0);
   const lift = useSharedValue(0);
+  /** Picked up it draws up, set down it spreads, and wobbles back: see `squish`. */
+  const give = useSharedValue(0);
   const rippleAt = useSharedValue(-1);
   const rippleClock = useSharedValue(RIPPLE_MS);
   /** The row (in the list's new order) that the dropped card is still flying into, kept hidden until it lands, or −1. */
@@ -117,6 +130,8 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
   const rowsTop = useRef(0);
   const touch = useRef({ grab: 0, y: 0, index: -1 });
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const scrollArmed = useRef(false);
+  const heldAt = useRef(0);
   const latest = useRef({ count, onMove });
   useEffect(() => { latest.current = { count, onMove }; });
 
@@ -211,12 +226,17 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
           catchUp.set(withSpring(0, springs.lift));
         }
         lift.set(continued ? 1 : withSpring(1, springs.lift));
+        if (!continued) squish(give, -1);
         carding.set(1);
         setDragging(index);
         if (continued) haptic.drag();
-        // Near an edge the list scrolls under the finger, and the row under it follows.
+        // Near an edge the list scrolls under the finger, and the row under it follows; only once
+        // the row has been moved (no menu will open), so a row held still by the edge stays put.
         stopScrolling();
-        timer.current = setInterval(() => {
+        scrollArmed.current = continued;
+        heldAt.current = absoluteY;
+        if (scrolls) timer.current = setInterval(() => {
+          if (!scrollArmed.current) return;
           const y = touch.current.y - frame.current.top;
           const speed = y < EDGE ? -SCROLL_STEP * (1 - y / EDGE) : y > frame.current.height - EDGE ? SCROLL_STEP * (1 - (frame.current.height - y) / EDGE) : 0;
           if (!speed) return;
@@ -229,6 +249,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
       },
       move(absoluteY) {
         if (touch.current.index < 0) return;
+        if (Math.abs(absoluteY - heldAt.current) > MOVED) scrollArmed.current = true;
         touch.current.y = absoluteY;
         const before = liftedY.get() + catchUp.get();
         place();
@@ -270,6 +291,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
         const land = { duration: LAND_MS, easing: Easing.out(Easing.cubic) };
         catchUp.set(withTiming(0, land));
         lift.set(withTiming(0, land));
+        squish(give, 1);
         liftedY.set(withTiming(slot, land, done => { if (done) scheduleOnRN(landed); }));
       },
       cancel() { controller.current.end(false); },
@@ -286,7 +308,7 @@ export function useReorder({ list, data, count, onMove, renderLifted }: {
     return {
       // Gone with the row's return, not a render later, so the two never show at once.
       opacity: handed || !carding.get() ? 0 : 1,
-      transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: (1 + GROW * l) * (settling.get() ? rippleScale(rippleAt.get(), rippleAt.get(), rippleClock.get()) : 1) }, ...morphY(carried.get(), 0.35 * l)],
+      transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: (1 + GROW * l) * (settling.get() ? rippleScale(rippleAt.get(), rippleAt.get(), rippleClock.get()) : 1) }, ...morphY(carried.get(), 0.35 * l), ...squash(give.get() * l)],
       shadowOpacity: 0.8 * l,
       elevation: Math.round(20 * l),
       // The card's fill fades as it lands, so the row it hands back to never pops out of a box.
@@ -344,6 +366,11 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
   const to = reorder?.to ?? unused;
   // Read as plain shared values, so the row's style follows them.
   const rippleAt = reorder?.ripple.at ?? unused;
+  const resting = useSharedValue(0);
+  const still = useSharedValue({ from: -1, to: -1 });
+  const settle = reorder?.settle ?? resting;
+  const shiftMoved = reorder?.shift?.moved ?? still;
+  const shiftLeft = reorder?.shift?.left ?? resting;
   const rippleClock = reorder?.ripple.clock ?? unused;
   const landing = reorder?.ripple.landing ?? unused;
   /** The hold's highlight is built on a row's first touch, not for every row in the list. */
@@ -351,18 +378,48 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
   const size = useRef({ width: 0, height: ROW_HEIGHT });
   const touch = useRef({ x: 0, y: 0, grab: 0, frame: { x: 0, y: 0, width: 0, height: ROW_HEIGHT } as Frame, held: false, dragging: false, waiting: false });
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  /** This touch landed on a moving list: it only stops it. */
+  const catching = useRef(false);
   const lifting = useLiftSource();
+  /** How the song inside takes itself away, for a removal chosen from its menu. */
+  const removal = useRef<RowLeave | null>(null);
+  const liftMark = lifting.mark;
   const view = useRef<ComponentRef<typeof View> | null>(null);
   // The row's place, for its style: a drop renumbers the rows in the same commit that hides the
   // landing one, but a style's own copy of `index` only catches up after paint, which let the moved
   // row show under the card still flying in.
   const place = useSharedValue(index);
   useLayoutEffect(() => { place.set(index); }, [index, place]);
+  // Set back down by its menu, the row ripples its list as a drop does (started on the UI thread, with the copy's sink).
+  const mark = useCallback((frame: Frame) => ({
+    ...liftMark(frame),
+    leave: removal.current ?? undefined,
+    ripple: reorder ? { at: rippleAt, clock: rippleClock, index: place } : undefined,
+  }), [liftMark, reorder, rippleAt, rippleClock, place]);
+  // Set down here, the row's wash stays off until it has landed, then comes back with the ripple.
+  const wash = useDerivedValue(() => place.get() === rippleAt.get() ? interpolate(rippleClock.get(), [LAND_MS, LAND_MS + WASH_RETURN_MS], [0, 1], "clamp") : 1);
   /** The hold building, 0 to 1: the highlight draws in from the screen's edges to the row's. */
   const charge = useSharedValue(0);
   /** Where the row's left edge is on screen, and how wide it is. */
   const edge = useSharedValue(0);
   const width = useSharedValue(0);
+  /** When the touch landed, and whether it is still down. */
+  const began = useRef(0);
+  const down = useRef(false);
+  /**
+   * The row showed the touch as a press, which waits out the list's own touch delay and the press
+   * delay, so a slow start of a scroll is already the list's by now and never reaches here. The
+   * highlight takes what is left of the hold to build.
+   */
+  /** The highlight has started building for this touch. */
+  const charging = useRef(false);
+  /** Where the touch landed, so a finger that starts to move (a scroll) never lights the row. */
+  const landed = useRef({ x: 0, y: 0 });
+  const pressShown = useCallback(() => {
+    if (!down.current || catching.current || touch.current.held || charging.current) return;
+    charging.current = true;
+    charge.set(withTiming(1, { duration: Math.max(MIN_CHARGE_MS, HOLD_MS - (Date.now() - began.current)), easing: Easing.out(Easing.quad) }));
+  }, [charge]);
   const clearTimers = () => { for (const timer of timers.current) clearTimeout(timer); timers.current = []; };
   useEffect(() => clearTimers, []);
   /** The menu opens over the lifted row, its copy taking the row's place. */
@@ -370,7 +427,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     clearTimers();
     if (!touch.current.waiting) return;
     touch.current.waiting = false;
-    const frame = lifting.mark({ ...touch.current.frame, raised: true });
+    const frame = mark({ ...touch.current.frame, raised: true });
     reorder?.controller.current.handOff(frame.token ?? 0);
     onHold?.(index, frame);
   };
@@ -379,27 +436,47 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     enabled: enabled && (!!onHold || !!reorder),
     activateAfterLongPress: HOLD_MS,
     onBegin: event => {
+      catching.current = listMoving();
+      if (catching.current) return;
       setTouched(true);
       touch.current.held = false;
       edge.set(event.absoluteX - event.x);
-      // Waits as a press does, so a touch that turns into a scroll never lights up.
-      charge.set(withDelay(PRESS_DELAY_MS, withTiming(1, { duration: HOLD_MS - PRESS_DELAY_MS, easing: Easing.inOut(Easing.quad) })));
+      // Lights up only once the row itself shows the touch as a press (`pressShown`), as scrolling past it never does.
+      began.current = Date.now();
+      down.current = true;
+      charge.set(0);
+      charging.current = false;
+      landed.current = { x: event.absoluteX, y: event.absoluteY };
       clearTimers();
+      // Built from the touch itself, after the press delay, rather than when the row shows the press:
+      // inside a scroll view that comes late, which left the highlight a frame or two to draw in.
+      timers.current.push(setTimeout(pressShown, PRESS_DELAY_MS));
+    },
+    onTouchesMove: event => {
+      const point = event.allTouches[0];
+      if (!point || touch.current.held || !down.current) return;
+      if (Math.hypot(point.absoluteX - landed.current.x, point.absoluteY - landed.current.y) <= STILL) return;
+      // The finger is moving off before the hold: a scroll starting, so the highlight lets go.
+      down.current = false;
+      clearTimers();
+      if (charging.current) charge.set(withSpring(0, springs.release));
     },
     onActivate: event => {
       clearTimers();
+      if (catching.current) return;
       const frame = { x: event.absoluteX - event.x, y: event.absoluteY - event.y, width: size.current.width, height: size.current.height };
       touch.current = { x: event.absoluteX, y: event.absoluteY, grab: event.y, frame, held: true, dragging: false, waiting: false };
       haptic.hold();
       // The lifted card (or the menu's copy) covers the row by now; the highlight goes unseen.
       charge.set(withDelay(150, withTiming(0, { duration: 0 })));
-      if (!reorder) { onHold?.(index, lifting.mark(frame)); return; }
+      if (!reorder) { onHold?.(index, mark(frame)); return; }
       reorder.controller.current.begin(index, event.absoluteY, event.y, frame, view.current);
       if (!onHold) return;
       touch.current.waiting = true;
       timers.current.push(setTimeout(openHeld, MENU_DELAY_MS));
     },
     onUpdate: event => {
+      if (catching.current) return;
       if (!reorder || touch.current.dragging) { if (touch.current.dragging) reorder?.controller.current.move(event.absoluteY); return; }
       if (Math.hypot(event.absoluteX - touch.current.x, event.absoluteY - touch.current.y) <= STILL) return;
       touch.current.dragging = true;
@@ -423,6 +500,7 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
       touch.current.dragging = false;
     },
     onFinalize: event => {
+      down.current = false;
       if (event.canceled && touch.current.dragging) reorder?.controller.current.cancel();
       touch.current.dragging = false;
       if (touch.current.held) return;
@@ -435,8 +513,10 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     const index = place.get();
     const start = from.get();
     const end = to.get();
-    const hidden = lifting.hidden.get();
-    if (start < 0) return { opacity: index === landing.get() ? 0 : 1 - hidden, transform: [{ translateY: withTiming(0, { duration: 0 }) }, { scale: rippleScale(index, rippleAt.get(), rippleClock.get()) }] };
+    // Never fully transparent: iOS drops a fully hidden image's drawing, and it comes back black
+    // for a frame when the row shows again. At 2% it's invisible against the page.
+    const hidden = lifting.hidden.get() * 0.98;
+    if (start < 0) return { opacity: index === landing.get() ? 0 : 1 - hidden, transform: [{ translateY: withTiming(settle.get() + glide(index, shiftMoved.get(), shiftLeft.get()), { duration: 0 }) }, { scale: rippleScale(index, rippleAt.get(), rippleClock.get()) }] };
     const shift = index === start ? 0
       : start < end && index > start && index <= end ? -ROW_HEIGHT
       : start > end && index >= end && index < start ? ROW_HEIGHT : 0;
@@ -449,58 +529,168 @@ export function ReorderRow({ index, reorder, enabled = true, onHold, children }:
     <GestureDetector gesture={pan}>
       <Animated.View ref={view} collapsable={false} onLayout={event => { size.current = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }; width.set(event.nativeEvent.layout.width); }} style={style}>
         {touched && <HoldHighlight charge={charge} edge={edge} width={width} />}
-        <LiftMark.Provider value={lifting.mark}>{children}</LiftMark.Provider>
+        <RowRemoval.Provider value={removal}><LiftMark.Provider value={mark}><SettleWash.Provider value={wash}><PressShown.Provider value={pressShown}>{children}</PressShown.Provider></SettleWash.Provider></LiftMark.Provider></RowRemoval.Provider>
       </Animated.View>
     </GestureDetector>
   );
 }
 
-/** Full width when the hold starts, drawn in to the row as it builds; it shows early, then firms up and glows. */
-function HoldHighlight({ charge, edge, width }: { charge: SharedValue<number>; edge: SharedValue<number>; width: SharedValue<number> }) {
+/**
+ * A fade that eases in over the first `edge` of its length and out over the last, as a gradient's
+ * stops sampled from smoothstep (a plain two-stop fade looks flat). Black, for masking.
+ */
+function feather(edge: number) {
+  const steps = 7;
+  const ramp = Array.from({ length: steps + 1 }, (_, step) => step / steps);
+  const alpha = (t: number) => t * t * (3 - 2 * t);
+  const up = ramp.map(t => ({ at: t * edge, a: alpha(t) }));
+  const down = ramp.map(t => ({ at: 1 - edge + t * edge, a: alpha(1 - t) }));
+  const stops = [...up, ...down];
+  return { colors: stops.map(stop => `rgba(0, 0, 0, ${stop.a.toFixed(3)})`) as unknown as [string, string, ...string[]], locations: stops.map(stop => stop.at) as unknown as [number, number, ...number[]] };
+}
+/** How far past the screen's sides the haze runs when widest, so its soft sides fade out of sight rather than short of the edge. */
+const OFF_SCREEN = 28;
+/** Its soft edges: the sides fade over the part past the screen's edge and a little in; the top and bottom over the reach. */
+const SOFT_SIDES = feather(0.09);
+const SOFT_ENDS = feather(REACH / (ROW_HEIGHT + REACH * 2));
+// MaskedView 0.3.2's constructor intersection loses React component props with TypeScript 6.
+const Mask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
+
+/**
+ * The held row's highlight: a haze wider and taller than the row (past the screen's sides, and
+ * past its top and bottom) with blurred edges, so it never stops hard. As the hold builds it draws
+ * in to the row while the blur gives way to a crisp edge (the two cross-fade, at the same size
+ * all the way in), until it is the row's own card and pops out of the dark around it.
+ */
+export function HoldHighlight({ charge, edge, width }: { charge: SharedValue<number>; edge: SharedValue<number>; width: SharedValue<number> }) {
   const { width: screen } = useWindowDimensions();
   // Stretched by a transform from the row's own bounds, so the hold never lays the list out again each frame.
-  const highlight = useAnimatedStyle(() => {
-    const c = Math.min(1, Math.max(0, charge.get()));
+  const shape = (c: number, row: number, at: number) => {
+    "worklet";
     const open = 1 - c;
-    const row = Math.max(1, width.get());
-    return {
-      opacity: Math.min(1, c * 4),
-      transform: [{ translateX: open * ((screen - row) / 2 - edge.get()) }, { scaleX: 1 + open * (screen - row) / row }],
-    };
-  });
-  const corners = useAnimatedStyle(() => ({ borderRadius: radius.md * Math.min(1, Math.max(0, charge.get())) }));
-  const firm = useAnimatedStyle(() => {
+    return [{ translateX: open * ((screen - row) / 2 - at) }, { scaleX: 1 + open * (screen + OFF_SCREEN * 2 - row) / row }, { scaleY: 1 + open * 2 * REACH / ROW_HEIGHT }];
+  };
+  const soft = useAnimatedStyle(() => {
     const c = Math.min(1, Math.max(0, charge.get()));
-    return { opacity: c * c, shadowOpacity: 0.22 * c, borderRadius: radius.md * c };
+    // It swells out of nothing, peaks at the middle of the draw-in and gives way to the card: never a flat bar of grey.
+    return { opacity: 4 * c * (1 - c) * HAZE, transform: shape(c, Math.max(1, width.get()), edge.get()) };
   });
-  return <Animated.View pointerEvents="none" style={[styles.highlight, highlight]}>
-    <Animated.View style={[StyleSheet.absoluteFill, styles.glow, firm]} />
-    <Animated.View style={[StyleSheet.absoluteFill, styles.band, corners]}>
-      <LinearGradient colors={["transparent", colors.raised, colors.raised, "transparent"]} locations={[0, 0.25, 0.75, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
+  const crisp = useAnimatedStyle(() => {
+    const c = Math.min(1, Math.max(0, charge.get()));
+    return { opacity: c * c * (3 - 2 * c), shadowOpacity: 0.22 * c, borderRadius: radius.md * c, transform: shape(c, Math.max(1, width.get()), edge.get()) };
+  });
+  return <>
+    <Animated.View pointerEvents="none" style={[styles.highlight, soft]}>
+      <Mask style={StyleSheet.absoluteFill} maskElement={<LinearGradient colors={SOFT_ENDS.colors} locations={SOFT_ENDS.locations} style={StyleSheet.absoluteFill} />}>
+        <Mask style={StyleSheet.absoluteFill} maskElement={<LinearGradient colors={SOFT_SIDES.colors} locations={SOFT_SIDES.locations} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />}>
+          <View style={[StyleSheet.absoluteFill, styles.hazeFill]} />
+        </Mask>
+      </Mask>
     </Animated.View>
-  </Animated.View>;
+    <Animated.View pointerEvents="none" style={[styles.highlight, styles.glow, crisp]} />
+  </>;
 }
 
 /**
- * A row's size as a drop's ripple passes, like a stone dropped in water: the dropped row sinks as
- * the card is set down (`clock` runs from the release), then rebounds and settles; each row out
- * dips a beat later and less, until it fades away.
+ * The hold's highlight for something that isn't a list row (a card): it builds from the touch
+ * after the press delay, as a row's does, and lets go if the finger moves off (a scroll starting).
+ * Spread `handlers` on the view around it; call `held` once the hold has lifted it.
  */
-function rippleScale(index: number, at: number, clock: number) {
-  "worklet";
-  const distance = Math.abs(index - at);
-  if (at < 0 || distance > RIPPLE_ROWS) return 1;
-  const size = LAND_DIP * Math.exp(-distance / 2.5);
-  const smooth = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, x)));
-  // The dropped row bottoms out as the card lands, sinking on the card's own curve; the rest follow.
-  const sink = distance === 0 ? LAND_MS : 160;
-  const rebound = 220 + distance * 15;
-  const settle = 260 + distance * 25;
-  const t = clock - (LAND_MS + distance * 45 - sink);
-  if (t <= 0) return 1;
-  if (t < sink) return 1 - size * (distance === 0 ? 1 - (1 - t / sink) ** 3 : smooth(t / sink));
-  if (t < sink + rebound) return 1 - size + 1.35 * size * smooth((t - sink) / rebound);
-  return 1 + 0.35 * size - 0.35 * size * smooth((t - sink - rebound) / settle);
+let raisedOrder = 0;
+/** A stacking order above everything raised before: the last thing touched draws over its neighbours, so its highlight isn't covered. */
+export const raiseOrder = () => ++raisedOrder;
+
+/** A touch that caught a moving row has to hold this much longer to count, so stopping the row never opens a menu. */
+const CATCH_EXTRA_MS = 250;
+
+export function useHoldCharge({ moving, onCatch }: {
+  /** Whether the row it's in is still moving (gliding or settling into place) as the touch lands. */
+  moving?: () => boolean;
+  /** Called after a longer hold on a touch that caught the row moving: the press itself never registers then, as the row takes it. */
+  onCatch?: () => void;
+} = {}) {
+  const charge = useSharedValue(0);
+  const order = useSharedValue(0);
+  /** For the view around it: over its neighbours from the moment it's touched. */
+  const lift = useAnimatedStyle(() => ({ zIndex: order.get() }));
+  const [touched, setTouched] = useState(false);
+  const touch = useSharedValue({ x: 0, y: 0, down: false, held: false, timer: 0, caught: 0 });
+  const stop = () => { const { timer, caught } = touch.get(); if (timer) clearTimeout(timer); if (caught) clearTimeout(caught); };
+  const letGo = () => {
+    stop();
+    touch.set({ ...touch.get(), down: false, timer: 0, caught: 0 });
+    // Held, the card is hidden under its floating copy by now, so this goes unseen.
+    charge.set(withSpring(0, springs.release));
+  };
+  const handlers = {
+    onTouchStart: (event: GestureResponderEvent) => {
+      stop();
+      order.set(raiseOrder());
+      if (!touched) setTouched(true);
+      charge.set(0);
+      const catching = !!onCatch && !!moving?.();
+      const hold = HOLD_MS + (catching ? CATCH_EXTRA_MS : 0);
+      const timer = setTimeout(() => {
+        if (!touch.get().down) return;
+        charge.set(withTiming(1, { duration: hold - PRESS_DELAY_MS, easing: Easing.out(Easing.quad) }));
+      }, PRESS_DELAY_MS) as unknown as number;
+      const caught = catching ? setTimeout(() => {
+        const now = touch.get();
+        if (!now.down || now.held) return;
+        haptic.hold();
+        onCatch?.();
+      }, hold) as unknown as number : 0;
+      touch.set({ x: event.nativeEvent.pageX, y: event.nativeEvent.pageY, down: true, held: false, timer, caught });
+    },
+    onTouchMove: (event: GestureResponderEvent) => {
+      const now = touch.get();
+      if (!now.down || now.held) return;
+      if (Math.hypot(event.nativeEvent.pageX - now.x, event.nativeEvent.pageY - now.y) > STILL) letGo();
+    },
+    onTouchEnd: letGo,
+    onTouchCancel: letGo,
+  };
+  const held = () => {
+    stop();
+    // It stays up until the floating copy takes the card's place (see LiftHold's `charge`), so there's no gap between them.
+    touch.set({ ...touch.get(), held: true, timer: 0, caught: 0 });
+  };
+  return { charge, touched, handlers, held, lift };
+}
+
+/** `HoldHighlight` for a shape of its own (a card's art): the haze reaches `REACH` past every side and draws in to it. */
+export function ShapeHighlight({ charge, width, height, corner, reach = REACH }: { charge: SharedValue<number>; width: number; height: number; corner: number; reach?: number }) {
+  const sides = useMemo(() => feather(reach / (width + reach * 2)), [width, reach]);
+  const ends = useMemo(() => feather(reach / (height + reach * 2)), [height, reach]);
+  const shape = (c: number) => {
+    "worklet";
+    const open = 1 - c;
+    return [{ scaleX: 1 + open * 2 * reach / width }, { scaleY: 1 + open * 2 * reach / height }];
+  };
+  const soft = useAnimatedStyle(() => {
+    const c = Math.min(1, Math.max(0, charge.get()));
+    return { opacity: 4 * c * (1 - c) * HAZE, transform: shape(c) };
+  });
+  const crisp = useAnimatedStyle(() => {
+    const c = Math.min(1, Math.max(0, charge.get()));
+    // The crisp edge only comes in over the second half, as the haze gives way to it, so no edge shows ahead of the haze.
+    const late = Math.max(0, c * 2 - 1);
+    return { opacity: late * late * (3 - 2 * late), transform: shape(c) };
+  });
+  const frame = { position: "absolute" as const, top: 0, left: 0, width, height };
+  return <>
+    <Animated.View pointerEvents="none" style={[frame, soft]}>
+      <Mask style={StyleSheet.absoluteFill} maskElement={<LinearGradient colors={ends.colors} locations={ends.locations} style={StyleSheet.absoluteFill} />}>
+        <Mask style={StyleSheet.absoluteFill} maskElement={<LinearGradient colors={sides.colors} locations={sides.locations} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />}>
+          <View style={[StyleSheet.absoluteFill, styles.hazeFill]} />
+        </Mask>
+      </Mask>
+    </Animated.View>
+    {/* The lifted card's own sticker (ContextMenu's), with no glow: a glow reaches past the room the row leaves it and is cut off. */}
+    <Animated.View pointerEvents="none" style={[frame, styles.sticker, { borderRadius: corner }, crisp]}>
+      <View style={[StyleSheet.absoluteFill, styles.wash, { borderRadius: corner }]} />
+    </Animated.View>
+  </>;
 }
 
 /** How long a drop is shown before its list confirms it; past this the list's own order shows again. */
@@ -542,6 +732,38 @@ export function rowKeys(ids: string[]) {
   });
 }
 
+/** Where a row at `index` still sits relative to its place, `left` (1 to 0) of the way back from before `moved`. */
+function glide(index: number, moved: { from: number; to: number }, left: number) {
+  "worklet";
+  const { from, to } = moved;
+  if (from < 0 || left <= 0) return 0;
+  if (index === to) return (from - to) * ROW_HEIGHT * left;
+  if (from > to && index > to && index <= from) return -ROW_HEIGHT * left;
+  if (from < to && index >= from && index < to) return ROW_HEIGHT * left;
+  return 0;
+}
+
+let freshKey = 0;
+/**
+ * Keys for `after` that carry on those of `before`, so each song keeps its row (and the row its
+ * state) as others are added, removed or played; `gone` names rows taken out, so a copy of the same
+ * song never inherits one. A song new to the list gets a key that says when it arrived.
+ */
+export function followKeys(before: string[], beforeKeys: string[], after: string[], gone: ReadonlySet<string>) {
+  const pools = new Map<string, string[]>();
+  before.forEach((id, index) => {
+    if (gone.has(beforeKeys[index])) return;
+    const pool = pools.get(id);
+    if (pool) pool.push(beforeKeys[index]); else pools.set(id, [beforeKeys[index]]);
+  });
+  return after.map(id => pools.get(id)?.shift() ?? `${id}~${freshKey++}@${Date.now()}`);
+}
+/** Whether a key from `followKeys` is for a song that joined the list just now. */
+export const arrivedNow = (key: string) => {
+  const at = key.lastIndexOf("@");
+  return at > 0 && key.includes("~") && Date.now() - Number(key.slice(at + 1)) < 700;
+};
+
 /** `ids` with the item at `from` moved to `to`. */
 export function moved<T>(ids: T[], from: number, to: number): T[] {
   const next = [...ids];
@@ -564,7 +786,8 @@ const styles = StyleSheet.create({
   // Behind the row, reaching past its sides to the screen's edges at first.
   highlight: { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 },
   glow: { backgroundColor: colors.raised, borderCurve: "continuous", shadowColor: colors.text, shadowRadius: 14, shadowOffset: { width: 0, height: 0 } },
-  band: { overflow: "hidden", borderCurve: "continuous" },
+  hazeFill: { backgroundColor: colors.raised },
+  sticker: { backgroundColor: "rgb(18, 18, 18)", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255, 255, 255, 0.14)" },
   card: { flex: 1, overflow: "hidden", borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge },
 });
 

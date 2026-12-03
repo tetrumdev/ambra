@@ -9,7 +9,7 @@
 $ErrorActionPreference = 'Stop'
 $prefix = 'Ambra development'
 
-$server = (Get-Command ambra-server -ErrorAction SilentlyContinue).Source
+$server = (Get-Command ambra -ErrorAction SilentlyContinue).Source
 $programs = @()
 if ($server) { $programs += $server }
 $bun = (Get-Command bun -ErrorAction SilentlyContinue).Source

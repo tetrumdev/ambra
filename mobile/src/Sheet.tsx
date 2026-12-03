@@ -3,7 +3,7 @@ import { BlurView } from "expo-blur";
 import { BackHandler, Platform, Pressable, StyleSheet, View, useAnimatedValue, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { FlatList, GestureDetector, ScrollView, usePanGesture, type PanGesture } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
-import { morphSheet, useFluid } from "./shell/fluid";
+import { morphSheet, useFluid, useLag } from "./shell/fluid";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { ListScrollbar, ScrollbarBlocks, useScrollFrame } from "./ListScrollbar";
@@ -27,6 +27,19 @@ const tickHaptic = () => haptic.tick();
 export type SheetMotion = { shown: SharedValue<number>; drag: SharedValue<number>; height: SharedValue<number> };
 
 /** The sheet's drag, and how far its list is scrolled, so a list at its top hands a pull down to the sheet. */
+/** How far a soft body riding the sheet would trail its edge (points): see `useTrail`. */
+const SheetSpeed = createContext<SharedValue<number> | null>(null);
+/** Of that trail, how much the content shows: enough to read as soft, not as loose. */
+const TRAIL = 0.3;
+/**
+ * Something on a sheet trailing its edge as it rises or falls, `amount` times the sheet's own
+ * give (further down a sheet, more), then jiggling into place: the sheet moves like a soft body.
+ */
+export function useTrail(amount: number) {
+  const lag = useContext(SheetSpeed);
+  return useAnimatedStyle(() => ({ transform: [{ translateY: lag ? Math.max(-40, Math.min(40, lag.get() * TRAIL * amount)) : 0 }] }));
+}
+
 const SheetScroll = createContext<{ pan: PanGesture; onScrolled: (offset: number) => void } | null>(null);
 
 /**
@@ -251,6 +264,8 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
       ],
     };
   });
+  const lag = useLag(top);
+  const bodyStyle = useAnimatedStyle(() => ({ transform: [{ translateY: Math.max(-40, Math.min(40, lag.get() * TRAIL)) }] }));
   const materialStyle = useAnimatedStyle(() => {
     const { corner } = morphSheet(speed.get(), radius.sheet);
     return { borderTopLeftRadius: corner, borderTopRightRadius: corner };
@@ -279,9 +294,9 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
         style={[styles.sheet, tall ? { height: maxHeight + OVERDRAW } : { maxHeight: maxHeight + OVERDRAW }, { paddingBottom: insets.bottom + space.md + OVERDRAW, marginBottom: -OVERDRAW }, sheetStyle]}
       >
         {FROSTED && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.material, materialStyle]}><BlurView tint="dark" intensity={60} style={StyleSheet.absoluteFill} /></Animated.View>}
-        <SettledContext.Provider value={settled}><SheetScroll.Provider value={scrollContext}><ScrollbarBlocks.Provider value={pan}>
-          <GestureDetector gesture={pan}><View collapsable={false} style={styles.body}><View style={styles.grip} onLayout={event => { gripHeight.set(event.nativeEvent.layout.height); }}><View style={styles.handle} />{grip}</View>{content}</View></GestureDetector>
-        </ScrollbarBlocks.Provider></SheetScroll.Provider></SettledContext.Provider>
+        <SettledContext.Provider value={settled}><SheetScroll.Provider value={scrollContext}><ScrollbarBlocks.Provider value={pan}><SheetSpeed.Provider value={lag}>
+          <GestureDetector gesture={pan}><Animated.View collapsable={false} style={[styles.body, bodyStyle]}><View style={styles.grip} onLayout={event => { gripHeight.set(event.nativeEvent.layout.height); }}><View style={styles.handle} />{grip}</View>{content}</Animated.View></GestureDetector>
+        </SheetSpeed.Provider></ScrollbarBlocks.Provider></SheetScroll.Provider></SettledContext.Provider>
       </Animated.View>
     </View>
   );

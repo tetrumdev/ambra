@@ -55,7 +55,7 @@ export function Pairing({ savedAddress, onPaired, onCancel, initialError = null 
         {pairing ? <>
           <Text style={styles.body}>Approve this code on the computer running the server.</Text>
           <Text style={styles.code} accessibilityLabel={`Code ${pairing.code.split("").join(" ")}`}>{pairing.code}</Text>
-          <Text style={styles.hint} selectable>ambra-server pair approve {pairing.code}</Text>
+          <Text style={styles.hint} selectable>ambra approve {pairing.code}</Text>
           <Touchable accessibilityRole="button" onPress={() => { abort.current?.abort(); setPairing(null); }} style={styles.secondary}>
             <Text style={styles.secondaryText}>Cancel</Text>
           </Touchable>
@@ -77,7 +77,7 @@ export function Pairing({ savedAddress, onPaired, onCancel, initialError = null 
             onSubmitEditing={() => void start()}
           />
           {error && <Text style={styles.error}>{error}</Text>}
-          <Button title={busy ? "Connecting" : "Connect"} variant="primary" haptic="firm" hapticOnPressIn
+          <Button title={busy ? "Connecting" : "Connect"} variant="primary" haptic="firm"
             onPress={() => void start()} disabled={busy || !address.trim()}>
             {busy ? <ActivityIndicator color={colors.base} /> : undefined}
           </Button>
