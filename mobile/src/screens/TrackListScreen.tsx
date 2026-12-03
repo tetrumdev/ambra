@@ -148,10 +148,10 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         <Text style={styles.summary}>{shown.length} {shown.length === 1 ? "song" : "songs"}{duration(shown)}</Text>
       </View>
       <View style={styles.actions}>
-        <Touchable accessibilityRole="button" accessibilityLabel={`Play ${title}`} disabled={!shown.length} haptic="firm" hapticOnPressIn scale={0.93} onPress={() => play(false)} style={styles.play}>
+        <Touchable accessibilityRole="button" accessibilityLabel={`Play ${title}`} disabled={!shown.length} haptic="firm" scale={0.93} onPress={() => play(false)} style={styles.play}>
           <Icon name="play" size={14} color={colors.base} /><Text style={styles.playLabel}>Play</Text>
         </Touchable>
-        <Touchable accessibilityRole="button" accessibilityLabel={`Shuffle ${title}`} disabled={!shown.length} haptic="firm" hapticOnPressIn scale={0.93} onPress={() => play(true)} style={styles.shuffle}>
+        <Touchable accessibilityRole="button" accessibilityLabel={`Shuffle ${title}`} disabled={!shown.length} haptic="firm" scale={0.93} onPress={() => play(true)} style={styles.shuffle}>
           <Icon name="shuffle" size={18} /><Text style={styles.shuffleLabel}>Shuffle</Text>
         </Touchable>
         {!!collectionActions?.length && <Touchable accessibilityRole="button" accessibilityLabel={`Options for ${title}`} haptic="select" scale={0.85}
@@ -201,10 +201,10 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
       <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
       {reorder.overlay}
       <CompactBar title={title} scroll={scroll} threshold={300} right={shown.length > 0 && <>
-        <Touchable accessibilityRole="button" accessibilityLabel={`Shuffle ${title}`} haptic="firm" hapticOnPressIn scale={0.88} onPress={() => play(true)} style={styles.compactShuffle}>
+        <Touchable accessibilityRole="button" accessibilityLabel={`Shuffle ${title}`} haptic="firm" scale={0.88} onPress={() => play(true)} style={styles.compactShuffle}>
           <Icon name="shuffle" size={16} />
         </Touchable>
-        <Touchable accessibilityRole="button" accessibilityLabel={`Play ${title}`} haptic="firm" hapticOnPressIn scale={0.88} onPress={() => play(false)} style={styles.compactPlay}>
+        <Touchable accessibilityRole="button" accessibilityLabel={`Play ${title}`} haptic="firm" scale={0.88} onPress={() => play(false)} style={styles.compactPlay}>
           <Icon name="play" size={13} color={colors.base} />
         </Touchable>
       </>} />

@@ -17,7 +17,7 @@ import { AppState, BackHandler, Platform, StyleSheet, Text, View, useWindowDimen
 import { BlurTargetView, BlurView } from "expo-blur";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
-import { GestureDetector, useExclusiveGestures, useLongPressGesture, usePanGesture, useTapGesture } from "react-native-gesture-handler";
+import { GestureDetector, useExclusiveGestures, useLongPressGesture, usePanGesture } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
   interpolate,
@@ -59,14 +59,14 @@ import { SongText } from "./SongText";
 import { Swirl, holdSwirl } from "./Swirl";
 import { Icon } from "./Icons";
 import { QueueSheet } from "./TrackBrowser";
-import { TabPager, ToastHost, reason, showToast, tabs, type Navigator, type Route, type Tab } from "./navigation";
+import { TabPager, ToastHost, headTo, reason, showToast, tabs, type Navigator, type Route, type Tab } from "./navigation";
 import { AudioScreen } from "./AudioScreen";
 import { AlbumScreen, ArtistScreen, DownloadsScreen, HomeScreen, LibraryScreen, MixScreen, PlaylistScreen, SectionScreen } from "./screens/Pages";
 import { SheetHosts } from "./Sheets";
 import { OutputPicker } from "./OutputPicker";
 import { colors, fonts, haptic, radius, rubberBand, space, springs, textSize, fill, glass } from "./theme";
 import { HOLD_MS, Touchable } from "./Touchable";
-import { MINI_ART_SIZE, MINI_HEIGHT, NAVIGATION_HEIGHT, playerFrame, playerLayout } from "./playerGeometry";
+import { MINI_ART_SIZE, MINI_HEIGHT, playerFrame, playerLayout, screenCorner } from "./playerGeometry";
 import { SearchScreen } from "./SearchScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { loadServicePreferences } from "./servicePreferences";
@@ -78,6 +78,17 @@ import { editActions } from "./TrackMenus";
 import { rememberPlace, restoredPlace } from "./place";
 
 const PAUSED_COVER_SCALE = 0.9;
+/**
+ * The dock's blur dissolves into the page over a long, eased stretch: from a third of the way down the
+ * mini-player (two thirds of the way up it) to its bottom edge, rather than a short straight ramp.
+ */
+const DOCK_FADE_STEPS = Array.from({ length: 13 }, (_, i) => i / 12);
+const DOCK_FADE_COLORS = ["transparent", ...DOCK_FADE_STEPS.map(t => `rgba(0, 0, 0, ${Math.round(t * t * t * (t * (t * 6 - 15) + 10) * 1000) / 1000})`)] as unknown as readonly [string, string, ...string[]];
+const dockFadeLocations = (dockHeight: number) => {
+  const from = (8 + MINI_HEIGHT / 3) / dockHeight;
+  const to = (8 + MINI_HEIGHT) / dockHeight;
+  return [0, ...DOCK_FADE_STEPS.map(t => from + (to - from) * t)] as unknown as readonly [number, number, ...number[]];
+};
 /** Space between covers in the open player's carousel. */
 const CAROUSEL_GAP = 28;
 /** Song text size in each placement, relative to the open player's 19-point title. */
@@ -297,9 +308,23 @@ function useNear(pos: SharedValue<number>, strip: SkipStrip) {
   useAnimatedReaction(() => Math.round(pos.get()), (now, before) => {
     if (now !== before) scheduleOnRN(setCenter, now);
   });
-  const near: number[] = [];
-  for (let k = center - 2; k <= center + 2; k++) if (strip.songs[strip.at + k] !== undefined) near.push(k);
-  return near.map(k => ({ k, song: strip.songs[strip.at + k] ?? null, key: `${k}:${strip.songs[strip.at + k]?.globalId ?? ""}` }));
+  // Keyed by the song, not its slot: once a swipe lands, the strip is re-based on the new song, every
+  // slot number shifts, and slot-keyed covers all unmounted and remounted (images and text) in one frame.
+  // A song queued twice is told apart by which time it comes up in the strip.
+  const seen = new Map<string, number>();
+  const counted = (index: number) => {
+    const id = strip.songs[index]?.globalId ?? "";
+    const again = seen.get(id) ?? 0;
+    seen.set(id, again + 1);
+    return `${id}:${again}`;
+  };
+  const near: { k: number; key: string }[] = [];
+  for (let index = 0; index < strip.songs.length; index++) {
+    const key = counted(index);
+    const k = index - strip.at;
+    if (Math.abs(k - center) <= 2) near.push({ k, key });
+  }
+  return near.map(({ k, key }) => ({ k, song: strip.songs[strip.at + k] ?? null, key }));
 }
 
 /**
@@ -400,7 +425,7 @@ function TextStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripTex
  * The queue sheet, opened without re-rendering the player: the whole player re-rendering held the
  * sheet's rise up by half a second. The player hears it is covered once the sheet is up.
  */
-function QueueHost({ view, openerRef, onCovered }: { view: SessionView | null; openerRef: RefObject<(() => void) | null>; onCovered: (covered: boolean) => void }) {
+function QueueHost({ view, openerRef, onCovered, push }: { view: SessionView | null; openerRef: RefObject<(() => void) | null>; onCovered: (covered: boolean) => void; push: (route: Route) => void }) {
   const [open, setOpen] = useState(false);
   useLayoutEffect(() => { openerRef.current = () => setOpen(true); }, [openerRef]);
   useEffect(() => {
@@ -409,7 +434,16 @@ function QueueHost({ view, openerRef, onCovered }: { view: SessionView | null; o
     return () => clearTimeout(timer);
   }, [open, onCovered]);
   const close = useCallback(() => setOpen(false), []);
-  return open ? <QueueSheet view={view} onClose={close} /> : null;
+  // A page opened from a song's menu takes the queue down with it.
+  const openPage = useCallback((route: Route) => { close(); push(route); }, [close, push]);
+  return open ? <QueueSheet view={view} onClose={close} push={openPage} /> : null;
+}
+
+/** One group of the open player's controls arriving: where it is between `from` and `to` of the way open, and how far below its place it still sits. */
+function rising(open: number, pulled: number, trailing: number, from: number, to: number, rise: number) {
+  "worklet";
+  const opacity = interpolate(open, [from, to], [0, 1], "clamp");
+  return { opacity, y: opacity > 0 ? 24 * rise * (1 - open) - pulled * 0.35 + trailing : 0 };
 }
 
 /** The small player sitting still: its cover is drawn at its real size there. */
@@ -429,6 +463,16 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
    */
   const [restingOpen, setRestingOpen] = useState(startExpanded);
   const [lyricsOpen, setLyricsOpen] = useState(false);
+  // The swipe's neighbouring covers (full-size images) are built a moment after the player has settled
+  // open, not as it starts to open, where building them stalled its first frames; they're kept until it
+  // has closed, so a drag down never unmounts them at its start.
+  const [stripBuilt, setStripBuilt] = useState(startExpanded);
+  if (!expanded && stripBuilt) setStripBuilt(false);
+  useEffect(() => {
+    if (!restingOpen) return;
+    const timer = setTimeout(() => setStripBuilt(true), 250);
+    return () => clearTimeout(timer);
+  }, [restingOpen]);
   const lyricsMode = useSharedValue(0);
   // Lyrics are built ahead, hidden, once the open player has settled (and while shown or fading
   // out), so opening them only moves: building them as they open held the move up half a second.
@@ -468,10 +512,19 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const libraryBackdrop = useRef<ComponentRef<typeof View>>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>(restoredPlace.tab ?? "Home");
-  useEffect(() => { rememberPlace({ tab }); }, [tab]);
+  useEffect(() => { rememberPlace({ tab }); headTo(tab); }, [tab]);
   /** Tab choices arrive as the tab bar moves the pages; the tab itself is set once they settle (below). */
-  const followPager = useCallback(() => {}, []);
+  const followPager = useCallback((slot: number) => { if (tabs[slot]) headTo(tabs[slot]); }, []);
   const page = useSharedValue(tabs.indexOf(restoredPlace.tab ?? "Home"));
+  /** The tab the pages are heading to; the chosen tab only follows once they settle. */
+  const heading = useSharedValue(tabs.indexOf(restoredPlace.tab ?? "Home"));
+  /** Takes the pages and tab bar to a tab, as opening a page that is already open there does. */
+  const showTab = useCallback((name: Tab) => {
+    const slot = tabs.indexOf(name);
+    heading.set(slot);
+    page.set(withSpring(slot, springs.settle));
+    headTo(name);
+  }, [heading, page]);
   // The chosen tab follows the pager once it comes to rest, not when the slide starts: re-rendering
   // the app mid-slide is what made switching tabs stutter.
   useAnimatedReaction(() => {
@@ -865,21 +918,15 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     onDeactivate: onSkipDeactivate,
   });
   const coverSkip = usePanGesture({
-    enabled: skipEnabled && expanded && !lyricsOpen,
+    enabled: skipEnabled && expanded && stripBuilt && !lyricsOpen,
     activeOffsetX: [-8, 8],
     failOffsetY: [-12, 12],
     onActivate: onSkipActivate,
     onUpdate: onSkipUpdate,
     onDeactivate: onSkipDeactivate,
   });
-  // Tap and hold on the cover are gestures too, so a drag that starts on the cover (to close the
-  // player, or to skip) can never end as a tap that pauses or a hold that opens the menu.
-  const coverTap = useTapGesture({
-    runOnJS: true,
-    enabled: !!track && expanded && !lyricsOpen,
-    maxDistance: 8,
-    onActivate: () => { haptic.firm(); toggle(); },
-  });
+  // Hold on the cover is a gesture too, so a drag that starts on it (to close the player, or to
+  // skip) can never end as a hold that opens the menu. A tap does nothing: play and pause are the buttons'.
   const coverHold = useLongPressGesture({
     runOnJS: true,
     enabled: !!track && expanded && !lyricsOpen,
@@ -887,7 +934,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     maxDistance: 8,
     onActivate: event => { haptic.hold(); coverMenu({ x: event.absoluteX, y: event.absoluteY }); },
   });
-  const coverGestures = useExclusiveGestures(coverSkip, coverHold, coverTap);
+  const coverGestures = useExclusiveGestures(coverSkip, coverHold);
 
   // Like Apple Music, the cover steps back while paused, but remains 44 points in the mini-player.
   const coverScale = useSharedValue(playing ? 1 : PAUSED_COVER_SCALE);
@@ -896,7 +943,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   }, [playing, coverScale]);
   const frame = useDerivedValue(() => playerFrame(layout, expansion.get(), coverScale.get(), lyricsMode.get()));
   // Safe-area geometry gives a device-scaled estimate; RN exposes no physical screen radius.
-  const screenCornerRadius = Math.min(56, Math.max(24, insets.top));
+  const screenCornerRadius = screenCorner(insets.top);
   // Opening or closing, the player is soft: its top edge leads, rounder as it rises, and what's on
   // it follows a beat behind, the furthest from the edge the most, then jiggles into place.
   const surfaceTop = useDerivedValue(() => frame.get().top);
@@ -1023,16 +1070,18 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   // Applied per non-overlapping control group instead of the full-screen details wrapper: fading a
   // full-screen container triggers an iOS group-opacity offscreen pass over the entire window while
   // 0 < opacity < 1 (from expansion 0.35 to 0.85).
-  const detailMotion = useDerivedValue(() => {
-    const p = frame.get().expansion;
-    const opacity = interpolate(p, [0.35, 0.85], [0, 1], "clamp");
-    return {
-      opacity,
-      y: opacity > 0 ? 24 * (1 - p) - pull.get() * 0.35 + trail(1) : 0,
-    };
-  });
+  // The groups arrive one after another, the furthest from the edge last and from further below,
+  // so they pour into place behind the surface rather than all appearing in step with it.
+  // Each reads the shared values in its own body: a derived value only follows those it names itself.
+  const detailMotion = useDerivedValue(() => rising(frame.get().expansion, pull.get(), trail(1), 0.35, 0.85, 1));
+  const controlsMotion = useDerivedValue(() => rising(frame.get().expansion, pull.get(), trail(1.5), 0.42, 0.9, 1.5));
+  const footerMotion = useDerivedValue(() => rising(frame.get().expansion, pull.get(), trail(2), 0.5, 0.95, 2));
   const detailItemStyle = useAnimatedStyle(() => {
     const { opacity, y } = detailMotion.get();
+    return opacity > 0 ? { opacity, transform: [{ translateY: y }] } : { opacity: 0 };
+  });
+  const footerStyle = useAnimatedStyle(() => {
+    const { opacity, y } = footerMotion.get();
     return opacity > 0 ? { opacity, transform: [{ translateY: y }] } : { opacity: 0 };
   });
   const pullHintStyle = useAnimatedStyle(() => ({
@@ -1046,7 +1095,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     return { opacity, transform: [{ translateY: y + (layout.lyricsProgressTop - layout.progressTop) * lyricsMode.get() }] };
   });
   const controlsStyle = useAnimatedStyle(() => {
-    const { opacity, y } = detailMotion.get();
+    const { opacity, y } = controlsMotion.get();
     if (opacity <= 0) return { opacity: 0 };
     return { opacity, transform: [{ translateY: y + (layout.lyricsControlsTop - layout.controlsTop) * lyricsMode.get() }] };
   });
@@ -1060,7 +1109,11 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   const shadeStyle = useAnimatedStyle(() => ({ opacity: frame.get().expansion * 0.7 }));
   // Fixed rather than animated: reclipping the swirl's GL surface every frame is what stuttered.
   // Reveal its fixed viewport only near fullscreen; artwork and surface stay continuous underneath.
-  const swirlStyle = useAnimatedStyle(() => ({ opacity: interpolate(frame.get().expansion, [0.92, 1], [0, 1], "clamp") }));
+  // Eased in from a little earlier, so it comes up with the surface's last stretch instead of popping on at its end.
+  const swirlStyle = useAnimatedStyle(() => {
+    const t = interpolate(frame.get().expansion, [0.85, 1], [0, 1], "clamp");
+    return { opacity: t * t * (3 - 2 * t) };
+  });
   // Sheets push everything back a step, as a card behind them.
   const recedeStyle = useAnimatedStyle(() => {
     const d = Math.min(1, sheetDepth.get());
@@ -1110,17 +1163,17 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
       <Animated.View style={[styles.recede, recedeStyle]}>
         <Animated.View style={[styles.library, libraryStyle]} pointerEvents={expanded ? "none" : "auto"} accessibilityElementsHidden={expanded} importantForAccessibility={expanded ? "no-hide-descendants" : "auto"}>
           <BlurTargetView ref={libraryBackdrop} collapsable={false} style={StyleSheet.absoluteFill}>
-            <TabPager tab={tab} page={page} bottomInset={layout.miniBottom + MINI_HEIGHT} popToRoot={popToRoot} onNavigator={takeNavigator} render={render} />
+            <TabPager tab={tab} page={page} bottomInset={layout.miniBottom + MINI_HEIGHT} popToRoot={popToRoot} onNavigator={takeNavigator} onShow={showTab} render={render} />
           </BlurTargetView>
           <Animated.View pointerEvents={expanded ? "none" : "box-none"} style={[styles.dock, { height: dockHeight }, dockStyle]}>
             <DockMask pointerEvents="none" style={StyleSheet.absoluteFill} maskElement={
-              <LinearGradient colors={["transparent", "black"]} locations={[(8 + MINI_HEIGHT / 2) / dockHeight, (8 + MINI_HEIGHT) / dockHeight]} style={StyleSheet.absoluteFill} />
+              <LinearGradient colors={DOCK_FADE_COLORS} locations={dockFadeLocations(dockHeight)} style={StyleSheet.absoluteFill} />
             }>
               <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={65} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" />
               <View style={[StyleSheet.absoluteFill, styles.dockTint]} />
             </DockMask>
-            <View style={[styles.navigation, { height: NAVIGATION_HEIGHT + insets.bottom, paddingBottom: insets.bottom + 6 }]}>
-              <TabBar labels={tabs} index={tabs.indexOf(tab)} page={page} onSelect={followPager} onReselect={() => setPopToRoot(value => value + 1)} />
+            <View style={[styles.navigation, { height: layout.navigationHeight, paddingBottom: layout.navigationMargin, paddingHorizontal: layout.navigationMargin }]}>
+              <TabBar labels={tabs} index={tabs.indexOf(tab)} page={page} heading={heading} onSelect={followPager} onReselect={() => setPopToRoot(value => value + 1)} />
             </View>
           </Animated.View>
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, shadeStyle]} />
@@ -1143,7 +1196,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
               <Animated.View collapsable={false} style={[styles.surfaceContent, { width, height }, surfaceContentStyle]} onAccessibilityEscape={expanded ? closePlayer : undefined}>
             {/* Mini-player swipes reveal the neighbouring songs beside it. */}
             {!restingOpen && <GhostStrip strip={strip} pos={skipPos} width={width - 16} veil={skipVeil} />}
-            {expanded && !lyricsOpen && <Animated.View pointerEvents="none" style={[styles.carousel, { top: layout.coverTop }, carouselStyle]}>
+            {expanded && stripBuilt && !lyricsOpen && <Animated.View pointerEvents="none" style={[styles.carousel, { top: layout.coverTop }, carouselStyle]}>
               <CoverStrip strip={strip} pos={skipPos} step={carouselStep} left={layout.coverLeft} size={layout.coverSize} scale={coverScale} veil={skipVeil} />
             </Animated.View>}
             <Animated.View pointerEvents="none" accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.cover, artSizeStyle, artStyle, !track && styles.coverEmpty]}>
@@ -1166,10 +1219,9 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
               {lyricsBuilt && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && !covered} height={layout.lyricsHeight} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
             </Animated.View>
             <View pointerEvents={expanded ? "box-none" : "none"} accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.details, { width, height }]}>
-              {/* The cover itself: tap to play or pause, swipe to skip, hold for the song's menu. */}
+              {/* The cover itself: swipe to skip, hold for the song's menu. */}
               {!lyricsOpen && <GestureDetector gesture={coverGestures}>
-                <View collapsable={false} accessible accessibilityRole="button" accessibilityLabel={playing ? "Pause" : "Play"} accessibilityHint="Swipe left or right to skip. Hold for options."
-                  onAccessibilityTap={toggle} style={[styles.coverTouch, { left: layout.coverLeft, top: layout.coverTop, width: layout.coverSize, height: layout.coverSize }]} />
+                <View collapsable={false} accessible accessibilityLabel="Album cover" accessibilityHint="Swipe left or right to skip. Hold for options." style={[styles.coverTouch, { left: layout.coverLeft, top: layout.coverTop, width: layout.coverSize, height: layout.coverSize }]} />
               </GestureDetector>}
               <Animated.View style={[styles.settingsButton, { top: insets.top }, detailItemStyle]}>
                 <Touchable accessibilityRole="button" accessibilityLabel="Open settings" scale={0.85} onPress={() => pushFromPlayer({ kind: "settings" })} style={styles.footerButton}><Icon name="settings" size={20} color={colors.secondary} /></Touchable>
@@ -1186,7 +1238,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
               <Animated.View style={[styles.controls, { top: layout.controlsTop, width }, controlsStyle]}>
                 <Controls playing={playing} disabled={disabled} onPrevious={() => send("previous")} onToggle={toggle} onNext={() => send("next")} />
               </Animated.View>
-              <Animated.View style={[styles.footer, { bottom: insets.bottom + 8 }, detailItemStyle]}>
+              <Animated.View style={[styles.footer, { bottom: insets.bottom + 8 }, footerStyle]}>
                 <View style={styles.footerText}>
                   <Touchable accessibilityRole="button" accessibilityLabel={`Change audio output, currently ${outputName ?? "none selected"}`} scale={0.92} onPress={() => setOutputOpen(true)} style={styles.outputButton}>
                     <Icon name="output" size={14} color={view?.output ? colors.text : colors.muted} />
@@ -1217,7 +1269,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
           </Animated.View>
         </Animated.View>
       </Animated.View>
-      <QueueHost view={view} openerRef={queueOpener} onCovered={setQueueOpen} />
+      <QueueHost view={view} openerRef={queueOpener} onCovered={setQueueOpen} push={pushFromPlayer} />
       {outputOpen && <OutputPicker view={view} onClose={closeOutput} />}
       {/* Under the sheets a menu opens, so its row settling back goes beneath them. */}
       <ContextMenuHost />
@@ -1234,7 +1286,7 @@ const styles = StyleSheet.create({
   library: { flex: 1, overflow: "hidden", borderCurve: "continuous" },
   dock: { position: "absolute", left: 0, right: 0, bottom: 0, overflow: "hidden" },
   dockTint: { backgroundColor: NO_BLUR ? "rgba(10, 10, 10, 0.92)" : "rgba(10, 10, 10, 0.45)" },
-  navigation: { position: "absolute", left: 0, right: 0, bottom: 0, justifyContent: "flex-end", paddingHorizontal: 20 },
+  navigation: { position: "absolute", left: 0, right: 0, bottom: 0, justifyContent: "flex-end" },
   settingsButton: { position: "absolute", right: 14, width: 44, height: 44, alignItems: "center", justifyContent: "center", zIndex: 3 },
   shade: { backgroundColor: colors.base },
   surface: { position: "absolute", left: 0, top: 0, overflow: "hidden", borderCurve: "continuous" },

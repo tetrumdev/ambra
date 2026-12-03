@@ -16,6 +16,8 @@ import { Touchable, type Frame, type RowLeave } from "./Touchable";
 export const ROW_HEIGHT = 64;
 /** The rows of a list mounted now, by index, for taking many of them away at once. */
 export const LeavingRows = createContext<Map<number, RowLeave> | null>(null);
+/** Tells a held row's list that the touch has shown as a press (see ReorderRow): the hold's highlight starts then, not at touch-down. */
+export const PressShown = createContext<(() => void) | null>(null);
 
 // MaskedView 0.3.2's constructor intersection loses React component props with TypeScript 6.
 const FadeMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
@@ -29,16 +31,27 @@ const bindFade = makeMutable({ bind: "", level: 0, owner: 0 });
 let washes = 0;
 
 /** The amber wash across bound songs, fading in down the first and out down the last (desktop's .libraryItem[data-package]). */
-function BoundWash({ bound, bind, lifted }: { bound: Bound; bind: string; lifted: boolean }) {
-  const [me] = useState(() => ++washes);
+/** How far a full-bleed layer's sides are from the phone's, so it runs edge to edge past the list's margins. */
+function useBleed() {
   const ref = useRef<ComponentRef<typeof View>>(null);
   const window = useWindowDimensions().width;
-  /** How far the row's sides are from the phone's, so the wash runs edge to edge past the list's margins. */
   const [sides, setSides] = useState({ left: 0, right: 0 });
   const measure = () => ref.current?.measureInWindow((x, _y, width) => {
     const next = { left: Math.max(0, x + sides.left), right: Math.max(0, window - x - width + sides.right) };
     if (next.left !== sides.left || next.right !== sides.right) setSides(next);
   });
+  return { ref, sides, measure };
+}
+
+/** The loaded song's steady shade, edge to edge like the press light rather than a box inside the list's margins. */
+function NowPlayingShade() {
+  const { ref, sides, measure } = useBleed();
+  return <View ref={ref} collapsable={false} pointerEvents="none" onLayout={measure} style={[styles.wash, styles.nowPlaying, { left: -sides.left, right: -sides.right }]} />;
+}
+
+function BoundWash({ bound, bind, lifted }: { bound: Bound; bind: string; lifted: boolean }) {
+  const [me] = useState(() => ++washes);
+  const { ref, sides, measure } = useBleed();
   // The swiped row goes plain black while it's aside, the wash coming back as it settles.
   const offset = useContext(SwipeOffset);
   // A held row's lifted copy goes black as it rises; the row it lands back as brings the wash back.
@@ -116,6 +129,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
   useLayoutEffect(() => { if (removalRef) removalRef.current = (run, options) => leaveRef.current?.(run, options); }, [removalRef]);
   // Lists that take many rows away at once (clearing the queue) reach each row through this.
   const rowsRef = useContext(LeavingRows);
+  const pressShown = useContext(PressShown);
   useLayoutEffect(() => {
     if (!rowsRef) return;
     const rows = rowsRef;
@@ -136,9 +150,11 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
         // A scaled row's text is a stretched bitmap on iOS and turns soft; the row only lights up.
         scale={1}
         haptic="select"
+        onPressIn={() => pressShown?.()}
         onPress={() => onPress(index)}
-        style={[styles.row, active && styles.nowPlaying]}
+        style={styles.row}
       >
+        {active && <NowPlayingShade />}
         {bound && <BoundWash bound={bound} bind={bind} lifted={lifted} />}
         <Artwork track={track} />
         <View style={styles.text}>

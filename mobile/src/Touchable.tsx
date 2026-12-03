@@ -34,14 +34,16 @@ type Props = Omit<PressableProps, "style" | "children" | "onLongPress"> & {
   /** The light reaches past the row's sides to the phone's edges (a full-width list row). */
   bleed?: boolean;
   haptic?: keyof typeof feedback | null;
-  /** Buttons answer on touch; rows wait for the tap, so scrolling a list never buzzes. */
-  hapticOnPressIn?: boolean;
   onLongPress?: (event: GestureResponderEvent) => void;
   /**
    * The part that lifts when held, for its shadow: `height` from the top and its corner radius
    * (a card's art, not its caption). The whole control otherwise.
    */
   liftShape?: { height: number; radius: number };
+  /** Casts no shadow as it rises toward a hold (something with its own hold highlight, like a card). */
+  liftShadow?: boolean;
+  /** Changing it puts the control straight back at rest, mid-spring or not (it's hidden under a lifted copy of itself). */
+  restKey?: number;
 };
 
 /**
@@ -49,11 +51,13 @@ type Props = Omit<PressableProps, "style" | "children" | "onLongPress"> & {
  * with haptic feedback. One you can hold dips, then rises off the page as the hold builds,
  * bigger and casting a shadow, and stays up until the finger lets go.
  */
-export function Touchable({ style, children, scale = 0.95, highlight = false, bleed = false, haptic = "tap", hapticOnPressIn = false, disabled, onPressIn, onPressOut, onPress, onLongPress, liftShape, ...rest }: Props) {
+export function Touchable({ style, children, scale = 0.95, highlight = false, bleed = false, haptic = "tap", disabled, onPressIn, onPressOut, onPress, onLongPress, liftShape, liftShadow = true, restKey, ...rest }: Props) {
   const down = useAnimatedValue(0);
   const reduceMotion = useReducedMotion();
   // Virtualized rows can disappear during press feedback.
   useEffect(() => () => down.stopAnimation(), [down]);
+  // Scaled views draw their text and images as a stretched bitmap on iOS, so it must be at rest by the time it shows again.
+  useEffect(() => { if (restKey) { down.stopAnimation(); down.setValue(0); } }, [restKey, down]);
   // Native Animated keeps press/recycle lifetimes out of the Worklets runtime.
   const animated = useMemo(() => ({
     ...(!reduceMotion && scale !== 1 ? { transform: [{ scale: down.interpolate({ inputRange: [-1, 0, 1, 2], outputRange: [1 + (1 - scale) * 0.4, 1, scale, onLongPress ? (highlight ? HELD_SCALE_ROW : HELD_SCALE) : scale - (1 - scale) * 0.6] }) }] } : {}),
@@ -64,7 +68,7 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, bl
   const [sides, setSides] = useState({ left: 0, right: 0 });
   // Only the rise toward a hold casts it, and it fades with the element coming back down.
   const shadow = useMemo(() => ({ opacity: down.interpolate({ inputRange: [-1, 1, 2], outputRange: [0, 0, 1], extrapolate: "clamp" }) }), [down]);
-  const liftable = !!onLongPress && scale !== 1;
+  const liftable = !!onLongPress && scale !== 1 && liftShadow;
   const corner = liftShape?.radius ?? (StyleSheet.flatten(style)?.borderRadius as number | undefined) ?? radius.md;
   const release = () => {
     if (reduceMotion) down.setValue(0);
@@ -77,8 +81,8 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, bl
       {...rest}
       collapsable={false}
       disabled={disabled}
-      // Buttons that answer on touch do so at once; anything that might be scrolled past waits.
-      unstable_pressDelay={hapticOnPressIn ? 0 : PRESS_DELAY_MS}
+      // Anything that might be scrolled past waits, so a touch that turns into a scroll never sinks or buzzes.
+      unstable_pressDelay={PRESS_DELAY_MS}
       delayLongPress={HOLD_MS}
       onPressIn={event => {
         if (bleed) {
@@ -96,7 +100,6 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, bl
             ...(onLongPress ? [Animated.timing(down, { toValue: 2, duration: HOLD_MS, easing: Easing.in(Easing.quad), useNativeDriver: true, isInteraction: false })] : []),
           ]).start();
         }
-        if (hapticOnPressIn && haptic) feedback[haptic]();
         onPressIn?.(event);
       }}
       onPressOut={event => {
@@ -104,7 +107,7 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, bl
         onPressOut?.(event);
       }}
       onPress={onPress && (event => {
-        if (!hapticOnPressIn && haptic) feedback[haptic]();
+        if (haptic) feedback[haptic]();
         onPress(event);
       })}
       onLongPress={onLongPress && (event => {
