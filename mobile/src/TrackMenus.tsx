@@ -36,7 +36,7 @@ export function editActions(track: Track, push: (route: Route) => void, run: Run
     ...(!offline && streaming && !inLibrary(track.globalId) ? [{ label: "Add to Library", icon: "add" as const, run: () => run(() => addToLibrary(track), "Added to library", false) }] : []),
     ...(!offline ? [{ label: "Add to Playlist", icon: "playlistAdd" as const, run: () => openPlaylistPicker([track]) }] : []),
     ...(!offline && streaming && track.albumId ? [{ label: "Go to Album", icon: "album" as const, run: () => push({ kind: "album", album: albumForTrack(track) }) }] : []),
-    ...(!offline && streaming && track.artists[0]?.providerId ? [{ label: "Go to Artist", icon: "artist" as const, run: () => push({ kind: "artist", artist: artistForTrack(track) }) }] : []),
+    ...(!offline && streaming && track.artists?.[0]?.providerId ? [{ label: "Go to Artist", icon: "artist" as const, run: () => push({ kind: "artist", artist: artistForTrack(track) }) }] : []),
     ...(!offline && streaming ? [{ label: "Download", icon: "download" as const, run: () => openDownloadSheet([track], track.name) }] : []),
     ...(!offline && streaming ? [{ label: "Credits", icon: "credits" as const, run: () => openCredits(track) }] : []),
     ...(onPhone(track.globalId) ? [{ label: "Remove Download", icon: "remove" as const, destructive: true, run: () => run(() => removePhoneDownloads([track.globalId]), "Removed from this phone", false) }] : []),

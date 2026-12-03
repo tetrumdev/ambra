@@ -70,7 +70,7 @@ import { MINI_ART_SIZE, MINI_HEIGHT, playerFrame, playerLayout, screenCorner } f
 import { SearchScreen } from "./SearchScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { loadServicePreferences } from "./servicePreferences";
-import { ContextMenuHost, openMenu } from "./shell/ContextMenu";
+import { ContextMenuHost, menuOpen, openMenu, subscribeMenu } from "./shell/ContextMenu";
 import { HoldWarmup } from "./reorder";
 import { sheetDepth } from "./shell/chrome";
 import { morphSheet, useFluid, useLag } from "./shell/fluid";
@@ -617,6 +617,9 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   // A sheet over the player takes its own touches (its backdrop stops the rest), so the player's
   // gestures stay enabled and answer the moment a closing sheet lets go, not when it's unmounted.
   const covered = queueOpen || outputOpen;
+  // A menu over the open player (a held cover) halts the swirl outright, as the queue and output
+  // sheets stop it: GL drawing on the JS thread under the menu's live blur hung the app.
+  const menuShown = useSyncExternalStore(subscribeMenu, menuOpen);
   // The Worklets Babel plugin cannot transform spreads in gesture-hook objects.
   const pan = usePanGesture({
     enabled: !(lyricsOpen && expanded),
@@ -685,6 +688,8 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     });
   };
   const toggle = () => {
+    // The cover steps back or forward with the press, not once the whole player has re-rendered.
+    coverScale.set(withSpring(playing ? PAUSED_COVER_SCALE : 1, coverSpring));
     setWanted(!playing);
     send(playing ? "pause" : "play");
   };
@@ -942,7 +947,12 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
   useEffect(() => {
     coverScale.set(withSpring(playing ? 1 : PAUSED_COVER_SCALE, coverSpring));
   }, [playing, coverScale]);
-  const frame = useDerivedValue(() => playerFrame(layout, expansion.get(), coverScale.get(), lyricsMode.get()));
+  const frame = useDerivedValue(() => {
+    const f = playerFrame(layout, expansion.get(), coverScale.get(), lyricsMode.get());
+    // Pulled up toward the queue, the cover and the song's text rise with the controls (see `rising`).
+    const up = pull.get() * 0.35;
+    return up ? { ...f, artTop: f.artTop - up, textTop: f.textTop - up } : f;
+  });
   // Safe-area geometry gives a device-scaled estimate; RN exposes no physical screen radius.
   const screenCornerRadius = screenCorner(insets.top);
   // Opening or closing, the player is soft: its top edge leads, rounder as it rises, and what's on
@@ -1091,7 +1101,10 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
     opacity: interpolate(pull.get(), [12, PULL_FOR_QUEUE], [0, 1], "clamp"),
     transform: [{ translateY: -pull.get() * 0.5 }, { scale: interpolate(pull.get(), [PULL_FOR_QUEUE - 8, PULL_FOR_QUEUE + 8], [1, 1.08], "clamp") }],
   }));
-  const lyricsStyle = useAnimatedStyle(() => ({ opacity: interpolate(expansion.get(), [0.7, 1], [0, 1], "clamp") * interpolate(lyricsMode.get(), [0.35, 1], [0, 1], "clamp") }));
+  const lyricsStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(expansion.get(), [0.7, 1], [0, 1], "clamp") * interpolate(lyricsMode.get(), [0.35, 1], [0, 1], "clamp"),
+    transform: [{ translateY: -pull.get() * 0.35 }],
+  }));
   const progressStyle = useAnimatedStyle(() => {
     const { opacity, y } = detailMotion.get();
     if (opacity <= 0) return { opacity: 0 };
@@ -1201,7 +1214,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
         </Animated.View>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, insets.bottom > 0 ? { borderRadius: screenCornerRadius, borderCurve: "continuous", overflow: "hidden" } : { borderTopLeftRadius: screenCornerRadius, borderTopRightRadius: screenCornerRadius, overflow: "hidden" }, swirlStyle]}>
           {/* Darkened like the desktop lyrics view, and more behind the white controls. */}
-          <Swirl track={track} playing={playing && restingOpen && !covered} still={!restingOpen} darkened />
+          <Swirl track={track} playing={playing && restingOpen && !covered} still={!restingOpen || menuShown} darkened />
         </Animated.View>
         <Animated.View pointerEvents="box-none" style={[styles.surfaceClip, { width, height }, surfaceTopClipStyle]}>
           <Animated.View pointerEvents="box-none" style={[styles.surfaceClip, { width, height }, surfaceBottomClipStyle]}>
@@ -1231,7 +1244,10 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
             <Animated.View pointerEvents={expanded && lyricsOpen ? "auto" : "none"} accessibilityElementsHidden={!expanded || !lyricsOpen} importantForAccessibility={expanded && lyricsOpen ? "auto" : "no-hide-descendants"} style={[styles.lyrics, { top: layout.lyricsTop, width, height: layout.lyricsHeight }, lyricsStyle]}>
               {lyricsBuilt && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && !covered} height={layout.lyricsHeight} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
             </Animated.View>
-            <View pointerEvents={expanded ? "box-none" : "none"} accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.details, { width, height }]}>
+            {/* In lyrics, everything but the lyrics themselves drags the player: down to close, up for the queue. */}
+            <GestureDetector gesture={headerPan}>
+            <View collapsable={false} pointerEvents={expanded ? "box-none" : "none"} accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.details, { width, height }]}>
+              {lyricsOpen && <View style={[styles.underLyrics, { top: layout.lyricsTop + layout.lyricsHeight }]} />}
               {/* The cover itself: swipe to skip, hold for the song's menu. */}
               {!lyricsOpen && <GestureDetector gesture={coverGestures}>
                 <View collapsable={false} accessible accessibilityLabel="Album cover" accessibilityHint="Swipe left or right to skip. Hold for options." style={[styles.coverTouch, { left: layout.coverLeft, top: layout.coverTop, width: layout.coverSize, height: layout.coverSize }]} />
@@ -1239,12 +1255,10 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
               <Animated.View style={[styles.settingsButton, { top: insets.top }, detailItemStyle]}>
                 <Touchable accessibilityRole="button" accessibilityLabel="Open settings" scale={0.85} onPress={() => pushFromPlayer({ kind: "settings" })} style={styles.footerButton}><Icon name="settings" size={20} color={colors.secondary} /></Touchable>
               </Animated.View>
-              <GestureDetector gesture={headerPan}>
-                {/* In lyrics, the whole band above them closes the player; the lyrics themselves scroll. */}
-                <Animated.View collapsable={false} style={[lyricsOpen ? [styles.closeBand, { height: layout.lyricsTop, paddingTop: insets.top }] : [styles.collapseGesture, { top: insets.top }], detailItemStyle]}>
-                  <Touchable accessibilityRole="button" accessibilityLabel="Close player" accessibilityHint="You can also swipe down" haptic="tap" scale={0.85} onPress={closePlayer} style={styles.collapse}><View style={styles.grabHandle} /></Touchable>
-                </Animated.View>
-              </GestureDetector>
+              {/* In lyrics, the whole band above them closes the player; the lyrics themselves scroll. */}
+              <Animated.View style={[lyricsOpen ? [styles.closeBand, { height: layout.lyricsTop, paddingTop: insets.top }] : [styles.collapseGesture, { top: insets.top }], detailItemStyle]}>
+                <Touchable accessibilityRole="button" accessibilityLabel="Close player" accessibilityHint="You can also swipe down" haptic="tap" scale={0.85} onPress={closePlayer} style={styles.collapse}><View style={styles.grabHandle} /></Touchable>
+              </Animated.View>
               <Animated.View style={[styles.progress, { top: layout.progressTop, width: width - 60 }, progressStyle]}>
                 <LiveProgress view={view} duration={duration} active={expanded} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />
               </Animated.View>
@@ -1263,6 +1277,7 @@ export function Player({ connectionError = null, onChangeServer }: { connectionE
                 <Touchable accessibilityRole="button" accessibilityLabel="Open queue" accessibilityHint="Or pull the player up" scale={0.85} onPress={openQueue} style={styles.footerButton}><Icon name="queue" size={22} /></Touchable>
               </Animated.View>
             </View>
+            </GestureDetector>
             <Animated.View pointerEvents="none" style={[styles.pullHint, { bottom: insets.bottom + 70 }, pullHintStyle]}>
               {Platform.OS === "ios" && <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={45} />}
               <Icon name="queue" size={14} />
@@ -1310,6 +1325,8 @@ const styles = StyleSheet.create({
   miniGlass: { position: "absolute", left: 0, top: 0, height: MINI_HEIGHT, borderRadius: 18, borderCurve: "continuous", overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255, 255, 255, 0.14)", transformOrigin: "top left" },
   collapseGesture: { position: "absolute", alignSelf: "center", height: 44, width: 72, zIndex: 2 },
   closeBand: { position: "absolute", left: 0, right: 0, top: 0, alignItems: "center", zIndex: 2 },
+  // Lyrics open: the room under them, so a drag there (not only on the controls) moves the player.
+  underLyrics: { position: "absolute", left: 0, right: 0, bottom: 0 },
   collapse: { height: 44, width: 72, alignItems: "center", justifyContent: "center" },
   coverTouch: { position: "absolute" },
   lyrics: { position: "absolute", left: 0 },
