@@ -6,7 +6,7 @@ import * as SecureStore from "expo-secure-store";
 import { type SessionView, Unpaired, clientId, command, offlineActive, currentTrack, endpointRequest, phoneMediaUrl, phonePlaybackSource, playingOutputs, prefetchMedia, refreshSession, sampleSyncClock, sessionView, setLocalControl, setLocalPlayback, subscribe, syncClockOffset } from "./client";
 import { PHONE_DEVICE_ID, PhonePlayback } from "./phonePlayback";
 import { flacOnServer, phonePlayableDownload, phoneUrlForSource } from "./downloads";
-import { playerSync, setSystemVolume, systemVolume } from "../modules/ambra-activity/src";
+import { playerSync, setSystemVolume, subscribeSystemVolume, systemVolume } from "../modules/ambra-activity/src";
 
 export type PhoneEndpointInfo = { id: string; name: string; ready: boolean; error: string | null };
 
@@ -112,7 +112,7 @@ export function followPhoneOutput() {
         const started = performance.now();
         await endpointRequest(id, "presence", {
           method: "POST", signal: abort.signal,
-          body: JSON.stringify({ name, instanceId: instance, devices: [{ id: PHONE_DEVICE_ID, name, isDefault: true }], selectedDeviceId: PHONE_DEVICE_ID, status: player!.status(), latencyMs, sampledAtMs: started }),
+          body: JSON.stringify({ name, instanceId: instance, devices: [{ id: PHONE_DEVICE_ID, name, isDefault: true, volume: player!.currentVolume() }], selectedDeviceId: PHONE_DEVICE_ID, status: player!.status(), latencyMs, sampledAtMs: started }),
         });
         roundTrips.push(performance.now() - started);
         if (roundTrips.length > 8) roundTrips.shift();
@@ -188,6 +188,9 @@ export function followPhoneOutput() {
         if (ownsOutput() && !abort.signal.aborted) void command(action, details).catch(() => { if (!ownsOutput()) player?.release(); });
       },
     });
+    // The phone's buttons move its level; clients see it from the next report, sent at once.
+    const stopVolume = subscribeSystemVolume(() => { void report(); });
+    abort.signal.addEventListener("abort", stopVolume, { once: true });
     setLocalControl((action, details) => {
       if (!player || !playsCore()) return false;
       const playing = player.status().isPlaying || (player.status().buffering && player.wantsToPlay());

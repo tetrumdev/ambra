@@ -97,6 +97,7 @@ import { useSettingsProfile } from "./hooks/useSettingsProfile";
 import { useCoreQueue } from "./hooks/useCoreQueue";
 import { useServicePlaylists } from "./hooks/useServicePlaylists";
 import { TrackCreditsDialog } from "./components/TrackCreditsDialog";
+import { TrackVersionsDialog } from "./components/TrackVersionsDialog";
 import { SongContextMenu } from "./utils/trackMenu";
 
 function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false, onPlaybackRelease }: {
@@ -286,7 +287,7 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
   useStartupWindow(!library.isRestoring && !audioSettings?.loading && isFullscreen !== null);
   const {
     screen, isPlayerView, isSettingsView, isHomeView, isSearchView,
-    browseEntity, librarySection, setLibrarySection, settingsTab, setSettingsTab,
+    browseEntity, librarySection, settingsTab, setSettingsTab,
     sidebarView, setPlaybackSidebarView, closePlaybackSidebar, sidebarWidth, setSidebarWidth,
     librarySidebarWidth, setLibrarySidebarWidth,
     sessionPreferences, canNavigate, navigate, canGoBack, canGoForward, closeCurrentScreen, changeScreen,
@@ -770,6 +771,12 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
                 ? image => void servicePlaylistStore.setCover(selectedPlaylist.id, image) : undefined}
             improvementProgress={playlistImprovement.progress}
             improvementReport={playlistImprovement.reports[selectedPlaylist.id]}
+            suggestions={selectedPlaylist.provider ? undefined : playlistImprovement.suggestions[selectedPlaylist.id]}
+            onApproveSuggestions={() => playlistImprovement.approve(selectedPlaylist.id)}
+            onDismissSuggestions={() => playlistImprovement.dismiss(selectedPlaylist.id)}
+            onFindMissing={selectedPlaylist.provider ? undefined : () => playlistImprovement.findMissing(selectedPlaylist.id)}
+            replaceTrack={selectedPlaylist.provider ? undefined
+              : (trackId, copy) => void playlistStore.replaceTracks(selectedPlaylist.id, new Map([[trackId, copy]]))}
             onExit={playlistImprovement.clear}
             {...collectionViewProps}
           />
@@ -788,7 +795,6 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
             playlistStatsTracks={servicePlaylistStore.statsTracks}
             listeningEntries={listeningHistory.entries}
             section={librarySection}
-            onSectionChange={setLibrarySection}
           />
         )}
       </main>
@@ -811,6 +817,7 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
       )}
 
       <TrackCreditsDialog onOpenArtist={(artist) => openEntity({ kind: "artist", artist })} />
+      <TrackVersionsDialog />
       <NowPlayingBar
         onOpenEntity={openEntity}
         songMenu={currentSongMenu}

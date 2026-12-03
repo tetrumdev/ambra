@@ -419,6 +419,8 @@ async fn refresh_devices(agent: std::sync::Arc<Agent>) {
                 output.id.is_empty() || devices.iter().any(|device| device.id == output.id))
                 .map(|output| json!({
                     "id": output.id, "name": output.name, "enabled": output.enabled,
+                    // Lets other clients show this output's level as it changes, without asking it.
+                    "volume": output.volume,
                     "isDefault": output.id.is_empty() || devices.iter().any(|device| device.id == output.id && device.is_default),
                 })).collect();
             let body = json!({ "devices": outputs, "selectedDeviceId": settings.selected_output_id });

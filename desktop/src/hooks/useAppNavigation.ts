@@ -32,7 +32,7 @@ export function useAppNavigation({
 }: AppNavigationOptions) {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(preferences.ui.navigation?.settingsTab ?? "general");
   const [browseEntity, setBrowseEntity] = useState<BrowseEntity | null>(preferences.ui.navigation?.entity ?? null);
-  const [librarySection, setLibrarySection] = useState<LibrarySection>(preferences.ui.navigation?.section ?? "overview");
+  const [librarySection, setLibrarySection] = useState<LibrarySection>(preferences.ui.navigation?.section ?? "tracks");
   const screen = preferences.ui.screen;
   const isPlayerView = isPlayerScreen(screen);
   // Settings is a separate place, never a page the player sits over or returns to.

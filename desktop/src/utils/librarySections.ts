@@ -3,7 +3,7 @@ import { thumbnailArtwork } from "../api/server";
 import type { LibrarySection } from "../components/LibraryView";
 import { trackArtistCredits } from "./trackArtists";
 
-export const librarySections: Array<{ id: Exclude<LibrarySection, "overview">; label: string }> = [
+export const librarySections: Array<{ id: LibrarySection; label: string }> = [
   { id: "artists", label: "Artists" },
   { id: "albums", label: "Albums" },
   { id: "tracks", label: "Tracks" },

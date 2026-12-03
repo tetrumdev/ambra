@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { serviceAuthStatus, type ServiceAuthStatus, type StreamingProvider } from "../api/server";
 import { isDeviceTrack } from "../utils/nativeAudioSource";
 import { isDownloadedOnServer, offlineSource, useLocalDownloads, useServerDownloads } from "../utils/offlineDownloads";
-import { hasServerConnection, serverConnection, serverOnline, subscribeServerConnection } from "../api/serverConnection";
+import { hasServerConnection, serverConnection, serverOnline, subscribeServerConnection, subscribeServerOnline } from "../api/serverConnection";
 import type { Track } from "../types/music";
 
 let status: ServiceAuthStatus | null = null;
@@ -79,10 +79,15 @@ export function useServiceStatus(enabled = true) {
   return useSyncExternalStore(enabled ? subscribe : skipSubscription, () => enabled ? status : null);
 }
 
+export function useServerOnline() {
+  return useSyncExternalStore(subscribeServerOnline, () => serverOnline);
+}
+
 export function useServiceAvailability() {
-  // What's downloaded also decides availability, so its changes re-render too.
+  // What's downloaded, and whether the server is reachable, also decide availability, so their changes re-render too.
   useLocalDownloads();
   useServerDownloads();
+  useServerOnline();
   return useServiceStatus();
 }
 

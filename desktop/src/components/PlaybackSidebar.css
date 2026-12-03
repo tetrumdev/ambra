@@ -275,11 +275,6 @@
     text-underline-offset: 3px;
 }
 
-.playbackSidebar .playbackSidebarRow:not([data-selecting="true"]) .trackCollectionMenuTrigger:hover,
-.playbackSidebar .trackCollectionMenuTrigger[data-collection-menu-open="true"] {
-    background-color: var(--sidebar-surface);
-}
-
 /* Already played: still there to replay, but set back from what's coming. */
 .playbackSidebarRow[data-played]:not(:hover, [data-menu-open="true"], [data-selected="true"]) :is(.coverImgContainer, .trackName) {
     opacity: 0.55;

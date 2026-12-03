@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Playlist, Track } from "../types/music";
-import type { PlaylistImprovementProgress, PlaylistImprovementReport } from "../hooks/usePlaylistImprovement";
+import type { PlaylistImprovementProgress, PlaylistImprovementReport, PlaylistUpgrade } from "../hooks/usePlaylistImprovement";
+import { isTrackAvailable, useServerOnline, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { TrackCollectionView, type TrackCollectionViewProps } from "./TrackCollectionView";
 import { TrackArtwork } from "./TrackArtwork";
 import { PlaylistActions } from "./PlaylistActions";
@@ -25,6 +26,12 @@ type PlaylistViewProps = Omit<
   /** The scan the user asked for, on any playlist. */
   improvementProgress: PlaylistImprovementProgress | null;
   improvementReport?: PlaylistImprovementReport;
+  /** Better copies the background found, waiting to be approved or dismissed. */
+  suggestions?: PlaylistUpgrade[];
+  onApproveSuggestions?: () => void;
+  onDismissSuggestions?: () => void;
+  /** Searches every service for the songs that can't play. */
+  onFindMissing?: () => void;
   onExit: (playlistId: string) => void;
 };
 
@@ -32,6 +39,8 @@ function improvementMessage(progress: PlaylistImprovementProgress | null, report
   if (progress) return `Checking ${progress.done} of ${progress.total} songs…`;
   if (report?.error) return report.error;
   const upgraded = report?.upgrades.length ?? 0;
+  if (report?.missing) return upgraded === 0 ? "No copies found for the missing songs."
+    : `Found copies for ${upgraded} missing song${upgraded === 1 ? "" : "s"}.`;
   // A change can also move a song off a compilation, or reunite a package, at the same quality.
   if (upgraded === 0) return "Every song is already on the best copy available.";
   return `Moved ${upgraded} song${upgraded === 1 ? "" : "s"} to ${upgraded === 1 ? "a better copy" : "better copies"}.`;
@@ -47,6 +56,10 @@ export function PlaylistView({
   onChangeCover,
   improvementProgress,
   improvementReport,
+  suggestions: allSuggestions,
+  onApproveSuggestions,
+  onDismissSuggestions,
+  onFindMissing,
   onExit,
   tracks,
   headerArtwork,
@@ -54,7 +67,16 @@ export function PlaylistView({
 }: PlaylistViewProps) {
   // What a scan reported belongs to this visit; leaving the playlist clears it.
   useEffect(() => () => onExit(playlist.id), [onExit, playlist.id]);
-  const [showingUpgrades, setShowingUpgrades] = useState(false);
+  const [showing, setShowing] = useState<"upgrades" | "suggestions" | null>(null);
+  const connected = useServiceAvailability();
+  const serverOnline = useServerOnline();
+  // Songs gone while the server is unreachable aren't missing; nothing could be searched for them anyway.
+  const missingCount = useMemo(() => serverOnline && onFindMissing ? artworkTracks.filter(track => !isTrackAvailable(track, connected)).length : 0,
+    [serverOnline, onFindMissing, artworkTracks, connected]);
+  // Only suggestions for songs still in the playlist, as it is now.
+  const suggestions = useMemo(() => (allSuggestions ?? []).filter(upgrade => playlist.trackIds.includes(upgrade.from.globalId)),
+    [allSuggestions, playlist.trackIds]);
+  const suggestedIds = useMemo(() => new Set(suggestions.map(upgrade => upgrade.from.globalId)), [suggestions]);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const exportCsv = async () => {
@@ -71,6 +93,7 @@ export function PlaylistView({
     [improvementReport],
   );
   const canShow = !progress && upgradedIds.size > 0;
+  const shownIds = showing === "upgrades" && canShow ? upgradedIds : showing === "suggestions" && suggestedIds.size ? suggestedIds : null;
   const menuActions = [
     ...(onDuplicate ? [{ label: "Duplicate Playlist", icon: "/duplicate.svg", onSelect: onDuplicate }] : []),
     ...(onImprove ? [{
@@ -90,7 +113,7 @@ export function PlaylistView({
   return (
     <TrackCollectionView
       {...props}
-      tracks={canShow && showingUpgrades ? tracks.filter(track => upgradedIds.has(track.globalId)) : tracks}
+      tracks={shownIds ? tracks.filter(track => shownIds.has(track.globalId)) : tracks}
       title={playlist.name}
       showProviderIcon
       showRank
@@ -129,10 +152,26 @@ export function PlaylistView({
             <p className="playlistImproveStatus" role="status">
               <span>{improvementMessage(progress, improvementReport)}</span>
               {canShow && (
-                <button type="button" className="playlistImproveShow" onClick={() => setShowingUpgrades(value => !value)}>
-                  {showingUpgrades ? "Hide" : "Show"}
+                <button type="button" className="playlistImproveShow" onClick={() => setShowing(value => value === "upgrades" ? null : "upgrades")}>
+                  {showing === "upgrades" ? "Hide" : "Show"}
                 </button>
               )}
+            </p>
+          )}
+          {!progress && suggestions.length > 0 && onApproveSuggestions && onDismissSuggestions && (
+            <p className="playlistImproveStatus" role="status">
+              <span>Recommended: {suggestions.length} better cop{suggestions.length === 1 ? "y" : "ies"}</span>
+              <button type="button" className="playlistImproveShow" onClick={() => setShowing(value => value === "suggestions" ? null : "suggestions")}>
+                {showing === "suggestions" ? "Hide" : "Show"}
+              </button>
+              <button type="button" className="playlistImproveShow" onClick={() => { setShowing(null); onApproveSuggestions(); }}>Approve</button>
+              <button type="button" className="playlistImproveShow" onClick={() => { setShowing(null); onDismissSuggestions(); }}>Dismiss</button>
+            </p>
+          )}
+          {!progress && missingCount > 0 && onFindMissing && (
+            <p className="playlistImproveStatus" role="status">
+              <span>{missingCount} missing</span>
+              <button type="button" className="playlistImproveShow" disabled={Boolean(improvementProgress)} onClick={onFindMissing}>Find Missing Copies</button>
             </p>
           )}
         </>
