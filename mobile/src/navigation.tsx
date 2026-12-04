@@ -450,9 +450,9 @@ export function UnderTopBar({ children }: { children: ReactNode }) {
   if (!shown) return children;
   const band = insets.top + COMPACT_ROW + COMPACT_FADE;
   return <BarMask style={StyleSheet.absoluteFill} maskElement={<View style={StyleSheet.absoluteFill}>
-    <View style={[styles.maskFill, { top: band }]} />
+    <View style={[styles.maskFill, { top: band, bottom: 0 }]} />
     <RNAnimated.View style={[styles.maskFill, { height: band, opacity: RNAnimated.subtract(1, shown) }]} />
-    <RNAnimated.View style={[styles.maskFill, { height: band, opacity: shown }]}>
+    <RNAnimated.View style={[styles.compactFill, { height: band, opacity: shown }]}>
       <LinearGradient {...barFade((insets.top + COMPACT_ROW) / band, true)} style={StyleSheet.absoluteFill} />
     </RNAnimated.View>
   </View>}>{children}</BarMask>;
