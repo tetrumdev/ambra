@@ -7,7 +7,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { colors, fill, haptic, radius, springs } from "./theme";
 import { HOLD_MS, type Frame, type RowLeave } from "./Touchable";
 import { morphY, squash, squish, useFluid } from "./shell/fluid";
-import { listMoving, noteScroll, onListScroll } from "./shell/scrolling";
+import { listMoving, onListScroll } from "./shell/scrolling";
 import { LAND_MS, RIPPLE_MS, rippleScale, SettleWash, WASH_RETURN_MS } from "./ripple";
 import { closeMenu, floatingToken, LiftMark, liftedTop, RowRemoval, useLiftSource } from "./shell/ContextMenu";
 import { PressShown, ROW_HEIGHT } from "./TrackRow";
@@ -357,7 +357,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const listProps = useMemo(() => ({
     onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const y = event.nativeEvent.contentOffset.y;
-      noteScroll(y - scroll.current);
+      // The list's ListScrollbar reports the scroll (noteScroll); reporting it here too counted it twice.
       scroll.current = y;
     },
     scrollEventThrottle: 16,
