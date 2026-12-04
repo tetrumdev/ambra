@@ -22,8 +22,12 @@ config.resolver.nodeModulesPaths = [
 const webShim = path.resolve(__dirname, "web/react-native.js");
 const resolveRequest = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {
-  if (platform === "web" && moduleName === "react-native" && context.originModulePath !== webShim) {
+  // Expo's Babel preset rewrites `react-native` imports to react-native-web's entry before they get here.
+  if (platform === "web" && (moduleName === "react-native" || moduleName === "react-native-web/dist/index") && context.originModulePath !== webShim) {
     return { type: "sourceFile", filePath: webShim };
+  }
+  if (platform === "web" && moduleName === "expo-secure-store") {
+    return { type: "sourceFile", filePath: path.resolve(__dirname, "web/secure-store.js") };
   }
   return (resolveRequest ?? context.resolveRequest)(context, moduleName, platform);
 };

@@ -73,9 +73,10 @@ const FOLLOW = { damping: 45, stiffness: 2000, mass: 1 };
  */
 export function useLag(position: SharedValue<number>) {
   const reduced = useReducedMotion();
-  const follow = useSharedValue(position.get());
-  useAnimatedReaction(() => position.get(), now => {
-    follow.set(reduced ? now : withSpring(now, FOLLOW));
+  // Seeded by the reaction's first run, not `position.get()` here: that read it on every render.
+  const follow = useSharedValue(0);
+  useAnimatedReaction(() => position.get(), (now, before) => {
+    follow.set(reduced || before === null ? now : withSpring(now, FOLLOW));
   }, [reduced]);
   return useDerivedValue(() => follow.get() - position.get());
 }

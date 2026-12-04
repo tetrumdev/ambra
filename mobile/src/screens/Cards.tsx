@@ -5,7 +5,7 @@ import { GestureDetector, ScrollView, usePanGesture } from "react-native-gesture
 import Reanimated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { usePageGesture } from "../shell/gestures";
 import { noteScroll } from "../shell/scrolling";
-import { useFrontPageScroll } from "../navigation";
+import { FrontPageScroll } from "../navigation";
 import { ListScrollbar, useScrollFrame } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fonts, space, textSize } from "../theme";
@@ -137,16 +137,15 @@ export function CardGrid({ cards, header, bottomInset, scroll }: { cards: Card[]
   const { width } = useWindowDimensions();
   const size = (width - 20 * 2 - 16) / 2;
   const list = useRef<FlatList<Card>>(null);
-  const front = useFrontPageScroll(list);
   const bar = useScrollFrame();
   const insets = useSafeAreaInsets();
   return <View style={styles.grid}>
-    <Animated.FlatList
-      ref={list}
+    <FrontPageScroll
+      as={Animated.FlatList<Card>}
+      list={list}
       showsVerticalScrollIndicator={false}
       onLayout={bar.onLayout}
       onContentSizeChange={bar.onContentSizeChange}
-      scrollsToTop={front}
       data={cards}
       keyExtractor={card => card.key}
       numColumns={2}

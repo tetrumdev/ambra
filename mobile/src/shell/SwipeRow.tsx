@@ -488,6 +488,9 @@ const goo = <Paint>
   <ColorMatrix matrix={[1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 20, -9]} />
 </Paint>;
 
+/** The swipe buttons' goo, drawn once unseen (inside HoldWarmup's canvas): setting it up took the first swipe half a second. */
+export const swipeWarmup = <Group layer={goo}><RoundedRect x={4} y={4} width={8} height={8} r={4} color="#000" /></Group>;
+
 /**
  * Both sides' buttons, built only while a swipe is on: a list holds many rows, and each tracking
  * its speed all the time would cost every row, every frame, for nothing. Shapes and icons are
