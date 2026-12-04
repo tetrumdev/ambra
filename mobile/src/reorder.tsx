@@ -11,6 +11,7 @@ import { listMoving, onListScroll } from "./shell/scrolling";
 import { LAND_MS, RIPPLE_MS, rippleScale, SettleWash, WASH_RETURN_MS } from "./ripple";
 import { closeMenu, floatingToken, LiftMark, liftedTop, RowRemoval, useLiftSource } from "./shell/ContextMenu";
 import { PressShown, ROW_HEIGHT } from "./TrackRow";
+import { swipeWarmup } from "./shell/SwipeRow";
 
 /** Rows are this tall (TrackRow), so a finger's position names the row under it. */
 export { ROW_HEIGHT };
@@ -601,7 +602,18 @@ const HELD_FILL = "#1c1c1c";
  * reaching `reachX`/`reachY` past every side, and as the hold builds (`charge` 0 to 1) it draws in,
  * brightens and sharpens all at once, one shape throughout, until it is the crisp card itself.
  */
-function PulledHighlight({ charge, width, height, corner, reachX, reachY, spread = PULL_BLUR }: { charge: SharedValue<number>; width: SharedValue<number> | number; height: number; corner: number; reachX: number; reachY: number; /** The blur at its widest. */ spread?: number }) {
+type PulledProps = { charge: SharedValue<number>; width: SharedValue<number> | number; height: number; corner: number; reachX: number; reachY: number; /** The blur at its widest. */ spread?: number };
+function PulledHighlight(props: PulledProps) {
+  // Made only while a hold builds: every row and card kept a Skia canvas (its own renderer and
+  // native surface) mounted, and building a list's worth of them held up every page that opened.
+  // HoldWarmup has Skia's blur ready, so one made as the charge starts shows within its first frames.
+  const [live, setLive] = useState(false);
+  const { charge } = props;
+  useAnimatedReaction(() => charge.get() > 0, (now, before) => { if (now !== before && (now || before !== null)) scheduleOnRN(setLive, now); });
+  return live ? <PulledGlow {...props} /> : null;
+}
+
+function PulledGlow({ charge, width, height, corner, reachX, reachY, spread = PULL_BLUR }: PulledProps) {
   const shape = useDerivedValue(() => {
     const open = 1 - Math.min(1, Math.max(0, charge.get()));
     const w = typeof width === "number" ? width : width.get();
@@ -623,8 +635,7 @@ function PulledHighlight({ charge, width, height, corner, reachX, reachY, spread
     const late = Math.max(0, Math.min(1, charge.get()) * 2 - 1);
     return late * late * (3 - 2 * late);
   });
-  // Always mounted, so a hold never waits on it being made (a busy moment cost the whole draw-in), but
-  // sized to nothing until the glow shows: its drawing surface only takes memory while it's in use.
+  // Sized to nothing once the glow has gone, in the moment before it's taken down.
   const frame = useAnimatedStyle(() => {
     const showing = charge.get() > 0;
     const w = typeof width === "number" ? width : width.get();
@@ -647,7 +658,7 @@ function PulledHighlight({ charge, width, height, corner, reachX, reachY, spread
  * otherwise takes the first hold's whole draw-in and the glow shows only at the very end.
  */
 export function HoldWarmup() {
-  return <Canvas pointerEvents="none" style={styles.warmup}><RoundedRect x={4} y={4} width={8} height={8} r={2} color={HELD_FILL}><BlurMask blur={6} style="normal" /></RoundedRect></Canvas>;
+  return <Canvas pointerEvents="none" style={styles.warmup}><RoundedRect x={4} y={4} width={8} height={8} r={2} color={HELD_FILL}><BlurMask blur={6} style="normal" /></RoundedRect>{swipeWarmup}</Canvas>;
 }
 
 /** The held row's highlight: a glow past the row's sides, top and bottom, pulled in to the row's own card as the hold builds. */

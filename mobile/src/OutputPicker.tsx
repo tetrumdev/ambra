@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import {
-  GENERAL_STAGE, MAIN_SESSION, command, createSession, currentSession, endpointRequest, endpoints, offlineActive, playingOutputs, removeSession, renameSession, sessions, setSession, setStages,
+  GENERAL_STAGE, MAIN_SESSION, command, createSession, currentSession, endpoints, offlineActive, playingOutputs, removeSession, renameSession, sessions, setSession, setStages,
   type Endpoint, type Output, type Session, type SessionView, type Stage,
 } from "./client";
 import { Icon } from "./Icons";
 import { phoneEndpointInfo, phoneLatencyMs, setPhoneLatencyMs, subscribePhoneEndpoint, subscribePhoneLatency } from "./phoneEndpoint";
 import { PHONE_DEVICE_ID } from "./phonePlayback";
-import { hideSystemVolumeOverlay, setSystemVolume, subscribeSystemVolume, systemVolume } from "../modules/ambra-activity/src";
+import { hideSystemVolumeOverlay, setSystemVolume } from "../modules/ambra-activity/src";
 import { Sheet, SheetScrollView } from "./Sheet";
 import { VolumeSlider } from "./shell/Slider";
+import { outputKey as key, useOutputVolumes } from "./useOutputVolumes";
 import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
 import { Touchable } from "./Touchable";
 import { Button, Field } from "./DesignControls";
@@ -19,7 +20,6 @@ import { Button, Field } from "./DesignControls";
 type Naming = { kind: "session" | "stage"; id: string | null; name: string };
 
 type Row = { output: Output; syncs: boolean; offline: boolean; detail?: string; phone: boolean };
-const key = (output: Output) => `${output.endpointId}:${output.deviceId}`;
 const same = (a: Output) => (b: Output) => key(a) === key(b);
 const message = (reason: unknown, fallback: string) => reason instanceof Error ? reason.message : fallback;
 
@@ -35,7 +35,6 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
-  const [volumes, setVolumes] = useState<Record<string, number>>({});
   const [naming, setNaming] = useState<Naming | null>(null);
   const session = currentSession();
   useEffect(() => {
@@ -57,36 +56,8 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
     return () => { abort.abort(); clearInterval(timer); };
   }, [session]);
 
-  // Levels go out as the finger moves, at most every 80 ms per output.
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const levels = useRef(new Map<string, number>());
-  const sentAt = useRef(new Map<string, number>());
-  useEffect(() => () => { for (const timer of timers.current.values()) clearTimeout(timer); }, []);
-  // This phone's level is the system volume: its slider moves with the buttons as they're pressed.
-  // Not while the finger is on it, which would echo the slider's own changes back at it.
-  const touched = useRef(0);
-  const phoneKey = phone?.id ? key({ endpointId: phone.id, endpointName: phone.name, deviceId: PHONE_DEVICE_ID, deviceName: "This phone" }) : null;
   const playing = playingOutputs(view);
-  const playingKey = playing.map(key).join("|");
-  // Each output's own saved level, as desktop reads it (`native_audio_settings` there).
-  useEffect(() => {
-    let disposed = false;
-    // Re-read while open, so a level changed on another device (or by its buttons) shows here.
-    const read = () => { for (const output of playing) {
-      if (key(output) === phoneKey) continue;
-      void endpointRequest<{ outputs?: { id: string; volume?: number }[] }>(output.endpointId, "command", { method: "POST", body: JSON.stringify({ command: "native_audio_settings", args: {} }) })
-        .then(settings => {
-          const level = settings.outputs?.find(entry => entry.id === output.deviceId)?.volume;
-          // Not while this picker is still sending its own level for it.
-          if (!disposed && level !== undefined && !timers.current.has(key(output)) && Date.now() - (sentAt.current.get(key(output)) ?? 0) > 1500) setVolumes(current => ({ ...current, [key(output)]: level }));
-        }).catch(() => {});
-    } };
-    read();
-    const timer = setInterval(read, 2000);
-    return () => { disposed = true; clearInterval(timer); };
-    // playingKey names the outputs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playingKey]);
+  const { levelOf, setVolume } = useOutputVolumes(playing, true, reason => setError(message(reason, "Couldn't set the volume.")));
 
   const current = list.find(item => item.id === session);
   const stages: Stage[] | null = current?.stages ? [
@@ -178,27 +149,6 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
     const next = playing.some(same(output)) ? playing.filter(member => !same(output)(member)) : [...playing, output];
     if (next.length) void playGeneral(next);
   };
-  useEffect(() => {
-    if (!phoneKey) return;
-    return subscribeSystemVolume(level => {
-      if (Date.now() - touched.current < 400) return;
-      setVolumes(current => ({ ...current, [phoneKey]: Math.round(level * 100) }));
-    });
-  }, [phoneKey]);
-  const setVolume = (output: Output, level: number) => {
-    const id = key(output);
-    if (id === phoneKey) touched.current = Date.now();
-    levels.current.set(id, level);
-    setVolumes(current => ({ ...current, [id]: level }));
-    // This phone's level is its own system volume, set here whether or not it's playing.
-    if (id === phoneKey && setSystemVolume) { setSystemVolume(level / 100); return; }
-    if (timers.current.has(id)) return;
-    timers.current.set(id, setTimeout(() => {
-      timers.current.delete(id);
-      sentAt.current.set(id, Date.now());
-      void command("volume", { volume: levels.current.get(id) ?? level, output }).catch(reason => setError(message(reason, "Couldn't set the volume.")));
-    }, 80));
-  };
 
   return (
     <Sheet label="Audio outputs" tall onClose={onClose} grip={<View style={styles.heading}>
@@ -223,7 +173,7 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
         {rows.map(row => {
           const on = playing.some(same(row.output));
           const waiting = pending?.split("|").includes(key(row.output)) ?? false;
-          const level = volumes[key(row.output)] ?? (row.phone && systemVolume ? Math.round(systemVolume() * 100) : 100);
+          const level = levelOf(row.output);
           return <View key={key(row.output)} style={[styles.card, on && styles.cardOn]}>
             <View style={styles.rowLine}>
               <Touchable

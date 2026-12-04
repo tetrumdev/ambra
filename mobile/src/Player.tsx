@@ -64,6 +64,10 @@ import { AudioScreen } from "./AudioScreen";
 import { AlbumScreen, ArtistScreen, DownloadsScreen, HomeScreen, LibraryScreen, MixScreen, PlaylistScreen, SectionScreen } from "./screens/Pages";
 import { SheetHosts } from "./Sheets";
 import { OutputPicker } from "./OutputPicker";
+import { VolumeSlider } from "./shell/Slider";
+import { useOutputVolumes } from "./useOutputVolumes";
+import { PHONE_DEVICE_ID } from "./phonePlayback";
+import { hideSystemVolumeOverlay } from "../modules/ambra-activity/src";
 import { colors, fonts, haptic, radius, rubberBand, space, springs, textSize, fill, glass } from "./theme";
 import { HOLD_MS, Touchable } from "./Touchable";
 import { MINI_ART_SIZE, MINI_HEIGHT, playerFrame, playerLayout, screenCorner } from "./playerGeometry";
@@ -159,6 +163,27 @@ function LiveProgress({ view, duration, active, disabled, onSeek }: {
  * The mini-player's line. It moves about a point a second, so it's set twice a second rather
  * than animated every frame for a whole song, which kept the display redrawing nonstop.
  */
+/** Apple Music's bar under the controls: the leading output's level, every output playing moving with it. */
+function PlayerVolume({ view, active }: { view: SessionView | null; active: boolean }) {
+  const outputs = playingOutputs(view);
+  const { levelOf, setGroupVolume } = useOutputVolumes(outputs, active);
+  const lead = outputs[0];
+  const phoneLeads = lead?.deviceId === PHONE_DEVICE_ID;
+  // Two bars showing this phone's level would be one too many: iOS's overlay stays away meanwhile.
+  useEffect(() => (active && phoneLeads ? hideSystemVolumeOverlay() : undefined), [active, phoneLeads]);
+  return <VolumeSlider thin value={lead ? levelOf(lead) : 0} disabled={!lead} label="Volume" onChange={level => setGroupVolume(outputs, level)} />;
+}
+
+/**
+ * A menu over the open player (a held cover) halts the swirl outright, as the queue and output
+ * sheets stop it: GL drawing on the JS thread under the menu's live blur hung the app. Read here,
+ * not in the player, so a menu opening anywhere doesn't re-render the whole player.
+ */
+function PlayerSwirl({ track, playing, still }: { track: Track | null; playing: boolean; still: boolean }) {
+  const menuShown = useSyncExternalStore(subscribeMenu, menuOpen);
+  return <Swirl track={track} playing={playing} still={still || menuShown} darkened />;
+}
+
 function MiniProgress({ view, duration, shown, width, pos }: { view: SessionView | null; duration: number; shown: boolean; width: number; pos: SharedValue<number> }) {
   const fill = useSharedValue(0);
   const onScreen = useOnScreen();
@@ -620,9 +645,6 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   // A sheet over the player takes its own touches (its backdrop stops the rest), so the player's
   // gestures stay enabled and answer the moment a closing sheet lets go, not when it's unmounted.
   const covered = queueOpen || outputOpen;
-  // A menu over the open player (a held cover) halts the swirl outright, as the queue and output
-  // sheets stop it: GL drawing on the JS thread under the menu's live blur hung the app.
-  const menuShown = useSyncExternalStore(subscribeMenu, menuOpen);
   // The Worklets Babel plugin cannot transform spreads in gesture-hook objects.
   const pan = usePanGesture({
     enabled: !(lyricsOpen && expanded),
@@ -943,12 +965,14 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   });
   // Hold on the cover is a gesture too, so a drag that starts on it (to close the player, or to
   // skip) can never end as a hold that opens the menu. A tap does nothing: play and pause are the buttons'.
+  const coverMenuRef = useRef<(anchor?: { x: number; y: number }) => void>(() => {});
   const coverHold = useLongPressGesture({
     runOnJS: true,
     enabled: !!track && expanded && !lyricsOpen,
     minDuration: HOLD_MS,
     maxDistance: 8,
-    onActivate: event => { haptic.hold(); coverMenu({ x: event.absoluteX, y: event.absoluteY }); },
+    // Through a ref: the callback's closure is captured here, before `coverMenu` is declared below.
+    onActivate: event => { haptic.hold(); coverMenuRef.current({ x: event.absoluteX, y: event.absoluteY }); },
   });
   const coverGestures = useExclusiveGestures(coverSkip, coverHold);
 
@@ -1140,6 +1164,11 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     if (opacity <= 0) return { opacity: 0 };
     return { opacity, transform: [{ translateY: y + (layout.lyricsControlsTop - layout.controlsTop) * lyricsMode.get() }] };
   });
+  const volumeStyle = useAnimatedStyle(() => {
+    const { opacity, y } = controlsMotion.get();
+    if (opacity <= 0) return { opacity: 0 };
+    return { opacity, transform: [{ translateY: y + (layout.lyricsVolumeTop - layout.volumeTop) * lyricsMode.get() }] };
+  });
   const miniStyle = useAnimatedStyle(() => ({ opacity: interpolate(frame.get().expansion, [0, 0.16], [1, 0], "clamp") }));
   // The tab bar stays put and frosted, darkening with the app, as the player rises over it; hidden only once covered.
   const dockStyle = useAnimatedStyle(() => ({ opacity: frame.get().expansion > 0.999 ? 0 : 1 }));
@@ -1184,6 +1213,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
       { label: lyricsOpen ? "Show Artwork" : "Show Lyrics", icon: "lyrics", run: () => setLyricsOpen(value => !value) },
     ] });
   };
+  useLayoutEffect(() => { coverMenuRef.current = coverMenu; });
   // Stable, so the memoized pages don't re-render with every session update the player gets.
   const changeServer = useRef(onChangeServer);
   useLayoutEffect(() => { changeServer.current = onChangeServer; });
@@ -1239,7 +1269,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
         </Animated.View>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, insets.bottom > 0 ? { borderRadius: screenCornerRadius, borderCurve: "continuous", overflow: "hidden" } : { borderTopLeftRadius: screenCornerRadius, borderTopRightRadius: screenCornerRadius, overflow: "hidden" }, swirlStyle]}>
           {/* Darkened like the desktop lyrics view, and more behind the white controls. */}
-          <Swirl track={track} playing={playing && restingOpen && !covered} still={!restingOpen || menuShown} darkened />
+          <PlayerSwirl track={track} playing={playing && restingOpen && !covered} still={!restingOpen} />
         </Animated.View>
         <Animated.View pointerEvents="box-none" style={[styles.surfaceClip, { width, height }, surfaceTopClipStyle]}>
           <Animated.View pointerEvents="box-none" style={[styles.surfaceClip, { width, height }, surfaceBottomClipStyle]}>
@@ -1288,7 +1318,10 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
                 <LiveProgress view={view} duration={duration} active={expanded} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />
               </Animated.View>
               <Animated.View style={[styles.controls, { top: layout.controlsTop, width }, controlsStyle]}>
-                <Controls playing={playing} disabled={disabled} onPrevious={() => send("previous")} onToggle={toggle} onNext={() => send("next")} />
+                <Controls playing={playing} disabled={disabled} canGoBack={(queueHistory?.length ?? 0) > 0} canSkip={(queueUpcoming?.length ?? 0) > 0} onPrevious={() => send("previous")} onToggle={toggle} onNext={() => send("next")} />
+              </Animated.View>
+              <Animated.View style={[styles.volume, { top: layout.volumeTop, left: 50, width: width - 100 }, volumeStyle]}>
+                <PlayerVolume view={view} active={expanded && !covered} />
               </Animated.View>
               <Animated.View style={[styles.footer, { bottom: insets.bottom + 8 }, footerStyle]}>
                 <View style={styles.footerText}>
@@ -1391,4 +1424,5 @@ const styles = StyleSheet.create({
   details: { position: "absolute", left: 0, top: 0 },
   progress: { position: "absolute", left: 30 },
   controls: { position: "absolute", left: 0 },
+  volume: { position: "absolute" },
 });

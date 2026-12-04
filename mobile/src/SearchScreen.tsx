@@ -8,7 +8,7 @@ import type { Track } from "../../desktop/src/types/music";
 import { changeQueue, command, currentTrack, sessionView, type QueueItem } from "./client";
 import { TrackRow } from "./TrackRow";
 import { playEntries } from "./queueModel";
-import { useFrontPageScroll, useKeyboardWanted, useNavigation, useNowPlaying, useRun } from "./navigation";
+import { FrontPageScroll, useKeyboardWanted, useNavigation, useNowPlaying, useRun } from "./navigation";
 import { useTrackMenus } from "./TrackMenus";
 import { CardRow } from "./screens/Cards";
 import { albumCard, artistCard } from "./screens/Pages";
@@ -50,7 +50,6 @@ export function SearchScreen() {
   const scroll = useAnimatedValue(0);
   const list = useRef<FlatList<Track>>(null);
   const bar = useScrollFrame();
-  const front = useFrontPageScroll(list);
   // Arriving at Search is arriving to type; leaving it puts the keyboard away.
   const keyboard = useKeyboardWanted();
   useEffect(() => { if (keyboard) input.current?.focus(); else input.current?.blur(); }, [keyboard]);
@@ -100,7 +99,7 @@ export function SearchScreen() {
   const withSections = (index: number, song: React.ReactElement) => index !== belowAt || !below.length ? song
     : <View>{song}{below}{results.length > LEADING_SONGS && <Text style={styles.songsHeading}>More songs</Text>}</View>;
   return <View style={styles.screen}>
-    <AnimatedFlatList ref={list} scrollsToTop={front} data={results} keyExtractor={track => track.globalId} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+    <FrontPageScroll as={AnimatedFlatList} list={list} data={results} keyExtractor={track => track.globalId} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange}
       scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
       contentContainerStyle={{ paddingTop: insets.top + titleHeight + 136, paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
