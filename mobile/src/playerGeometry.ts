@@ -5,6 +5,12 @@ export const TAB_BAR_HEIGHT = 58;
 export const screenCorner = (topInset: number) => Math.min(56, Math.max(24, topInset));
 export const MINI_ART_SIZE = 44;
 
+/** The controls' top that puts their centre midway between the progress bar's and the volume bar's centres. */
+function centredControls(progressTop: number, volumeTop: number) {
+  // Bar centres: progress 7 below its top (Progress HELD_HEIGHT / 2), volume 15 (Slider thinFrame / 2); controls are 50 tall.
+  return (progressTop + 7 + volumeTop + 15) / 2 - 25;
+}
+
 export function playerLayout(width: number, height: number, topInset: number, bottomInset: number) {
   // The tab bar's distance from the screen's sides and bottom: its ends are concentric with the
   // phone's corners (radius of the corner less the bar's own), so it sits low and narrow like them.
@@ -19,12 +25,12 @@ export function playerLayout(width: number, height: number, topInset: number, bo
   const progressTop = infoTop + 78;
   const footerTop = height - bottomInset - 52;
   // The volume bar sits under the controls; what room is left spreads around them.
-  const controlsTop = progressTop + 50 + Math.max(0, (footerTop - progressTop - 160) * 0.5);
-  const volumeTop = controlsTop + 62;
+  const volumeTop = progressTop + 112 + Math.max(0, (footerTop - progressTop - 160) * 0.5);
+  const controlsTop = centredControls(progressTop, volumeTop);
   const lyricsTop = coverTop + 78;
   const lyricsProgressTop = height - bottomInset - 230;
-  const lyricsControlsTop = height - bottomInset - 170;
-  const lyricsVolumeTop = lyricsControlsTop + 62;
+  const lyricsVolumeTop = height - bottomInset - 108;
+  const lyricsControlsTop = centredControls(lyricsProgressTop, lyricsVolumeTop);
   const lyricsHeight = Math.max(80, lyricsProgressTop - lyricsTop - 18);
   return { width, height, navigationMargin, navigationHeight, miniBottom, miniTop, coverSize, coverTop, coverLeft, infoTop, progressTop, controlsTop, volumeTop, lyricsTop, lyricsProgressTop, lyricsControlsTop, lyricsVolumeTop, lyricsHeight };
 }

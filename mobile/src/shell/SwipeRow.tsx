@@ -9,6 +9,7 @@ import { colors, fonts, haptic, rubberBand, springs, textSize } from "../theme";
 import type { RowLeave } from "../Touchable";
 import { LOOSE_GEL, squish, useFluid } from "./fluid";
 import { usePageGesture } from "./gestures";
+import { claimTouch, noClaim, type TouchClaim } from "./touches";
 
 /** `run` may resolve to whether it worked: a removal that didn't brings its row back. */
 export type SwipeAction = { icon: IconName; label: string; run: () => unknown; tone: keyof typeof tones };
@@ -105,6 +106,16 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
   /** Which side's outermost action a release would run: 1 start, -1 end, 0 none. */
   const armedSide = useSharedValue(0);
   const touching = useSharedValue(false);
+  /** This touch's finger may swipe: not when it came second, or landed with another (see touches.ts). */
+  const allowed = useSharedValue(true);
+  const claim = useRef<TouchClaim>(noClaim);
+  useEffect(() => () => claim.current.release(), []);
+  const claimFinger = (x: number, y: number) => {
+    claim.current.release();
+    claim.current = claimTouch(x, y, () => allowed.set(false));
+    if (!claim.current.ok) allowed.set(false);
+  };
+  const releaseFinger = () => claim.current.release();
   const leaving = useSharedValue(staying);
   /** The leaving button snapping shut, 0 to 1. */
   const snap = useSharedValue(0);
@@ -258,9 +269,11 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
     activeOffsetX: [-14, 14],
     failOffsetY: [-10, 10],
     block: page ?? undefined,
-    onBegin: () => {
+    onBegin: event => {
       "worklet";
       touching.set(true);
+      allowed.set(true);
+      scheduleOnRN(claimFinger, event.absoluteX, event.absoluteY);
       scheduleOnRN(prepare);
     },
     onActivate: () => {
@@ -271,6 +284,7 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
     },
     onUpdate: event => {
       "worklet";
+      if (!allowed.get()) return;
       const raw = base.get() + event.translationX;
       const count = Math.max(0, raw > 0 ? counts.get().start : counts.get().end);
       const width = rowWidth.get();
@@ -298,6 +312,12 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
       const side = armedSide.get();
       armedSide.set(0);
       const now = x.get();
+      if (!allowed.get()) {
+        // Called off by another finger: back where it was, nothing run.
+        armed.set(withSpring(0, springs.snappy));
+        x.set(withSpring(Math.abs(base.get()) > 1 ? base.get() : 0, springs.release, done => { if (done && Math.abs(base.get()) <= 1) scheduleOnRN(hide); }));
+        return;
+      }
       if (side && !event.canceled && (side > 0 ? counts.get().startRemoves : counts.get().endRemoves)) {
         leave(side, 0);
         return;
@@ -322,6 +342,7 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
     onFinalize: () => {
       "worklet";
       touching.set(false);
+      scheduleOnRN(releaseFinger);
       if (armedSide.get()) { armedSide.set(0); armed.set(withSpring(0, springs.snappy)); }
       // A touch that never became a swipe takes its unseen buttons away again.
       if (x.get() === 0) scheduleOnRN(hide);

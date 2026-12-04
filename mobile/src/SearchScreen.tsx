@@ -32,6 +32,16 @@ const empty: SearchSnapshot = { results: [], artists: [], albums: [], candidates
  */
 const noop = () => {};
 
+/**
+ * Arriving at Search is arriving to type; leaving it puts the keyboard away. Its own component, so
+ * the tab being chosen or settling doesn't re-render the whole results list mid-slide.
+ */
+function KeyboardFollower({ input }: { input: { current: ComponentRef<typeof TextInput> | null } }) {
+  const keyboard = useKeyboardWanted();
+  useEffect(() => { if (keyboard) input.current?.focus(); else input.current?.blur(); }, [keyboard, input]);
+  return null;
+}
+
 export function SearchScreen() {
   const { bottomInset, push } = useNavigation();
   const { trackId: nowId, playing } = useNowPlaying();
@@ -50,9 +60,6 @@ export function SearchScreen() {
   const scroll = useAnimatedValue(0);
   const list = useRef<FlatList<Track>>(null);
   const bar = useScrollFrame();
-  // Arriving at Search is arriving to type; leaving it puts the keyboard away.
-  const keyboard = useKeyboardWanted();
-  useEffect(() => { if (keyboard) input.current?.focus(); else input.current?.blur(); }, [keyboard]);
   const focus = useAnimatedValue(0);
   useEffect(() => { Animated.spring(focus, { toValue: focused ? 1 : 0, damping: 22, stiffness: 260, mass: 0.7, useNativeDriver: true }).start(); }, [focused, focus]);
   const searchKey = JSON.stringify([query.trim(), selected, provider, attempt]);
@@ -119,16 +126,17 @@ export function SearchScreen() {
     {/* The header floats over the results; scrolling slides the title up behind the field. */}
     <Animated.View style={[styles.header, { paddingTop: insets.top + 28, transform: [{ translateY: scroll.interpolate({ inputRange: [0, titleHeight], outputRange: [0, -titleHeight], extrapolate: "clamp" }) }] }]}>
       <Animated.Text accessibilityRole="header" style={[styles.title, { opacity: scroll.interpolate({ inputRange: [0, titleHeight * 0.7], outputRange: [1, 0], extrapolate: "clamp" }) }]}>Search</Animated.Text>
-      <Animated.View style={[styles.searchBox, { transform: [{ scale: focus.interpolate({ inputRange: [0, 1], outputRange: [1, 1.02] }) }] }]}>
+      <View style={styles.searchBox}>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.searchRing, { opacity: focus }]} />
         <Icon name="search" size={18} color={focused ? colors.text : colors.muted} />
+        <KeyboardFollower input={input} />
         <TextInput ref={input} onFocus={() => { haptic.tick(); setFocused(true); }} onBlur={() => setFocused(false)} accessibilityLabel="Search Ambra" value={query} onChangeText={setQuery}
-          placeholder="Songs, artists, albums" placeholderTextColor={colors.faint} selectionColor={colors.accent} keyboardAppearance="dark"
+          placeholder="Songs, artists, albums" placeholderTextColor={colors.secondary} selectionColor={colors.accent} keyboardAppearance="dark"
           autoCorrect={false} autoCapitalize="none" returnKeyType="search" style={styles.input} />
         {query.length > 0 && <Touchable accessibilityRole="button" accessibilityLabel="Clear search" haptic="tick" scale={0.8} onPress={() => { setQuery(""); input.current?.focus(); }} style={styles.clear}>
           <Icon name="close" size={12} color={colors.base} />
         </Touchable>}
-      </Animated.View>
+      </View>
       <View style={styles.filters}>
         <Segmented<"all" | Service> label="Search in" value={provider} onChange={setProvider}
           items={[{ value: "all" as const, label: "AMBRA" }, ...services.filter(service => selected[service]).map(service => ({ value: service, label: musicProviderName(service) }))]} />
@@ -143,8 +151,9 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.base },
   header: { position: "absolute", left: 0, right: 0, top: 0, backgroundColor: colors.base, paddingBottom: 8 },
   title: { color: colors.text, fontFamily: fonts.serif, fontSize: textSize.page, fontWeight: "500", height: 58, paddingHorizontal: 20 },
-  searchBox: { flexDirection: "row", alignItems: "center", gap: space.md, marginHorizontal: 20, paddingHorizontal: 14, minHeight: 48, borderRadius: radius.pill, backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
-  searchRing: { borderRadius: radius.pill, borderWidth: 1, borderColor: colors.accent },
+  searchBox: { flexDirection: "row", alignItems: "center", gap: space.md, marginHorizontal: 20, paddingHorizontal: 14, minHeight: 48, borderRadius: radius.pill, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.input },
+  // As desktop's search: a lighter edge and a soft white glow while typing.
+  searchRing: { margin: -1, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.inputFocus, boxShadow: "0 0 7px rgba(255, 255, 255, 0.3)" },
   input: { flex: 1, paddingVertical: 10, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body },
   clear: { width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: colors.muted },
   headerFade: { position: "absolute", left: 0, right: 0, bottom: -16, height: 16 },

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
 import { BlurMask, Canvas, Group, RoundedRect, rect, rrect } from "@shopify/react-native-skia";
 import { StyleSheet, View, type FlatList, type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import { GestureDetector, GestureStateManager, usePanGesture, type PanGesture } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, Easing, interpolate, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { colors, fill, haptic, radius, springs } from "./theme";
@@ -12,6 +12,7 @@ import { LAND_MS, RIPPLE_MS, rippleScale, SettleWash, WASH_RETURN_MS } from "./r
 import { closeMenu, floatingToken, LiftMark, liftedTop, RowRemoval, useLiftSource } from "./shell/ContextMenu";
 import { PressShown, ROW_HEIGHT } from "./TrackRow";
 import { swipeWarmup } from "./shell/SwipeRow";
+import { claimTouch, noClaim, type TouchClaim } from "./shell/touches";
 
 /** Rows are this tall (TrackRow), so a finger's position names the row under it. */
 export { ROW_HEIGHT };
@@ -61,10 +62,16 @@ type Controller = {
   handOff(token: number): void;
   end(moved: boolean): void;
   cancel(): void;
+  /** A row is lifted and following its finger (not yet handed to its menu). */
+  carrying(): boolean;
+  /** A second finger scrolls the list under the carried row: content follows it by `dy`. */
+  scrollBy(dy: number): void;
 };
 
 /** What a row needs of its list's reorder; all of it stays the same for the list's life. */
 export type RowReorder = Pick<Reorder, "from" | "to" | "controller" | "ripple"> & {
+  /** The list's second-finger scroll (`Reorder.scrollsWith`), which a carried row lets run alongside it. */
+  scrollsWith?: PanGesture;
   /** How far the rows sit below their places, easing to 0: a song leaving the top lets them rise. */
   settle?: SharedValue<number>;
   /** A song just moved from `from` to `to` outside a drag (Play Next): `left` eases 1 to 0 as rows glide there. */
@@ -90,6 +97,10 @@ export type Reorder = {
   /** Where the rows start in the list's content (after its header). */
   onRowsLayout(top: number): void;
   overlay: ReactNode;
+  /** For a GestureDetector around the View with `containerProps`: a second finger scrolls the list while a row is carried. */
+  scroller: PanGesture;
+  /** Stable, for the rows (`RowReorder.scrollsWith`); undefined for a list that doesn't scroll itself. */
+  scrollsWith: PanGesture | undefined;
 };
 
 /**
@@ -150,6 +161,8 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const container = useRef<ComponentRef<typeof View> | null>(null);
   const frame = useRef({ top: 0, height: 0 });
   const scroll = useRef(0);
+  /** How far the list can scroll, from its last scroll event (0 until there is one). */
+  const scrollEnd = useRef(0);
   const rowsTop = useRef(0);
   const touch = useRef({ grab: 0, y: 0, index: -1 });
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -167,6 +180,15 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     const next = target(touch.current.y);
     if (next !== to.get()) { to.set(next); haptic.tick(); }
   }, [liftedY, target, to]);
+  /** Scrolls the list to `offset` (not past its ends, once a scroll has told how far they are) and moves the carried row's place with it. */
+  const scrollTo = useCallback((offset: number) => {
+    const end = scrollEnd.current > 0 ? Math.max(scroll.current, scrollEnd.current) : Infinity;
+    const next = Math.max(0, Math.min(end, offset));
+    if (next === scroll.current) return;
+    scroll.current = next;
+    list.current?.scrollToOffset({ offset: next, animated: false });
+    place();
+  }, [list, place]);
   const stopScrolling = useCallback(() => {
     if (timer.current) clearInterval(timer.current);
     timer.current = null;
@@ -218,6 +240,8 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     handOff: () => {},
     end: () => {},
     cancel: () => {},
+    carrying: () => false,
+    scrollBy: () => {},
   });
   useLayoutEffect(() => {
     controller.current = {
@@ -268,12 +292,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
           if (!scrollArmed.current) return;
           const y = touch.current.y - frame.current.top;
           const speed = y < EDGE ? -SCROLL_STEP * (1 - y / EDGE) : y > frame.current.height - EDGE ? SCROLL_STEP * (1 - (frame.current.height - y) / EDGE) : 0;
-          if (!speed) return;
-          const offset = Math.max(0, scroll.current + speed);
-          if (offset === scroll.current) return;
-          scroll.current = offset;
-          list.current?.scrollToOffset({ offset, animated: false });
-          place();
+          if (speed) scrollTo(scroll.current + speed);
         }, 16);
       },
       move(absoluteY) {
@@ -325,9 +344,40 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         liftedY.set(withTiming(slot, land, done => { if (done) scheduleOnRN(landed); }));
       },
       cancel() { controller.current.end(false); },
+      carrying: () => touch.current.index >= 0,
+      scrollBy(dy) { if (scrolls && touch.current.index >= 0) scrollTo(scroll.current - dy); },
     };
   });
   useEffect(() => () => { stopScrolling(); if (dropped.current) clearTimeout(dropped.current); }, [stopScrolling]);
+
+  // A second finger anywhere on the list scrolls it under the carried row. One gesture on the list's
+  // container sees both fingers; it must run alongside the carried row's own (see ReorderRow's
+  // `simultaneousWith`), or the gesture system won't let it start while the row's is active.
+  const second = useRef<{ id: number; y: number } | null>(null);
+  const scroller = usePanGesture({
+    runOnJS: true,
+    enabled: scrolls,
+    manualActivation: true,
+    cancelsJSResponder: false,
+    onTouchesDown: event => {
+      const point = event.changedTouches[0];
+      if (second.current || !point || event.numberOfTouches < 2 || !controller.current.carrying()) return;
+      second.current = { id: point.id, y: point.absoluteY };
+      GestureStateManager.activate(event.handlerTag);
+    },
+    onTouchesMove: event => {
+      const held = second.current;
+      const point = held && event.allTouches.find(other => other.id === held.id);
+      if (!held || !point) return;
+      controller.current.scrollBy(point.absoluteY - held.y);
+      held.y = point.absoluteY;
+    },
+    onTouchesUp: event => { if (event.changedTouches.some(point => point.id === second.current?.id)) second.current = null; },
+    onTouchesCancel: event => { if (event.changedTouches.some(point => point.id === second.current?.id)) second.current = null; },
+    onFinalize: () => { second.current = null; },
+  });
+  // Rows only need its handler tag, which never changes: the first object keeps them from re-rendering.
+  const [scrollsWith] = useState(scroller);
 
   // The same card the menu lifts (ContextMenu's LiftedRow), so either can take over from the other.
   // Carried quickly, the card draws out along its path a touch, and firms up when it stops.
@@ -357,9 +407,10 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const washStyle = useAnimatedStyle(() => ({ opacity: Math.max(solid.get(), Math.min(1, Math.max(0, lift.get()))) }));
   const listProps = useMemo(() => ({
     onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const y = event.nativeEvent.contentOffset.y;
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
       // The list's ListScrollbar reports the scroll (noteScroll); reporting it here too counted it twice.
-      scroll.current = y;
+      scroll.current = contentOffset.y;
+      scrollEnd.current = Math.max(0, contentSize.height - layoutMeasurement.height);
     },
     scrollEventThrottle: 16,
     scrollEnabled: dragging === null,
@@ -377,6 +428,8 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
       collapsable: false,
     },
     onRowsLayout: top => { rowsTop.current = top; },
+    scroller,
+    scrollsWith: scrolls ? scrollsWith : undefined,
     overlay: (dragging ?? armed) !== null ? <Animated.View pointerEvents="none" style={[styles.lifted, liftedStyle]}><Animated.View style={[styles.card, cardStyle]}>{renderLifted((dragging ?? armed)!)}<Animated.View style={[StyleSheet.absoluteFill, styles.wash, washStyle]} /></Animated.View></Animated.View> : null,
   };
 }
@@ -460,6 +513,18 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
   const unwatch = useRef<(() => void) | null>(null);
   const stopWatching = () => { unwatch.current?.(); unwatch.current = null; };
   useEffect(() => stopWatching, []);
+  /** This touch's finger (see touches.ts): a second finger, or two landing together, never lifts a row. */
+  const claim = useRef<TouchClaim>(noClaim);
+  useEffect(() => () => claim.current.release(), []);
+  /** The touch is no longer a hold (a scroll started under it, or another finger called it off): the highlight lets go, and nothing lifts. */
+  const drop = () => {
+    stopWatching();
+    if (touch.current.held) return;
+    catching.current = true;
+    down.current = false;
+    clearTimers();
+    if (charging.current) charge.set(withSpring(0, springs.release));
+  };
   useEffect(() => clearTimers, []);
   /** The menu opens over the lifted row, its copy taking the row's place. */
   const openHeld = () => {
@@ -474,8 +539,11 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
     runOnJS: true,
     enabled: enabled && (!!onHold || !!reorder),
     activateAfterLongPress: HOLD_MS,
+    simultaneousWith: reorder?.scrollsWith,
     onBegin: event => {
-      catching.current = listMoving();
+      claim.current.release();
+      claim.current = claimTouch(event.absoluteX, event.absoluteY, drop);
+      catching.current = listMoving() || !claim.current.ok;
       if (catching.current) return;
       touch.current.held = false;
       // Lights up only once the row itself shows the touch as a press (`pressShown`), as scrolling past it never does.
@@ -487,14 +555,7 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
       clearTimers();
       // Any list moving under the touch ends it as a scroll, all at once: no glow left half built, and no lift after.
       stopWatching();
-      unwatch.current = onListScroll(() => {
-        stopWatching();
-        if (touch.current.held) return;
-        catching.current = true;
-        down.current = false;
-        clearTimers();
-        if (charging.current) charge.set(withSpring(0, springs.release));
-      });
+      unwatch.current = onListScroll(drop);
       // Built from the touch itself, after the press delay, rather than when the row shows the press:
       // inside a scroll view that comes late, which left the highlight a frame or two to draw in.
       timers.current.push(setTimeout(pressShown, CHARGE_DELAY_MS));
@@ -550,6 +611,7 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
     onFinalize: event => {
       down.current = false;
       stopWatching();
+      claim.current.release();
       if (event.canceled && touch.current.dragging) reorder?.controller.current.cancel();
       touch.current.dragging = false;
       if (touch.current.held) return;

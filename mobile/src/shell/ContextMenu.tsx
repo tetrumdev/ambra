@@ -102,7 +102,7 @@ export const RowRemoval = createContext<{ current: RowLeave | null } | null>(nul
  * above the dimmed screen with the menu beside it) and hides while its copy is up. Its child is
  * the Touchable, which is given the hold (and none when the item has no menu).
  */
-export function LiftHold({ copy, art, onHold, style, behind, charge, holdRef, children }: {
+export function LiftHold({ copy, art, onHold, style, behind, charge, holdRef, allow, children }: {
   copy: () => ReactNode;
   art?: Lifted["art"];
   onHold?: (lift: Lifted) => void;
@@ -113,7 +113,9 @@ export function LiftHold({ copy, art, onHold, style, behind, charge, holdRef, ch
   charge?: SharedValue<number>;
   /** Where it leaves its hold, for picking it up some other way than its Touchable's long press. */
   holdRef?: { current: (() => void) | null };
-  children: ReactElement<{ onLongPress?: () => void; restKey?: number }>;
+  /** Whether a hold may pick it up now (not when its finger came second, or landed with another). */
+  allow?: () => boolean;
+  children: ReactElement<{ onLongPress?: () => unknown; restKey?: number }>;
 }) {
   const [view, setView] = useState<ComponentRef<typeof Animated.View> | null>(null);
   const { hidden, mark } = useLiftSource();
@@ -129,7 +131,11 @@ export function LiftHold({ copy, art, onHold, style, behind, charge, holdRef, ch
     if (charge) charge.set(0);
     scheduleOnRN(setRests, Date.now());
   });
-  const hold = useCallback(() => view?.measureInWindow((x, y, width, height) => onHold?.({ frame: { ...mark({ x, y, width, height, raised: true }), sink }, node: copy(), art })), [view, onHold, mark, copy, art, sink]);
+  // false tells its Touchable the hold didn't take, so it doesn't buzz.
+  const hold = useCallback(() => {
+    if (allow && !allow()) return false;
+    view?.measureInWindow((x, y, width, height) => onHold?.({ frame: { ...mark({ x, y, width, height, raised: true }), sink }, node: copy(), art }));
+  }, [view, onHold, mark, copy, art, sink, allow]);
   useLayoutEffect(() => { if (holdRef) holdRef.current = onHold ? hold : null; });
   return <Animated.View ref={setView} collapsable={false} style={[style, fade]}>{behind}{cloneElement(children, { onLongPress: onHold ? hold : undefined, restKey: rests })}</Animated.View>;
 }
