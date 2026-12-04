@@ -15,6 +15,8 @@ const clamp = (level: number) => Math.min(100, Math.max(0, Math.round(level)));
 export function useOutputVolumes(playing: Output[], active: boolean, onError?: (reason: unknown) => void) {
   const phone = useSyncExternalStore(subscribePhoneEndpoint, phoneEndpointInfo);
   const phoneKey = phone?.id ? outputKey({ endpointId: phone.id, endpointName: phone.name, deviceId: PHONE_DEVICE_ID, deviceName: "This phone" }) : null;
+  const playingPhone = playing.find(output => output.deviceId === PHONE_DEVICE_ID);
+  const systemKey = playingPhone ? outputKey(playingPhone) : phoneKey;
   const [volumes, setVolumes] = useState<Record<string, number>>({});
   // Levels just set, ahead of the render showing them, so a drag's steps build on one another.
   const latest = useRef(volumes);
@@ -52,12 +54,12 @@ export function useOutputVolumes(playing: Output[], active: boolean, onError?: (
   }, [playingKey, phoneKey, active, remember]);
 
   useEffect(() => {
-    if (!phoneKey || !active) return;
+    if (!systemKey || !active) return;
     return subscribeSystemVolume(level => {
       if (Date.now() - touched.current < 400) return;
-      remember(phoneKey, Math.round(level * 100));
+      remember(systemKey, Math.round(level * 100));
     });
-  }, [phoneKey, active, remember]);
+  }, [systemKey, active, remember]);
 
   /** An output's level as last read or set; this phone's is its system volume until then. */
   const levelOf = (output: Output, from = volumes) =>
@@ -65,10 +67,10 @@ export function useOutputVolumes(playing: Output[], active: boolean, onError?: (
 
   const setVolume = (output: Output, level: number) => {
     const id = outputKey(output);
-    if (id === phoneKey) touched.current = Date.now();
+    if (output.deviceId === PHONE_DEVICE_ID) touched.current = Date.now();
     remember(id, level);
     // This phone's level is its own system volume, set here whether or not it's playing.
-    if (id === phoneKey && setSystemVolume) { setSystemVolume(level / 100); return; }
+    if (output.deviceId === PHONE_DEVICE_ID && setSystemVolume) { setSystemVolume(level / 100); return; }
     if (timers.current.has(id)) return;
     timers.current.set(id, setTimeout(() => {
       timers.current.delete(id);

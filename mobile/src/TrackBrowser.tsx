@@ -3,6 +3,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
 import { Animated, type FlatList, Platform, StyleSheet, Text, View, useAnimatedValue, type ViewProps } from "react-native";
+import { GestureDetector } from "react-native-gesture-handler";
 import { ListScrollbar } from "./ListScrollbar";
 import { WhenSettled } from "./shell/chrome";
 import { changeQueue, command, currentTrack, type PlaylistContents, type QueueItem, type SessionView, type Track } from "./client";
@@ -225,8 +226,8 @@ export function QueueSheet({ view, onClose, push }: { view: SessionView | null; 
   });
 
   // What a row needs of the reorder never changes, so rows can skip redrawing.
-  const { from, to, controller, ripple } = reorder;
-  const rowReorder = useMemo(() => ({ from, to, controller, ripple, settle, shift }), [from, to, controller, ripple, settle, shift]);
+  const { from, to, controller, ripple, scrollsWith } = reorder;
+  const rowReorder = useMemo(() => ({ from, to, controller, ripple, settle, shift, scrollsWith }), [from, to, controller, ripple, settle, shift, scrollsWith]);
   // Stable, so a session update (a position report, many a second) redraws no rows at all.
   const renderItem = useCallback(({ item, index }: { item: QueueItem; index: number }) =>
     <LeavingRows.Provider value={rows}><QueueRow track={byId.get(item.globalTrackId)} index={index} reorder={rowReorder} onPress={onPress} onMenu={onMore} swipes={swipes} enter={arrivedNow(keys[index] ?? "")} /></LeavingRows.Provider>,
@@ -257,7 +258,7 @@ export function QueueSheet({ view, onClose, push }: { view: SessionView | null; 
         {upcoming.length > 0 && <Touchable accessibilityRole="button" accessibilityLabel="Clear upcoming songs" haptic="warning" scale={0.9} disabled={clearing} onPress={clear} style={styles.clear}><Text style={styles.clearLabel}>Clear</Text></Touchable>}
       </View>}
     >
-      {() => <WhenSettled>{settled => <View style={[styles.list, styles.bleed, { marginBottom: -foot }]} {...reorder.containerProps}>
+      {() => <WhenSettled>{settled => <GestureDetector gesture={reorder.scroller}><View style={[styles.list, styles.bleed, { marginBottom: -foot }]} {...reorder.containerProps}>
         {error && <Text accessibilityRole="alert" onLayout={event => setErrorHeight(event.nativeEvent.layout.height)} style={[styles.error, { marginHorizontal: space.lg }]}>{error}</Text>}
         <EdgeFade scroll={scroll} range={content - viewport}>
         <SheetFlatList
@@ -315,7 +316,7 @@ export function QueueSheet({ view, onClose, push }: { view: SessionView | null; 
         </EdgeFade>
         <ListScrollbar scroll={scroll} list={list as never} content={content} viewport={viewport} top={TOP_FADE} bottom={foot} />
         {reorder.overlay}
-      </View>}</WhenSettled>}
+      </View></GestureDetector>}</WhenSettled>}
     </Sheet>
   );
 }

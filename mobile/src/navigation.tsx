@@ -117,18 +117,19 @@ export function FrontPageScroll<C extends ElementType>({ as, list, ...props }: {
   return <Scroll {...props} ref={list} scrollsToTop={front} />;
 }
 /**
- * Whether the keyboard should be up for this page: it's the top page of the tab the bar is heading to,
- * which holds from the moment the tab is chosen, not once the slide to it has come to rest. Only
- * choosing the tab raises it: coming back to the page from one opened on it leaves it down.
+ * Whether the keyboard should be up for this page: it's the top page of the tab the bar is heading to.
+ * It drops the moment another tab is chosen, but rises only once the slide here has come to rest:
+ * raising it mid-slide made switching to Search stutter. Only choosing the tab raises it: coming
+ * back to the page from one opened on it leaves it down.
  */
 export function useKeyboardWanted() {
-  const { top, tab } = useContext(FrontPageContext);
+  const { top, tab, front } = useContext(FrontPageContext);
   const headed = useSyncExternalStore(subscribeHeading, currentHeading) === tab;
   const [wanted, setWanted] = useState(headed && top);
   const [seen, setSeen] = useState(headed);
   if (seen !== headed) { setSeen(headed); setWanted(headed && top); }
   else if (wanted && !top) setWanted(false);
-  return wanted && top;
+  return wanted && top && front;
 }
 export function useNavigation() {
   const navigation = useContext(NavigationContext);
