@@ -17,7 +17,7 @@ import { AppState, BackHandler, Platform, StyleSheet, Text, View, useWindowDimen
 import { BlurTargetView, BlurView } from "expo-blur";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
-import { GestureDetector, useExclusiveGestures, useLongPressGesture, usePanGesture } from "react-native-gesture-handler";
+import { GestureDetector, useExclusiveGestures, useLongPressGesture, usePanGesture, type PanGestureConfig } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
   interpolate,
@@ -36,6 +36,7 @@ import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { Image } from "expo-image";
 import {
   command,
+  coverPalette,
   currentTrack,
   offlineActive,
   playingOutputs,
@@ -104,6 +105,8 @@ const tap = () => haptic.tap();
 const coverSpring = { damping: 20, stiffness: 140, mass: 1 };
 /** Opening and closing the player: quick, settled, never bouncing past the screen's edge. */
 const sheetSpring = springs.player;
+/** How long a song stays before the hidden lyrics are built for it. */
+const HIDDEN_LYRICS_SETTLE_MS = 2500;
 const TEXT_MODES = ["mini", "expanded", "header"] as const;
 type TextMode = typeof TEXT_MODES[number];
 /**
@@ -179,9 +182,25 @@ function PlayerVolume({ view, active }: { view: SessionView | null; active: bool
  * sheets stop it: GL drawing on the JS thread under the menu's live blur hung the app. Read here,
  * not in the player, so a menu opening anywhere doesn't re-render the whole player.
  */
-function PlayerSwirl({ track, playing, still }: { track: Track | null; playing: boolean; still: boolean }) {
+function PlayerSwirl({ track, playing, expansion }: { track: Track | null; playing: boolean; expansion: SharedValue<number> }) {
   const menuShown = useSyncExternalStore(subscribeMenu, menuOpen);
-  return <Swirl track={track} playing={playing} still={still || menuShown} darkened />;
+  const resting = useRestingOpen(expansion);
+  return <Swirl track={track} playing={playing && resting} still={!resting || menuShown} darkened />;
+}
+
+/**
+ * Whether the player is open and still. Read by the few parts that change with it (the swirl, the
+ * mini player's glass and strip), so the player itself doesn't re-render as a drag starts or ends.
+ */
+function useRestingOpen(expansion: SharedValue<number>) {
+  const [resting, setResting] = useState(() => expansion.get() > 0.999);
+  useAnimatedReaction(() => expansion.get() > 0.999, (now, before) => { if (now !== before) scheduleOnRN(setResting, now); });
+  return resting;
+}
+
+/** Its children only while the player is moving or small. */
+function WhileNotRestingOpen({ expansion, children }: { expansion: SharedValue<number>; children: ReactNode }) {
+  return useRestingOpen(expansion) ? null : children;
 }
 
 function MiniProgress({ view, duration, shown, width, pos }: { view: SessionView | null; duration: number; shown: boolean; width: number; pos: SharedValue<number> }) {
@@ -484,35 +503,32 @@ const startExpanded = restoredPlace.expanded ?? true;
 export const Player = memo(function Player({ connectionError = null, onChangeServer }: { connectionError?: string | null; onChangeServer: () => void }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const layout = playerLayout(width, height, insets.top, insets.bottom);
+  // Kept the same object between renders: the animated styles read it, and a new one each render
+  // made every one of them set itself up again on each of the player's renders.
+  const layout = useMemo(() => playerLayout(width, height, insets.top, insets.bottom), [width, height, insets.top, insets.bottom]);
   const [expanded, setExpanded] = useState(startExpanded);
   /**
    * Open and come to rest. Heavy or abrupt changes (the swirl's animation, unmounting the mini
    * player's glass) wait for this rather than `expanded`, which flips as the motion starts.
    */
-  const [restingOpen, setRestingOpen] = useState(startExpanded);
   const [lyricsOpen, setLyricsOpen] = useState(false);
   // The swipe's neighbouring covers (full-size images) are built a moment after the player has settled
   // open, not as it starts to open, where building them stalled its first frames; they're kept until it
   // has closed, so a drag down never unmounts them at its start.
   const [stripBuilt, setStripBuilt] = useState(startExpanded);
-  if (!expanded && stripBuilt) setStripBuilt(false);
-  useEffect(() => {
-    if (!restingOpen) return;
-    const timer = setTimeout(() => setStripBuilt(true), 250);
-    return () => clearTimeout(timer);
-  }, [restingOpen]);
   const lyricsMode = useSharedValue(0);
   // Lyrics are built ahead, hidden, once the open player has settled (and while shown or fading
   // out), so opening them only moves: building them as they open held the move up half a second.
   // They're let go with the player, not built for every song while it's small.
   const [lyricsMounted, setLyricsMounted] = useState(false);
   const [lyricsReady, setLyricsReady] = useState(false);
-  useEffect(() => {
-    // Let go only once the player has closed: taking them down as it starts to close was a hitch.
-    const timer = setTimeout(() => setLyricsReady(restingOpen), restingOpen ? 400 : playerTiming.duration + 200);
-    return () => clearTimeout(timer);
-  }, [restingOpen]);
+  // Coming to rest open (or leaving it) starts their timers, without re-rendering the player itself.
+  const restTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const restChanged = useCallback((resting: boolean) => {
+    restTimers.current.forEach(clearTimeout);
+    restTimers.current = resting ? [setTimeout(() => setStripBuilt(true), 250), setTimeout(() => setLyricsReady(true), 400)] : [];
+  }, []);
+  useEffect(() => () => restTimers.current.forEach(clearTimeout), []);
   const lyricsBuilt = lyricsMounted || lyricsReady;
   // A spring, so switching between art and lyrics mid-way turns around smoothly.
   useEffect(() => {
@@ -568,13 +584,18 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   // A normalized value preserves either endpoint when screen dimensions or safe areas change.
   const expansion = useSharedValue(startExpanded ? 1 : 0);
   // Fully open and still, however it got there (a tap, a drag, back from the queue); moving at all ends it.
-  useAnimatedReaction(() => expansion.get() > 0.999, (resting, before) => { if (resting !== before) scheduleOnRN(setRestingOpen, resting); });
+  useAnimatedReaction(() => expansion.get() > 0.999, (resting, before) => { if (resting !== before) scheduleOnRN(restChanged, resting); });
+  // The lyrics are let go once the player has come to rest closed: taking them down as it started to
+  // close, or on a timer that a slow close outlasted, was a hitch while it still moved.
+  useAnimatedReaction(() => expansion.get() < 0.001, (closed, before) => { if (closed && before === false) scheduleOnRN(setLyricsReady, false); });
   const expandedNow = useRef(startExpanded);
   /** The same, for gestures running on the UI thread. */
   const expandedUI = useSharedValue(startExpanded);
   const commitExpanded = useCallback((open: boolean) => {
     expandedNow.current = open;
     setExpanded(open);
+    // In the same render: the neighbouring covers are built again a moment after it next settles open.
+    if (!open) setStripBuilt(false);
     rememberPlace({ expanded: open });
   }, []);
   const settle = useCallback((open: boolean, velocity = 0) => {
@@ -646,22 +667,28 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   // gestures stay enabled and answer the moment a closing sheet lets go, not when it's unmounted.
   const covered = queueOpen || outputOpen;
   // The Worklets Babel plugin cannot transform spreads in gesture-hook objects.
-  const pan = usePanGesture({
+  // Each gesture's settings are kept between renders: a new object made the gesture library send them to
+  // the native side again, and set its handlers up again on the UI thread, on every render of the player
+  // (several as a skip lands), which dropped frames from whatever was moving. Its callbacks read only
+  // shared values, refs and what's listed.
+  const panConfig = useMemo<PanGestureConfig>(() => ({
     enabled: !(lyricsOpen && expanded),
     activeOffsetY: [-10, 10],
     failOffsetX: [-20, 20],
     onActivate: onExpandActivate,
     onUpdate: onExpandUpdate,
     onDeactivate: onExpandDeactivate,
-  });
-  const headerPan = usePanGesture({
+  }), [lyricsOpen, expanded, travel, threshold]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pan = usePanGesture(panConfig);
+  const headerPanConfig = useMemo<PanGestureConfig>(() => ({
     enabled: lyricsOpen && expanded,
     activeOffsetY: [-10, 10],
     failOffsetX: [-20, 20],
     onActivate: onExpandActivate,
     onUpdate: onExpandUpdate,
     onDeactivate: onExpandDeactivate,
-  });
+  }), [lyricsOpen, expanded, travel, threshold]); // eslint-disable-line react-hooks/exhaustive-deps
+  const headerPan = usePanGesture(headerPanConfig);
 
   const skip = useRef({ direction: 1, at: 0 });
   const skipDirection = useCallback(
@@ -672,9 +699,6 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const track = currentTrack(view);
   // The last song there was, kept through a moment without one (a session refreshing as the app
   // comes back), so the lyrics aren't torn down and rebuilt for the same song.
-  const [lastTrack, setLastTrack] = useState(track);
-  if (track && track !== lastTrack) setLastTrack(track);
-  const lyricTrack = track ?? lastTrack;
   // Shown at once, and kept until the session says the same (or gives up on it): an answer that
   // still has the old state, or a position report on the way, would flick the button back.
   const [wanted, setWanted] = useState<boolean | null>(null);
@@ -712,6 +736,8 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
       setError(failure instanceof Error ? failure.message : "Couldn't update playback. Please try again.");
     });
   };
+  const sendLatest = useRef(send);
+  useLayoutEffect(() => { sendLatest.current = send; });
   const toggle = () => {
     // The cover steps back or forward with the press, not once the whole player has re-rendered.
     coverScale.set(withSpring(playing ? PAUSED_COVER_SCALE : 1, coverSpring));
@@ -740,6 +766,10 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const coversNear = liveStrip.songs.slice(Math.max(0, liveStrip.at - 3), liveStrip.at + 4)
     .map(near => near?.fullCover || near?.cover).filter((uri): uri is string => !!uri);
   useEffect(() => { if (coversNear.length) void Image.prefetch(coversNear, "memory-disk").catch(() => {}); }, [coversNear.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Their palettes too (the swirl's colours and the cover's glow), so a skip's new glow is ready as its cover shows.
+  useEffect(() => {
+    for (const near of liveStrip.songs.slice(Math.max(0, liveStrip.at - 1), liveStrip.at + 2)) if (near) void coverPalette(near.provider, near.nativeCover ?? null, near.cover);
+  }, [liveStrip]);
 
   // Swiping the song sideways skips, in the mini-player and on the open player's cover alike.
   // The songs ride a strip with the finger, like a carousel. Each swipe past the threshold (or
@@ -785,6 +815,20 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     skipMax.set(strip.songs.length - 1 - strip.at);
   }, [strip.at, strip.songs.length, skipMin, skipMax]);
   const shownTrack = frozen && !frozen.released ? frozen.songs[frozen.at] ?? null : track;
+  // The song the lyrics show: the last there was, kept through a moment without one (a
+  // session refreshing as the app comes back), so the lyrics aren't torn down and rebuilt for the
+  // same song. While the lyrics are hidden it follows only a song that has stayed on a while:
+  // rebuilding them (a view per letter, and their whole timing sent to the UI thread) for every
+  // song passed through was most of the work of skipping song after song.
+  const [lastTrack, setLastTrack] = useState(track);
+  useEffect(() => {
+    if (frozen || !track || track === lastTrack) return;
+    const timer = setTimeout(() => setLastTrack(track), lyricsOpen ? 0 : HIDDEN_LYRICS_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [frozen, track, lastTrack, lyricsOpen]);
+  const lyricTrack = lastTrack ?? track;
+  // The swirl's colours follow sooner: once a skip's strip has gone.
+  const swirlTrack = frozen ? lyricTrack : track ?? lyricTrack;
   // The song whose cover the player's own cover last swapped to while hidden.
   const coverReady = useRef<string | null>(null);
   const holdStrip = (next: (SkipStrip & { released: boolean }) | null) => {
@@ -891,11 +935,16 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     clearTimeout(recoverTimer.current);
     landedRef.current = null;
     holdSwirl(true);
-    if (!frozenRef.current) holdStrip({ ...liveRef.current.strip, released: false });
+    // Held aside, not shown yet: it's the same strip as the live one until a skip is sent, and setting it
+    // now re-rendered the whole player as the swipe began.
+    if (!frozenRef.current) frozenRef.current = { ...liveRef.current.strip, released: false };
   };
   const skipSend = (step: number, armed: boolean) => {
+    // From here the session moves on: the strip has to stay as it was, so it is shown (in the skip's own render).
+    setFrozen(frozenRef.current);
     if (!armed) haptic.firm();
-    send(step > 0 ? "next" : "previous");
+    // The latest `send`: the swipe's settings, and this with them, are kept from an earlier render.
+    sendLatest.current(step > 0 ? "next" : "previous");
   };
   const onSkipActivate = () => {
     "worklet";
@@ -947,33 +996,38 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   };
   const skipEnabled = !disabled;
   // One gesture per place it's attached: the mini-player, and the open player's cover.
-  const miniSkip = usePanGesture({
+  // Kept between renders, as the expand gestures are (see `panConfig`).
+  const miniSkipConfig = useMemo<PanGestureConfig>(() => ({
     enabled: skipEnabled && !expanded,
     activeOffsetX: [-8, 8],
     failOffsetY: [-12, 12],
     onActivate: onSkipActivate,
     onUpdate: onSkipUpdate,
     onDeactivate: onSkipDeactivate,
-  });
-  const coverSkip = usePanGesture({
+  }), [skipEnabled, expanded, width, carouselStep, skipLimit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const miniSkip = usePanGesture(miniSkipConfig);
+  const coverSkipConfig = useMemo<PanGestureConfig>(() => ({
     enabled: skipEnabled && expanded && stripBuilt && !lyricsOpen,
     activeOffsetX: [-8, 8],
     failOffsetY: [-12, 12],
     onActivate: onSkipActivate,
     onUpdate: onSkipUpdate,
     onDeactivate: onSkipDeactivate,
-  });
+  }), [skipEnabled, expanded, stripBuilt, lyricsOpen, width, carouselStep, skipLimit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const coverSkip = usePanGesture(coverSkipConfig);
   // Hold on the cover is a gesture too, so a drag that starts on it (to close the player, or to
   // skip) can never end as a hold that opens the menu. A tap does nothing: play and pause are the buttons'.
   const coverMenuRef = useRef<(anchor?: { x: number; y: number }) => void>(() => {});
-  const coverHold = useLongPressGesture({
+  const hasTrack = !!track;
+  const coverHoldConfig = useMemo(() => ({
     runOnJS: true,
-    enabled: !!track && expanded && !lyricsOpen,
+    enabled: hasTrack && expanded && !lyricsOpen,
     minDuration: HOLD_MS,
     maxDistance: 8,
     // Through a ref: the callback's closure is captured here, before `coverMenu` is declared below.
-    onActivate: event => { haptic.hold(); coverMenuRef.current({ x: event.absoluteX, y: event.absoluteY }); },
-  });
+    onActivate: (event: { absoluteX: number; absoluteY: number }) => { haptic.hold(); coverMenuRef.current({ x: event.absoluteX, y: event.absoluteY }); },
+  }), [hasTrack, expanded, lyricsOpen]);
+  const coverHold = useLongPressGesture(coverHoldConfig);
   const coverGestures = useExclusiveGestures(coverSkip, coverHold);
 
   // Like Apple Music, the cover steps back while paused, but remains 44 points in the mini-player.
@@ -1264,19 +1318,19 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
         </Animated.View>
         {/* Frosted like the dock under it while small; fixed at mini height and faded out by 0.16. */}
         <Animated.View pointerEvents="none" style={[styles.miniGlass, { width: width - 16 }, miniGlassStyle]}>
-          {!restingOpen && <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={55} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" />}
+          <WhileNotRestingOpen expansion={expansion}><BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={55} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" /></WhileNotRestingOpen>
           <MiniProgress view={view} duration={duration} shown={!expanded} width={width - 16} pos={skipPos} />
         </Animated.View>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, insets.bottom > 0 ? { borderRadius: screenCornerRadius, borderCurve: "continuous", overflow: "hidden" } : { borderTopLeftRadius: screenCornerRadius, borderTopRightRadius: screenCornerRadius, overflow: "hidden" }, swirlStyle]}>
           {/* Darkened like the desktop lyrics view, and more behind the white controls. */}
-          <PlayerSwirl track={track} playing={playing && restingOpen && !covered} still={!restingOpen} />
+          <PlayerSwirl track={swirlTrack} playing={playing && !covered} expansion={expansion} />
         </Animated.View>
         <Animated.View pointerEvents="box-none" style={[styles.surfaceClip, { width, height }, surfaceTopClipStyle]}>
           <Animated.View pointerEvents="box-none" style={[styles.surfaceClip, { width, height }, surfaceBottomClipStyle]}>
             <GestureDetector gesture={pan}>
               <Animated.View collapsable={false} style={[styles.surfaceContent, { width, height }, surfaceContentStyle]} onAccessibilityEscape={expanded ? closePlayer : undefined}>
             {/* Mini-player swipes reveal the neighbouring songs beside it. */}
-            {!restingOpen && <GhostStrip strip={strip} pos={skipPos} width={width - 16} veil={skipVeil} />}
+            <WhileNotRestingOpen expansion={expansion}><GhostStrip strip={strip} pos={skipPos} width={width - 16} veil={skipVeil} /></WhileNotRestingOpen>
             {expanded && stripBuilt && !lyricsOpen && <Animated.View pointerEvents="none" style={[styles.carousel, { top: layout.coverTop }, carouselStyle]}>
               <CoverStrip strip={strip} pos={skipPos} step={carouselStep} left={layout.coverLeft} size={layout.coverSize} scale={coverScale} veil={skipVeil} />
             </Animated.View>}

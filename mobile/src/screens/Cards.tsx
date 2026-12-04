@@ -13,6 +13,7 @@ import { LiftHold, STICKER_PAD, type Lifted } from "../shell/ContextMenu";
 import { MENU_DELAY_MS, ShapeHighlight, raiseOrder, useHoldCharge } from "../reorder";
 import { HOLD_MS, Touchable } from "../Touchable";
 import { Icon, type IconName } from "../Icons";
+import { claimTouch, noClaim, type TouchClaim } from "../shell/touches";
 
 const placeholder = require("../../assets/ambra.png");
 
@@ -74,11 +75,20 @@ function CardView({ card, width, moving }: { card: Card; width: number; moving?:
   useEffect(() => cancelWait, []);
   /** The finger is still on the card: the hold's measuring is async, and may land after it lets go. */
   const down = useRef(false);
+  /** This touch's finger (see touches.ts): a second finger, or two landing together, never lifts the card. */
+  const claim = useRef<TouchClaim>(noClaim);
+  useEffect(() => () => claim.current.release(), []);
   const handlers = onLongPress ? {
     ...hold.handlers,
-    onTouchStart: (event: GestureResponderEvent) => { down.current = true; hold.handlers.onTouchStart(event); },
-    onTouchEnd: () => { down.current = false; hold.handlers.onTouchEnd(); openNow(); },
-    onTouchCancel: () => { down.current = false; hold.handlers.onTouchCancel(); cancelWait(); },
+    onTouchStart: (event: GestureResponderEvent) => {
+      claim.current.release();
+      claim.current = claimTouch(event.nativeEvent.pageX, event.nativeEvent.pageY, () => { hold.handlers.onTouchCancel(); cancelWait(); });
+      if (!claim.current.ok) return;
+      down.current = true;
+      hold.handlers.onTouchStart(event);
+    },
+    onTouchEnd: () => { claim.current.release(); down.current = false; hold.handlers.onTouchEnd(); openNow(); },
+    onTouchCancel: () => { claim.current.release(); down.current = false; hold.handlers.onTouchCancel(); cancelWait(); },
   } : null;
   // Once it's held, the finger is the card's: moving it scrolls neither the row nor the page behind the menu.
   // The touch itself stays with the card's Touchable, whose hold opens the menu.
@@ -86,7 +96,7 @@ function CardView({ card, width, moving }: { card: Card; width: number; moving?:
   return (
     <GestureDetector gesture={keep}>
     <Reanimated.View {...handlers} onLayout={event => setHeight(event.nativeEvent.layout.height)} style={[{ width }, hold.lift]}>
-    <LiftHold style={{ width }} charge={hold.charge} holdRef={lifter}
+    <LiftHold style={{ width }} charge={hold.charge} holdRef={lifter} allow={() => claim.current.ok}
       behind={<View pointerEvents="none" style={styles.sticker}><ShapeHighlight charge={hold.charge} width={width + STICKER_PAD * 2} height={height + STICKER_PAD * 2} corner={art.radius + STICKER_PAD} reach={CARD_REACH} /></View>} art={art} copy={() => <View style={{ width }}>{body}</View>} onHold={onLongPress && (lift => {
         hold.held();
         cancelWait();

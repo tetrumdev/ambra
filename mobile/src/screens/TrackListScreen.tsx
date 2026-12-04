@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ActivityIndicator, Animated, FlatList, Platform, RefreshControl, StyleSheet, Text, View, useAnimatedValue, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { GestureDetector } from "react-native-gesture-handler";
 import type { Track } from "../../../desktop/src/types/music";
 import { changeQueue, command, currentTrack, sessionView, thumbnailArtwork, type QueueItem } from "../client";
 import { Icon } from "../Icons";
@@ -108,8 +109,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   });
 
   // What a row needs of the reorder never changes, so rows can skip redrawing.
-  const { from, to, controller, ripple } = reorder;
-  const rowReorder = useMemo(() => ({ from, to, controller, ripple }), [from, to, controller, ripple]);
+  const { from, to, controller, ripple, scrollsWith } = reorder;
+  const rowReorder = useMemo(() => ({ from, to, controller, ripple, scrollsWith }), [from, to, controller, ripple, scrollsWith]);
   // Rows keep stable handlers, so a session update only redraws the rows whose state changed.
   // Every list lifts and sets rows down the same way; only a reorderable one lets them be dragged.
   const reorderable = !!onReorder && !terms.length;
@@ -166,6 +167,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   );
 
   return (
+    <GestureDetector gesture={reorder.scroller}>
     <View style={styles.screen} {...reorder.containerProps} onLayout={event => { reorder.containerProps.onLayout(event); const viewport = event.nativeEvent.layout.height; setFrame(current => ({ ...current, viewport })); }}>
       <FrontPageScroll
         as={AnimatedFlatList}
@@ -204,6 +206,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
       {reorder.overlay}
       <CompactBar title={title} scroll={scroll} threshold={300} />
     </View>
+    </GestureDetector>
   );
 }
 

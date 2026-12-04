@@ -36,7 +36,8 @@ type Props = Omit<PressableProps, "style" | "children" | "onLongPress"> & {
   /** The light reaches past the row's sides to the phone's edges (a full-width list row). */
   bleed?: boolean;
   haptic?: keyof typeof feedback | null;
-  onLongPress?: (event: GestureResponderEvent) => void;
+  /** Returning false says the hold didn't take: no buzz. */
+  onLongPress?: (event: GestureResponderEvent) => unknown;
   /**
    * The part that lifts when held, for its shadow: `height` from the top and its corner radius
    * (a card's art, not its caption). The whole control otherwise.
@@ -137,9 +138,8 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, bl
         onPress(event);
       })}
       onLongPress={onLongPress && (event => {
-        feedback.hold();
         // Held up until the finger lets go (onPressOut), not dropped as the menu opens.
-        onLongPress(event);
+        if (onLongPress(event) !== false) feedback.hold();
       })}
       style={[style, animated, disabled && { opacity: disabledOpacity }]}
     >

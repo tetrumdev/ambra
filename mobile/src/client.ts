@@ -579,6 +579,12 @@ let unansweredSkips = 0;
 let awaiting: { trackId: string | null; timer: ReturnType<typeof setTimeout> } | null = null;
 const AWAIT_MS = 5000;
 
+/** The same song playing and the same ones up next. */
+function sameSongs(a: SessionView["queue"], b: SessionView["queue"]) {
+  return (a.current?.globalTrackId ?? null) === (b.current?.globalTrackId ?? null)
+    && a.upcoming.length === b.upcoming.length && a.upcoming.every((item, index) => item.globalTrackId === b.upcoming[index].globalTrackId);
+}
+
 /** Shows `queue` at once, ahead of the server, as desktop's useCoreQueue does for every change. */
 function lead(queue: SessionView["queue"]) {
   skipQueue = queue;
@@ -602,13 +608,25 @@ let leadPlaying: { playing: boolean; positionSeconds: number; at: number } | nul
 let unansweredPlays = 0;
 
 function show() {
-  shown = view && local ? { ...view, playing: local.playing, buffering: local.buffering, positionSeconds: local.positionSeconds }
+  const before = shown;
+  shown = view && local ?{ ...view, playing: local.playing, buffering: local.buffering, positionSeconds: local.positionSeconds }
     : view && leadPlaying ? { ...view, playing: leadPlaying.playing, positionSeconds: leadPlaying.positionSeconds, buffering: false } : view;
   if (shown && skipQueue) {
     const moved = skipQueue.current?.globalTrackId !== shown.queue.current?.globalTrackId;
     // A new song's position and length don't belong to the old one's; this phone's own player
     // already reports the new song's. A change that keeps the song (a reorder) moves nothing.
     shown = { ...shown, queue: skipQueue, ...(!moved ? {} : local ? { positionSeconds: 0, duration: 0 } : { positionSeconds: 0, duration: 0, playing: false }) };
+  }
+  // The same as what's on screen apart from the position (a skip's last answer often is): the
+  // shown view is updated in place, as `accept` does for position reports, and nothing redraws.
+  // A new object re-rendered the whole player for nothing, several times a second while skipping.
+  if (before && shown && before !== shown && before.queue === shown.queue && sameApartFromPosition(before, shown as unknown as Record<string, unknown>)) {
+    before.revision = shown.revision;
+    before.serverTimeMs = shown.serverTimeMs;
+    before.positionSeconds = shown.positionSeconds;
+    shown = before;
+    for (const listener of positionListeners) listener();
+    return;
   }
   for (const listener of listeners) listener();
 }
@@ -721,7 +739,10 @@ function accept(next: ArrivingView) {
   const known = view && view.instanceId === next.instanceId ? view : null;
   const patched = arrived === undefined && known && queuePatchApplies(patch, known.queueRevision, next.queueRevision);
   if (arrived === undefined && !patched && known?.queueRevision !== next.queueRevision) return false;
-  const queue = arrived !== undefined ? JSON.parse(rebased(JSON.stringify(arrived))) as SessionView["queue"]
+  // A queue sent again at the revision already held (a skip's answer after the stream's push) is the
+  // same queue: keeping the object means nothing redraws for it.
+  const queue = known?.queueRevision === next.queueRevision ? known.queue
+    : arrived !== undefined ? JSON.parse(rebased(JSON.stringify(arrived))) as SessionView["queue"]
     : patched ? applyQueuePatch(known.queue, patch) : known!.queue;
   if (view?.instanceId !== next.instanceId) playbackClock.reset();
   viewAt = Date.now();
@@ -739,6 +760,9 @@ function accept(next: ArrivingView) {
   }
   view = { ...rest, queue };
   if (awaiting && (awaiting.trackId ?? null) === (queue.current?.globalTrackId ?? null)) caughtUp();
+  // The server already shows this phone's only unanswered skip (its push came before the skip's own
+  // answer): its queue is shown from now, rather than in one more redraw when the answer comes.
+  if (skipQueue && unansweredSkips === 1 && !awaiting && sameSongs(skipQueue, queue)) skipQueue = null;
   show();
   return true;
 }
@@ -913,15 +937,19 @@ export function command(action: string, details: Record<string, unknown> = {}) {
     unansweredSkips += 1;
     show();
   }
-  const answered = () => {
+  let settledAnswer = false;
+  /** `quiet`: the caller shows the result itself (with the answer, in one redraw). */
+  const answered = (quiet = false) => {
+    if (settledAnswer) return;
+    settledAnswer = true;
     if (plays) {
       unansweredPlays -= 1;
-      if (unansweredPlays === 0) { leadPlaying = null; show(); }
+      if (unansweredPlays === 0) { leadPlaying = null; if (!quiet) show(); }
     }
     if (!skip) return;
     unansweredSkips -= 1;
     // The last answer is in: the server's queue now includes every skip.
-    if (unansweredSkips === 0 && !awaiting) { skipQueue = null; show(); }
+    if (unansweredSkips === 0 && !awaiting) { skipQueue = null; if (!quiet) show(); }
   };
   // This phone skipped by itself and the server hears of it only from the phone's report: a
   // command sent before then acts on the song the phone already left (a next landing on the
@@ -930,10 +958,16 @@ export function command(action: string, details: Record<string, unknown> = {}) {
   return inOrder(async () => {
     if (behind) await behind;
     assertConnection(epoch);
-    accept(await request<ArrivingView>(inSession(`/api/session/command${view ? `?queue=${view.queueRevision}&patches=1` : ""}`), {
+    const answer = await request<ArrivingView>(inSession(`/api/session/command${view ? `?queue=${view.queueRevision}&patches=1` : ""}`), {
       method: "POST",
       body: JSON.stringify({ action, ...details, ...(skip === "previous" ? { restart: restarts } : {}) }),
-    }));
+    });
+    // Settled before the answer shows, so it shows once: showing it with this phone's own guess at
+    // the queue, then again without it, redrew the player twice for every skip.
+    answered(true);
+    accept(answer);
+    // Shown even if the answer itself changed nothing on screen (only what this phone was holding did).
+    show();
   }).then(() => { answered(); settle?.(view); }, reason => { answered(); settle?.(null); return offlineInstead(reason, session => session.command(action, details)); });
 }
 
