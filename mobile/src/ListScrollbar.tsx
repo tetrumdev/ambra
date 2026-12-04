@@ -143,6 +143,13 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
     if ("scrollToOffset" in target) target.scrollToOffset({ offset: to, animated: false });
     else target.scrollTo({ y: to, animated: false });
   };
+  // A scrub moves the list once a frame at most: a jump per touch event (up to 120 a second) left
+  // the list no time to draw the rows it landed on, so it showed blank until the finger stopped.
+  const scrubTo = useRef<number | null>(null);
+  const scrub = (to: number) => {
+    if (scrubTo.current === null) requestAnimationFrame(() => { const at = scrubTo.current; scrubTo.current = null; if (at !== null) seek(at); });
+    scrubTo.current = to;
+  };
   // Width can't run on the native driver, so the grip is the one JS-driven value, on its own view.
   const widen = (to: number) => Animated.spring(grip, { toValue: to, ...springs.release, useNativeDriver: false }).start();
   const blocks = useContext(ScrollbarBlocks);
@@ -176,13 +183,15 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
       const scale = geometry.range / geometry.travel;
       drag.current.at = Math.min(geometry.range, Math.max(0, drag.current.from + event.translationY * scale));
       drag.current.velocity = event.velocityY * scale;
-      seek(drag.current.at);
+      scrub(drag.current.at);
     },
     onFinalize: () => {
       if (holdTimer.current) clearTimeout(holdTimer.current);
       if (!drag.current) return;
       const { at, velocity, held } = drag.current;
       drag.current = null;
+      scrubTo.current = null;
+      seek(at);
       // Let go still moving, it's launched; a thumb set down still stays put.
       if (held && geometry && Math.abs(velocity) > 120 * geometry.range / Math.max(1, geometry.travel)) launch(at, velocity, geometry.range);
       widen(0);
