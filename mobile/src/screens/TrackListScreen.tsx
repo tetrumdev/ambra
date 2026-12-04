@@ -205,14 +205,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
       />)}
       <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
       {reorder.overlay}
-      <CompactBar title={title} scroll={scroll} threshold={300} right={shown.length > 0 && <>
-        <Touchable accessibilityRole="button" accessibilityLabel={`Shuffle ${title}`} haptic="firm" scale={0.88} onPress={() => play(true)} style={styles.compactShuffle}>
-          <Icon name="shuffle" size={16} />
-        </Touchable>
-        <Touchable accessibilityRole="button" accessibilityLabel={`Play ${title}`} haptic="firm" scale={0.88} onPress={() => play(false)} style={styles.compactPlay}>
-          <Icon name="play" size={13} color={colors.base} />
-        </Touchable>
-      </>} />
+      <CompactBar title={title} scroll={scroll} threshold={300} />
     </View>
   );
 }
@@ -227,8 +220,6 @@ const styles = StyleSheet.create({
   actions: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 8, marginBottom: 10 },
   play: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: colors.text, borderRadius: radius.pill, height: 48 },
   shuffle: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, borderColor: "rgba(255, 255, 255, 0.35)", borderWidth: 1, borderRadius: radius.pill, height: 48 },
-  compactPlay: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.text, paddingLeft: 2 },
-  compactShuffle: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.35)" },
   // Outlined as Shuffle beside it, so the two read as one set.
   more: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.35)", alignItems: "center", justifyContent: "center" },
   playLabel: { color: colors.base, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.row },
