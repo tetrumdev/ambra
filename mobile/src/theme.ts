@@ -16,6 +16,9 @@ export const colors = {
   selected: "#232323",
   line: "#262626",
   control: "#4a4a4a",
+  /** A typing box's edge, and its edge while typing in it: desktop's --border-input and --border-hover. */
+  input: "#666666",
+  inputFocus: "#8a8a8a",
   text: "#ebebeb",
   secondary: "#b3b3b3",
   muted: "#9a999a",

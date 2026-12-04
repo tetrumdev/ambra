@@ -23,14 +23,14 @@ export function FilterField({ value, onChangeText, placeholder, accessibilityLab
   const filled = useDerivedValue(() => withSpring(value ? 1 : 0, springs.bouncy));
   const box = useAnimatedStyle(() => ({
     backgroundColor: interpolateColor(focus.get(), [0, 1], [fill.faint, fill.card]),
-    borderColor: interpolateColor(focus.get(), [0, 1], [fill.hairline, "rgba(230, 211, 177, 0.45)"]),
+    borderColor: interpolateColor(focus.get(), [0, 1], [colors.input, colors.inputFocus]),
   }));
   const clear = useAnimatedStyle(() => ({ opacity: filled.get(), transform: [{ scale: 0.4 + filled.get() * 0.6 }] }));
   return (
     <Animated.View style={[styles.box, box]}>
       <Icon name="search" size={15} color={focused || value ? colors.text : colors.faint} />
       <TextInput ref={input} value={value} onChangeText={onChangeText} placeholder={placeholder} accessibilityLabel={accessibilityLabel}
-        placeholderTextColor={colors.faint} selectionColor={colors.accent} keyboardAppearance="dark"
+        placeholderTextColor={colors.secondary} selectionColor={colors.accent} keyboardAppearance="dark"
         autoCorrect={false} autoCapitalize="none" returnKeyType="search"
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} style={styles.input} />
       <View style={styles.clearSlot} pointerEvents={value ? "auto" : "none"}>
@@ -46,7 +46,7 @@ export function FilterField({ value, onChangeText, placeholder, accessibilityLab
 }
 
 const styles = StyleSheet.create({
-  box: { flexDirection: "row", alignItems: "center", gap: 10, height: HEIGHT, paddingLeft: 14, paddingRight: 10, borderRadius: radius.pill, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth },
+  box: { flexDirection: "row", alignItems: "center", gap: 10, height: HEIGHT, paddingLeft: 14, paddingRight: 10, borderRadius: radius.pill, borderCurve: "continuous", borderWidth: 1 },
   input: { flex: 1, height: HEIGHT, paddingVertical: 0, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.small },
   clearSlot: { width: 20, height: 20, alignItems: "center", justifyContent: "center" },
   clear: { width: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: colors.muted },

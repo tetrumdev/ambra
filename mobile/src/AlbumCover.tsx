@@ -95,6 +95,8 @@ const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0)
  * shortcut: one strength per tone for the whole rim (desktop varies it by angle with a conic mask,
  * which React Native can't draw); upgrade with per-side masked layers if mixed rims look off.
  */
+const GLOW_OUT_MS = 150;
+
 function CoverGlow({ track, cornerStyle, style }: { track: Track | null; cornerStyle?: StyleProp<AnimatedStyle<ViewStyle>>; style?: StyleProp<AnimatedStyle<ViewStyle>> }) {
   const [rim, setRim] = useState<{ shadow: string; halo: string } | null>(null);
   const shadow = useSharedValue(0);
@@ -105,14 +107,21 @@ function CoverGlow({ track, cornerStyle, style }: { track: Track | null; cornerS
   useEffect(() => {
     if (!provider) { shadow.set(withTiming(0, { duration: 600 })); halo.set(withTiming(0, { duration: 600 })); return; }
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     void coverPalette(provider, nativeCover ?? null, artwork).then(palette => {
       if (cancelled || !palette) return;
       const next = coverRim(palette);
-      setRim({ shadow: rgb(next.shadowTint), halo: rgb(next.haloTint) });
-      shadow.set(withTiming(mean(next.shadow), { duration: 600 }));
-      halo.set(withTiming(mean(next.halo), { duration: 600 }));
+      // Out before its colours change, then back in: changing them on a glow that showed made the new
+      // cover's shadow pop in, all at once.
+      shadow.set(withTiming(0, { duration: GLOW_OUT_MS }));
+      halo.set(withTiming(0, { duration: GLOW_OUT_MS }));
+      timer = setTimeout(() => {
+        setRim({ shadow: rgb(next.shadowTint), halo: rgb(next.haloTint) });
+        shadow.set(withTiming(mean(next.shadow), { duration: 600 }));
+        halo.set(withTiming(mean(next.halo), { duration: 600 }));
+      }, GLOW_OUT_MS);
     });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; clearTimeout(timer); };
   }, [provider, nativeCover, artwork, shadow, halo]);
   const shadowStyle = useAnimatedStyle(() => ({ opacity: shadow.get() }));
   const haloStyle = useAnimatedStyle(() => ({ opacity: halo.get() }));

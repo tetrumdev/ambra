@@ -1,9 +1,11 @@
 import { colors, haptic, textSize } from "./theme";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import { GestureDetector, usePanGesture, type PanGestureConfig } from "react-native-gesture-handler";
 import Animated, {
   Easing,
+  makeMutable,
+  type SharedValue,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -24,8 +26,18 @@ const HELD_REACH = 6;
 /** Desktop's playhead motion (PlaybackProgress.tsx): a jump bigger than this glides. */
 const GLIDE_AFTER_SECONDS = 1.5;
 const glide = { duration: 500, easing: Easing.bezier(0.4, 0, 0, 1) };
-/** Moving through the queue wipes the old song's bar off, ahead to the right, back to the left. */
-const WIPE_MS = 750;
+/**
+ * Moving through the queue wipes the old song's bar off: ahead, it flies off to the right; back, a
+ * bar sweeps in from the right onto the new playhead. Each wipe is a bar of its own, a full bar long,
+ * whose right edge is `p` (in widths of the bar, so 2 is past its end): quick skips send one after
+ * another, and going back turns any still in flight around, keeping their speed as they turn.
+ */
+const WIPES = 4;
+/** Off the bar to the right: a wipe at rest here shows nothing. */
+const WIPE_GONE = 2.2;
+const wipeAway = { damping: 26, stiffness: 120, mass: 1 };
+/** Critically damped, so a bar turned around slows, comes back and settles without passing the playhead. */
+const wipeBackSpring = { damping: 28, stiffness: 190, mass: 1 };
 /** A jump back this soon after the song changed is its start arriving. */
 const NEW_SONG_WITHIN_MS = 2000;
 /** A new song's first report counts once it's within this of the start (it may have played a little). */
@@ -101,9 +113,11 @@ export function Progress({
   const fill = useSharedValue(fraction);
   const scrubbing = scrub !== null;
   const reduced = useReducedMotion();
-  const wipeFrom = useSharedValue(0);
-  const wipeBack = useSharedValue(false);
-  const wipeAt = useSharedValue(1);
+  const [wipes] = useState(() => Array.from({ length: WIPES }, () => makeMutable(WIPE_GONE)));
+  const nextWipe = useRef(0);
+  /** Going back, the old song's bar stays (to `heldFrom`) until the wipe sweeping in (`heldBy`) covers it. */
+  const heldFrom = useSharedValue(0);
+  const heldBy = useSharedValue(-1);
   const song = useRef({ key: songKey, changedAt: -Infinity, wiped: false, glideUntil: 0 });
   useEffect(() => {
     // Follows a finger exactly.
@@ -115,10 +129,27 @@ export function Progress({
       const first = shown.key === undefined;
       song.current = { key: songKey, changedAt: now, wiped: !first && step !== 0 && !reduced, glideUntil: 0 };
       if (song.current.wiped) {
-        wipeFrom.set(fill.get());
-        wipeBack.set(step < 0);
-        wipeAt.set(0);
-        wipeAt.set(withTiming(1, { duration: WIPE_MS, easing: Easing.linear }));
+        const from = fill.get();
+        const slot = nextWipe.current;
+        nextWipe.current = (slot + 1) % WIPES;
+        if (heldBy.get() === slot) heldBy.set(-1);
+        if (step > 0) {
+          // The old bar flies off to the right; wipes already on their way keep going ahead of it.
+          wipes[slot].set(from);
+          wipes[slot].set(withSpring(WIPE_GONE, wipeAway));
+        } else {
+          // Any still flying off turn around (a spring keeps their speed) and come back onto the
+          // new playhead, as a new bar sweeps in from the right over the old one.
+          for (const [index, wipe] of wipes.entries()) {
+            if (index !== slot && wipe.get() > 0 && wipe.get() < 2) wipe.set(landOn(wipe, fraction));
+          }
+          const covering = heldBy.get() >= 0 && wipes[heldBy.get()].get() > 1 && wipes[heldBy.get()].get() <= 2;
+          heldFrom.set(covering ? Math.max(heldFrom.get(), from) : from);
+          heldBy.set(slot);
+          // From just past the bar's end, so the held bar shows from the first frame.
+          wipes[slot].set(2);
+          wipes[slot].set(landOn(wipes[slot], fraction));
+        }
         fill.set(fraction);
         return;
       }
@@ -131,10 +162,13 @@ export function Progress({
     // it eases over the gap between position reports.
     const gliding = song.current.glideUntil > now;
     fill.set(withTiming(fraction, gliding ? { ...glide, duration: song.current.glideUntil - now } : { duration: 250 }));
-  }, [fraction, scrubbing, fill, songKey, step, duration, reduced, wipeFrom, wipeBack, wipeAt]);
+  }, [fraction, scrubbing, fill, songKey, step, duration, reduced, wipes, heldFrom, heldBy]);
 
-  const pan = usePanGesture({
-    enabled: !disabled && duration > 0,
+  // Kept between renders (it re-renders as the song plays): a new object sent the gesture's settings to
+  // the native side again each time. Its callbacks read only refs, shared values and state setters.
+  const seekable = !disabled && duration > 0;
+  const panConfig = useMemo<PanGestureConfig>(() => ({
+    enabled: seekable,
     minDistance: 0,
     runOnJS: true,
     onBegin: () => {
@@ -175,7 +209,8 @@ export function Progress({
       onSeek(drag.current.value * duration);
       haptic.tap();
     },
-  });
+  }), [seekable]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pan = usePanGesture(panConfig);
 
   const barStyle = useAnimatedStyle(() => ({
     height: HEIGHT + (HELD_HEIGHT - HEIGHT) * pressed.value,
@@ -186,30 +221,12 @@ export function Progress({
   // A transform, not a width: it moves every frame while playing, and a width would lay the
   // player out again each time.
   const fillStyle = useAnimatedStyle(() => ({ transform: [{ scaleX: fill.value }] }));
-  // The old song's bar during a wipe. Ahead, it fills the rest of the way, then leaves right;
-  // back, a bar sweeps in from the right over it, then draws back onto the new playhead.
-  const wipeStyle = useAnimatedStyle(() => {
-    const at = wipeAt.get();
-    if (at >= 1) return { left: "0%", width: "0%" };
-    const ease = Easing.bezierFn(0.45, 0, 0.15, 1);
-    const from = wipeFrom.get();
-    let clear: number, end: number;
-    if (wipeBack.get()) {
-      const moved = (2 - fill.get()) * ease(at);
-      clear = Math.max(0, 1 - moved);
-      end = Math.min(1, 2 - moved);
-    } else {
-      const moved = (2 - from) * (1 - ease(1 - at));
-      end = Math.min(1, from + moved);
-      clear = Math.max(0, moved - (1 - from));
-    }
-    return { left: `${clear * 100}%`, width: `${Math.max(0, end - clear) * 100}%` };
-  });
-  // Going back, the old bar stays as it was until the sweep covers it.
+  // Going back, the old bar stays as it was until the sweep covers the whole of it.
   const heldStyle = useAnimatedStyle(() => {
-    const at = wipeAt.get();
-    const covered = at >= 1 || !wipeBack.get() || (2 - fill.get()) * Easing.bezierFn(0.45, 0, 0.15, 1)(at) >= 1;
-    return { width: `${covered ? 0 : wipeFrom.get() * 100}%` };
+    const by = heldBy.get();
+    // Covered once the sweep's left edge reaches the start; gone (landed) past the end.
+    const showing = by >= 0 && wipes[by].get() > 1 && wipes[by].get() <= 2;
+    return { width: `${showing ? heldFrom.get() * 100 : 0}%` };
   });
   const timesStyle = useAnimatedStyle(() => ({
     opacity: 0.75 + 0.25 * pressed.value,
@@ -230,7 +247,7 @@ export function Progress({
             <Animated.View style={[styles.bar, barStyle]}>
               <Animated.View style={[styles.wipe, heldStyle]} />
               <Animated.View style={[styles.fill, fillStyle]} />
-              <Animated.View style={[styles.wipe, wipeStyle]} />
+              {wipes.map((wipe, index) => <Wipe key={index} at={wipe} />)}
             </Animated.View>
           </View>
         </View>
@@ -253,6 +270,24 @@ export function Progress({
       </Animated.View>
     </View>
   );
+}
+
+/** A wipe brought back onto the playhead; landed, it goes, so it never shows from under a later song's bar. */
+function landOn(wipe: SharedValue<number>, playhead: number) {
+  return withSpring(playhead, wipeBackSpring, finished => {
+    "worklet";
+    if (finished) wipe.set(WIPE_GONE);
+  });
+}
+
+/** One wipe: a bar a full bar long, its right edge at `at`, cut to the bar. */
+function Wipe({ at }: { at: SharedValue<number> }) {
+  const style = useAnimatedStyle(() => {
+    const right = Math.min(1, at.get());
+    const left = Math.max(0, at.get() - 1);
+    return right <= left ? { left: "0%", width: "0%" } : { left: `${left * 100}%`, width: `${(right - left) * 100}%` };
+  });
+  return <Animated.View style={[styles.wipe, style]} />;
 }
 
 const styles = StyleSheet.create({

@@ -47,7 +47,7 @@ export const fieldFrame = {
   minHeight: sizes.field,
   borderRadius: radius.field,
   borderWidth: 1,
-  borderColor: colors.control,
+  borderColor: colors.input,
   backgroundColor: colors.field,
 } satisfies ViewStyle;
 
@@ -68,5 +68,5 @@ const styles = StyleSheet.create({
   inverseLabel: { color: colors.base },
   inputText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body },
   field: { ...fieldFrame, paddingHorizontal: space.md, paddingVertical: space.sm },
-  focus: { borderColor: colors.accent },
+  focus: { borderColor: colors.inputFocus },
 });
