@@ -13,7 +13,6 @@ import { LiftHold, STICKER_PAD, type Lifted } from "../shell/ContextMenu";
 import { MENU_DELAY_MS, ShapeHighlight, raiseOrder, useHoldCharge } from "../reorder";
 import { HOLD_MS, Touchable } from "../Touchable";
 import { Icon, type IconName } from "../Icons";
-import { FluidCell, useFluidList } from "../shell/fluidList";
 
 const placeholder = require("../../assets/ambra.png");
 
@@ -138,16 +137,12 @@ export function CardGrid({ cards, header, bottomInset, scroll }: { cards: Card[]
   const { width } = useWindowDimensions();
   const size = (width - 20 * 2 - 16) / 2;
   const list = useRef<FlatList<Card>>(null);
-  const fluid = useFluidList();
-  const { attach } = fluid;
-  const listRef = useCallback((node: FlatList<Card> | null) => { list.current = node; attach(node); }, [attach]);
   const front = useFrontPageScroll(list);
   const bar = useScrollFrame();
   const insets = useSafeAreaInsets();
   return <View style={styles.grid}>
-    {fluid.wrap(<Animated.FlatList
-      ref={listRef}
-      CellRendererComponent={FluidCell}
+    <Animated.FlatList
+      ref={list}
       showsVerticalScrollIndicator={false}
       onLayout={bar.onLayout}
       onContentSizeChange={bar.onContentSizeChange}
@@ -166,7 +161,7 @@ export function CardGrid({ cards, header, bottomInset, scroll }: { cards: Card[]
       // The page header brings its own side inset.
       ListHeaderComponentStyle={styles.gridHeader}
       renderItem={({ item }) => <CardView card={item} width={size} />}
-    />)}
+    />
     <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
   </View>;
 }

@@ -20,7 +20,6 @@ import { useSettled } from "../shell/chrome";
 import { CardArt } from "./Cards";
 import { FilterField } from "../shell/FilterField";
 import { filterTerms, trackMatches } from "../../../desktop/src/utils/trackFilter";
-import { FluidCell, useFluidList } from "../shell/fluidList";
 
 const AnimatedFlatList = Animated.createAnimatedComponent(FlatList<Track>);
 
@@ -84,9 +83,6 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   const bound = useMemo(() => boundRows(packages ? { playlist: { id: source.id, name: title, trackIds: shown.map(track => track.globalId), packages }, tracks: shown } : null), [packages, shown, source.id, title]);
   const { openSong, swipes: songSwipes } = useTrackMenus(remove);
   const list = useRef<FlatList<Track>>(null);
-  const fluid = useFluidList();
-  const { attach } = fluid;
-  const listRef = useCallback((node: FlatList<Track> | null) => { list.current = node; attach(node); }, [attach]);
   // Rows are one height, so the list's whole length is known before they're drawn.
   const [frame, setFrame] = useState({ header: 0, viewport: 0 });
   const insets = useSafeAreaInsets();
@@ -172,9 +168,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
 
   return (
     <View style={styles.screen} {...reorder.containerProps} onLayout={event => { reorder.containerProps.onLayout(event); const viewport = event.nativeEvent.layout.height; setFrame(current => ({ ...current, viewport })); }}>
-      {fluid.wrap(<AnimatedFlatList
-        ref={listRef}
-        CellRendererComponent={FluidCell}
+      <AnimatedFlatList
+        ref={list}
         scrollsToTop={front}
         scrollEnabled={reorder.listProps.scrollEnabled}
         scrollEventThrottle={16}
@@ -190,7 +185,10 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         extraData={`${nowId}:${playing}`}
         // Only what shows under the cover and buttons as the page slides in.
         initialNumToRender={7}
-        maxToRenderPerBatch={8}
+        // More than a screenful a batch, soon after one another: a fast scroll or a scrub jumps a
+        // whole screen at a time, and 8 rows every 50 ms left it blank until the list caught up.
+        maxToRenderPerBatch={16}
+        updateCellsBatchingPeriod={16}
         // A screenful while the page slides in, then a few ahead: building many rows at once stalls touches.
         windowSize={settled ? 9 : 1}
         removeClippedSubviews={Platform.OS === "android"}
@@ -202,7 +200,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
           return <PlaylistRow track={item} index={index} active={active} playing={active && playing} bound={bound.get(item.globalId)?.place} bind={bound.get(item.globalId)?.bind}
             reorder={rowReorder} drag={reorderable} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
         }}
-      />)}
+      />
       <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
       {reorder.overlay}
       <CompactBar title={title} scroll={scroll} threshold={300} />
