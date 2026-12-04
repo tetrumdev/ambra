@@ -10,7 +10,7 @@ import { Segmented } from "./shell/Segmented";
 import { loadServicePreferences, services, servicePreferences, setServiceEnabled, subscribeServicePreferences, type Service } from "./servicePreferences";
 import { Button, Field } from "./DesignControls";
 import { Touchable } from "./Touchable";
-import { CompactBar, PageHeader, useFrontPageScroll, useNavigation } from "./navigation";
+import { CompactBar, PageHeader, FrontPageScroll, useNavigation } from "./navigation";
 import { useDownloads } from "./downloads";
 import { signIn, signOut } from "./playlistTools";
 import { refreshLibrary } from "./library";
@@ -35,7 +35,6 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const bar = useScrollFrame();
   const insets = useSafeAreaInsets();
-  const front = useFrontPageScroll(list);
   const { phone, active } = useDownloads();
   const lyricBlur = useLyricBlur();
   const downloadedBytes = [...phone.values()].reduce((sum, entry) => sum + entry.sizeBytes, 0);
@@ -94,7 +93,7 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
     setError(null);
     void setServiceEnabled(service, value).catch(reason => setError(reason instanceof Error ? reason.message : "Couldn't save this setting.")).finally(() => setBusy(null));
   };
-  return <View style={styles.screen}><Animated.ScrollView ref={list} scrollsToTop={front} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
+  return <View style={styles.screen}><FrontPageScroll as={Animated.ScrollView} list={list} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
     contentContainerStyle={{ paddingBottom: bottomInset + 24 }}>
     <View style={styles.offset}><PageHeader title="Settings" scroll={scroll} /></View>
     <View style={styles.body}>
@@ -158,7 +157,7 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
     {error && <View style={styles.errorBox}><Text accessibilityRole="alert" style={styles.error}>{error}</Text><Touchable accessibilityRole="button" onPress={() => { setLoading(true); setError(null); setAttempt(value => value + 1); }} style={styles.retry}><Text style={styles.buttonText}>Retry</Text></Touchable></View>}
     <Text style={styles.version}>AMBRA {Constants.expoConfig?.version ?? ""}</Text>
     </View>
-  </Animated.ScrollView><ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} /><CompactBar title="Settings" scroll={scroll} /></View>;
+  </FrontPageScroll><ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} /><CompactBar title="Settings" scroll={scroll} /></View>;
 }
 
 /** The app's switch. A bare Switch as a row child sits high on newer iOS; a wrapping view centers it. */

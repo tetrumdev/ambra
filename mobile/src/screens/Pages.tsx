@@ -14,7 +14,7 @@ import {
   removeFromPlaylist, removeFromServicePlaylist, renamePlaylist, renameServicePlaylist, reorderLibrary, reorderPlaylists, setServicePlaylistCover, reorderPlaylist, servicePlaylistContents, useLibrary,
   type ArtistProfile, type Discover, type ProviderRecommendations, type RecommendationMix, type ServicePlaylistContents,
 } from "../library";
-import { CompactBar, PageHeader, reason, showToast, useFrontPageScroll, useNavigation, useRun, type Route } from "../navigation";
+import { CompactBar, PageHeader, reason, showToast, FrontPageScroll, useNavigation, useRun, type Route } from "../navigation";
 import { playEntries } from "../queueModel";
 import { services, type Service } from "../servicePreferences";
 import { openMenu, type Lifted, type MenuAction } from "../shell/ContextMenu";
@@ -321,20 +321,19 @@ export function DownloadsScreen({ collection: collectionKey }: { collection?: st
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const bar = useScrollFrame();
   const insets = useSafeAreaInsets();
-  const front = useFrontPageScroll(list);
   const opened = collectionKey && collectionKey !== ALL_DOWNLOADED ? shown.find(collection => `${collection.kind}:${collection.id}` === collectionKey) : undefined;
   const tracks = useMemo(() => opened ? opened.tracks : [...all.values()], [opened, all]);
   if (!collectionKey) {
     const total = sizeOf(tracks);
     return <View style={styles.screen}>
-      <Animated.ScrollView ref={list} scrollsToTop={front} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
+      <FrontPageScroll as={Animated.ScrollView} list={list} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}>
         <PageHeader title="Downloads" scroll={scroll} />
         <Row title="All Downloaded" detail={`${songs(tracks.length)} · ${gigabytes(total)}${active ? ` · ${active.done + 1} of ${active.total}` : ""}`} icon="download"
           onPress={() => push({ kind: "downloads", collection: ALL_DOWNLOADED })} />
         <DownloadedGroup downloaded={downloaded} kinds={["playlist", "mix"]} title="Playlists" />
         <DownloadedGroup downloaded={downloaded} kinds={["album"]} title="Albums" />
-      </Animated.ScrollView>
+      </FrontPageScroll>
       <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
       <CompactBar title="Downloads" scroll={scroll} />
     </View>;
@@ -457,7 +456,6 @@ export function LibraryScreen() {
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const bar = useScrollFrame();
   const insets = useSafeAreaInsets();
-  const front = useFrontPageScroll(list);
   const [prompt, setPrompt] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
@@ -468,7 +466,7 @@ export function LibraryScreen() {
   const albums = useMemo(() => libraryAlbums(library.tracks).length, [library.tracks]);
   const covers = (trackIds: string[]) => trackIds.map(id => library.playlistTracks.get(id) ?? library.tracks.find(track => track.globalId === id)).map(track => thumbnailArtwork(track)).filter((url): url is string => !!url).slice(0, 4);
   return <View style={styles.screen}>
-    <Animated.ScrollView ref={list} scrollsToTop={front} scrollEnabled={!dragging} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
+    <FrontPageScroll as={Animated.ScrollView} list={list} scrollEnabled={!dragging} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
       onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void refreshLibrary().finally(() => setRefreshing(false)); }} tintColor={colors.text} colors={[colors.text]} progressBackgroundColor={colors.raised} />}>
       <PageHeader title="Library" scroll={scroll}
@@ -513,7 +511,7 @@ export function LibraryScreen() {
         <DownloadedGroup downloaded={downloaded} kinds={["playlist", "mix"]} title="Playlists" />
         <DownloadedGroup downloaded={downloaded} kinds={["album"]} title="Albums" />
       </>}
-    </Animated.ScrollView>
+    </FrontPageScroll>
     <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
     <CompactBar title="Library" scroll={scroll} />
     {prompt && <PromptSheet title="New playlist" initial="" confirmLabel="Create" onSubmit={value => createPlaylist(value)} onClose={() => setPrompt(false)} />}
@@ -565,7 +563,6 @@ export function HomeScreen() {
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const bar = useScrollFrame();
   const insets = useSafeAreaInsets();
-  const front = useFrontPageScroll(list);
   const [source, setSource] = useState<"ambra" | Service>("ambra");
   const [found, setFound] = useState<Discover | null>(null);
   const [discoverError, setDiscoverError] = useState<string | null>(null);
@@ -613,7 +610,7 @@ export function HomeScreen() {
   const covers = (trackIds: string[]) => trackIds.map(id => library.playlistTracks.get(id)).map(track => thumbnailArtwork(track)).filter((url): url is string => !!url).slice(0, 4);
   return (
     <View style={styles.screen}>
-      <Animated.ScrollView ref={list} scrollsToTop={front} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
+      <FrontPageScroll as={Animated.ScrollView} list={list} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}>
         <PageHeader title="Home" scroll={scroll}
           right={<RoundButton icon="settings" label="Settings" onPress={() => push({ kind: "settings" })} />} />
@@ -640,7 +637,7 @@ export function HomeScreen() {
             {downloaded.length > 0 && <CardRow title="On This Phone" cards={trackCards(downloaded, "downloads")} />}
           </View>
           </>}
-      </Animated.ScrollView>
+      </FrontPageScroll>
       <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
       <CompactBar title="Home" scroll={scroll} />
       {playlistMenu.sheet}

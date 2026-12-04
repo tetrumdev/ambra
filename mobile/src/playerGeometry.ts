@@ -12,18 +12,21 @@ export function playerLayout(width: number, height: number, topInset: number, bo
   const navigationHeight = navigationMargin + TAB_BAR_HEIGHT + 12;
   const miniBottom = navigationMargin + TAB_BAR_HEIGHT + 14;
   const miniTop = Math.max(0, height - miniBottom - MINI_HEIGHT);
-  const coverSize = Math.max(1, Math.min(width - 60, height - topInset - bottomInset - 336));
+  const coverSize = Math.max(1, Math.min(width - 60, height - topInset - bottomInset - 380));
   const coverTop = topInset + 44;
   const coverLeft = (width - coverSize) / 2;
   const infoTop = coverTop + coverSize + 40;
   const progressTop = infoTop + 78;
   const footerTop = height - bottomInset - 52;
-  const controlsTop = progressTop + 56 + Math.max(0, (footerTop - progressTop - 106) * 0.4);
+  // The volume bar sits under the controls; what room is left spreads around them.
+  const controlsTop = progressTop + 50 + Math.max(0, (footerTop - progressTop - 160) * 0.5);
+  const volumeTop = controlsTop + 62;
   const lyricsTop = coverTop + 78;
-  const lyricsProgressTop = height - bottomInset - 184;
-  const lyricsControlsTop = height - bottomInset - 124;
+  const lyricsProgressTop = height - bottomInset - 230;
+  const lyricsControlsTop = height - bottomInset - 170;
+  const lyricsVolumeTop = lyricsControlsTop + 62;
   const lyricsHeight = Math.max(80, lyricsProgressTop - lyricsTop - 18);
-  return { width, height, navigationMargin, navigationHeight, miniBottom, miniTop, coverSize, coverTop, coverLeft, infoTop, progressTop, controlsTop, lyricsTop, lyricsProgressTop, lyricsControlsTop, lyricsHeight };
+  return { width, height, navigationMargin, navigationHeight, miniBottom, miniTop, coverSize, coverTop, coverLeft, infoTop, progressTop, controlsTop, volumeTop, lyricsTop, lyricsProgressTop, lyricsControlsTop, lyricsVolumeTop, lyricsHeight };
 }
 
 export type PlayerLayout = ReturnType<typeof playerLayout>;

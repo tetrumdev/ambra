@@ -197,12 +197,17 @@ export function PlayPauseButton({ playing, disabled, size, onToggle }: { playing
 export function Controls({
   playing,
   disabled,
+  canGoBack,
+  canSkip,
   onPrevious,
   onToggle,
   onNext,
 }: {
   playing: boolean;
   disabled: boolean;
+  /** As desktop's: back and next grey out with nothing behind or ahead in the queue. */
+  canGoBack: boolean;
+  canSkip: boolean;
   onPrevious: () => void;
   onToggle: () => void;
   onNext: () => void;
@@ -213,7 +218,7 @@ export function Controls({
     <View style={styles.row}>
       <ControlButton
         label="Previous"
-        disabled={disabled}
+        disabled={disabled || !canGoBack}
         haptic="tap"
         onPress={() => {
           rollOn(previous);
@@ -225,7 +230,7 @@ export function Controls({
       <PlayPauseButton playing={playing} disabled={disabled} size={36} onToggle={onToggle} />
       <ControlButton
         label="Next"
-        disabled={disabled}
+        disabled={disabled || !canSkip}
         haptic="tap"
         onPress={() => {
           rollOn(next);
