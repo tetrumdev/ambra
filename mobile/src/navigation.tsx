@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactElement, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType, type ElementType, type ReactElement, type ReactNode } from "react";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import MaskedView from "@react-native-masked-view/masked-view";
@@ -78,7 +78,6 @@ type Navigation = {
   /** Opens a page from the page `from` (its entry id): once it has opened one, it opens no more until it is in front again. */
   pushFrom(from: number, route: Route): void;
   back(): void;
-  canGoBack: boolean;
   bottomInset: number;
 };
 
@@ -94,7 +93,7 @@ type Scrollable = { scrollTo?(options: { y: number; animated: boolean }): void; 
  * top (iOS does it only while just one list on screen asks for it, so the others don't), and
  * so does tapping its tab again. Returns the list's `scrollsToTop`.
  */
-export function useFrontPageScroll(list: { current: unknown }) {
+function useFrontPageScroll(list: { current: unknown }) {
   const { front, toTop } = useContext(FrontPageContext);
   const handled = useRef(toTop);
   useEffect(() => {
@@ -106,6 +105,16 @@ export function useFrontPageScroll(list: { current: unknown }) {
     else target?.scrollTo?.({ y: 0, animated: true });
   }, [toTop, front, list]);
   return front;
+}
+/**
+ * A page's list (`as`) with those conventions: it alone re-renders as its page comes to the front or
+ * leaves it. Read in the page itself, every push and pop re-rendered the whole page underneath
+ * (all its cards and rows) just as the new one slid in or the old one went.
+ */
+export function FrontPageScroll<C extends ElementType>({ as, list, ...props }: { as: C; list: { current: unknown } } & Omit<ComponentProps<C>, "scrollsToTop" | "ref">) {
+  const front = useFrontPageScroll(list);
+  const Scroll = as as ElementType;
+  return <Scroll {...props} ref={list} scrollsToTop={front} />;
 }
 /**
  * Whether the keyboard should be up for this page: it's the top page of the tab the bar is heading to,
@@ -295,27 +304,35 @@ export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRo
     if (going) { scheduleOnRN(tapHaptic); scheduleOnRN(back, velocityX / w); }
     else { scheduleOnRN(stay, tabs[current]); tabDepths[current].set(withSpring(length - 1, { ...springs.settle, velocity: -velocityX / w })); }
   };
+  // The gestures are made once: a new config makes a new gesture, and every row, card row and
+  // segmented control that yields to the page swipe re-rendered with it on each push and pop.
+  // What they need of React state comes through shared values (`nav`, `backable`); the rest is fixed.
+  const backable = useSharedValue(canGoBack);
+  useLayoutEffect(() => { backable.set(canGoBack); }, [backable, canGoBack]);
   // Only rightward, and only on a pushed page: a leftward swipe is left to what's under it.
-  const pagePan = usePanGesture({
-    enabled: canGoBack,
+  /* eslint-disable react-hooks/exhaustive-deps */
+  const pagePan = usePanGesture(useMemo(() => ({
+    enabled: backable,
     activeOffsetX: 12,
     failOffsetX: -12,
     failOffsetY: [-12, 12],
     onActivate: () => { "worklet"; begin(); },
-    onUpdate: event => { "worklet"; move(event.translationX); },
-    onDeactivate: event => { "worklet"; end(event.velocityX, event.canceled); },
-  });
+    onUpdate: (event: { translationX: number }) => { "worklet"; move(event.translationX); },
+    onDeactivate: (event: { velocityX: number; canceled: boolean }) => { "worklet"; end(event.velocityX, event.canceled); },
+  }), []));
   // Pushed pages can always be dragged back from the screen's left edge, even over swipeable rows.
-  const edgePan = usePanGesture({
-    enabled: canGoBack,
+  const edgePan = usePanGesture(useMemo(() => ({
+    enabled: backable,
     activeOffsetX: 6,
     failOffsetY: [-16, 16],
     onActivate: () => { "worklet"; begin(); },
-    onUpdate: event => { "worklet"; move(event.translationX); },
-    onDeactivate: event => { "worklet"; end(event.velocityX, event.canceled); },
-  });
+    onUpdate: (event: { translationX: number }) => { "worklet"; move(event.translationX); },
+    onDeactivate: (event: { velocityX: number; canceled: boolean }) => { "worklet"; end(event.velocityX, event.canceled); },
+  }), []));
+  /* eslint-enable react-hooks/exhaustive-deps */
 
-  const value = useMemo(() => ({ push, pushFrom, back: () => back(), canGoBack, bottomInset }), [push, pushFrom, back, canGoBack, bottomInset]);
+  // Unchanged by a push or a pop: every page reads it, and a change re-rendered them all (other tabs' too).
+  const value = useMemo(() => ({ push, pushFrom, back: () => back(), bottomInset }), [push, pushFrom, back, bottomInset]);
   return (
     <NavigationContext.Provider value={value}>
       <PageGestureContext.Provider value={pagePan}>

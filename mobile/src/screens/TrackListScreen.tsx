@@ -3,7 +3,7 @@ import { ActivityIndicator, Animated, FlatList, Platform, RefreshControl, StyleS
 import type { Track } from "../../../desktop/src/types/music";
 import { changeQueue, command, currentTrack, sessionView, thumbnailArtwork, type QueueItem } from "../client";
 import { Icon } from "../Icons";
-import { CompactBar, PageHeader, useFrontPageScroll, useNavigation, useNowPlaying, useRun } from "../navigation";
+import { CompactBar, PageHeader, FrontPageScroll, useNavigation, useNowPlaying, useRun } from "../navigation";
 import { playEntries, playlistEntries, shuffledEntries } from "../queueModel";
 import { serviceAllowed, servicePreferences, subscribeServicePreferences } from "../servicePreferences";
 import { openMenu, type MenuAction } from "../shell/ContextMenu";
@@ -86,7 +86,6 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   // Rows are one height, so the list's whole length is known before they're drawn.
   const [frame, setFrame] = useState({ header: 0, viewport: 0 });
   const insets = useSafeAreaInsets();
-  const front = useFrontPageScroll(list);
   const settled = useSettled();
   // The rows come a frame after the page: built first, they held the page's slide in for as long
   // as they took to build. By then the page is only starting to come in from the right.
@@ -168,9 +167,9 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
 
   return (
     <View style={styles.screen} {...reorder.containerProps} onLayout={event => { reorder.containerProps.onLayout(event); const viewport = event.nativeEvent.layout.height; setFrame(current => ({ ...current, viewport })); }}>
-      <AnimatedFlatList
-        ref={list}
-        scrollsToTop={front}
+      <FrontPageScroll
+        as={AnimatedFlatList}
+        list={list}
         scrollEnabled={reorder.listProps.scrollEnabled}
         scrollEventThrottle={16}
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], {

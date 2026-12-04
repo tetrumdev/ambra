@@ -5,7 +5,7 @@ import { MAX_OUTPUT_LATENCY_MS, MAX_TARGET_LUFS, MIN_TARGET_LUFS } from "../../d
 import type { AudioSettings, OutputSettings } from "../../desktop/src/utils/audioSettings";
 import { endpointRequest, endpoints, type Endpoint } from "./client";
 import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
-import { CompactBar, PageHeader, reason, useFrontPageScroll, useNavigation } from "./navigation";
+import { CompactBar, PageHeader, reason, FrontPageScroll, useNavigation } from "./navigation";
 import { phoneEndpointInfo, subscribePhoneEndpoint } from "./phoneEndpoint";
 import { Toggle } from "./SettingsScreen";
 import { Segmented } from "./shell/Segmented";
@@ -24,7 +24,6 @@ export function AudioScreen() {
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const bar = useScrollFrame();
   const insets = useSafeAreaInsets();
-  const front = useFrontPageScroll(list);
   const [computers, setComputers] = useState<Endpoint[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -34,7 +33,7 @@ export function AudioScreen() {
   }, []);
   const shown = computers?.filter(endpoint => endpoint.id !== phone?.id) ?? [];
   return <View style={styles.screen}>
-    <Animated.ScrollView ref={list} scrollsToTop={front} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen}
+    <FrontPageScroll as={Animated.ScrollView} list={list} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen}
       scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })} contentContainerStyle={{ paddingBottom: bottomInset + 24 }}>
       <PageHeader title="Audio" scroll={scroll} />
       <View style={styles.body}>
@@ -44,7 +43,7 @@ export function AudioScreen() {
         {computers && !shown.length && <Text style={styles.note}>No computers are online. Open Ambra on a computer to set up its outputs.</Text>}
         {shown.map(endpoint => <Computer key={endpoint.id} endpoint={endpoint} />)}
       </View>
-    </Animated.ScrollView>
+    </FrontPageScroll>
     <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
     <CompactBar title="Audio" scroll={scroll} />
   </View>;
