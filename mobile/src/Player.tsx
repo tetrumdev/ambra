@@ -1022,7 +1022,9 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     const opacity = 1 - f.expansion / 0.16;
     const baseWidth = Math.max(1, width - 16);
     // Opposite the strip's motion: + on the strip is toward the next song, which comes in from the right.
-    const give = morph(-skipSpeed.get(), MINI_HEIGHT, 0.35);
+    // Sized for the mini-player's 18pt corners: morph rounds to size / 2, and a pill here no longer
+    // matched the card behind it.
+    const give = morph(-skipSpeed.get(), 36, 0.35);
     const [stretchX, stretchY, skew] = give.transform as [{ scaleX: number }, { scaleY: number }, { skewX: string }];
     const sx = (f.width / baseWidth) * morphSheet(lift.get(), 1).scaleX * stretchX.scaleX;
     const sy = (f.height / MINI_HEIGHT) * stretchY.scaleY;
