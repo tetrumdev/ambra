@@ -458,7 +458,7 @@ export function UnderTopBar({ children }: { children: ReactNode }) {
   </View>}>{children}</BarMask>;
 }
 
-export function CompactBar({ title, scroll, threshold = 60, right }: { title?: string; scroll: RNAnimated.Value; threshold?: number; /** Stays in reach once the page's own buttons scroll away, like desktop's stuck header. */ right?: ReactNode }) {
+export function CompactBar({ title, scroll, threshold = 60 }: { title?: string; scroll: RNAnimated.Value; threshold?: number }) {
   const insets = useSafeAreaInsets();
   const { back } = useNavigation();
   const canGoBack = useContext(PageIndexContext) > 0;
@@ -471,20 +471,13 @@ export function CompactBar({ title, scroll, threshold = 60, right }: { title?: s
   }, [front, shown]);
   return (
     <View pointerEvents="box-none" style={[styles.compact, { height: insets.top + COMPACT_ROW }]}>
-      {/* Frosted like the dock and fading into the rows below it the same eased way, so the top of
-          the screen matches the bottom. */}
+      {/* Solid black through the bar, then easing into the rows below it the way the dock's top edge does. */}
       <RNAnimated.View pointerEvents="none" style={[styles.compactFill, { bottom: -COMPACT_FADE, opacity: shown }]}>
-        <BarMask style={StyleSheet.absoluteFill} maskElement={
-          <LinearGradient {...barFade((insets.top + COMPACT_ROW) / (insets.top + COMPACT_ROW + COMPACT_FADE))} style={StyleSheet.absoluteFill} />
-        }>
-          {Platform.OS === "ios" && <BlurView tint="dark" intensity={65} style={StyleSheet.absoluteFill} />}
-          <View style={[StyleSheet.absoluteFill, styles.compactTint]} />
-        </BarMask>
+        <LinearGradient {...barFade((insets.top + COMPACT_ROW) / (insets.top + COMPACT_ROW + COMPACT_FADE))} style={StyleSheet.absoluteFill} />
       </RNAnimated.View>
       {/* Everything on the bar is centred on one line, with the same margin either side. */}
-      <RNAnimated.Text numberOfLines={1} style={[styles.compactTitle, right ? styles.compactTitleNarrow : null, { top: insets.top + COMPACT_ROW / 2 - 11, opacity: shown, transform: [{ translateY: shown.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>{title}</RNAnimated.Text>
+      <RNAnimated.Text numberOfLines={1} style={[styles.compactTitle, { top: insets.top + COMPACT_ROW / 2 - 11, opacity: shown, transform: [{ translateY: shown.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>{title}</RNAnimated.Text>
       {canGoBack && <BackButton onPress={back} top={insets.top + (COMPACT_ROW - 44) / 2} />}
-      {right && <RNAnimated.View pointerEvents="box-none" style={[styles.compactRight, { top: insets.top + (COMPACT_ROW - 40) / 2, opacity: shown, transform: [{ scale: shown.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) }] }]}>{right}</RNAnimated.View>}
     </View>
   );
 }
@@ -579,12 +572,7 @@ const styles = StyleSheet.create({
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail },
   compact: { position: "absolute", left: 0, right: 0, top: 0 },
   compactFill: { position: "absolute", left: 0, right: 0, top: 0 },
-  // The dock's tint over its blur (Player); solid where there's no blur.
-  compactTint: { backgroundColor: Platform.OS === "ios" ? "rgba(10, 10, 10, 0.45)" : "rgba(10, 10, 10, 0.92)" },
   maskFill: { position: "absolute", left: 0, right: 0, top: 0, backgroundColor: "#000" },
-  compactRight: { position: "absolute", right: 10, flexDirection: "row", gap: 8 },
-  // Kept centred, clear of the buttons on the right.
-  compactTitleNarrow: { left: 104, right: 104 },
   compactTitle: { position: "absolute", left: 60, right: 60, textAlign: "center", color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, lineHeight: 22, fontWeight: "600" },
   toast: { position: "absolute", alignSelf: "center", backgroundColor: glass.panel, borderColor: glass.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 10, maxWidth: "90%", overflow: "hidden" },
   toastText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", textAlign: "center" },
