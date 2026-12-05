@@ -1,6 +1,7 @@
 import type { MouseEvent } from "react";
-import { motion } from "./motion";
+import { cancelMotion, expressiveMotion, motion } from "./motion";
 import { reducedMotion } from "./reducedMotion";
+import { lowGraphics } from "./graphicsTier";
 
 const running = new WeakMap<HTMLDetailsElement, Animation>();
 
@@ -13,12 +14,22 @@ export function slideDetails(event: MouseEvent<HTMLElement>) {
   const details = event.currentTarget.parentElement;
   if (!(details instanceof HTMLDetailsElement)) return;
   const body = details.querySelector<HTMLElement>(":scope > :not(summary)");
-  if (!body || reducedMotion()) return;
-  event.preventDefault();
+  if (!body) return;
   const previous = running.get(details);
+  if ((event.detail === 0 && !expressiveMotion()) || reducedMotion() || lowGraphics()) {
+    if (!previous) return;
+    event.preventDefault();
+    cancelMotion(previous);
+    running.delete(details);
+    body.style.overflow = "";
+    details.open = "closing" in details.dataset;
+    delete details.dataset.closing;
+    return;
+  }
+  event.preventDefault();
   // Turning back mid-slide picks up from the height on screen.
   const from = previous ? body.getBoundingClientRect().height : null;
-  previous?.cancel();
+  if (previous) cancelMotion(previous);
   const closing = details.open && details.dataset.closing === undefined;
   if (closing) details.dataset.closing = "";
   else {

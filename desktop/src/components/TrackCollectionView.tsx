@@ -1,3 +1,4 @@
+import { staggerRows } from "../utils/viewMotion";
 import "./LibraryView.css";
 import {
   useCallback,
@@ -11,7 +12,6 @@ import {
 import { TrackList, type TrackListProps } from "./TrackList";
 import { secureRandomInt } from "../utils/queueModel";
 import { formatTotalDuration } from "../utils/totalDuration";
-import { staggerRows } from "../utils/viewMotion";
 import { useTrackColumns } from "../hooks/useTrackColumns";
 import { optionalColumnsTemplate } from "../utils/trackColumnWidths";
 import { acceptsPlaybackShortcut } from "../utils/keyboard";

@@ -8,19 +8,14 @@
     overflow: visible;
 }
 
-/* Pages without search leave it out at once; one summoned there fades in, and out again when dismissed. */
+/* Keep a summoned search available without revealing the surrounding page. */
 #searchBar[data-away] {
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
 }
-/* Over the player, the hidden screen around it stays hidden. */
 #searchBar[data-summoned] {
     visibility: visible;
-    transition: box-shadow var(--motion-feedback), border-color var(--motion-feedback), opacity var(--motion-feedback);
-}
-#searchBar[data-away="dismissed"] {
-    transition: opacity var(--motion-feedback), visibility 0s linear var(--motion-feedback-duration);
 }
 
 .searchInputControl {
@@ -28,7 +23,6 @@
     width: 36px;
     height: 40px;
     flex: none;
-    transition: width var(--motion-snappy);
 }
 
 .searchInputControl[data-expanded="true"] {

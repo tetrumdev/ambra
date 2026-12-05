@@ -1,6 +1,6 @@
 import { COLOR_TRANSITION_MS, easedProgress } from "../utils/swirlShader";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { motion } from "../utils/motion";
+import { cancelMotion, motion } from "../utils/motion";
 import {
   artworkPalette,
   thumbnailArtwork,
@@ -19,6 +19,8 @@ import { FluidGradientBackground } from "./FluidGradientBackground";
 import "./BigscreenArtwork.css";
 import { SURFACE_BLACK } from "../utils/surfaceBlack";
 import { reducedMotion } from "../utils/reducedMotion";
+import { createFrameScheduler } from "../utils/frameRate";
+import { lowGraphics } from "../utils/graphicsTier";
 
 type ArtworkProps = {
   track: Track | undefined;
@@ -60,10 +62,15 @@ export function AlbumArtwork({ track, active, layout = "center", resting = false
     return [{ id: 0, src, album: track ? albumKey(track) : "", motion: "none", direction: 1, leaving: false }];
   });
   const nextId = useRef(1);
+  const onstage = useRef(active);
+  onstage.current = active;
   const show = useCallback((src: string, album: string) => {
     setLayers((current) => {
       const top = current[current.length - 1];
       if (top && !top.leaving && top.src === src) return current;
+      if (!onstage.current || document.hidden || reducedMotion() || lowGraphics()) {
+        return [{ id: nextId.current++, src, album, motion: "none", direction: 1, leaving: false }];
+      }
       const motion: CoverLayer["motion"] = !top || top.src === whiteArtwork || top.album === album ? "fade" : "slide";
       const step = motion === "slide" ? direction?.() ?? 1 : 1;
       // Older layers leave the same way the new one arrives; at most one stays behind to cover the swap.
@@ -98,15 +105,17 @@ export function AlbumArtwork({ track, active, layout = "center", resting = false
   useEffect(() => {
     if (!track) return;
     let cancelled = false;
-    let frame = 0;
+    const scheduler = createFrameScheduler();
+    const canAnimate = () => onstage.current && !document.hidden && !reducedMotion() && !lowGraphics();
     void artworkPalette(track).then((palette) => {
       if (cancelled || palette.colors.length !== 4) return;
       const from = rim.current;
       const to = coverRim(palette);
-      if (reducedMotion()) return paint(to);
+      if (!canAnimate()) return paint(to);
       // Masks don't transition in CSS, so the shift between covers is eased here, in step with the swirl's.
       const start = performance.now();
       const step = (now: number) => {
+        if (!canAnimate()) return paint(to);
         const progress = Math.min(1, (now - start) / COLOR_TRANSITION_MS);
         const eased = easedProgress(progress);
         const mix = <T extends number[]>(a: T, b: T) => a.map((value, index) => value + (b[index] - value) * eased) as T;
@@ -116,18 +125,19 @@ export function AlbumArtwork({ track, active, layout = "center", resting = false
           shadowTint: mix(from.shadowTint, to.shadowTint),
           haloTint: mix(from.haloTint, to.haloTint),
         });
-        if (progress < 1) frame = requestAnimationFrame(step);
+        if (progress < 1) scheduler.request(step);
       };
-      frame = requestAnimationFrame(step);
+      scheduler.request(step);
     });
     return () => {
       cancelled = true;
-      cancelAnimationFrame(frame);
+      scheduler.cancel();
     };
   }, [key]);
   const laidOutAs = useRef(layout);
   const before = useRef<DOMRect | null>(null);
   const glide = useRef<Animation | null>(null);
+  const reduced = reducedMotion();
   if (laidOutAs.current !== layout) {
     laidOutAs.current = layout;
     // Mid-glide, this is wherever the cover is on screen, so turning back is seamless.
@@ -137,10 +147,10 @@ export function AlbumArtwork({ track, active, layout = "center", resting = false
     const element = cover.current;
     const from = before.current;
     before.current = null;
-    if (!element || !from) return;
-    glide.current?.cancel();
+    if (!element || (!from && active && !reduced)) return;
+    if (glide.current) cancelMotion(glide.current);
     glide.current = null;
-    if (reducedMotion()) return;
+    if (!from || !active || reduced || lowGraphics()) return;
     const to = element.getBoundingClientRect();
     if (!to.width || !from.width) return;
     // Only the transform moves, so the glide runs on the compositor instead of laying the
@@ -151,7 +161,7 @@ export function AlbumArtwork({ track, active, layout = "center", resting = false
       { transform: `translate(${dx}px, ${dy}px) translate(-50%, -50%) scale(${from.width / to.width})` },
       { transform: "translate(0px, 0px) translate(-50%, -50%) scale(1)" },
     ], resting ? motion.drift : motion.smooth);
-  }, [layout]);
+  }, [layout, active, reduced]);
 
   useEffect(() => {
     if (!track) return;

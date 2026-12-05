@@ -1,3 +1,4 @@
+import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import type { LyricAnnotation, LyricLine, LyricsSource, TrackLyrics } from "../types/lyrics";
@@ -37,7 +38,6 @@ import {
   RIPPLE_STAGGER_MS,
   rippleSpring,
 } from "../utils/lyricsMotion";
-import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import { lyricDisplayLine } from "../utils/lyricTypography";
 import "./LyricsView.css";
 import "./TrackMenus.css";

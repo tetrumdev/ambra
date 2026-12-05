@@ -1,3 +1,4 @@
+import { expressiveMotion } from "./motion";
 /**
  * Moving through the page's lists with the keyboard, the way a native list works: one item at a
  * time holds the keyboard cursor, takes focus, and stays in view; the selected-song shortcuts act
@@ -195,12 +196,19 @@ export function actOnCursor(root: Element | null | undefined, action: NavAction)
   return { item, text: "" };
 }
 
+let clearFlash: (() => void) | undefined;
+
 /** Briefly lights up the item an action was taken on. */
 export function flashItem(item: HTMLElement) {
-  item.removeAttribute("data-nav-flash");
-  void item.offsetWidth;
+  clearFlash?.();
   item.setAttribute("data-nav-flash", "");
-  item.addEventListener("animationend", () => item.removeAttribute("data-nav-flash"), { once: true });
+  const reset = () => {
+    clearTimeout(timer);
+    item.removeAttribute("data-nav-flash");
+    clearFlash = undefined;
+  };
+  const timer = setTimeout(reset, expressiveMotion() ? 600 : 150);
+  clearFlash = reset;
 }
 
 function clearCursorMark() {

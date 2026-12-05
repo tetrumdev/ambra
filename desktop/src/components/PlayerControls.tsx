@@ -1,15 +1,17 @@
 import "./PlayerControls.css";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { gsap } from "gsap";
 import { useGSAP } from "@gsap/react";
 import { MorphSVGPlugin } from "gsap/MorphSVGPlugin";
 import { CustomEase } from "gsap/CustomEase";
-import { motion } from "../utils/motion";
-import { reducedMotion } from "../utils/reducedMotion";
+import { expressiveMotion, motion } from "../utils/motion";
+import { reducedMotion, subscribeReducedMotion } from "../utils/reducedMotion";
+import { lowGraphics } from "../utils/graphicsTier";
 
 gsap.registerPlugin(useGSAP, MorphSVGPlugin, CustomEase);
 
 const skipEase = CustomEase.create("", motion.smooth.easing.slice("cubic-bezier(".length, -1));
+const playbackEase = CustomEase.create("", motion.feedback.easing.slice("cubic-bezier(".length, -1));
 
 // Play is split down the middle into two halves that fold into the pause bars,
 // so every corner has a partner and the icon morphs instead of swapping. The left
@@ -19,21 +21,33 @@ const shapes = {
   pause: ["M5.5 3L9.75 3L9.75 21L5.5 21Z", "M14.25 3L18.5 3L18.5 21L14.25 21Z"],
 };
 
-function PlayPauseIcon({ playing }: { playing: boolean }) {
+function PlayPauseIcon({ playing, desktop }: { playing: boolean; desktop: boolean }) {
   const icon = useRef<SVGSVGElement>(null);
-  const first = useRef(true);
   // React draws the first shape only; GSAP owns the paths from then on, so a re-render never cuts a morph short.
   const [initial] = useState(() => shapes[playing ? "pause" : "play"]);
-  useGSAP(() => {
+  useLayoutEffect(() => {
     const target = shapes[playing ? "pause" : "play"];
     const paths = icon.current!.querySelectorAll("path");
-    const reduced = reducedMotion();
-    paths.forEach((path, index) => {
-      if (first.current || reduced) gsap.set(path, { attr: { d: target[index] } });
-      else gsap.to(path, { morphSVG: target[index], duration: 0.32, ease: "power3.inOut", overwrite: true });
+    if (Array.from(paths).every((path, index) => path.getAttribute("d") === target[index])) return;
+    const snap = () => paths.forEach((path, index) => path.setAttribute("d", target[index]));
+    if (reducedMotion() || (desktop && lowGraphics())) {
+      snap();
+      return;
+    }
+    const brief = desktop && !expressiveMotion();
+    const tweens = Array.from(paths, (path, index) => gsap.to(path, {
+      morphSVG: target[index],
+      duration: brief ? motion.feedback.duration / 1000 : 0.32,
+      ease: brief ? playbackEase : "power3.inOut",
+    }));
+    const stop = () => tweens.forEach(tween => tween.kill());
+    const unsubscribe = subscribeReducedMotion(() => {
+      if (!reducedMotion()) return;
+      stop();
+      snap();
     });
-    first.current = false;
-  }, { dependencies: [playing], scope: icon });
+    return () => { unsubscribe(); stop(); };
+  }, [playing, desktop]);
   return (
     <svg ref={icon} viewBox="3 3 18 18" aria-hidden="true">
       {initial.map((d, index) => <path key={index} d={d} style={{ fill: "var(--ink)" }} />)}
@@ -41,15 +55,17 @@ function PlayPauseIcon({ playing }: { playing: boolean }) {
   );
 }
 
-function SkipIcon({ backwards = false, activation }: { backwards?: boolean; activation: number }) {
+function SkipIcon({ backwards = false, activation }: { backwards?: boolean; activation?: number }) {
   const icon = useRef<SVGSVGElement>(null);
   const seenActivation = useRef(activation);
   const animation = useRef<gsap.core.Timeline | null>(null);
   useGSAP(() => {
-    if (seenActivation.current === activation) return;
+    const previous = seenActivation.current;
     seenActivation.current = activation;
+    if (previous === activation) return;
     animation.current?.progress(1).kill();
-    if (reducedMotion()) return;
+    animation.current = null;
+    if (previous === undefined || activation === undefined || reducedMotion()) return;
 
     const paths = icon.current!.querySelectorAll("path");
     // Three triangles roll through two visible positions. Resetting at the end
@@ -81,8 +97,9 @@ function SkipIcon({ backwards = false, activation }: { backwards?: boolean; acti
 
 type PlayerControlsProps = {
   isPlaying: boolean;
-  previousActivation: number;
-  nextActivation: number;
+  desktop?: boolean;
+  previousActivation?: number;
+  nextActivation?: number;
   onPrevious: () => void;
   onTogglePlayback: () => void | Promise<void>;
   onNext: () => void;
@@ -95,6 +112,7 @@ type PlayerControlsProps = {
 
 export function PlayerControls({
   isPlaying,
+  desktop = false,
   previousActivation,
   nextActivation,
   onPrevious,
@@ -127,7 +145,7 @@ export function PlayerControls({
         data-tooltip={isPlaying ? "Pause" : "Play"}
         aria-label={isPlaying ? "Pause" : "Play"}
       >
-        <PlayPauseIcon playing={isPlaying} />
+        <PlayPauseIcon playing={isPlaying} desktop={desktop} />
       </button>
 
       <button className="uiIconButton" id="skipBtn" type="button" onClick={onNext} disabled={disabled || !canSkip} data-tooltip="Next" aria-label="Next">

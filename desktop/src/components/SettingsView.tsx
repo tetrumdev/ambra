@@ -88,7 +88,7 @@ function usePlayingOn() {
 }
 
 type SettingsPreferences = Pick<AppPreferences["ui"],
-  "showAudioQuality" | "reduceMotion" | "animateSwirl" | "lyricMotion" | "maxAnimationFps"
+  "showAudioQuality" | "reduceMotion" | "simplifiedAnimations" | "animateSwirl" | "lyricMotion" | "maxAnimationFps"
   | "autoSyncLyrics" | "lyricsOffsetMs" | "servicePlaylistVisibility" | "libraryStatsPlaylists" | "shortcuts" | "songContextMenu"
 >;
 
@@ -110,7 +110,7 @@ export function SettingsView({
   onRescanLocalMusic, onServiceConnected, registerScrollElement,
 }: SettingsViewProps) {
   const {
-    showAudioQuality, reduceMotion, animateSwirl, lyricMotion, maxAnimationFps,
+    showAudioQuality, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps,
     autoSyncLyrics, lyricsOffsetMs, servicePlaylistVisibility, libraryStatsPlaylists, shortcuts, songContextMenu,
   } = preferences;
   const audio = useAudioSettings()!;
@@ -158,6 +158,14 @@ export function SettingsView({
             <small>LUFS</small>
           </span>
         </SettingRow>}
+      </div>
+      <div className="settingsGroup">
+        <h2>Appearance</h2>
+        <SettingRow label="Simplified animations" hint={reduceMotion ? "Paused while Reduce motion is on" : undefined}
+          help="Use shorter transitions and fewer animations for page entrances, lists, and playback.">
+          <Toggle label="Simplified animations" checked={simplifiedAnimations} disabled={reduceMotion}
+            onChange={simplifiedAnimations => onPreferencesChange({ simplifiedAnimations })} />
+        </SettingRow>
       </div>
       <div className="settingsGroup">
         <h2>Song controls</h2>

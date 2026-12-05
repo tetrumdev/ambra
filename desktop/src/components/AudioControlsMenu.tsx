@@ -1,3 +1,4 @@
+import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import { createPortal } from "react-dom";
 import {
   useEffect,
@@ -8,7 +9,6 @@ import {
   type RefObject,
 } from "react";
 import { useEscapeToClose } from "../hooks/useEscapeToClose";
-import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 
 type AudioControlsMenuProps = {
   anchor: RefObject<HTMLButtonElement | null>;
