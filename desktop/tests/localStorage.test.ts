@@ -22,6 +22,24 @@ test("motion settings default to the original animations and persist independent
     else setPersistentItem(preferencesKey, previous);
   }
 });
+
+test("the playback bar defaults to the current layout and remembers the simple layout", () => {
+  const previous = getPersistentItem(preferencesKey);
+  try {
+    for (const version of [1, 2, 3, 4]) {
+      setPersistentItem(preferencesKey, JSON.stringify({ version, ui: { showAudioQuality: true } }));
+      expect(loadPreferences().ui.playbackBarStyle).toBe("default");
+    }
+    const preferences = loadPreferences();
+    savePreferences({ ...preferences, ui: { ...preferences.ui, playbackBarStyle: "simple" } });
+    expect(loadPreferences().ui.playbackBarStyle).toBe("simple");
+    expect(loadPreferences().ui.showAudioQuality).toBe(true);
+  } finally {
+    if (previous === null) removePersistentItem(preferencesKey);
+    else setPersistentItem(preferencesKey, previous);
+  }
+});
+
 test("local playlists, queue, settings and history persist without any server", async () => {
   let calls = 0;
   const original = globalThis.fetch;

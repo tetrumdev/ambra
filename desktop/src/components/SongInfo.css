@@ -166,3 +166,24 @@
 #bottomInfoBar[data-variant="compact"] #artistName .value {
     font-weight: 400;
 }
+
+#bottomInfoBar[data-compact-style="simple"] #songInfo {
+    grid-column: 2;
+    margin-inline-start: 0;
+}
+
+#bottomInfoBar[data-compact-style="simple"] .songNameRow {
+    margin-bottom: var(--space-1);
+}
+
+#bottomInfoBar[data-compact-style="simple"] #songName {
+    font-size: 1.1rem;
+}
+
+#bottomInfoBar[data-compact-style="simple"] #artistName .label {
+    display: inline;
+}
+
+#bottomInfoBar[data-compact-style="simple"] #artistName .value {
+    font-weight: var(--weight-semibold);
+}

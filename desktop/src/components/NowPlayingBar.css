@@ -82,7 +82,7 @@
     align-items: center;
 }
 
-#bottomInfoBar[data-variant="compact"] .bottomInfoBarSurface {
+#bottomInfoBar[data-compact-style="default"] .bottomInfoBarSurface {
     border-color: var(--border-subtle);
 }
 
@@ -185,6 +185,26 @@
     row-gap: var(--space-1);
 }
 
+#bottomInfoBar[data-compact-style="simple"] {
+    --compact-artwork-size: 70px;
+    --simple-bar-gap: clamp(18px, 4vw - 18px, 30px);
+    /* Reclaim space beside the right-hand controls when song details run out of room. */
+    grid-template-columns: 60px minmax(50px, 1fr) minmax(0, 50vw) minmax(50px, 1fr)
+        clamp(0px, (100vw - 850px) / 6, 60px);
+    column-gap: var(--simple-bar-gap);
+}
+
+#bottomInfoBar[data-compact-style="simple"] #playbackCluster {
+    grid-column: 3;
+    display: flex;
+    gap: var(--simple-bar-gap);
+}
+
+#bottomInfoBar[data-compact-style="simple"] .playbackReadout {
+    flex: 1;
+    align-self: center;
+}
+
 #compactArtwork {
     grid-column: 1;
     grid-row: 1;
@@ -217,10 +237,22 @@
     cursor: default;
 }
 
-/* Pinned to the same corner in both layouts, so the volume and queue never move
-   when the player opens or closes. Centred in the compact bar's height. */
+/* Keep the volume and queue in the same corner across player layouts. */
 #extraCtrlsCluster {
+    --extra-controls-bottom: 28px;
     position: absolute;
     right: 20px;
-    bottom: 28px;
+    bottom: var(--extra-controls-bottom);
+}
+
+#bottomInfoBar[data-compact-style="default"] #extraCtrlsCluster {
+    inset-block: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+#bottomInfoBar[data-compact-style="default"] #extraCtrls {
+    align-self: flex-end;
+    margin-bottom: var(--extra-controls-bottom);
 }

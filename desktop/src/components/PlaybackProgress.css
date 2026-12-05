@@ -27,6 +27,10 @@
     color: var(--ink-secondary);
 }
 
+#bottomInfoBar[data-compact-style="simple"] #progressContainer {
+    gap: 15px;
+}
+
 #currentTime {
     font-family: var(--font-sans);
     font-weight: 300;
