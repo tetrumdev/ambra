@@ -88,7 +88,7 @@ function usePlayingOn() {
 }
 
 type SettingsPreferences = Pick<AppPreferences["ui"],
-  "showAudioQuality" | "reduceMotion" | "simplifiedAnimations" | "animateSwirl" | "lyricMotion" | "maxAnimationFps"
+  "showAudioQuality" | "playbackBarStyle" | "reduceMotion" | "simplifiedAnimations" | "animateSwirl" | "lyricMotion" | "maxAnimationFps"
   | "autoSyncLyrics" | "lyricsOffsetMs" | "servicePlaylistVisibility" | "libraryStatsPlaylists" | "shortcuts" | "songContextMenu"
 >;
 
@@ -104,15 +104,17 @@ type SettingsViewProps = {
 };
 
 const DESKTOP_ONLY = "Desktop app only";
+const ANIMATION_LEVELS = ["Reduced", "Simplified", "Default"];
 
 export function SettingsView({
   tab, onTabChange: setTab, preferences, onPreferencesChange, onServicePlaylistVisibilityChange,
   onRescanLocalMusic, onServiceConnected, registerScrollElement,
 }: SettingsViewProps) {
   const {
-    showAudioQuality, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps,
+    showAudioQuality, playbackBarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps,
     autoSyncLyrics, lyricsOffsetMs, servicePlaylistVisibility, libraryStatsPlaylists, shortcuts, songContextMenu,
   } = preferences;
+  const animationLevel = reduceMotion ? 0 : simplifiedAnimations ? 1 : 2;
   const audio = useAudioSettings()!;
   // Following a server, the target loudness is the playing stage's.
   const { activeStage, save: saveStages } = useStages(useClientConnection().sharedPlayback);
@@ -160,14 +162,6 @@ export function SettingsView({
         </SettingRow>}
       </div>
       <div className="settingsGroup">
-        <h2 className="uiSectionLabel">Appearance</h2>
-        <SettingRow label="Simplified animations" hint={reduceMotion ? "Paused while Reduce motion is on" : undefined}
-          help="Use shorter transitions and fewer animations for page entrances, lists, and playback.">
-          <Toggle label="Simplified animations" checked={simplifiedAnimations} disabled={reduceMotion}
-            onChange={simplifiedAnimations => onPreferencesChange({ simplifiedAnimations })} />
-        </SettingRow>
-      </div>
-      <div className="settingsGroup">
         <h2 className="uiSectionLabel">Song controls</h2>
         <SettingRow label="Combined song menu" help="Right-click a song to open its menu. Double-click the song or click its play button once to play it.">
           <Toggle label="Combined song menu" checked={songContextMenu} onChange={songContextMenu => onPreferencesChange({ songContextMenu })} />
@@ -190,13 +184,27 @@ export function SettingsView({
       <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Appearance</h1></header>
       <div className="settingsGroup">
         <h2 className="uiSectionLabel">Player</h2>
-        <SettingRow label="Song specs" help="The song's format and bitrate, under the progress bar.">
+        <SettingRow label="Playback bar" help="Choose the layout outside the bigscreen player. Simple puts playback and seek controls on one row.">
+          <Segmented label="Playback bar" value={playbackBarStyle} onChange={playbackBarStyle => onPreferencesChange({ playbackBarStyle })}
+            options={[{ value: "default", label: "Default" }, { value: "simple", label: "Simple" }]} />
+        </SettingRow>
+        <SettingRow label="Song specs" help="Show the song's format, bitrate, and signal path in the playback bar.">
           <Toggle label="Show song specs" checked={showAudioQuality} onChange={showAudioQuality => onPreferencesChange({ showAudioQuality })} />
         </SettingRow>
-        <SettingRow label="Reduce motion" help="Makes transitions instant throughout the app, whatever the system's own animation setting.">
-          <Toggle label="Reduce motion" checked={reduceMotion} onChange={reduceMotion => onPreferencesChange({ reduceMotion })} />
+        <SettingRow label="Animations" help="Reduced makes most transitions instant. Simplified keeps shorter transitions and fewer effects. Default uses the full set of transitions and effects.">
+          <div className="settingsAnimationLevel">
+            <input type="range" min={0} max={ANIMATION_LEVELS.length - 1} step={1} value={animationLevel}
+              aria-label="Animations" aria-valuetext={ANIMATION_LEVELS[animationLevel]}
+              onChange={event => {
+                const level = event.currentTarget.valueAsNumber;
+                onPreferencesChange({ reduceMotion: level === 0, simplifiedAnimations: level === 1 });
+              }} />
+            <div className="settingsAnimationLabels" aria-hidden="true">
+              {ANIMATION_LEVELS.map((label, level) => <span key={label} data-selected={level === animationLevel || undefined}>{label}</span>)}
+            </div>
+          </div>
         </SettingRow>
-        <SettingRow label="Animate swirl" help="Moves the swirl behind the player, whether or not Reduce motion is on.">
+        <SettingRow label="Animate swirl" help="Moves the swirl behind the player at any Animations level.">
           <Toggle label="Animate swirl" checked={animateSwirl} onChange={animateSwirl => onPreferencesChange({ animateSwirl })} />
         </SettingRow>
       </div>
@@ -205,7 +213,7 @@ export function SettingsView({
     <section id="settings-panel-lyrics" role="region" aria-labelledby="settings-tab-lyrics" hidden={tab !== "lyrics"}>
       <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Lyrics</h1></header>
       <div className="settingsGroup">
-        <SettingRow label="Lyric motion" help="Default follows Reduce motion. Full animates lyrics even with it on; Reduced keeps them still.">
+        <SettingRow label="Lyric motion" help="Default follows the Reduced setting in Appearance. Full always animates lyrics. Reduced keeps them still.">
           <Segmented label="Lyric motion" value={lyricMotion} onChange={lyricMotion => onPreferencesChange({ lyricMotion })}
             options={[{ value: "system", label: "Default" }, { value: "full", label: "Full" }, { value: "reduced", label: "Reduced" }]} />
         </SettingRow>

@@ -830,6 +830,7 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
         onOpenEntity={openEntity}
         songMenu={currentSongMenu}
         variant={isPlayerView ? "expanded" : "compact"}
+        compactStyle={preferences.ui.playbackBarStyle}
         track={player.currentTrack}
         audioQuality={player.audioQuality}
         showAudioQuality={preferences.ui.showAudioQuality}

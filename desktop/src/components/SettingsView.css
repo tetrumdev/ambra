@@ -275,6 +275,32 @@
     opacity: var(--disabled-opacity);
 }
 
+.settingsAnimationLevel {
+    display: grid;
+    width: 15rem;
+}
+
+.settingsAnimationLevel input {
+    justify-self: center;
+    width: calc(66.667% + var(--space-4));
+    height: var(--space-6);
+    margin: 0;
+    accent-color: var(--ink);
+}
+
+.settingsAnimationLabels {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    color: var(--ink-muted);
+    font-size: var(--text-control);
+    text-align: center;
+}
+
+.settingsAnimationLabels [data-selected] {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+}
+
 .settingsSegmented {
     display: inline-flex;
     flex-wrap: wrap;

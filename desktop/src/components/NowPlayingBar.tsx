@@ -3,6 +3,7 @@ import type { BrowseEntity } from "../utils/browse";
 import type { AudioDeckController } from "../hooks/useAudioPlayer";
 import type { AudioQuality, Track } from "../types/music";
 import type { PlaybackClock } from "../utils/playbackClock";
+import type { PlaybackBarStyle } from "../utils/preferences";
 import "./NowPlayingBar.css";
 import { AudioDecks } from "./AudioDecks";
 import { PlaybackProgress } from "./PlaybackProgress";
@@ -65,6 +66,7 @@ function PlaybackErrorPill({ error }: { error: string }) {
 
 type NowPlayingBarProps = {
   variant: PlayerBarVariant;
+  compactStyle: PlaybackBarStyle;
   onOpenEntity: (entity: BrowseEntity) => void;
   songMenu?: ComponentProps<typeof SongInfo>["menu"];
   track: Track | undefined;
@@ -94,6 +96,7 @@ type NowPlayingBarProps = {
 
 export function NowPlayingBar({
   variant,
+  compactStyle,
   onOpenEntity,
   songMenu,
   track,
@@ -119,6 +122,8 @@ export function NowPlayingBar({
   direction,
 }: NowPlayingBarProps) {
   const isEmpty = track === undefined;
+  const showQualityByVolume = variant === "compact" && compactStyle === "default";
+  const qualityLight = track && showAudioQuality ? <QualityLight track={track} audioQuality={audioQuality} /> : null;
 
   // A new song's details ease in from the side the player moved towards, the way the big
   // cover does. Only what actually changed moves: the next song on the same album slides in
@@ -152,7 +157,7 @@ export function NowPlayingBar({
   }, [track?.globalId, direction]);
 
   return (
-    <div id="bottomInfoBar" ref={bar} data-variant={variant}>
+    <div id="bottomInfoBar" ref={bar} data-variant={variant} data-compact-style={variant === "compact" ? compactStyle : undefined}>
       <div className="bottomInfoBarSurface" aria-hidden="true" />
       <AudioDecks controller={audioDecks} />
       {track && playbackError && (
@@ -197,10 +202,11 @@ export function NowPlayingBar({
             songKey={track?.globalId}
             queueStep={queueStep}
           />
-          {track && showAudioQuality && <QualityLight track={track} audioQuality={audioQuality} />}
+          {!showQualityByVolume && qualityLight}
         </div>
       </div>
       <div id="extraCtrlsCluster">
+        {showQualityByVolume && qualityLight}
         <ExtraCtrls onToggleQueue={onToggleQueue} queueSidebarOpen={queueSidebarOpen}
           queuePanelId={variant === "expanded" ? "bigscreenQueue" : "playbackSidebar"} />
       </div>
