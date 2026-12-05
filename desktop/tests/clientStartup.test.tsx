@@ -96,7 +96,13 @@ test("Server settings opens optional setup, discovers external servers and accep
     [...container.querySelectorAll("button")].find(button => button.textContent === "Connect")!.click();
   });
   expect(calls).toContain("start_pairing");
-  expect(container.textContent).toContain("ambra approve 123456");
+  const command = container.querySelector<HTMLInputElement>('input[aria-label="Pairing approval command"]')!;
+  expect(command.readOnly).toBe(true);
+  expect(command.value).toBe("ambra approve 123456");
+  const copy = [...container.querySelectorAll("button")].find(button => button.textContent === "Copy command")!;
+  await act(async () => copy.click());
+  expect(await navigator.clipboard.readText()).toBe("ambra approve 123456");
+  expect(copy.textContent).toBe("Copied");
   expect(localStorage.getItem("ambra.playlists.v1")).toBe("keep local playlists");
   await act(async () => root.unmount());
 });
