@@ -83,6 +83,9 @@ Tauri, Vite, React, and Bun
 
 We at Tetrum really care about quality in our products over everything else. While AI is a fantastic tool, it isn't sufficient to replace the work and intention of programmers. Do we use AI in our products? Yes. Do we still ensure the product is _ours_ with intention behind every decision and not mindless slop? Also yes. If you have any skills you'd like to contribute to the team to further reduce our AI usage, feel free to get in touch!
 
+### License 
+This is under the GPL-3.0 license because we believe in the continuation of OSS. If you fork or use our code please open source it so the world can benefit from it. Happy coding!
+
 ### Contact Us
 
 https://github.com/tetrumdev/ambra/issues
