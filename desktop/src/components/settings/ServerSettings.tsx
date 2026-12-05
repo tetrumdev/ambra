@@ -43,6 +43,8 @@ function JoinFlow({ server, onCancel, onConnected }: { server: { name: string; a
   completed.current = onConnected;
   const [pairing, setPairing] = useState<PairingStarted | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const commandInput = useRef<HTMLInputElement>(null);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
     let disposed = false;
     let started: Promise<PairingStarted> | undefined;
@@ -79,10 +81,26 @@ function JoinFlow({ server, onCancel, onConnected }: { server: { name: string; a
     timer = setTimeout(poll, 1500);
     return () => { disposed = true; clearTimeout(timer); };
   }, [pairing, setSharedPlayback]);
+  const command = pairing ? `ambra approve ${pairing.code}` : "";
+  const copyCommand = async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopyStatus("copied");
+    } catch {
+      commandInput.current?.focus();
+      commandInput.current?.select();
+      setCopyStatus("failed");
+    }
+  };
   return <div className="serverJoin" role="status">
     {error ? <p className="settingsError">{error}</p> : pairing ? <>
-      <p>Approve this device on <strong>{pairing.serverName}</strong> using its server CLI:</p>
-      <code className="serverJoinCommand">ambra approve {pairing.code}</code>
+      <p>Run this command on <strong>{pairing.serverName}</strong> to approve this device.</p>
+      <div className="settingsActions">
+        <input ref={commandInput} className="uiField serverJoinCommand" aria-label="Pairing approval command" readOnly value={command}
+          onFocus={event => event.currentTarget.select()} />
+        <button type="button" className="uiButton" onClick={copyCommand}>{copyStatus === "copied" ? "Copied" : "Copy command"}</button>
+      </div>
+      {copyStatus === "failed" && <p className="settingsError">Clipboard unavailable. Copy the selected command manually.</p>}
       <p className="serverJoinCode" aria-label={`Code ${pairing.code}`}>{pairing.code.slice(0, 3)} {pairing.code.slice(3)}</p>
       <p className="settingsMuted">Waiting for approval. Your local library and playlists stay on this device.</p>
     </> : <p className="settingsMuted">Asking {server.name}…</p>}

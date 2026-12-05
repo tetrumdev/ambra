@@ -1048,14 +1048,10 @@
     letter-spacing: 0.08em;
 }
 
-.serverJoinCommand {
-    justify-self: start;
-    padding: 6px 10px;
-    border-radius: 6px;
-    background: #1d1d1d;
-    color: #e6e6e6;
-    font-size: var(--text-control);
-    user-select: text;
+.uiField.serverJoinCommand {
+    width: 26ch;
+    max-width: 100%;
+    font-family: var(--font-mono);
 }
 
 .serverPair {
