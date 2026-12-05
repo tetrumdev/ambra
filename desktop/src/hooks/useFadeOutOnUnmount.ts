@@ -1,30 +1,34 @@
-import { createElement, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
-import { motion } from "../utils/motion";
-import { reducedMotion } from "../utils/reducedMotion";
+import { useLayoutEffect, type RefObject } from "react";
+import { expressiveMotion, motion } from "../utils/motion";
+
+let closingMenu: HTMLElement | undefined;
 
 // Native menus fade out instead of vanishing. React removes a closed menu at
 // once, so as it unmounts a lifeless copy is left in its place and faded out.
 // The menu's own logic never waits on the animation.
 export function useFadeOutOnUnmount(ref: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
-    const host = ref.current;
-    // A `display: contents` wrapper has no box of its own; fade what it wraps.
-    const element = host && getComputedStyle(host).display === "contents"
-      ? host.firstElementChild as HTMLElement | null
-      : host;
+    const element = ref.current;
+    // A newly opened menu has priority over the previous menu's exit.
+    closingMenu?.remove();
+    closingMenu = undefined;
     return () => {
       // Layout cleanups run before React detaches the element, so it can still be copied.
-      if (!element?.isConnected || element.closest("[data-menu-replacing]") || reducedMotion()) return;
+      if (!element?.isConnected || element.closest("[data-menu-replacing]") || !expressiveMotion()) return;
       const ghost = fadingCopy(element);
       if (!ghost) return;
       // StrictMode's rehearsal unmount leaves the element in place; only a real close fades.
       queueMicrotask(() => {
-        if (element.isConnected) return;
+        if (element.isConnected || !expressiveMotion()) return;
+        closingMenu?.remove();
+        closingMenu = ghost;
         document.body.append(ghost);
         if (ghost.hasAttribute("popover")) ghost.showPopover?.();
-        ghost.getBoundingClientRect();
-        ghost.style.opacity = "0";
-        setTimeout(() => ghost.remove(), motion.feedback.duration + 50);
+        const finish = () => {
+          ghost.remove();
+          if (closingMenu === ghost) closingMenu = undefined;
+        };
+        void ghost.animate([{ opacity: ghost.style.opacity }, { opacity: 0 }], motion.feedback).finished.then(finish, finish);
       });
     };
   }, [ref]);
@@ -43,6 +47,7 @@ function fadingCopy(element: HTMLElement): HTMLElement | null {
     if (!ghost.showPopover) ghost.removeAttribute("popover");
   }
   ghost.setAttribute("aria-hidden", "true");
+  ghost.setAttribute("data-menu-ghost", "");
   ghost.inert = true;
   // Pinned where it was on screen, with the inherited text styles it had there.
   Object.assign(ghost.style, {
@@ -66,14 +71,7 @@ function fadingCopy(element: HTMLElement): HTMLElement | null {
     opacity: computed.opacity || "1",
     // The copy only fades; it must not replay the menu's opening.
     animation: "none",
-    transition: `opacity ${motion.feedback.duration}ms ${motion.feedback.easing}`,
+    transition: "none",
   });
   return ghost;
-}
-
-/** Fades out whatever it wraps when that part of the tree closes. */
-export function FadeOutOnClose({ children }: { children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useFadeOutOnUnmount(ref);
-  return createElement("div", { ref, style: { display: "contents" } }, children);
 }

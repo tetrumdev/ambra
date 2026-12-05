@@ -44,6 +44,8 @@ export type AppPreferences = {
     songContextMenu: boolean;
     /** Instant transitions across the app; independent of the system's animation setting. */
     reduceMotion: boolean;
+    /** Shorter or fewer transitions in the desktop interface. */
+    simplifiedAnimations: boolean;
     animateSwirl: boolean;
     lyricMotion: LyricMotion;
     /** Cap on how often lyrics and the swirl repaint; 0 draws every display frame. */
@@ -94,6 +96,7 @@ export const defaultPreferences: AppPreferences = {
     showAudioQuality: false,
     songContextMenu: false,
     reduceMotion: false,
+    simplifiedAnimations: false,
     animateSwirl: true,
     lyricMotion: "system",
     maxAnimationFps: 0,
@@ -198,6 +201,7 @@ function migratePreferences(value: unknown): AppPreferences {
   const reduceMotion = typeof ui.reduceMotion === "boolean"
     ? ui.reduceMotion
     : defaultPreferences.ui.reduceMotion;
+  const simplifiedAnimations = typeof ui.simplifiedAnimations === "boolean" ? ui.simplifiedAnimations : defaultPreferences.ui.simplifiedAnimations;
   const animateSwirl = typeof ui.animateSwirl === "boolean"
     ? ui.animateSwirl
     : defaultPreferences.ui.animateSwirl;
@@ -259,7 +263,7 @@ function migratePreferences(value: unknown): AppPreferences {
     case 1:
       return {
         version: 4,
-        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, songContextMenu, reduceMotion, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
+        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
         search: { ...defaultPreferences.search },
         playback: { ...defaultPreferences.playback },
       };
@@ -278,7 +282,7 @@ function migratePreferences(value: unknown): AppPreferences {
 
       return {
         version: 4,
-        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, songContextMenu, reduceMotion, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
+        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
         search: { ...defaultPreferences.search },
         playback: { trackId, positionSeconds },
       };
@@ -305,6 +309,7 @@ function migratePreferences(value: unknown): AppPreferences {
           showAudioQuality,
           songContextMenu,
           reduceMotion,
+          simplifiedAnimations,
           animateSwirl,
           lyricMotion,
           maxAnimationFps,
@@ -350,6 +355,7 @@ function migratePreferences(value: unknown): AppPreferences {
           showAudioQuality,
           songContextMenu,
           reduceMotion,
+          simplifiedAnimations,
           animateSwirl,
           lyricMotion,
           maxAnimationFps,

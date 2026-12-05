@@ -12,14 +12,18 @@
     translate: 100% 0;
     visibility: hidden;
     transition:
-        translate var(--motion-smooth-duration) var(--motion-smooth-ease),
-        visibility 0s var(--motion-smooth-duration);
+        translate var(--queue-translate-motion),
+        visibility 0s var(--queue-translate-duration);
 }
 
-.bigscreenQueue:is([data-state="open"], [data-state="shown"]) {
+.bigscreenQueue[data-open] {
     translate: 0 0;
     visibility: visible;
-    transition: translate var(--motion-smooth-duration) var(--motion-smooth-ease);
+    transition: translate var(--queue-translate-motion);
+}
+
+:root:is([data-reduce-motion], [data-graphics="low"]) .bigscreenQueue {
+    transition: none;
 }
 
 /* Not the panel itself, so the sticky rows inside can blur what scrolls under them too. */
@@ -38,28 +42,9 @@
     -webkit-backdrop-filter: none;
 }
 
-/* The cover and lyrics move off to the left as the queue comes in, and back as it leaves. Kept
-   to animations, which leave their own transitions alone. */
-:root:has(.bigscreenQueue[data-state="open"]) :is(#albumCover, #lyricsPage) {
-    animation: bigscreenQueuePushAway var(--motion-smooth-duration) var(--motion-smooth-ease) both;
-}
-
-:root:has(.bigscreenQueue[data-state="shown"]) :is(#albumCover, #lyricsPage) {
+/* Use the same translation on the cover and lyrics, including when a slide reverses. */
+:root:has(.bigscreenQueue[data-open]) :is(#albumCover, #lyricsPage) {
     translate: -100vw 0;
-}
-
-:root:has(.bigscreenQueue[data-state="closed"]) :is(#albumCover, #lyricsPage) {
-    animation: bigscreenQueuePushBack var(--motion-smooth-duration) var(--motion-smooth-ease) both;
-}
-
-@keyframes bigscreenQueuePushAway {
-    from { translate: 0 0; }
-    to { translate: -100vw 0; }
-}
-
-@keyframes bigscreenQueuePushBack {
-    from { translate: -100vw 0; }
-    to { translate: 0 0; }
 }
 
 .bigscreenQueue .queueView {
@@ -311,7 +296,7 @@
     white-space: nowrap;
     cursor: default;
     transform: translateX(-50%);
-    transition: scale var(--motion-press-up);
+    transition: scale var(--motion-feedback);
     animation:
         lyricsResumeAppear 250ms ease both,
         lyricsControlsFade 250ms ease both;

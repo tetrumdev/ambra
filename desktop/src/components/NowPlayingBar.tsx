@@ -12,7 +12,8 @@ import { SongInfo } from "./SongInfo";
 import { ExtraCtrls } from "./ExtraCtrls.tsx";
 import { QualityLight } from "./QualityLight";
 import { TrackArtwork } from "./TrackArtwork";
-import { motion } from "../utils/motion";
+import { cancelMotion, expressiveMotion, motion } from "../utils/motion";
+import { lowGraphics } from "../utils/graphicsTier";
 import { reducedMotion } from "../utils/reducedMotion";
 
 type PlayerBarVariant = "expanded" | "compact";
@@ -121,17 +122,20 @@ export function NowPlayingBar({
 
   // A new song's details ease in from the side the player moved towards, the way the big
   // cover does. Only what actually changed moves: the next song on the same album slides in
-  // its title, while the album, artist and cover it shares stay put. Nothing waits on it,
-  // so it takes the slower, gentler timing.
+  // its title, while the album, artist and cover it shares stay put.
   const bar = useRef<HTMLDivElement>(null);
   const shownSong = useRef(track);
   useLayoutEffect(() => {
     const previous = shownSong.current;
     if (previous?.globalId === track?.globalId) return;
     shownSong.current = track;
-    if (!bar.current || reducedMotion()) return;
+    if (!bar.current || !track || reducedMotion() || lowGraphics()) return;
     const step = direction?.() ?? 1;
-    const arrive = [{ opacity: 0, transform: `translateX(${step * 14}px)` }, { opacity: 1, transform: "none" }];
+    const expressive = expressiveMotion();
+    const arrive = [
+      { opacity: expressive ? 0 : 0.6, transform: `translateX(${step * (expressive ? 14 : 6)}px)` },
+      { opacity: 1, transform: "none" },
+    ];
     const artists = (song: Track | undefined) => song?.artists.map((artist) => artist.name).join(", ") ?? song?.artist;
     const changed: [string, boolean][] = [
       [".songNameRow", previous?.name !== track?.name],
@@ -140,10 +144,12 @@ export function NowPlayingBar({
       // The whole thumbnail moves, not just its image, so its white backing never shows around a shrunken cover.
       ["#compactArtwork", previous?.cover !== track?.cover],
     ];
-    for (const [selector, differs] of changed) {
-      if (differs || !previous) bar.current.querySelector(selector)?.animate(arrive, motion.smooth);
-    }
-  }, [track, direction]);
+    const animations = changed.flatMap(([selector, differs]) => {
+      const element = bar.current?.querySelector(selector);
+      return element && differs ? [element.animate(arrive, expressive ? motion.smooth : motion.panel)] : [];
+    });
+    return () => animations.forEach(cancelMotion);
+  }, [track?.globalId, direction]);
 
   return (
     <div id="bottomInfoBar" ref={bar} data-variant={variant}>
@@ -170,9 +176,10 @@ export function NowPlayingBar({
       <SongInfo track={track} onOpenEntity={onOpenEntity} menu={songMenu} />
       <div id="playbackCluster">
         <PlayerControls
+          desktop
           isPlaying={isPlaying}
-          previousActivation={previousActivation}
-          nextActivation={nextActivation}
+          previousActivation={expressiveMotion() ? previousActivation : undefined}
+          nextActivation={expressiveMotion() ? nextActivation : undefined}
           onPrevious={onPrevious}
           onTogglePlayback={onTogglePlayback}
           onNext={onNext}
@@ -184,6 +191,7 @@ export function NowPlayingBar({
           <PlaybackProgress
             clock={clock}
             duration={duration}
+            isPlaying={isPlaying}
             onSeek={onSeek}
             disabled={isEmpty}
             songKey={track?.globalId}

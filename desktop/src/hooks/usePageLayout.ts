@@ -130,7 +130,7 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean) {
       removePointerCursor();
     };
   }, [handleListShortcut]);
-  // Each screen or page rises in as it opens, in the frame it first paints.
+  // Run the selected entrance on the page’s first paint.
   const shownView = useRef(viewKey);
   useLayoutEffect(() => {
     if (shownView.current === viewKey) return;

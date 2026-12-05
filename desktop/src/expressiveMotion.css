@@ -1,0 +1,185 @@
+/* Original desktop transition timings. Both styles share the same controls. */
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) {
+    --icon-pressed-scale: 0.82;
+    --icon-pressed-filter: brightness(86%);
+    --queue-translate-motion: var(--motion-smooth);
+    --queue-translate-duration: var(--motion-smooth-duration);
+}
+
+:where(:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"])) :where(
+    .libraryItem, .menuItem, .uiMenuOption, .selectionActionMenu button, .selectionDeleteButton,
+    .lyricsSyncNudges button, .lyricsMessage button, .playbackError button, .sidebarBtn,
+    .sidebarPlaylistGroup > summary, #createPlaylistBtn, .homeRowControls button, .columnSortButton,
+    .librarySectionButton, .artistTextAction, .uiDialogClose, .trackPlayButton, .homePlay,
+    .homeShade, .sidebarSettingsButton img
+) {
+    transition: background-color 240ms var(--motion-enter-ease), border-color 240ms var(--motion-enter-ease),
+        color 240ms var(--motion-enter-ease), opacity 240ms var(--motion-enter-ease);
+}
+
+:where(:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"])) :where(
+    .libraryItem, .menuItem, .uiMenuOption, .selectionActionMenu button, .selectionDeleteButton,
+    .lyricsSyncNudges button, .lyricsMessage button, .playbackError button, .sidebarBtn,
+    .sidebarPlaylistGroup > summary, #createPlaylistBtn, .homeRowControls button, .columnSortButton,
+    .librarySectionButton, .artistTextAction, .uiDialogClose, .trackPlayButton
+):hover,
+:where(:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]))
+:where(.homeCard:hover .homePlay, .homeCard:hover .homeShade, .sidebarSettingsButton:hover img) {
+    transition-duration: var(--motion-hover-duration);
+    transition-timing-function: var(--motion-hover-ease);
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .uiMenu:not([data-menu-ghost]) {
+    transition: none;
+    animation: expressiveMenuIn var(--motion-feedback) both;
+}
+
+@keyframes expressiveMenuIn {
+    from { opacity: 0; scale: 0.96; }
+}
+
+:root:is(:not([data-expressive-motion]), [data-reduce-motion], [data-graphics="low"]) [data-menu-ghost] {
+    display: none;
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .ambraTooltip {
+    transition: opacity 120ms ease, visibility 0s linear 120ms;
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .ambraTooltip[data-shown] {
+    transition: opacity 120ms ease;
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .searchInputControl {
+    transition: width var(--motion-snappy);
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) #searchBar[data-summoned] {
+    transition: box-shadow var(--motion-feedback), border-color var(--motion-feedback), opacity var(--motion-feedback);
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) #searchBar[data-away="dismissed"] {
+    transition: opacity var(--motion-feedback), visibility 0s linear var(--motion-feedback-duration);
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .pageFilter {
+    animation: expressiveFilterIn var(--motion-feedback);
+}
+
+@keyframes expressiveFilterIn {
+    from { opacity: 0; transform: translateY(6px); }
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) input[data-smooth-caret] {
+    caret-color: transparent;
+}
+
+.smoothCaret {
+    position: absolute;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+:root:is([data-graphics="low"], [data-window-inactive], [data-reduce-motion]) .smoothCaret {
+    visibility: hidden;
+}
+
+.smoothCaretBar {
+    position: absolute;
+    left: 0;
+    width: 2px;
+    border-radius: 1px;
+    transition: transform var(--motion-hover);
+}
+
+.smoothCaretMirror {
+    position: fixed;
+    top: 0;
+    left: -10000px;
+    display: inline-block;
+    line-height: normal;
+    white-space: pre;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .trackCollectionMenuTrigger::before {
+    scale: 0.7;
+    transition: opacity 140ms var(--motion-enter-ease), scale 220ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"])
+.libraryItem:not([data-selecting="true"]) .trackCollectionMenuTrigger:hover:not(:disabled)::before,
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"])
+.trackCollectionMenuTrigger[data-collection-menu-open="true"]::before {
+    scale: 1;
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .sidebarFilterInput {
+    transition: filter var(--motion-enter), border-color var(--motion-enter);
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .qualityLightDot {
+    transition: box-shadow var(--motion-feedback), opacity var(--motion-feedback), filter var(--motion-feedback);
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .shortcutToastBody {
+    animation: expressiveShortcutIn var(--motion-panel);
+}
+
+@keyframes expressiveShortcutIn {
+    from { opacity: 0; transform: translateY(6px) scale(0.97); }
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) [data-nav-flash] {
+    box-shadow: none;
+    animation: expressiveNavFlash 600ms var(--motion-enter-ease);
+}
+
+@keyframes expressiveNavFlash {
+    from { background-color: rgb(255 255 255 / 30%); }
+}
+
+:root[data-expressive-motion]:not([data-graphics="low"], [data-reduce-motion], [data-bigscreen-snap]) .bigscreenCtrls {
+    transition: opacity 400ms ease;
+}
+
+:root[data-expressive-motion]:not([data-graphics="low"], [data-reduce-motion], [data-bigscreen-snap])
+:is(.bigscreenClose, .bigscreenViewPicker, .volumeControlContainer, .devAudioControls, #extraCtrls #queueBtn) {
+    transition: opacity 250ms ease, visibility 250ms, filter var(--motion-feedback);
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) #albumCover {
+    transition: opacity 400ms ease, translate var(--queue-translate-motion);
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) #queueBtn::after {
+    scale: 0.9;
+    transition: opacity var(--motion-feedback), scale var(--motion-feedback);
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) #queueBtn[aria-expanded="true"]::after {
+    scale: 1;
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) #progressBar::-webkit-slider-runnable-track {
+    transition: scale var(--motion-snappy);
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .scrollbarOverlay,
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .appScrollbarThumb::before {
+    transition: background-color 140ms ease, opacity 400ms ease;
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"])
+:is(.scrollbarOverlay[data-active], .appScrollbar:is([data-active], :hover) .appScrollbarThumb::before, .appScrollbarThumb[data-dragging="true"]::before) {
+    transition-duration: 140ms, 120ms;
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .scrollbarOverlay::before {
+    transition: background-color 140ms ease, scale 140ms ease;
+}
+
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .updateNotice {
+    transition: none;
+}

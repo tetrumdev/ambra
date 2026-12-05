@@ -1,7 +1,20 @@
 import { interactionTiming } from "./interactionTiming";
 import { spring, type SpringTiming } from "./spring";
+import { lowGraphics } from "./graphicsTier";
+import { reducedMotion } from "./reducedMotion";
+
+let expressive = false;
+
+export function setExpressiveMotion(value: boolean) {
+  if (expressive === value) return;
+  expressive = value;
+  globalThis.document?.documentElement.toggleAttribute("data-expressive-motion", value);
+}
+
+export const expressiveMotion = () => expressive && !reducedMotion() && !lowGraphics();
 
 const { press, settle } = interactionTiming;
+const enterEase = "cubic-bezier(0.16, 1, 0.3, 1)";
 const pressDown = { duration: press.duration, easing: `cubic-bezier(${press.curve.join(", ")})` };
 const feedback = { duration: settle.duration, easing: `cubic-bezier(${settle.curve.join(", ")})` };
 
@@ -19,17 +32,25 @@ export const motion = {
   /** The same moves when nobody asked for them, like the lyrics resting through a long outro:
       slow and even at both ends, so the change is noticed only once it is underway. */
   drift: { duration: 1600, easing: "cubic-bezier(0.45, 0, 0.25, 1)" },
-  /** A screen or page arriving: nearly there at once, then a short settle, so navigating never waits. */
-  enter: { duration: 260, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
-  /** Things lighting up under the pointer. Leaving takes twice as long, so they fade rather than blink off. */
+  /** A substantial surface arriving: nearly there at once, then a short settle. */
+  enter: { duration: 260, easing: enterEase },
+  /** Short spatial transitions for panels and items changing places. */
+  panel: { duration: 200, easing: enterEase },
+  /** Quick pointer and focus feedback. */
   hover: { duration: 120, easing: "cubic-bezier(0.2, 0, 0, 1)" },
-  /** Menus, chevrons, dialogs, and other short control transitions. */
+  /** Chevrons, dialogs, and other short control transitions. */
   feedback,
-  /** Small controls changing shape or place, such as the search field widening. */
+  /** Small controls changing shape or place. */
   snappy: spring(0.35, 0.9, "cubic-bezier(0.25, 1, 0.5, 1)"),
   /** A pressed control going down: immediate. */
   pressDown,
 } satisfies Record<string, SpringTiming>;
+
+/** Interrupt a Web Animation without leaving its completion promise rejected. */
+export function cancelMotion(animation: Animation) {
+  void animation.finished.catch(() => {});
+  animation.cancel();
+}
 
 const root = globalThis.document?.documentElement.style;
 for (const [name, { duration, easing }] of Object.entries(motion)) {

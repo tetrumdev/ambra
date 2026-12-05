@@ -1,3 +1,7 @@
+import { expressiveMotion } from "./motion";
+import { lowGraphics } from "./graphicsTier";
+import { reducedMotion } from "./reducedMotion";
+
 /**
  * The copy of a row carried under the pointer while it's reordered. It lifts off the list and
  * draws in to a card of just its cover and title, grown a size, the rest of the row fading as its
@@ -22,11 +26,8 @@ const GAP = 12;
 /** The widest a card's title runs before it truncates. */
 const TITLE_MAX = 300;
 const LIFT_MS = 240;
-/** Quick, as on mobile (ripple.ts), so a drop feels instant. */
 export const LAND_MS = 200;
-/** How far a dropped row sinks as it's set down, the ripple's depth at its centre. */
 export const LAND_DIP = 0.02;
-/** The row width the dip is sized for across: a wider row gives no more across than a phone's does. */
 export const PHONE_ROW_WIDTH = 400;
 /** Pieces the card ends up covering (left of its right edge) fade over this first part of the shrink. */
 const EARLY = 0.35;
@@ -140,6 +141,23 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
   const compactGrabY = compactHeight / 2;
   let lastPointer = { x: pointerX, y: pointerY };
 
+  if (reducedMotion() || lowGraphics()) {
+    Object.assign(root.style, { width: `${compactWidth}px`, height: `${compactHeight}px`, borderRadius: "18px",
+      background: "rgb(34 34 34 / 96%)", boxShadow: "0 4px 16px rgb(0 0 0 / 45%)" });
+    for (const piece of pieces) {
+      if (piece.kind === "other") { piece.el.remove(); continue; }
+      piece.el.style.left = `${piece.kind === "cover" ? inset : titleLeft}px`;
+      piece.el.style.top = `${(compactHeight - piece.height * GROW) / 2}px`;
+      piece.el.style.scale = String(GROW);
+      if (piece.kind === "title") piece.el.style.width = `${titleWidth}px`;
+    }
+    for (const mark of marks) mark.el.remove();
+    const follow = (x: number, y: number) => { root.style.transform = `translate(${x - compactGrabX}px, ${y - compactGrabY}px)`; };
+    const remove = () => root.remove();
+    follow(pointerX, pointerY);
+    return { follow, remove, finish: remove, land: (_target, done) => { remove(); done(); } };
+  }
+
   /**
    * The draw-in runs on springs, a touch under-damped, rather than a fixed curve: the width leads,
    * the height catches up a beat later and overshoots, and the pieces trail the frame, so the row
@@ -168,9 +186,8 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
   let x = rect.left;
   let y = rect.top;
   let pointer = { x: pointerX, y: pointerY };
-  /** A brief swell as it's picked up and a give as it lands, so both moments land. */
+  /** A brief swell as the row is picked up. */
   let pop = 1;
-  /** Across, the landing sink only gives as much as on a phone-wide row, as the ripple it hands over to does. */
   let popX = 1;
   let landing: { from: { x: number; y: number }; to: DOMRect | null; width: number; height: number; pieces: number; start: number; done: () => void } | null = null;
   const lifted = performance.now();
@@ -245,6 +262,7 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
   }
 
   function tick(now: number) {
+    frame = 0;
     const dt = Math.min(0.034, (now - last) / 1000);
     last = now;
     if (landing) {
@@ -259,10 +277,9 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
       velocity.x = velocity.y = 0;
       jiggle(dt);
       spring(bulge, 0, 260, 26, dt);
-      // It sinks as it's set down, coming to rest at the bottom of the dip; its row rebounds from there.
-      pop = 1 - LAND_DIP * k;
       const to = landing.to;
-      popX = 1 - LAND_DIP * k * Math.min(1, PHONE_ROW_WIDTH / Math.max(1, to?.width ?? PHONE_ROW_WIDTH));
+      pop = expressiveMotion() ? 1 - LAND_DIP * k : lerp(pop, 1, k);
+      popX = 1 - (1 - pop) * Math.min(1, PHONE_ROW_WIDTH / Math.max(1, to?.width ?? PHONE_ROW_WIDTH));
       if (to) {
         x = lerp(landing.from.x, to.left, k);
         y = lerp(landing.from.y, to.top, k);
@@ -289,21 +306,35 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
       x = position.x.at;
       y = position.y.at;
       draw();
+      const atRest = (value: { at: number; speed: number }, target: number, tolerance: number) =>
+        Math.abs(value.at - target) < tolerance && Math.abs(value.speed) < tolerance * 10;
+      if (t >= 1 && atRest(width_, 1, 0.001) && atRest(height_, 1, 0.001) && atRest(pieces_, 1, 0.001)
+        && atRest(stretchX, 0, 0.001) && atRest(stretchY, 0, 0.001) && atRest(tilt, 0, 0.01)
+        && atRest(bulge, 0, 0.1) && atRest(position.x, pointer.x - compactGrabX, 0.1)
+        && atRest(position.y, pointer.y - compactGrabY, 0.1)) return;
     }
     frame = requestAnimationFrame(tick);
   }
 
   function remove() {
     cancelAnimationFrame(frame);
+    frame = 0;
     root.remove();
+  }
+
+  function resume() {
+    if (frame) return;
+    last = performance.now();
+    frame = requestAnimationFrame(tick);
   }
 
   draw();
   frame = requestAnimationFrame(tick);
   return {
-    follow(nextX, nextY) { pointer = { x: nextX, y: nextY }; },
+    follow(nextX, nextY) { pointer = { x: nextX, y: nextY }; resume(); },
     land(target, done) {
       landing = { from: { x, y }, to: target, width: width_.at, height: height_.at, pieces: pieces_.at, start: performance.now(), done };
+      resume();
     },
     finish() {
       remove();

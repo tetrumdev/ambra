@@ -1,5 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useEscapeToClose } from "../hooks/useEscapeToClose";
 import { DropdownChevron } from "./DropdownChevron";
 import "./controls.css";
@@ -31,12 +31,13 @@ function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement) {
   menu.style.transformOrigin = opensBelow ? "top right" : "bottom right";
 }
 
-function DropdownMenu({ menu, trigger, id, label, iconOnly, children }: {
+function DropdownMenu({ menu, trigger, id, label, iconOnly, instant, children }: {
   menu: RefObject<HTMLDivElement | null>;
   trigger: RefObject<HTMLButtonElement | null>;
   id: string;
   label: string;
   iconOnly?: boolean;
+  instant: boolean;
   children: ReactNode;
 }) {
   useFadeOutOnUnmount(menu);
@@ -57,7 +58,7 @@ function DropdownMenu({ menu, trigger, id, label, iconOnly, children }: {
   }, [menu, trigger]);
   return (
     <div ref={menu} id={id} popover="manual" className="dropdownMenu uiMenu uiMenuPopup" role="menu" aria-label={label}
-      data-icon-only={iconOnly || undefined}>
+      data-icon-only={iconOnly || undefined} data-instant={instant || undefined}>
       {children}
     </div>
   );
@@ -68,6 +69,7 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
   const control = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const instant = useRef(false);
   const [open, setOpen] = useState(false);
   const expanded = open && !disabled;
   const selected = options.find(option => option.value === value);
@@ -118,6 +120,7 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
         event.preventDefault();
         event.stopPropagation();
         if (!expanded) {
+          instant.current = true;
           setOpen(true);
           return;
         }
@@ -135,15 +138,18 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
         onMouseDown={event => {
           if (expanded && event.button === 0) event.preventDefault();
         }}
-        onClick={() => {
+        onClick={event => {
           if (expanded) close();
-          else setOpen(true);
+          else {
+            instant.current = event.detail === 0;
+            setOpen(true);
+          }
         }}>
         {iconOnly && selected?.icon ? <img className="dropdownIcon" src={selected.icon} alt="" />
           : <><span className="dropdownValue">{selectedLabel}</span><DropdownChevron /></>}
       </button>
       {expanded && (
-        <DropdownMenu menu={menu} trigger={trigger} id={id} label={label} iconOnly={iconOnly}>
+        <DropdownMenu menu={menu} trigger={trigger} id={id} label={label} iconOnly={iconOnly} instant={instant.current}>
           {options.map(option => (
             <button key={option.value} type="button" className="uiMenuOption" role="menuitemradio"
               aria-label={iconOnly ? option.label : undefined} data-tooltip={iconOnly ? option.label : undefined}

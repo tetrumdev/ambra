@@ -48,7 +48,7 @@
 }
 
 .uiMenu {
-    animation: menuEnter var(--motion-feedback) both;
+    opacity: 1;
     box-sizing: border-box;
     border: var(--border-width) solid var(--border-subtle);
     border-radius: var(--radius-md);
@@ -65,15 +65,13 @@
     z-index: 20;
 }
 
-@keyframes menuEnter {
-    from {
-        opacity: 0;
-        scale: 0.96;
-    }
-}
+:root:not([data-reduce-motion], [data-keyboard-nav], [data-graphics="low"]) .uiMenu:not([data-instant]) {
+    transition: opacity var(--motion-panel), scale var(--motion-panel);
 
-:root[data-reduce-motion] .uiMenu {
-    animation: none;
+    @starting-style {
+        opacity: 0;
+        scale: 0.97;
+    }
 }
 
 /* Output and dropdown options share a rounded highlight and a check for the active choice. */

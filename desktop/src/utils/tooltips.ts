@@ -10,11 +10,11 @@
 // One element is reused for every tooltip and driven from delegated listeners,
 // so hovering never re-renders React.
 
+import { expressiveMotion } from "./motion";
 import "./tooltips.css";
 
 const REST_DELAY_MS = 900;
-// Right after a tooltip closes, the next control's tooltip only needs a brief rest.
-const WARM_DELAY_MS = 120;
+// Nearby controls can swap tooltips immediately after one has been shown.
 const WARM_WINDOW_MS = 600;
 // Pointer jitter below this distance still counts as resting.
 const REST_TOLERANCE = 3;
@@ -67,7 +67,7 @@ export function installTooltips(): () => void {
   // The control just clicked; it stays quiet until the pointer leaves it.
   let suppressed: HTMLElement | null = null;
 
-  const show = () => {
+  const show = (instant: boolean) => {
     timer = undefined;
     if (!anchor?.isConnected || !target) return;
     const text = anchor.dataset.tooltip?.trim();
@@ -79,14 +79,18 @@ export function installTooltips(): () => void {
       { width: window.innerWidth, height: window.innerHeight },
     );
     bubble.style.transform = `translate(${placement.left}px, ${placement.top}px)`;
+    bubble.toggleAttribute("data-instant", instant);
     bubble.dataset.shown = "";
     visible = true;
   };
 
-  const restart = () => {
+  const restart = (keyboard = false) => {
     clearTimeout(timer);
     const warm = performance.now() - hiddenAt < WARM_WINDOW_MS;
-    timer = setTimeout(show, warm ? WARM_DELAY_MS : REST_DELAY_MS);
+    if (expressiveMotion()) {
+      timer = setTimeout(() => show(false), warm ? 120 : REST_DELAY_MS);
+    } else if (!keyboard && warm) show(true);
+    else timer = setTimeout(() => show(keyboard), REST_DELAY_MS);
   };
 
   const hide = () => {
@@ -138,6 +142,7 @@ export function installTooltips(): () => void {
   const onPointerDown = () => {
     suppressed = anchor;
     forget();
+    hiddenAt = -Infinity;
   };
 
   const onFocusIn = (event: FocusEvent) => {
@@ -146,7 +151,7 @@ export function installTooltips(): () => void {
     forget();
     anchor = next;
     target = focusTarget(next);
-    restart();
+    restart(true);
   };
 
   document.addEventListener("pointermove", onPointerMove, true);

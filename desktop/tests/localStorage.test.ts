@@ -1,10 +1,27 @@
 import { beforeAll, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { getPersistentItem, hydratePersistentStorage, setPersistentItem } from "../src/utils/persistentStorage";
+import { getPersistentItem, hydratePersistentStorage, removePersistentItem, setPersistentItem } from "../src/utils/persistentStorage";
 import { getServerItem, hydrateServerState, setServerItem } from "../src/utils/serverState";
 import { setServerForTesting } from "../src/api/serverConnection";
+import { loadPreferences, preferencesKey, savePreferences } from "../src/utils/preferences";
 const dom = new Window({ url: "http://localhost" });
 beforeAll(() => { Object.assign(globalThis, { localStorage: dom.localStorage, window: dom, document: dom.document }); });
+
+test("motion settings default to the original animations and persist independently", () => {
+  const previous = getPersistentItem(preferencesKey);
+  try {
+    setPersistentItem(preferencesKey, JSON.stringify({ version: 4, ui: {} }));
+    const preferences = loadPreferences();
+    expect(preferences.ui.simplifiedAnimations).toBe(false);
+    expect(preferences.ui.reduceMotion).toBe(false);
+    savePreferences({ ...preferences, ui: { ...preferences.ui, simplifiedAnimations: true } });
+    expect(loadPreferences().ui.simplifiedAnimations).toBe(true);
+    expect(loadPreferences().ui.reduceMotion).toBe(false);
+  } finally {
+    if (previous === null) removePersistentItem(preferencesKey);
+    else setPersistentItem(preferencesKey, previous);
+  }
+});
 test("local playlists, queue, settings and history persist without any server", async () => {
   let calls = 0;
   const original = globalThis.fetch;

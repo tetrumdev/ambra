@@ -42,7 +42,11 @@
         color-mix(in srgb, var(--tint) 0%, transparent) 100%);
     box-shadow: 0 0 8px 1px color-mix(in srgb, var(--tint) 30%, transparent);
     opacity: 0.9;
-    transition: box-shadow var(--motion-feedback), opacity var(--motion-feedback), filter var(--motion-feedback);
+    transition: opacity var(--motion-hover);
+}
+
+:root:is([data-keyboard-nav], [data-reduce-motion], [data-graphics="low"]) .qualityLightDot {
+    transition: none;
 }
 
 [data-tier="bitPerfect"] .qualityLightDot { --tier: var(--tier-bitPerfect); }

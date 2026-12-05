@@ -110,14 +110,18 @@
     align-items: center;
     gap: var(--space-3);
     z-index: 51;
-    transition: opacity 400ms ease;
+    transition: opacity var(--motion-panel);
 }
 
-/* Fades in with the player; closing leaves a fading copy behind (FadeOutOnClose). */
+/* Bring in the controls together when the fullscreen player opens. */
 @starting-style {
     .bigscreenCtrls:not([aria-hidden]) {
         opacity: 0;
     }
+}
+
+:root:is([data-bigscreen-snap], [data-reduce-motion]) .bigscreenCtrls {
+    transition: none;
 }
 
 .bigscreenViewPicker,

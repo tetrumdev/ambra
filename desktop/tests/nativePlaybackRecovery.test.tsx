@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Track } from "../src/types/music";
 import { setReducedMotion } from "../src/utils/reducedMotion";
+import { createPlaybackClock } from "../src/utils/playbackClock";
 
 const calls: { command: string; args?: Record<string, unknown> }[] = [];
 const listeners = new Map<string, (event: { payload: unknown }) => void>();
@@ -58,11 +59,40 @@ function Harness() {
 }
 beforeAll(() => {
   Object.assign(globalThis, { window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
-    HTMLElement: dom.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
+    HTMLElement: dom.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
+    requestAnimationFrame: dom.requestAnimationFrame.bind(dom), cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom) });
   setReducedMotion(true);
 });
 afterAll(() => { setReducedMotion(false); dom.happyDOM.abort(); });
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+test("paused progress applies clock changes without scheduling animation frames", async () => {
+  const request = globalThis.requestAnimationFrame;
+  const frames = mock(() => 1234);
+  globalThis.requestAnimationFrame = frames;
+  const clock = createPlaybackClock();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = (isPlaying: boolean) => act(async () => {
+    root.render(<PlaybackProgress clock={clock} duration={100} isPlaying={isPlaying} onSeek={() => {}} />);
+  });
+  const progress = () => container.querySelector<HTMLInputElement>("#progressBar")?.style.getPropertyValue("--progress");
+  try {
+    await render(false);
+    await act(async () => clock.set(25));
+    expect(progress()).toBe("25%");
+    expect(frames).not.toHaveBeenCalled();
+    await render(true);
+    expect(frames).toHaveBeenCalledTimes(1);
+    await render(false);
+    await act(async () => clock.set(50));
+    expect(progress()).toBe("50%");
+    expect(frames).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.requestAnimationFrame = request;
+  }
+});
 
 test("returning to the window replaces a stalled status read and reconciles a missed gapless handoff", async () => {
   index = 0;

@@ -1,6 +1,11 @@
-/* Things that light up under the pointer ease in quickly and fade back out at half the
-   speed (utils/motion.ts). :where() keeps this from overriding a control's own transition. */
-:where(
+/* Desktop icons give slightly on press while their hit areas stay fixed. */
+:root {
+    --icon-pressed-scale: 0.97;
+    --icon-pressed-filter: none;
+}
+
+/* Frequent hover changes are brief, and keyboard highlights update immediately. */
+:where(:root:not([data-keyboard-nav], [data-reduce-motion], [data-graphics="low"])) :where(
     .libraryItem,
     .menuItem,
     .uiMenuOption,
@@ -23,32 +28,8 @@
     .sidebarSettingsButton img
 ) {
     transition-property: background-color, border-color, color, opacity;
-    transition-duration: calc(var(--motion-hover-duration) * 2);
-    transition-timing-function: ease-out;
-}
-
-:where(
-    .libraryItem,
-    .menuItem,
-    .uiMenuOption,
-    .selectionActionMenu button,
-    .selectionDeleteButton,
-    .lyricsSyncNudges button,
-    .lyricsMessage button,
-    .playbackError button,
-    .sidebarBtn,
-    .sidebarPlaylistGroup > summary,
-    #createPlaylistBtn,
-    .homeRowControls button,
-    .columnSortButton,
-    .librarySectionButton,
-    .artistTextAction,
-    .uiDialogClose,
-    .trackPlayButton
-):hover,
-:where(.homeCard:hover .homePlay, .homeCard:hover .homeShade, .sidebarSettingsButton:hover img) {
     transition-duration: var(--motion-hover-duration);
-    transition-timing-function: var(--motion-hover-ease);
+    transition-timing-function: ease;
 }
 
 /* Dialogs fade in and out like system sheets (see utils/dialogs.ts). */

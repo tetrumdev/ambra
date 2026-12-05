@@ -362,7 +362,6 @@
     color: var(--ink);
     font: inherit;
     font-size: 0.9rem;
-    transition: filter 0.25s ease, border-color 0.25s ease;
 }
 
 .sidebarFilterInput:focus {
