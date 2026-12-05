@@ -40,6 +40,24 @@ test("the playback bar defaults to the current layout and remembers the simple l
   }
 });
 
+test("the library sidebar defaults to Default and remembers the Spotify style", () => {
+  const previous = getPersistentItem(preferencesKey);
+  try {
+    for (const version of [1, 2, 3, 4]) {
+      setPersistentItem(preferencesKey, JSON.stringify({ version, ui: {} }));
+      expect(loadPreferences().ui.librarySidebarStyle).toBe("default");
+    }
+    const preferences = loadPreferences();
+    savePreferences({ ...preferences, ui: { ...preferences.ui, librarySidebarStyle: "spotify" } });
+    expect(loadPreferences().ui.librarySidebarStyle).toBe("spotify");
+    setPersistentItem(preferencesKey, JSON.stringify({ version: 4, ui: { librarySidebarStyle: "unknown" } }));
+    expect(loadPreferences().ui.librarySidebarStyle).toBe("default");
+  } finally {
+    if (previous === null) removePersistentItem(preferencesKey);
+    else setPersistentItem(preferencesKey, previous);
+  }
+});
+
 test("local playlists, queue, settings and history persist without any server", async () => {
   let calls = 0;
   const original = globalThis.fetch;
