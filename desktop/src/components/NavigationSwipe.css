@@ -24,7 +24,6 @@
     transform: translate3d(var(--swipe-travel), 0, 0);
     scale: calc(var(--swipe-size) * (1 + var(--swipe-stretch, 0))) calc(var(--swipe-size) * (1 - 0.45 * var(--swipe-stretch, 0)));
     transition: background-color var(--motion-hover), color var(--motion-hover), border-color var(--motion-hover);
-    will-change: transform, scale, opacity;
 }
 
 .navigationSwipe[data-direction="forward"] {
@@ -69,11 +68,11 @@
     transition: background-color var(--motion-hover), color var(--motion-hover), scale var(--motion-enter), opacity var(--motion-enter);
 }
 
-:root[data-reduce-motion] .navigationSwipe {
+:root:is([data-reduce-motion], [data-graphics="low"]) .navigationSwipe {
     --swipe-travel: 20px;
     scale: 1;
 }
-:root[data-reduce-motion] .navigationSwipe,
-:root[data-reduce-motion] .navigationSwipe svg {
+:root:is([data-reduce-motion], [data-graphics="low"]) .navigationSwipe,
+:root:is([data-reduce-motion], [data-graphics="low"]) .navigationSwipe svg {
     transition: none;
 }

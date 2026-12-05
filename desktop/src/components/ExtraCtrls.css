@@ -407,13 +407,15 @@
     background: var(--ink);
     content: "";
     opacity: 0;
-    scale: 0;
-    transition: opacity var(--motion-feedback), scale var(--motion-feedback);
+    transition: opacity var(--motion-feedback);
 }
 
 #queueBtn[aria-expanded="true"]::after {
     opacity: 1;
-    scale: 1;
+}
+
+:root[data-reduce-motion] #queueBtn::after {
+    transition: none;
 }
 
 

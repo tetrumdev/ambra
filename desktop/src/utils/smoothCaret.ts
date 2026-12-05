@@ -1,3 +1,5 @@
+import { cancelMotion, expressiveMotion } from "./motion";
+
 /**
  * A text caret that glides to its new place instead of jumping, drawn over single-line
  * text fields. It sits next to the focused field, so it scrolls, clips and stacks with it.
@@ -31,47 +33,32 @@ export function installSmoothCaret() {
   let frame = 0;
   let lastX = Number.NaN;
   let blink: Animation | undefined;
-  let follow = 0;
-  let placed = "";
-  const resize = new ResizeObserver(() => schedule());
-  // A focused field can move without resizing or any event (a search bar widening beside its
-  // neighbours, a panel sliding in): checked every frame, and redrawn when it has moved.
-  const watch = () => {
-    follow = 0;
-    if (!field) return;
-    const rect = field.getBoundingClientRect();
-    const where = `${rect.left},${rect.top},${rect.width},${rect.height}`;
-    if (where !== placed) schedule();
-    follow = requestAnimationFrame(watch);
-  };
-
+  const resize = new window.ResizeObserver(() => schedule());
   const release = () => {
     if (!field) return;
     field.removeAttribute("data-smooth-caret");
     resize.disconnect();
-    cancelAnimationFrame(follow);
-    follow = 0;
-    placed = "";
     box.remove();
-    blink?.cancel();
+    if (blink) cancelMotion(blink);
+    blink = undefined;
     field = null;
     lastX = Number.NaN;
   };
 
   const attach = (element: Element | null) => {
-    if (!(element instanceof HTMLInputElement) || !TEXT_TYPES.has(element.type) || element.readOnly || element.disabled) return false;
-    const style = getComputedStyle(element);
+    if (!(element instanceof window.HTMLInputElement) || !TEXT_TYPES.has(element.type) || element.readOnly || element.disabled) return false;
+    const style = window.getComputedStyle(element);
     if (style.direction !== "ltr" || (style.textAlign !== "start" && style.textAlign !== "left")) return false;
     field = element;
     field.setAttribute("data-smooth-caret", "");
     field.after(box);
     resize.observe(field);
-    follow = requestAnimationFrame(watch);
     return true;
   };
 
   const update = () => {
     frame = 0;
+    if (!expressiveMotion() || document.hidden) { release(); return; }
     const active = document.activeElement;
     if (field && (active !== field || !field.isConnected)) release();
     const arrived = !field;
@@ -82,7 +69,7 @@ export function installSmoothCaret() {
     box.hidden = selectionStart === null || selectionStart !== selectionEnd;
     if (box.hidden) return;
 
-    const style = getComputedStyle(input);
+    const style = window.getComputedStyle(input);
     for (const property of TYPOGRAPHY) mirror.style[property] = style[property];
     // The zero-width space gives an empty prefix a line box to measure the height from.
     mirror.textContent = `${input.value.slice(0, selectionStart!)}​`;
@@ -96,8 +83,6 @@ export function installSmoothCaret() {
     const padTop = parseFloat(style.paddingTop);
     const width = input.offsetWidth - borderLeft - parseFloat(style.borderRightWidth) - padLeft - parseFloat(style.paddingRight);
     const height = input.offsetHeight - borderTop - parseFloat(style.borderBottomWidth) - padTop - parseFloat(style.paddingBottom);
-    const fieldRect = input.getBoundingClientRect();
-    placed = `${fieldRect.left},${fieldRect.top},${fieldRect.width},${fieldRect.height}`;
     // Layout offsets, not screen rectangles: the box is the field's sibling, so both share an
     // offset parent, and an animation or transform mid-flight can't skew where it lands.
     box.style.left = `${input.offsetLeft + borderLeft + padLeft}px`;
@@ -119,17 +104,26 @@ export function installSmoothCaret() {
     }
     if (x !== lastX) {
       lastX = x;
-      blink?.cancel();
+      if (blink) cancelMotion(blink);
       blink = bar.animate(BLINK, { duration: BLINK_PERIOD, iterations: Infinity });
     }
   };
 
   function schedule() {
-    if (!frame) frame = requestAnimationFrame(update);
+    if (!frame) frame = window.requestAnimationFrame(update);
   }
 
-  for (const type of ["focusin", "focusout", "selectionchange", "input", "keyup", "pointerup", "scroll"]) {
+  const events = ["focusin", "focusout", "selectionchange", "input", "keyup", "pointerup", "scroll", "visibilitychange"];
+  for (const type of events) {
     document.addEventListener(type, schedule, true);
   }
   window.addEventListener("resize", schedule);
+  schedule();
+  return () => {
+    window.cancelAnimationFrame(frame);
+    release();
+    mirror.remove();
+    for (const type of events) document.removeEventListener(type, schedule, true);
+    window.removeEventListener("resize", schedule);
+  };
 }

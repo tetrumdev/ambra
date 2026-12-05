@@ -23,7 +23,8 @@ import { showTrackCredits } from "../utils/trackCredits";
 import { ArtworkImage } from "./ArtworkImage";
 import "./LibraryView.css";
 import "./SearchView.css";
-import { motion } from "../utils/motion";
+import { cancelMotion, expressiveMotion, motion } from "../utils/motion";
+import { lowGraphics } from "../utils/graphicsTier";
 import { reducedMotion } from "../utils/reducedMotion";
 import { useNavActions } from "../utils/keyboardNav";
 
@@ -97,67 +98,82 @@ function albumQuality(album: CatalogAlbum) {
     : `${album.maximumBitDepth}-bit`;
 }
 
-/**
- * Results arrive from each service at different times and get re-ranked as they do.
- * Every result keeps its place on screen for a moment and glides to where it now
- * belongs, and results that are new rise in, instead of the grid jumping.
- */
+/** Keep visible results easy to follow when a provider's response changes their ranking. */
 function useResultGlide(root: React.RefObject<HTMLDivElement | null>, changes: unknown[]) {
-  // Layout positions, without any glide in progress.
   const positions = useRef(new Map<string, { x: number; y: number }>());
-  // Only these are retargeted; CSS transitions such as hover fades are left alone.
-  const glides = useRef(new WeakMap<HTMLElement, Animation[]>());
+  const glides = useRef(new Map<HTMLElement, Animation>());
+  const cancelGlides = () => {
+    for (const animation of glides.current.values()) cancelMotion(animation);
+    glides.current.clear();
+    positions.current.clear();
+  };
+  useLayoutEffect(() => cancelGlides, []);
+  const reduced = reducedMotion();
   useLayoutEffect(() => {
     const container = root.current;
-    if (!container) return;
-    const reduced = reducedMotion();
+    if (!container || reduced || lowGraphics()) { cancelGlides(); return; }
     const base = container.getBoundingClientRect();
-    // Read everything before animating anything, so the pass costs one layout.
-    const measured = Array.from(container.querySelectorAll<HTMLElement>("[data-glide]"), (element) => {
-      const rect = element.getBoundingClientRect();
-      const style = getComputedStyle(element);
-      // Where a running glide currently draws the element, relative to its layout box.
-      const offset = style.transform === "none" ? new DOMMatrixReadOnly() : new DOMMatrixReadOnly(style.transform);
-      return {
-        element,
-        key: element.dataset.glide!,
-        offset: { x: offset.m41, y: offset.m42 },
-        opacity: Number(style.opacity),
-        // Measured within the scrolled content, so scrolling between updates is not mistaken for movement.
-        position: {
-          x: rect.left - base.left + container.scrollLeft - offset.m41,
-          y: rect.top - base.top + container.scrollTop - offset.m42,
-        },
-      };
-    });
+    const { scrollLeft, scrollTop } = container;
     const next = new Map<string, { x: number; y: number }>();
-    let arrivals = 0;
-    for (const { element, key, offset, opacity, position } of measured) {
+    const visible = new Set<HTMLElement>();
+    const expressive = expressiveMotion();
+    const arrivals: HTMLElement[] = [];
+    const moves: { element: HTMLElement; x: number; y: number; opacity: number }[] = [];
+    // Batch layout reads before starting or canceling any transitions.
+    for (const element of container.querySelectorAll<HTMLElement>("[data-glide]")) {
+      const rect = element.getBoundingClientRect();
+      if (rect.bottom <= base.top || rect.top >= base.bottom || rect.right <= base.left || rect.left >= base.right) continue;
+      visible.add(element);
+      const key = element.dataset.glide!;
+      const inFlight = glides.current.has(element);
+      const style = inFlight ? getComputedStyle(element) : null;
+      const transform = style?.transform ?? "none";
+      const offset = transform === "none" ? null : new DOMMatrixReadOnly(transform);
+      const visualX = rect.left - base.left + scrollLeft;
+      const visualY = rect.top - base.top + scrollTop;
+      const position = { x: visualX - (offset?.m41 ?? 0), y: visualY - (offset?.m42 ?? 0) };
       next.set(key, position);
-      if (reduced) continue;
-      const inFlight = (glides.current.get(element) ?? []).filter((animation) => animation.playState !== "finished");
       const previous = positions.current.get(key);
       if (!previous) {
-        if (inFlight.length) continue;
-        glides.current.set(element, [element.animate([{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }],
-          { ...motion.smooth, delay: Math.min(arrivals++ * 35, 240), fill: "backwards" })]);
+        if (expressive && !inFlight) arrivals.push(element);
         continue;
       }
-      // Unmoved results keep whatever glide they are in, rather than restarting it.
       if (Math.abs(previous.x - position.x) < 0.5 && Math.abs(previous.y - position.y) < 0.5) continue;
-      // Start from where the result is drawn right now, so a glide that is interrupted bends
-      // toward its new place instead of jumping back to where the last one began.
-      const dx = previous.x + offset.x - position.x;
-      const dy = previous.y + offset.y - position.y;
-      for (const animation of inFlight) animation.cancel();
-      // A result already moving carries on without the gentle start, so it never stalls mid-flight.
-      const timing = inFlight.length ? { ...motion.smooth, easing: motion.enter.easing } : motion.smooth;
-      const started = [element.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], timing)];
-      if (opacity < 1) started.push(element.animate([{ opacity }, { opacity: 1 }], timing));
-      glides.current.set(element, started);
+      moves.push({ element, x: previous.x - position.x + (offset?.m41 ?? 0), y: previous.y - position.y + (offset?.m42 ?? 0),
+        opacity: expressive && style ? Number(style.opacity) : 1 });
+
+    }
+    for (const [element, animation] of glides.current) {
+      if (visible.has(element)) continue;
+      cancelMotion(animation);
+      glides.current.delete(element);
+    }
+    const animate = (element: HTMLElement, frames: Keyframe[], timing: KeyframeAnimationOptions) => {
+      const animation = element.animate(frames, timing);
+      glides.current.set(element, animation);
+      animation.onfinish = () => {
+        if (glides.current.get(element) === animation) glides.current.delete(element);
+      };
+    };
+    arrivals.forEach((element, index) => {
+      animate(element, [{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }],
+        { ...motion.smooth, delay: Math.min(index * 35, 240), fill: "backwards" });
+    });
+    for (const { element, x, y, opacity } of moves) {
+      const previous = glides.current.get(element);
+      if (previous) cancelMotion(previous);
+      if (Math.abs(x) < 0.5 && Math.abs(y) < 0.5 && opacity === 1) {
+        glides.current.delete(element);
+        continue;
+      }
+      const timing = expressive
+        ? previous ? { ...motion.smooth, easing: motion.enter.easing } : motion.smooth
+        : motion.panel;
+      const from = { transform: `translate(${x}px, ${y}px)`, ...(opacity < 1 && { opacity }) };
+      animate(element, [from, { transform: "none", ...(opacity < 1 && { opacity: 1 }) }], timing);
     }
     positions.current = next;
-  }, changes);
+  }, [...changes, reduced]);
 }
 
 function formatTime(time: number) {

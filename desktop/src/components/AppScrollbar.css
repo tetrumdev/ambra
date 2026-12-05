@@ -21,7 +21,6 @@
     width: 100%; /* Full 14px hitbox */
     cursor: default;
     touch-action: none;
-    will-change: transform;
 }
 
 .appScrollbarThumb::before {
@@ -33,13 +32,13 @@
     background: rgb(255 255 255 / 45%);
     /* Out of the way until the page scrolls or the pointer finds it. */
     opacity: 0;
-    transition: background-color 140ms ease, opacity 400ms ease;
+    transition: opacity var(--motion-panel);
 }
 
 .appScrollbar:is([data-active], :hover) .appScrollbarThumb::before,
 .appScrollbarThumb[data-dragging="true"]::before {
     opacity: 1;
-    transition-duration: 140ms, 120ms;
+    transition: opacity var(--motion-hover);
 }
 
 .appScrollbar:hover .appScrollbarThumb::before,
@@ -52,6 +51,6 @@
     background: rgb(255 255 255 / 85%);
 }
 
-:root[data-reduce-motion] .appScrollbarThumb::before {
+:root:is([data-reduce-motion], [data-graphics="low"]) .appScrollbar .appScrollbarThumb::before {
     transition: none;
 }

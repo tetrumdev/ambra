@@ -1,8 +1,8 @@
+import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import "./TrackMenus.css";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GlobalTrackId } from "../types/music";
-import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import { menuBounds, trackPlaybackActions, type TrackPlaybackActions } from "../utils/trackMenu";
 import { TrackMenuBackdrop } from "./TrackMenuBackdrop";
 
@@ -46,7 +46,7 @@ export function TrackPlaybackMenu({
     <TrackMenuBackdrop song={Boolean(trackId)} onClose={onClose}>
       <div
         ref={menu}
-        id="trackPlaybackMenu" className="uiMenu uiMenuPopup"
+        id="trackPlaybackMenu" className="uiMenu uiMenuPopup" data-instant={openedWithKeyboard || undefined}
         role="menu"
         tabIndex={-1}
         data-navigation={keyboardNavigation ? "keyboard" : "pointer"}

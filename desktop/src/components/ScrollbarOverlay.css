@@ -9,24 +9,24 @@
     pointer-events: none;
     cursor: default;
     touch-action: none;
-    will-change: transform, opacity;
-    transition: opacity 400ms ease;
+    transition: opacity var(--motion-panel);
 }
 
 .scrollbarOverlay[data-active] {
     opacity: 1;
     pointer-events: auto;
-    transition-duration: 120ms;
+    transition: opacity var(--motion-hover);
 }
 
 .scrollbarOverlay::before {
     content: "";
     position: absolute;
-    inset: 0 auto 0 5px;
-    width: 4px;
+    inset: 0 auto 0 3px;
+    width: 8px;
+    scale: 0.5 1;
     border-radius: var(--radius-pill);
     background: rgb(255 255 255 / 45%);
-    transition: background-color 140ms ease, width 140ms ease, left 140ms ease;
+    transition: scale var(--motion-feedback);
 }
 
 .scrollbarOverlay:hover::before {
@@ -34,12 +34,11 @@
 }
 
 .scrollbarOverlay[data-dragging="true"]::before {
-    left: 3px;
-    width: 8px;
+    scale: 1;
     background: rgb(255 255 255 / 85%);
 }
 
-:root[data-reduce-motion] .scrollbarOverlay,
-:root[data-reduce-motion] .scrollbarOverlay::before {
+:root:is([data-reduce-motion], [data-graphics="low"]) .scrollbarOverlay,
+:root:is([data-reduce-motion], [data-graphics="low"]) .scrollbarOverlay::before {
     transition: none;
 }

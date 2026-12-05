@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { haptic } from "../utils/haptics";
 import { listen } from "@tauri-apps/api/event";
 import { reducedMotion } from "../utils/reducedMotion";
+import { lowGraphics } from "../utils/graphicsTier";
 import { enterNextViewFrom } from "../utils/viewMotion";
 import "./NavigationSwipe.css";
 
@@ -113,24 +114,28 @@ export function NavigationSwipe({ canNavigate, navigate, contextKey, screenRef }
       lastFrame = now;
       const progress = (gesture?.position ?? 0) / THRESHOLD;
       const arrowTarget = resist(progress, ARROW_MAX, ARROW_K);
-      if (reducedMotion()) {
+      const pageTarget = resist(progress, PAGE_MAX, PAGE_K);
+      const instant = reducedMotion() || lowGraphics();
+      if (instant) {
         Object.assign(arrow, { x: arrowTarget, v: 0 });
         Object.assign(shift, { x: 0, v: 0 });
       } else {
         step(arrow, arrowTarget, ARROW_SPRING, dt);
-        step(shift, resist(progress, PAGE_MAX, PAGE_K), PAGE_SPRING, dt);
+        step(shift, pageTarget, PAGE_SPRING, dt);
       }
       render();
-      if (!gesture && Math.abs(arrow.x) < 0.002 && Math.abs(arrow.v) < 0.02 && Math.abs(shift.x) < 0.1 && Math.abs(shift.v) < 2) {
+      const settled = instant || (Math.abs(arrow.x - arrowTarget) < 0.002 && Math.abs(arrow.v) < 0.02
+        && Math.abs(shift.x - pageTarget) < 0.1 && Math.abs(shift.v) < 2);
+      if (settled) lastFrame = 0;
+      if (!gesture && settled) {
         Object.assign(arrow, { x: 0, v: 0 });
         Object.assign(shift, { x: 0, v: 0 });
         if (page) page.style.translate = "";
         page = null;
-        lastFrame = 0;
         if (indicatorRef.current) indicatorRef.current.dataset.state = "idle";
         return;
       }
-      frame = requestAnimationFrame(animate);
+      if (!settled) frame = requestAnimationFrame(animate);
     }
 
     function run() {

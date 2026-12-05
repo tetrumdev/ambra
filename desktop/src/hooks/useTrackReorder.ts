@@ -2,6 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { moveTrackId, type DropPosition } from "../utils/trackCollectionOrder";
 import { haptic, settleHaptic } from "../utils/haptics";
 import { LAND_DIP, LAND_MS, PHONE_ROW_WIDTH, liftRow, type Ghost } from "../utils/dragGhost";
+import { lowGraphics } from "../utils/graphicsTier";
+import { expressiveMotion, motion } from "../utils/motion";
+import { reducedMotion } from "../utils/reducedMotion";
 
 type DropTarget = { trackId: string; position: DropPosition };
 
@@ -11,12 +14,10 @@ const DROP_TIMEOUT_MS = 4000;
 const RIPPLE_ROWS = 6;
 
 /**
- * A set-down sends a ripple through the list like a stone dropped in water, starting as the copy is
- * set down: the dropped row sinks with it, bottoming out as it lands, then rebounds and settles;
- * each row out dips a beat later and less, until it fades away.
+ * The dropped row rebounds on landing, with a smaller, later dip in neighboring rows.
  */
 function ripple(row: HTMLElement) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!expressiveMotion() || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const rows = Array.from(row.parentElement?.children ?? []).filter((element): element is HTMLElement => element instanceof HTMLElement && "trackId" in element.dataset);
   const origin = rows.indexOf(row);
   // Mobile's ripple (ripple.ts) on rows a phone wide: wider rows give no more across than those do,
@@ -44,7 +45,9 @@ function ripple(row: HTMLElement) {
 }
 
 /** How the other rows part to make room for the carried one, and close up again. */
-const SHIFT_TRANSITION = "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+const shiftTransition = () => reducedMotion() || lowGraphics()
+  ? "none" : expressiveMotion() ? "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)"
+    : `transform ${motion.panel.duration}ms ${motion.panel.easing}`;
 /** How long an edit is shown before its list confirms it; past this the list's own order shows again. */
 const OPTIMISTIC_MS = 10000;
 
@@ -62,7 +65,7 @@ function setDown(ghost: Ghost, row: HTMLElement | null, flying: Set<Ghost>) {
   };
   if (!row) { ghost.land(null, done); return; }
   row.dataset.carried = "true";
-  settleHaptic(LAND_MS);
+  settleHaptic(reducedMotion() || lowGraphics() ? 0 : LAND_MS);
   ghost.land(row.getBoundingClientRect(), done);
   ripple(row);
 }
@@ -123,9 +126,9 @@ export function useTrackReorder(
   const shifted = useRef(new Map<HTMLElement, number>());
   const clearShifts = useCallback((animate: boolean) => {
     for (const row of shifted.current.keys()) {
-      row.style.transition = animate ? SHIFT_TRANSITION : "none";
+      row.style.transition = animate ? shiftTransition() : "none";
       row.style.transform = "";
-      if (animate) window.setTimeout(() => { if (!row.style.transform) row.style.transition = ""; }, 260);
+      if (animate) window.setTimeout(() => { if (!row.style.transform) row.style.transition = ""; }, motion.panel.duration + 50);
     }
     if (!animate) {
       void document.body.offsetHeight;
@@ -213,7 +216,7 @@ export function useTrackReorder(
         const to = then?.get(id);
         const shift = from === undefined || to === undefined ? 0 : (to - from) * height;
         if (shift === (shifted.current.get(element) ?? 0)) continue;
-        element.style.transition = SHIFT_TRANSITION;
+        element.style.transition = shiftTransition();
         element.style.transform = shift ? `translateY(${shift}px)` : "";
         if (shift) shifted.current.set(element, shift); else shifted.current.delete(element);
       }
@@ -265,13 +268,18 @@ export function useTrackReorder(
     }
 
     function scrollAtEdge() {
+      frame = 0;
       // Section bounds constrain drops; scrolling follows the visible scroller edges, at any x, and
       // keeps speeding up past them (over the header's fade or the player) the further the pointer goes.
       const bounds = scrollViewport();
       const edge = Math.min(48, (bounds.bottom - bounds.top) / 3);
+      if (edge <= 0) return;
       const into = (bounds.top + edge - y) > 0 ? -(bounds.top + edge - y) : Math.max(0, y - (bounds.bottom - edge));
       const speed = Math.sign(into) * Math.min(80, 12 * Math.abs(into) / edge);
-      if (speed) scroller.scrollTop += speed;
+      if (!speed) return;
+      const top = scroller.scrollTop;
+      scroller.scrollTop += speed;
+      if (scroller.scrollTop === top) return;
       updateDestination();
       frame = requestAnimationFrame(scrollAtEdge);
     }
@@ -295,10 +303,10 @@ export function useTrackReorder(
         ghost = carried.current = liftRow(row, startX, startY);
         row.dataset.carried = "true";
         haptic("generic");
-        frame = requestAnimationFrame(scrollAtEdge);
       }
       ghost?.follow(x, y);
       updateDestination();
+      if (!frame) frame = requestAnimationFrame(scrollAtEdge);
     }
 
     function dispose() {

@@ -1,8 +1,8 @@
+import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import "./TrackMenus.css";
 import { ProviderIcon } from "./ProviderIcon";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Playlist, Track } from "../types/music";
-import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import { DropdownChevron } from "../design-system/DropdownChevron";
 import { TrackMenuBackdrop } from "./TrackMenuBackdrop";
 import { MENU_WIDTH, menuBounds } from "../utils/trackMenu";
@@ -128,7 +128,7 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
   return (
     <TrackMenuBackdrop song={Boolean(trackId)} onClose={onClose}>
       <div ref={panel} id="trackCollectionMenu" className="uiMenu uiMenuPopup" tabIndex={-1} style={{
-        left: position.left, top: position.top, transformOrigin: position.above ? "left bottom" : "left top",
+        left: position.left, top: position.top, transformOrigin: `${Math.max(0, xPos - position.left)}px ${position.above ? "bottom" : "top"}`,
         width, maxWidth: "calc(100vw - 8px)", maxHeight: "calc(100vh - 8px)",
       }} onClick={event => event.stopPropagation()}>
         {choosingPlaylist && playlistOptions ? <>

@@ -1,13 +1,13 @@
-import { afterAll, afterEach, beforeAll, expect, jest, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { readFileSync } from "node:fs";
 import { DownloadDialog } from "../src/components/DownloadDialog";
 import { DownloadActivity } from "../src/components/DownloadActivity";
+import { Dropdown } from "../src/design-system/Dropdown";
 import { closeDownloadDialog, openDownloadDialog, refreshServerDownloads, type DownloadJob } from "../src/utils/offlineDownloads";
 import { setReducedMotion } from "../src/utils/reducedMotion";
-import { motion } from "../src/utils/motion";
 
 const dom = new Window({ url: "http://localhost/" });
 const originalFetch = globalThis.fetch;
@@ -69,7 +69,7 @@ const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("
   .find(element => element.textContent?.trim() === label)!;
 async function key(value: string) {
   await act(async () => {
-    document.activeElement!.dispatchEvent(new dom.KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }));
+    document.activeElement!.dispatchEvent(new dom.KeyboardEvent("keydown", { key: value, code: value, bubbles: true, cancelable: true }));
   });
 }
 
@@ -110,26 +110,26 @@ test("Escape dismisses only the quality popup and restores trigger focus", async
   expect(requests).toEqual([]);
 });
 
-test("a closing dropdown releases focus while its visual copy fades", async () => {
-  await mount();
+test("a closing dropdown restores focus and releases its DOM, including on rapid reopen", async () => {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
   setReducedMotion(false);
-  jest.useFakeTimers();
   try {
-    await act(async () => trigger().click());
+    await act(async () => root!.render(<Dropdown label="Quality" value="max" options={[{ value: "max", label: "Max" }]} onChange={() => {}} />));
+    const trigger = host.querySelector<HTMLButtonElement>(".dropdownTrigger")!;
+    trigger.focus();
+    await key("ArrowDown");
     const popup = host.querySelector<HTMLElement>(".dropdownMenu")!;
     popup.getBoundingClientRect = () => new dom.DOMRect(20, 40, 240, 160);
-    const id = popup.id;
     await key("Escape");
 
-    expect(document.activeElement).toBe(trigger());
-    expect(document.getElementById(id)).toBeNull();
-    const fading = document.querySelector<HTMLElement>('.dropdownMenu[aria-hidden="true"]')!;
-    expect(fading.inert).toBe(true);
-    expect(fading.style.transition).toContain(`${motion.feedback.duration}ms`);
-    jest.advanceTimersByTime(motion.feedback.duration + 50);
-    expect(fading.isConnected).toBe(false);
+    expect(document.activeElement === trigger).toBe(true);
+    expect(document.querySelector(".dropdownMenu")).toBeNull();
+    await key("ArrowDown");
+    expect(document.querySelectorAll(".dropdownMenu")).toHaveLength(1);
+    expect(host.querySelector<HTMLElement>(".dropdownMenu")?.hasAttribute("data-instant")).toBe(true);
   } finally {
-    jest.useRealTimers();
     setReducedMotion(true);
   }
 });

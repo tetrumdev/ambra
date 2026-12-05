@@ -76,6 +76,8 @@ import { TrackColumnsContext, type TrackColumnsStore } from "./hooks/useTrackCol
 import { hideableTrackColumns, optionalColumnsTemplate, orderedOptionalColumns } from "./utils/trackColumnWidths";
 import { cachePlaylistArtwork } from "./utils/playlistArtworkCache";
 import { setReducedMotion } from "./utils/reducedMotion";
+import { setExpressiveMotion } from "./utils/motion";
+import { installSmoothCaret } from "./utils/smoothCaret";
 import { setMaxAnimationFps } from "./utils/frameRate";
 import { preloadUpcomingBigscreenArtwork } from "./utils/artworkImages";
 import { preloadLyrics } from "./utils/lyricsCache";
@@ -118,6 +120,9 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
   useSettingsProfile(setPreferences);
   // Applied while rendering, before any child's effects read it.
   setReducedMotion(preferences.ui.reduceMotion);
+  const expressive = !preferences.ui.simplifiedAnimations && !preferences.ui.reduceMotion;
+  setExpressiveMotion(expressive);
+  useEffect(() => { if (expressive) return installSmoothCaret(); }, [expressive]);
   setMaxAnimationFps(preferences.ui.maxAnimationFps);
   const playlistStore = usePlaylists();
   const listeningHistory = useListeningHistory(sharedPlayback);
