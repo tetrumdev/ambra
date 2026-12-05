@@ -45,6 +45,7 @@ export function useServicePlaylists(
   enabled: boolean,
   preloadHome = false,
   libraryStatsPlaylists?: Readonly<Record<StreamingProvider, boolean>>,
+  sidebarArtworkSources?: Readonly<Record<StreamingProvider, boolean>>,
 ) {
   const connection = useSyncExternalStore(subscribeServerConnection, getServerConnection);
   const serverKey = connection?.baseUrl ?? serverBaseUrl;
@@ -264,11 +265,13 @@ export function useServicePlaylists(
   }, [enabled, groups, libraryStatsPlaylists]);
 
   useEffect(() => {
-    if (!enabled || (!preloadHome && statsPlaylists.length === 0)) return;
-    const homePlaylists = preloadHome
-      ? providers.flatMap(provider => groups.find(group => group.provider === provider)?.playlists ?? [])
-      : [];
-    const playlists = [...new Set([...statsPlaylists, ...homePlaylists])].flatMap(playlist => {
+    if (!enabled || (!preloadHome && !sidebarArtworkSources && statsPlaylists.length === 0)) return;
+    const coverPlaylists = providers.flatMap(provider => {
+      const items = groups.find(group => group.provider === provider)?.playlists ?? [];
+      if (preloadHome) return items;
+      return sidebarArtworkSources?.[provider] ? items.filter(playlist => !playlist.artwork?.length) : [];
+    });
+    const playlists = [...new Set([...statsPlaylists, ...coverPlaylists])].flatMap(playlist => {
       const mode: LoadMode = playlist.provider && libraryStatsPlaylists?.[playlist.provider] ? "open" : "preload";
       return playlist.trackCount !== 0 && needsFetch(currentContents.current[playlist.id], playlist, mode)
         ? [{ playlist, mode }]
@@ -285,7 +288,7 @@ export function useServicePlaylists(
     });
     void Promise.all(workers);
     return () => { cancelled = true; };
-  }, [enabled, preloadHome, groups, statsPlaylists, libraryStatsPlaylists, load]);
+  }, [enabled, preloadHome, groups, statsPlaylists, libraryStatsPlaylists, sidebarArtworkSources, load]);
 
   const statsTracks = useMemo(() => {
     if (statsPlaylists.length === 0) return emptyTracks;

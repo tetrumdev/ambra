@@ -12,6 +12,7 @@ export type AppScreen = "bigscreen" | "lyrics" | "home" | "library" | "search" |
 export type LyricMotion = "system" | "full" | "reduced";
 export type PlayerView = Extract<AppScreen, "bigscreen" | "lyrics">;
 export type PlaybackBarStyle = "default" | "simple";
+export type LibrarySidebarStyle = "default" | "spotify";
 
 export function isPlayerScreen(screen: AppScreen): screen is PlayerView {
   return screen === "bigscreen" || screen === "lyrics";
@@ -43,6 +44,7 @@ export type AppPreferences = {
     screen: AppScreen;
     showAudioQuality: boolean;
     playbackBarStyle: PlaybackBarStyle;
+    librarySidebarStyle: LibrarySidebarStyle;
     songContextMenu: boolean;
     /** Instant transitions across the app; independent of the system's animation setting. */
     reduceMotion: boolean;
@@ -97,6 +99,7 @@ export const defaultPreferences: AppPreferences = {
     screen: "home",
     showAudioQuality: false,
     playbackBarStyle: "default",
+    librarySidebarStyle: "default",
     songContextMenu: false,
     reduceMotion: false,
     simplifiedAnimations: false,
@@ -201,6 +204,7 @@ function migratePreferences(value: unknown): AppPreferences {
     ? ui.showAudioQuality
     : defaultPreferences.ui.showAudioQuality;
   const playbackBarStyle = ui.playbackBarStyle === "simple" ? "simple" : defaultPreferences.ui.playbackBarStyle;
+  const librarySidebarStyle = ui.librarySidebarStyle === "spotify" ? "spotify" : defaultPreferences.ui.librarySidebarStyle;
   const songContextMenu = ui.songContextMenu === true;
   const reduceMotion = typeof ui.reduceMotion === "boolean"
     ? ui.reduceMotion
@@ -267,7 +271,7 @@ function migratePreferences(value: unknown): AppPreferences {
     case 1:
       return {
         version: 4,
-        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, playbackBarStyle, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
+        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, playbackBarStyle, librarySidebarStyle, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
         search: { ...defaultPreferences.search },
         playback: { ...defaultPreferences.playback },
       };
@@ -286,7 +290,7 @@ function migratePreferences(value: unknown): AppPreferences {
 
       return {
         version: 4,
-        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, playbackBarStyle, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
+        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, playbackBarStyle, librarySidebarStyle, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
         search: { ...defaultPreferences.search },
         playback: { trackId, positionSeconds },
       };
@@ -312,6 +316,7 @@ function migratePreferences(value: unknown): AppPreferences {
           screen: screen === "search" && !query.trim() ? "library" : screen,
           showAudioQuality,
           playbackBarStyle,
+          librarySidebarStyle,
           songContextMenu,
           reduceMotion,
           simplifiedAnimations,
@@ -359,6 +364,7 @@ function migratePreferences(value: unknown): AppPreferences {
           screen: screen === "search" && !query.trim() ? "library" : screen,
           showAudioQuality,
           playbackBarStyle,
+          librarySidebarStyle,
           songContextMenu,
           reduceMotion,
           simplifiedAnimations,

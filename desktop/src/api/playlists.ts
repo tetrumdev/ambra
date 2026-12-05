@@ -1,4 +1,5 @@
 import { playableTrack, serverBaseUrl, type RemoteTrack, type StreamingProvider } from "./server";
+import { serverUrl } from "./serverConnection";
 import type { Track } from "../types/music";
 
 export type ServicePlaylist = {
@@ -11,7 +12,7 @@ export type ServicePlaylist = {
 };
 
 /** A playlist cover's address, with the server's own covers on this server. */
-export const playlistArtworkUrl = (url: string) => url.startsWith("/api/") ? `${serverBaseUrl}${url}` : url;
+export const playlistArtworkUrl = (url: string) => url.startsWith("/api/") ? serverUrl(url) : url;
 export type ServicePlaylistContents = {
   playlist: ServicePlaylist;
   entries: { id: string; trackId: string }[];

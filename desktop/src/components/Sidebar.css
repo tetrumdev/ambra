@@ -382,3 +382,85 @@
 .sidebarHeading {
     margin: 0 var(--space-2) var(--space-2);
 }
+
+.sidebarArtworkRows {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+}
+
+.sidebarArtworkRows .sidebarPlaylistRow {
+    padding-right: 0;
+    border-radius: var(--radius-sm);
+}
+
+.sidebarArtworkRows .sidebarPlaylistRow:hover {
+    background: var(--surface-hover);
+}
+
+.sidebarArtworkRows .sidebarPlaylistRow:has(> [aria-current="page"]) {
+    background: var(--surface-selection);
+}
+
+.sidebarArtworkButton {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+}
+
+.sidebarArtworkButton:hover {
+    text-decoration: none;
+}
+
+.sidebarArtworkButton[aria-current="page"] {
+    background: transparent;
+}
+
+.sidebarArtworkText {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.sidebarArtworkName {
+    color: var(--ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sidebarArtworkSource {
+    color: var(--ink-muted);
+    font-size: var(--text-caption);
+    font-weight: normal;
+    line-height: 1;
+}
+
+.sidebarCover {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    overflow: hidden;
+    border-radius: var(--radius-xs);
+    background: var(--surface-selection);
+}
+
+.sidebarCoverIcon {
+    width: 16px;
+    height: 16px;
+    object-fit: contain;
+    opacity: 0.7;
+}
+
+.sidebarArtworkRows .sidebarPlaylistActions {
+    width: var(--space-6);
+}
+
+@media (hover: hover) {
+    .sidebarArtworkRows .sidebarPlaylistRow:not(:hover, :focus-within) .sidebarPlaylistActions {
+        opacity: 0;
+    }
+}
