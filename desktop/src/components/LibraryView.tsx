@@ -33,6 +33,7 @@ type LibraryViewProps = Omit<
   "title" | "removalLabel" | "headerContent" | "content" | "summary"
 > & {
   section: LibrarySection;
+  loading: boolean;
   playlistStatsTracks: readonly Track[];
   listeningEntries: readonly ListeningEntry[];
 };
@@ -206,6 +207,7 @@ function LibraryActions({ tracks, className = "libraryMoreBtn" }: { tracks: Trac
 
 export const LibraryView = memo(function LibraryView({
   section,
+  loading,
   playlistStatsTracks,
   listeningEntries,
   ...props
@@ -220,8 +222,14 @@ export const LibraryView = memo(function LibraryView({
   const durationTracks = section === "albums" ? statsTracks : props.tracks;
   const duration = useMemo(() => durationTracks.reduce((total, track) => total + track.durationSeconds, 0), [durationTracks]);
   if (section === "stats") return <ListeningStats entries={listeningEntries} registerScrollElement={props.registerScrollElement} />;
+  const empty = section === "artists" ? !artists.length : section === "albums" ? !albums.length : !props.tracks.length;
+  const guidance = section === "downloaded"
+    ? "Songs downloaded to this computer will appear here."
+    : "Import music or save songs from a connected service to build your library.";
   const content =
-    section === "artists" ? (
+    empty ? (
+      <p className="collectionEmpty uiMessage" role={loading ? "status" : undefined}>{loading ? "Loading your library…" : guidance}</p>
+    ) : section === "artists" ? (
       <ArtistSection artists={artists} onOpenEntity={props.onOpenEntity} />
     ) : section === "albums" ? (
       <AlbumSection albums={albums} onOpenEntity={props.onOpenEntity} />

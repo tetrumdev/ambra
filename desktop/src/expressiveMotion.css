@@ -2,8 +2,6 @@
 :root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) {
     --icon-pressed-scale: 0.82;
     --icon-pressed-filter: brightness(86%);
-    --queue-translate-motion: var(--motion-smooth);
-    --queue-translate-duration: var(--motion-smooth-duration);
 }
 
 :where(:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"])) :where(
@@ -150,7 +148,7 @@
 }
 
 :root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) #albumCover {
-    transition: opacity 400ms ease, translate var(--queue-translate-motion);
+    transition: opacity 400ms ease;
 }
 
 :root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) #queueBtn::after {

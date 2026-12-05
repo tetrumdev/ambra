@@ -9,6 +9,7 @@ beforeAll(() => {
     document: dom.document,
     Element: dom.Element,
     HTMLElement: dom.HTMLElement,
+    Node: dom.Node,
     HTMLInputElement: dom.HTMLInputElement,
     HTMLTextAreaElement: dom.HTMLTextAreaElement,
     getComputedStyle: dom.getComputedStyle.bind(dom),
@@ -47,31 +48,42 @@ test("Tab reaches sidebar buttons and skips closed playlist groups", () => {
     <button id="playback">Play</button>
   `);
 
-  const order = ["search", "home", "closed", "open", "playlist", "options", "settings", "search"];
+  const order = ["search", "home", "closed", "open", "playlist", "options", "settings", "playback", "search"];
   expect(order.map(() => tab())).toEqual(order);
-  expect(tab(true)).toBe("settings");
+  expect(tab(true)).toBe("playback");
 });
 
-test("Tab reaches settings tabs and stays within a focused dialog", () => {
+test("Tab reaches settings controls and wraps around a dialog's fields and actions", () => {
   mount(`
     <aside class="settingsSidebar">
       <button id="general" aria-current="page">General</button>
       <button id="outputs">Outputs</button>
     </aside>
-    <dialog open><input id="name"><textarea id="description"></textarea></dialog>
+    <main>
+      <input id="toggle" type="checkbox" role="switch">
+      <button id="preset">Choose preset</button>
+      <div inert><button id="background">Background</button></div>
+    </main>
+    <dialog open><input id="name"><textarea id="description"></textarea><button id="save">Save</button></dialog>
   `);
 
   expect(tab()).toBe("general");
   expect(tab()).toBe("outputs");
+  expect(tab()).toBe("toggle");
+  expect(tab()).toBe("preset");
   dom.document.getElementById("name")!.focus();
+  expect(tab(true)).toBe("save");
+  expect(tab()).toBe("name");
   expect(tab()).toBe("description");
+  expect(tab()).toBe("save");
   expect(tab()).toBe("name");
 });
 
-test("sidebar controls keep Space and Enter for native activation", () => {
+test("controls keep Space and Enter for activation while the seek slider allows playback shortcuts", () => {
   mount(`
     <div id="sidebarMain"><button id="playlist">Playlist</button></div>
     <aside class="settingsSidebar"><button id="outputs">Outputs</button></aside>
+    <main><input id="toggle" type="checkbox"><button id="save">Save</button></main>
     <input id="progress" type="range">
   `);
   function triggersPlayback(id: string, key: string) {
@@ -82,5 +94,7 @@ test("sidebar controls keep Space and Enter for native activation", () => {
 
   expect(triggersPlayback("playlist", " ")).toBe(false);
   expect(triggersPlayback("outputs", "Enter")).toBe(false);
+  expect(triggersPlayback("toggle", " ")).toBe(false);
+  expect(triggersPlayback("save", " ")).toBe(false);
   expect(triggersPlayback("progress", " ")).toBe(true);
 });

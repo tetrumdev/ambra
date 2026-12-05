@@ -152,7 +152,7 @@ function FindServers({ onConnected }: { onConnected: () => void }) {
 /** Optional connection screen. Local playback remains mounted behind this settings panel. */
 export function ServerSetup({ onBack }: { onBack: () => void }) {
   return <div className="serverSetup">
-    <h2>Connect to Ambra Server<Help topic="Ambra Server">A server, running on its own, brings streaming services, a shared library and shared playback. Local music works without one.</Help></h2>
+    <h2 className="uiSectionLabel">Connect to Ambra Server<Help topic="Ambra Server">A server, running on its own, brings streaming services, a shared library and shared playback. Local music works without one.</Help></h2>
     <FindServers onConnected={onBack} />
     <button type="button" className="settingsLink" onClick={onBack}>Back to local player settings</button>
   </div>;
@@ -167,7 +167,7 @@ function SavedServers({ saved, changing, onChange }: {
   const others = saved.filter(server => !server.selected);
   if (!others.length) return null;
   return <div className="settingsGroup">
-    <h2>Saved servers</h2>
+    <h2 className="uiSectionLabel">Saved servers</h2>
     {others.map(server => <SettingRow key={server.publicKey ?? server.id} label={server.name} hint={server.address}>
       <span className="settingsActions">
         <button type="button" className="uiButton" disabled={changing || !server.publicKey}
@@ -216,7 +216,7 @@ function PlaybackSessions() {
     });
   };
   return <div className="settingsGroup">
-    <h2>Sessions<Help topic="Sessions">Each session is a profile: its own queue, stages and settings, so different rooms can play different music at once. This device controls the one it follows, with that session's settings. Sync with shares another session's settings.</Help></h2>
+    <h2 className="uiSectionLabel">Sessions<Help topic="Sessions">Each session is a profile: its own queue, stages and settings, so different rooms can play different music at once. This device controls the one it follows, with that session's settings. Sync with shares another session's settings.</Help></h2>
     {sessions.map(session => <Fragment key={session.id}><SettingRow label={session.name} hint={describeSession(session, sessions)}>
       <span className="settingsActions">
         {session.id === current
@@ -291,7 +291,7 @@ function PairDevices() {
       .catch(reason => setError(String(reason)));
   };
   return <div className="settingsGroup">
-    <h2>Pair a device<Help topic="Pair a device">Scan the code with Ambra on a phone, or paste the link into another computer's Server settings. Then approve the six-digit code it shows. Only the computer running the server can pair devices.</Help></h2>
+    <h2 className="uiSectionLabel">Pair a device<Help topic="Pair a device">Scan the code with Ambra on a phone, or paste the link into another computer's Server settings. Then approve the six-digit code it shows. Only the computer running the server can pair devices.</Help></h2>
     {!qr ? <button type="button" className="uiButton" disabled={busy} onClick={() => void show()}>{busy ? "Preparing…" : "Show pairing code"}</button> : <>
       <div className="serverPair">
         {qr.svg && <img className="serverPairQr" alt="Pairing QR code" src={`data:image/svg+xml;utf8,${encodeURIComponent(qr.svg)}`} />}
@@ -384,7 +384,7 @@ export function ServerSettings({ active }: { active: boolean }) {
       : network.tailcatPath?.kind === "derp" ? "Tailcat (DERP relay)" : "Tailcat (path unknown)"
     : network.method === "Public" ? "Internet (direct)" : "Unknown";
   return <>
-    <header className="settingsPageHeader"><h1 className="settingsTitle">Server</h1></header>
+    <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Server</h1></header>
     {error && <p className="settingsError" role="alert">{error}</p>}
     {setup && active ? <ServerSetup onBack={() => setSetup(false)} /> : <>
       <div className="settingsGroup">

@@ -9,14 +9,18 @@
     --surface-field: #151515;
     --surface-selected: #303030;
     --surface-hover: rgb(255 255 255 / 0.07);
-    --surface-selection: #352000;
+    --surface-selection: var(--surface-selected);
     --ink: #ebebeb;
     --ink-inverse: #000;
     --ink-secondary: #bdbdbd;
     --ink-muted: #a3a2a3;
     --ink-subtle: #8a8a8a;
-    --accent-warm: #e6d3b1;
     --error-text: #ffb4b4;
+    --error-surface: #281c1c;
+    --error-border: #754c4c;
+    --warning-indicator: #e8b068;
+    --focus-ring: #f1f1f1;
+    --focus-edge: #101010;
     --action-hover: #dcdcdc;
     --disabled-opacity: 0.5;
 
@@ -29,6 +33,7 @@
     --glass-control: rgb(22 22 22 / 0.4);
     --glass-menu: rgb(29 29 29 / 0.85);
     --glass-dialog: rgb(22 22 22 / 0.88);
+    --glass-feedback: rgb(22 22 22 / 0.6);
     --glass-blur: blur(20px);
     --glass-dialog-blur: blur(10px);
     --dialog-backdrop: rgb(0 0 0 / 0.55);
@@ -62,13 +67,19 @@
     --text-small: 0.875rem;
     --text-body: 1rem;
     --text-heading: 1.25rem;
+    --text-section-title: 1.375rem;
+    --text-page-title: clamp(2.625rem, 4.5vw, 3.5rem);
+    --weight-medium: 500;
     --weight-semibold: 600;
+    --tracking-title: -0.025em;
+    --tracking-label: 0.06em;
 }
 
 :root:is([data-graphics="low"], [data-window-inactive]) {
     --glass-control: rgb(22 22 22 / 0.86);
     --glass-menu: #1a1a1a;
     --glass-dialog: #1a1a1a;
+    --glass-feedback: #1a1a1a;
     --glass-blur: none;
     --glass-dialog-blur: none;
 }

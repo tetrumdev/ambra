@@ -2,6 +2,19 @@
     container-type: inline-size;
 }
 
+.searchResultsHeader .libraryTitle {
+    margin-bottom: var(--space-2);
+}
+
+.searchQuery {
+    margin: 0;
+    font-size: var(--text-body);
+}
+
+.searchStatus {
+    margin: var(--space-2) 0 0;
+}
+
 .searchResultsHeader .searchQuery,
 .searchError .searchStatus {
     overflow-wrap: anywhere;
@@ -9,7 +22,6 @@
 
 .searchRetryButton {
     margin-top: 12px;
-    font: inherit;
 }
 
 .searchRetryButton:disabled {
@@ -21,8 +33,8 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
-    gap: 42px 36px;
-    margin: 32px 30px 30px;
+    gap: 40px var(--space-8);
+    margin: var(--space-8) var(--workspace-gutter);
 }
 
 .searchSectionLayout section {
@@ -39,16 +51,13 @@
     display: flex;
     align-items: center;
     gap: var(--space-4);
-    margin: 0 0 24px;
-    font-size: 1.15rem;
-    font-weight: 400;
-    line-height: 1.3;
+    margin: 0 0 var(--space-5);
 }
 
 .searchSectionLayout h2::after {
     content: "";
     flex: 1;
-    border-top: 1px solid var(--border-control);
+    border-top: 1px solid var(--border-subtle);
 }
 
 /* At the far end of the heading's rule. */
@@ -69,14 +78,8 @@
     color: var(--ink);
 }
 
-.searchSectionEmpty,
-.searchEntityEmpty,
 .searchEmptyState {
-    color: var(--ink-muted);
-}
-
-.searchEmptyState {
-    margin: 36px 30px;
+    margin: var(--space-8) var(--workspace-gutter);
 }
 
 #searchResults {
@@ -127,7 +130,7 @@
     padding: 0;
     overflow: hidden;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     background: transparent;
 }
 
@@ -215,11 +218,29 @@
     filter: invert(1);
 }
 
+.searchTrackSection[data-primary="true"] .searchResult[data-variant="featured"] .searchResultMenuButton {
+    inset: var(--space-2) auto auto calc(var(--art-size) - 30px - var(--space-2));
+    background: var(--surface-raised);
+}
+
+.searchTrackSection[data-primary="true"] .searchResult[data-variant="featured"] .searchResultMenuButton:is(:hover, :focus-visible) {
+    background: var(--surface-selected);
+}
+
+.searchTrackSection[data-primary="true"] .searchResult[data-variant="featured"] .searchResultDuration {
+    margin-left: 0;
+}
+
 .searchResultArtist,
 .searchResultAlbum,
 .searchEntityInfo span {
-    font-size: 0.8rem;
+    font-size: var(--text-control);
     line-height: 1.4;
+}
+
+.searchResultArtist,
+.searchEntityInfo span {
+    color: var(--ink-secondary);
 }
 
 .searchResultAlbum {
@@ -307,8 +328,8 @@
     display: grid;
     place-items: center;
     overflow: hidden;
-    border-radius: 7px;
-    background: #242424;
+    border-radius: var(--radius-sm);
+    background: var(--surface-field);
 }
 
 .artistPortrait .searchEntityImage > * {
@@ -434,7 +455,6 @@
 @container (width < 680px) {
     .searchSectionLayout {
         grid-template-columns: minmax(0, 1fr);
-        margin-inline: 20px;
     }
 
     .searchTrackSection[data-primary="true"] #searchResults,

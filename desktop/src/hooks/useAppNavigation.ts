@@ -7,7 +7,7 @@ import type { SearchFocusRequest } from "../components/SearchBar";
 import type { SettingsTab } from "../components/SettingsSidebar";
 import { entityKey, type BrowseEntity } from "../utils/browse";
 import { isTypingTarget, wasKeyHandled } from "../utils/keyboard";
-import { isPlayerScreen, type AppPreferences, type AppScreen } from "../utils/preferences";
+import { isPlayerScreen, type AppPreferences, type AppScreen, type PlayerView } from "../utils/preferences";
 import { announceShortcut, matchesShortcut, matchingShortcut } from "../utils/shortcuts";
 import { usePageNavigation, type AppPage } from "./usePageNavigation";
 import { useStableCallback } from "./useStableCallback";
@@ -44,8 +44,7 @@ export function useAppNavigation({
   // While the player is open, the screen hidden behind it keeps what it showed.
   const libraryScreen = isPlayerView ? playerReturnScreenRef.current : screen;
   const isSettingsView = libraryScreen === "settings";
-  // The queue lives in the playback sidebar, beside every screen, the player included.
-  // Beside the library and over the player it opens and closes separately; both are remembered.
+  // The library sidebar and the player's queue open separately; both are remembered.
   const [sidebarViews, setSidebarViews] = useState(() => {
     const saved = preferences.ui.navigation?.sidebar;
     return { library: saved?.library ?? null, player: saved?.player ?? null };
@@ -57,7 +56,10 @@ export function useAppNavigation({
     setSidebarViews(current => ({ ...current, [isPlayerView ? "player" : "library"]: view }));
   });
   const closePlaybackSidebar = useCallback(() => {
-    if (document.activeElement?.closest("#playbackSidebar")) document.getElementById("queueBtn")?.focus();
+    if (document.activeElement?.closest("#playbackSidebar, #bigscreenQueue")) {
+      if (document.documentElement.hasAttribute("data-bigscreen-idle")) window.dispatchEvent(new Event(WAKE_PLAYER_EVENT));
+      document.getElementById("queueBtn")?.focus({ preventScroll: true });
+    }
     setPlaybackSidebarView(null);
   }, [setPlaybackSidebarView]);
   const isHomeView = libraryScreen === "home" && !browseEntity;
@@ -202,12 +204,16 @@ export function useAppNavigation({
   });
 
   const toggleQueue = useStableCallback(() => {
-    // Over a resting player the queue is out of sight, so the key brings it and the controls back rather than closing it.
+    // When the player controls are resting, the key wakes them and shows the queue.
     const resting = isPlayerView && document.documentElement.dataset.bigscreenIdle === "true";
     if (resting) window.dispatchEvent(new Event(WAKE_PLAYER_EVENT));
     // Over the lyrics the key switches the sidebar to the queue; only an open queue closes.
     if (sidebarView === "queue" && !resting) closePlaybackSidebar();
     else setPlaybackSidebarView("queue");
+  });
+  const selectPlayerView = useStableCallback((view: PlayerView) => {
+    if (sidebarView) closePlaybackSidebar();
+    changeScreen(view);
   });
   // The player replaces Settings.
   const openPlayer = useStableCallback(() => {
@@ -390,7 +396,7 @@ export function useAppNavigation({
       toggleLyrics();
     } else if (matchesShortcut(event, "switchPlayerView") && isPlayerView) {
       event.preventDefault();
-      changeScreen(screen === "lyrics" ? "bigscreen" : "lyrics");
+      selectPlayerView(screen === "lyrics" ? "bigscreen" : "lyrics");
     }
   });
   useEffect(() => {
@@ -403,7 +409,7 @@ export function useAppNavigation({
     browseEntity, librarySection, setLibrarySection, settingsTab, setSettingsTab,
     sidebarView, setPlaybackSidebarView, closePlaybackSidebar, sidebarWidth, setSidebarWidth,
     librarySidebarWidth, setLibrarySidebarWidth,
-    sessionPreferences, canNavigate, navigate, closeCurrentScreen, changeScreen,
+    sessionPreferences, canNavigate, navigate, closeCurrentScreen, selectPlayerView,
     canGoBack: isSettingsView || isPlayerView || backAvailable,
     canGoForward: !isPlayerView && forwardAvailable,
     openEntity, openHome, openLibrarySection, selectPlaylist, openSettings, toggleQueue,

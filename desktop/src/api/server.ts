@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { enrichCatalogPage } from "../utils/catalogSearch";
 import type {
   GlobalTrackId,
@@ -12,6 +13,7 @@ import { SearchCache } from "../utils/searchCache";
 import { needsLyricsRetry, parseTrackLyrics, type LyricsSource, type TrackLyrics } from "../types/lyrics";
 import { fromStorage, serverBaseUrl, serverUrl, subscribeServerConnection, serverConnectionSignal } from "./serverConnection";
 import { artworkPalettePath, parseArtworkPalette, type ArtworkPalette } from "../utils/artworkPalette";
+import { localArtworkSource } from "../utils/localArtwork";
 
 export { serverBaseUrl } from "./serverConnection";
 
@@ -337,24 +339,38 @@ export type { ArtworkPalette } from "../utils/artworkPalette";
 const paletteRequests = new Map<string, Promise<ArtworkPalette>>();
 export function artworkPalette(track: Track): Promise<ArtworkPalette> {
   const path = artworkPalettePath(track.provider, track.nativeCover, track.cover);
-  if (!path) return Promise.resolve({ colors: [], weights: [] });
-  const cached = paletteRequests.get(path);
+  const onDevice = !path && track.provider === "local" && isTauri();
+  const displayed = onDevice ? localArtworkSource(track.cover) : null;
+  const original = onDevice && track.fullCover ? localArtworkSource(track.fullCover) : null;
+  const localSource = displayed ?? original;
+  const key = path ?? (localSource && `local:${localSource}`);
+  if (!key) return Promise.resolve({ colors: [], weights: [] });
+  const cached = paletteRequests.get(key);
   if (cached) {
-    paletteRequests.delete(path);
-    paletteRequests.set(path, cached);
+    paletteRequests.delete(key);
+    paletteRequests.set(key, cached);
     return cached;
   }
-  const request = fetch(`${serverBaseUrl}${path}`)
-    .then(async response => {
+  const request = (async () => {
+    if (path) {
+      const response = await fetch(`${serverBaseUrl}${path}`);
       if (!response.ok) throw new Error(`Artwork palette HTTP ${response.status}`);
       const palette = parseArtworkPalette(await response.json());
-      if (!palette) throw new Error("Invalid artwork palette");
-      return palette;
-    }).catch(() => {
-      if (paletteRequests.get(path) === request) paletteRequests.delete(path);
-      return { colors: [], weights: [] };
-    });
-  paletteRequests.set(path, request);
+      if (palette) return palette;
+    } else {
+      // Prefer the library thumbnail to avoid decoding a second full-size copy.
+      for (const source of new Set([displayed, original])) {
+        if (!source) continue;
+        const palette = parseArtworkPalette(await invoke("local_artwork_palette", { source }));
+        if (palette) return palette;
+      }
+    }
+    throw new Error("Invalid artwork palette");
+  })().catch(() => {
+    if (paletteRequests.get(key) === request) paletteRequests.delete(key);
+    return { colors: [], weights: [] };
+  });
+  paletteRequests.set(key, request);
   if (paletteRequests.size > 512) paletteRequests.delete(paletteRequests.keys().next().value!);
   return request;
 }

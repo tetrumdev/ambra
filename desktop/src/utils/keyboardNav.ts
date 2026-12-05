@@ -252,7 +252,8 @@ export function installPointerCursor() {
   // Space would light it up and Enter would press it again.
   const onFocusIn = (event: FocusEvent) => {
     const target = event.target;
-    if (pointerInput && target instanceof HTMLElement && target.matches(PRESSABLE) && !target.matches(NAV_ITEMS) && !target.closest(POPUP_CONTROLS)) target.blur();
+    if (pointerInput && !document.documentElement.hasAttribute("data-keyboard-nav")
+      && target instanceof HTMLElement && target.matches(PRESSABLE) && !target.matches(NAV_ITEMS) && !target.closest(POPUP_CONTROLS)) target.blur();
   };
   const onKeyDown = (event: KeyboardEvent) => {
     pointerInput = false;

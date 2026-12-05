@@ -1,17 +1,12 @@
 .creditList {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--space-3);
     margin: 0;
 }
 
 .creditRow dt {
-    margin-bottom: 4px;
-    color: var(--ink-muted);
-    font-size: var(--text-caption);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    margin-bottom: var(--space-1);
 }
 
 .creditRow dd {
@@ -38,7 +33,7 @@
 }
 
 .creditsSource {
-    color: #8a898a;
+    color: var(--ink-muted);
     font-size: var(--text-caption);
 }
 
@@ -67,9 +62,9 @@
     display: grid;
     grid-template-columns: 48px minmax(0, 1fr) auto;
     align-items: center;
-    gap: 14px;
+    gap: var(--space-3);
     width: 100%;
-    padding: 10px 4px;
+    padding: var(--space-2) var(--space-1);
     border: 0;
     color: var(--ink);
     background: transparent;
@@ -89,7 +84,7 @@
     height: 48px;
     border-radius: var(--radius-xs);
     object-fit: cover;
-    background: #1d1d1d;
+    background: var(--surface-field);
 }
 .albumVersionText {
     display: flex;

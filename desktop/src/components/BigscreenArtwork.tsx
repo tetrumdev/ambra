@@ -1,6 +1,6 @@
 import { COLOR_TRANSITION_MS, easedProgress } from "../utils/swirlShader";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { cancelMotion, motion } from "../utils/motion";
+import { cancelMotion, expressiveMotion, motion } from "../utils/motion";
 import {
   artworkPalette,
   thumbnailArtwork,
@@ -26,6 +26,8 @@ type ArtworkProps = {
   track: Track | undefined;
 };
 
+type CoverLayout = "center" | "lyrics" | "queue";
+
 type BackgroundArtworkProps = ArtworkProps & {
   active: boolean;
   animate?: boolean;
@@ -43,7 +45,7 @@ type CoverLayer = {
 };
 
 
-const albumKey = (track: Track) => JSON.stringify([track.provider, track.albumId, track.cover, track.nativeCover, track.upc]);
+const albumKey = (track: Track) => JSON.stringify([track.provider, track.albumId, track.cover, track.fullCover, track.nativeCover, track.upc]);
 /** How long a song's cover may load before a smaller copy stands in for it. */
 const COVER_WAIT_MS = 500;
 
@@ -51,7 +53,7 @@ export function AlbumArtwork({ track, active, layout = "center", resting = false
   active: boolean;
   /** Shrinks the cover a little, as the phone does. */
   paused?: boolean;
-  layout?: "center" | "lyrics";
+  layout?: CoverLayout;
   /** The lyrics left on their own at the end of the vocals, or are returning on their own with the next song, so the cover drifts instead of gliding. */
   resting?: boolean;
   /** 1 when the player moved forward, -1 when it went back; the next cover slides in from that side. */
@@ -135,32 +137,39 @@ export function AlbumArtwork({ track, active, layout = "center", resting = false
     };
   }, [key]);
   const laidOutAs = useRef(layout);
-  const before = useRef<DOMRect | null>(null);
+  const before = useRef<{ bounds: DOMRect; layout: CoverLayout } | null>(null);
   const glide = useRef<Animation | null>(null);
   const reduced = reducedMotion();
   if (laidOutAs.current !== layout) {
-    laidOutAs.current = layout;
     // Mid-glide, this is wherever the cover is on screen, so turning back is seamless.
-    before.current = cover.current?.getBoundingClientRect() ?? null;
+    const bounds = cover.current?.getBoundingClientRect();
+    before.current = bounds ? { bounds, layout: laidOutAs.current } : null;
+    laidOutAs.current = layout;
   }
   useLayoutEffect(() => {
     const element = cover.current;
-    const from = before.current;
+    const previous = before.current;
     before.current = null;
-    if (!element || (!from && active && !reduced)) return;
+    if (!element || (!previous && active && !reduced)) return;
     if (glide.current) cancelMotion(glide.current);
     glide.current = null;
-    if (!from || !active || reduced || lowGraphics()) return;
+    if (!previous || !active || reduced || lowGraphics()) return;
+    const from = previous.bounds;
     const to = element.getBoundingClientRect();
     if (!to.width || !from.width) return;
     // Only the transform moves, so the glide runs on the compositor instead of laying the
     // cover out and resampling its image on every frame. Its resting transform centres it.
     const dx = from.left + from.width / 2 - (to.left + to.width / 2);
     const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+    const scale = from.width / to.width;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(from.width - to.width) < 0.5) return;
+    const timing = layout === "queue" || previous.layout === "queue"
+      ? (expressiveMotion() ? motion.smooth : motion.enter)
+      : (resting ? motion.drift : motion.smooth);
     glide.current = element.animate([
-      { transform: `translate(${dx}px, ${dy}px) translate(-50%, -50%) scale(${from.width / to.width})` },
+      { transform: `translate(${dx}px, ${dy}px) translate(-50%, -50%) scale(${scale})` },
       { transform: "translate(0px, 0px) translate(-50%, -50%) scale(1)" },
-    ], resting ? motion.drift : motion.smooth);
+    ], timing);
   }, [layout, active, reduced]);
 
   useEffect(() => {
@@ -268,6 +277,7 @@ export function BackgroundArtwork({ track, active, animate, playing }: Backgroun
   }, [
     track?.albumId,
     track?.cover,
+    track?.fullCover,
     track?.nativeCover,
     track?.provider,
     track?.upc,

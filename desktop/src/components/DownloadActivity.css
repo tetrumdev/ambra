@@ -14,23 +14,20 @@ body:has(.updateNotice) .downloadActivity {
 }
 
 .downloadActivitySummary {
+    position: relative;
     box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    max-width: 100%;
+    min-height: var(--control-regular);
+    padding: var(--space-2) var(--space-4);
     border: 1px solid var(--border-control);
+    border-radius: var(--radius-pill);
     background: var(--glass-menu);
     backdrop-filter: var(--glass-blur);
     -webkit-backdrop-filter: var(--glass-blur);
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
-}
-
-.downloadActivitySummary {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    max-width: 100%;
-    min-height: 42px;
-    padding: 10px 16px;
-    border-radius: var(--radius-pill);
     overflow: hidden;
     color: inherit;
     font: inherit;
@@ -69,12 +66,12 @@ body:has(.updateNotice) .downloadActivity {
     border: 0;
     border-radius: var(--radius-pill);
     overflow: hidden;
-    background: #393939;
+    background: var(--surface-selected);
     color: var(--ink);
 }
 
 .downloadActivity progress::-webkit-progress-bar {
-    background: #393939;
+    background: var(--surface-selected);
 }
 
 .downloadActivity progress::-webkit-progress-value {

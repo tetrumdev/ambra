@@ -26,6 +26,7 @@ type PlayerStageProps = {
   autoSync: boolean;
   globalOffsetMs: number;
   animateSwirl: boolean;
+  queueOpen: boolean;
   skipDirection: () => number;
   openedByKey: RefObject<boolean>;
   onExit: () => void;
@@ -37,7 +38,7 @@ type PlayerStageProps = {
 
 export const PlayerStage = memo(function PlayerStage({
   screen, preferredView, isFullscreen, track, clock, duration, playing, onSeek,
-  motion, autoSync, globalOffsetMs, animateSwirl, skipDirection, openedByKey, onExit, onSelectView,
+  motion, autoSync, globalOffsetMs, animateSwirl, queueOpen, skipDirection, openedByKey, onExit, onSelectView,
   canGoBack, canGoForward, onNavigate,
 }: PlayerStageProps) {
   const isPlayerView = isPlayerScreen(screen);
@@ -66,7 +67,7 @@ export const PlayerStage = memo(function PlayerStage({
   // During a long instrumental ending the lyrics step aside for the cover until the pointer moves.
   // Settling back after the next song starts drifts too, as gently as the lyrics left.
   const { resting: lyricsResting, gentle: lyricsDrift } = useLyricsRest(track, clock, screen === "lyrics" && showLyrics, autoSync);
-  const lyricsOnStage = showLyrics && !lyricsResting;
+  const lyricsOnStage = showLyrics && !lyricsResting && !queueOpen;
   // Opening the player shows its lyrics at once; switching between them and the cover fades (LyricsView.css).
   const [lyricsShown, setLyricsShown] = useState(lyricsOnStage && isPlayerView);
   const playerWasOpen = useRef(isPlayerView);
@@ -162,7 +163,7 @@ export const PlayerStage = memo(function PlayerStage({
     <>
       <AppChrome
         currentScreen={screen}
-        playerView={showLyrics ? "lyrics" : "bigscreen"}
+        playerView={queueOpen ? null : showLyrics ? "lyrics" : "bigscreen"}
         lyricsAvailability={lyricsAvailability}
         isFullscreen={isFullscreen}
         canGoBack={canGoBack}
@@ -173,7 +174,8 @@ export const PlayerStage = memo(function PlayerStage({
       />
 
       {(track || isPlayerView) && (
-        <div className="playerStage" data-open={isPlayerView}>
+        <div className="playerStage" data-open={isPlayerView} data-queue-open={queueOpen || undefined}
+          data-lyrics-open={lyricsOnStage || undefined} data-lyrics-drift={lyricsDrift || undefined}>
           <BackgroundArtwork track={track} active={isPlayerView} animate={animateSwirl}
             playing={playing} />
           {isPlayerView && [
@@ -189,7 +191,7 @@ export const PlayerStage = memo(function PlayerStage({
         <AlbumArtwork
           track={track}
           active={isPlayerView}
-          layout={lyricsOnStage ? "lyrics" : "center"}
+          layout={queueOpen ? "queue" : lyricsOnStage ? "lyrics" : "center"}
           resting={lyricsDrift}
           direction={skipDirection}
           paused={!playing}

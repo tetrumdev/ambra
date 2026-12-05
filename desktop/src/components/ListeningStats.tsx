@@ -142,8 +142,8 @@ const plural = (count: number, unit: string) => `${count.toLocaleString()} ${uni
 function TopList({ title, rows }: { title: string; rows: { key: string; track?: Track; name: string; detail?: string; plays: number }[] }) {
   const most = rows[0]?.plays ?? 1;
   return <section className="statsPanel">
-    <h2>{title}</h2>
-    {rows.length === 0 ? <p className="statsEmpty">Nothing yet.</p> : <ol className="statsTopList">
+    <h2 className="uiSectionLabel">{title}</h2>
+    {rows.length === 0 ? <p className="statsEmpty uiMessage">Nothing yet.</p> : <ol className="statsTopList">
       {rows.map((row, index) => <li key={row.key}>
         <span className="statsRank">{index + 1}</span>
         {row.track && <TrackArtwork className="statsArtwork" track={row.track} alt="" loading="lazy" />}
@@ -168,12 +168,12 @@ export function ListeningStats({ entries, registerScrollElement }: {
   const shownGenres = stats.genres.slice(0, GENRE_COUNT);
   const otherSeconds = stats.genres.slice(GENRE_COUNT).reduce((total, genre) => total + genre.seconds, 0);
   const genreRows = otherSeconds > 0 ? [...shownGenres, { name: "Other", plays: 0, seconds: otherSeconds }] : shownGenres;
-  const busiest = Math.max(1, ...stats.activity.map(slot => slot.plays));
+  const busiest = Math.max(0, ...stats.activity.map(slot => slot.plays));
 
   return (
     <div className="libraryView smoothScroll listeningStats" ref={registerScrollElement}>
       <div className="libraryHeader">
-        <h1 className="libraryTitle">Listening Stats</h1>
+        <h1 className="libraryTitle uiPageTitle">Listening Stats</h1>
       </div>
       <div className="statsBody">
         <Segmented label="Timeframe" value={timeframe} options={timeframes} onChange={setTimeframe} />
@@ -184,20 +184,22 @@ export function ListeningStats({ entries, registerScrollElement }: {
           <div className="statsTile"><span className="statsTileValue">{stats.artistCount.toLocaleString()}</span><span className="statsTileLabel">Artists</span></div>
         </div>
         {stats.activity.length > 1 && <section className="statsPanel statsWide">
-          <h2>Activity</h2>
-          <div className="statsActivity" role="img" aria-label={`Plays over time, busiest slot ${plural(busiest, "play")}`}>
-            {stats.activity.map((slot, index) => <div key={index} className="statsActivitySlot" data-tooltip={`${slot.label}: ${plural(slot.plays, "play")}`}>
-              <span className="statsActivityBar" style={{ height: `${(slot.plays / busiest) * 100}%` }} />
-            </div>)}
-          </div>
-          <div className="statsActivityAxis" aria-hidden="true">
-            <span>{stats.activity[0].label}</span>
-            <span>{stats.activity[stats.activity.length - 1].label}</span>
-          </div>
+          <h2 className="uiSectionLabel">Activity</h2>
+          {busiest === 0 ? <p className="statsEmpty uiMessage">No plays in this period.</p> : <>
+            <div className="statsActivity" role="img" aria-label={`Plays over time. Busiest interval: ${plural(busiest, "play")}.`}>
+              {stats.activity.map((slot, index) => <div key={index} className="statsActivitySlot" data-tooltip={`${slot.label}: ${plural(slot.plays, "play")}`}>
+                <span className="statsActivityBar" style={{ height: `${(slot.plays / busiest) * 100}%` }} />
+              </div>)}
+            </div>
+            <div className="statsActivityAxis" aria-hidden="true">
+              <span>{stats.activity[0].label}</span>
+              <span>{stats.activity[stats.activity.length - 1].label}</span>
+            </div>
+          </>}
         </section>}
         <section className="statsPanel statsWide">
-          <h2>Genres</h2>
-          {genreRows.length === 0 ? <p className="statsEmpty">No genre information for these plays.</p> : <ul className="statsGenres">
+          <h2 className="uiSectionLabel">Genres</h2>
+          {genreRows.length === 0 ? <p className="statsEmpty uiMessage">No genre information for these plays.</p> : <ul className="statsGenres">
             {genreRows.map(genre => {
               const share = genre.seconds / genreSeconds;
               return <li key={genre.name}>

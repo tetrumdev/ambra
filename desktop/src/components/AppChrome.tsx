@@ -6,8 +6,8 @@ import "../App.css";
 
 type AppChromeProps = {
   currentScreen: AppScreen;
-  /** The player view on screen, which falls back to the cover when a song has no synced lyrics. */
-  playerView: "bigscreen" | "lyrics";
+  /** The selected cover or lyrics view. The queue has its own toggle. */
+  playerView: "bigscreen" | "lyrics" | null;
   lyricsAvailability: LyricsAvailability;
   isFullscreen: boolean | null;
   canGoBack: boolean;

@@ -32,6 +32,7 @@ mod downloads;
 mod identifier_migration;
 mod keyboard;
 mod library_index;
+mod local_artwork;
 mod local_import;
 mod media_controls;
 mod native_audio;
@@ -1135,6 +1136,7 @@ pub fn run() {
             load_cached_music,
             open_local_music_directory,
             scan_music,
+            local_artwork::local_artwork_palette,
             keyboard::native_function_modifier_pressed,
             keyboard::trackpad_haptic,
             window_drag::set_window_drag_regions,

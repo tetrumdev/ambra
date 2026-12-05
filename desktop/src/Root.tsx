@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import App from "./App";
 import { AudioSettingsProvider } from "./hooks/AudioSettingsContext";
@@ -194,14 +194,20 @@ type Notice = { text: string; action?: { label: string; run: () => void } };
  * history buttons (never over the player). Clicked, it says what's going on.
  */
 function StatusNotice({ notices }: { notices: Notice[] }) {
+  const panelId = useId();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const shown = notices.length > 0;
   useEffect(() => { if (!shown) setOpen(false); }, [shown]);
   useEffect(() => {
     if (!open) return;
     const close = (event: PointerEvent | KeyboardEvent) => {
-      if (event instanceof KeyboardEvent ? event.key === "Escape" : !root.current?.contains(event.target as Node)) setOpen(false);
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== "Escape" || document.activeElement?.closest("dialog, [role='dialog']")) return;
+        setOpen(false);
+        if (root.current?.contains(document.activeElement)) trigger.current?.focus();
+      } else if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
     document.addEventListener("pointerdown", close);
     document.addEventListener("keydown", close);
@@ -209,12 +215,13 @@ function StatusNotice({ notices }: { notices: Notice[] }) {
   }, [open]);
   if (!shown) return null;
   return <div ref={root} className="statusNotice">
-    <button type="button" className="statusNoticeDot" aria-label={notices.map(notice => notice.text).join(" ")} aria-expanded={open}
-      onClick={() => setOpen(value => !value)}><span /></button>
-    {open && <div className="statusNoticePanel" role="status">
+    <button ref={trigger} type="button" className="statusNoticeDot" aria-label="Connection and sync notices"
+      aria-expanded={open} aria-controls={open ? panelId : undefined} data-tooltip="Connection and sync notices"
+      onClick={() => setOpen(value => !value)}><span aria-hidden="true" /></button>
+    {open && <div id={panelId} className="statusNoticePanel uiMenu" data-instant="">
       {notices.map(notice => <p key={notice.text}>
-        <span>{notice.text}</span>
-        {notice.action && <button type="button" onClick={() => { notice.action!.run(); setOpen(false); }}>{notice.action.label}</button>}
+        <span role="status">{notice.text}</span>
+        {notice.action && <button type="button" onClick={() => { notice.action!.run(); setOpen(false); trigger.current?.focus(); }}>{notice.action.label}</button>}
       </p>)}
     </div>}
   </div>;

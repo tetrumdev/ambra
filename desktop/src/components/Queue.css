@@ -1,88 +1,107 @@
-/* The player's queue: it slides in from the right over the player, pushing the cover and lyrics
-   off to the left, on a blurred, darkened copy of the song's swirl. It is laid out like a
-   playlist (LibraryView.css) so it reads as a track list, but it is a place, not a collection:
-   a smaller title, text actions instead of the play buttons, labelled sections and history
-   folded away above now playing. */
+:root {
+    --queue-motion: var(--motion-enter);
+    --queue-motion-duration: var(--motion-enter-duration);
+}
+
+:root[data-expressive-motion] {
+    --queue-motion: var(--motion-smooth);
+    --queue-motion-duration: var(--motion-smooth-duration);
+}
+
+/* The queue sits in the same column as the big-screen lyrics. */
 .bigscreenQueue {
     position: fixed;
-    inset: 0;
-    /* Over the cover (BigscreenArtwork.css), under the player bar and the window controls. */
-    z-index: 9;
-    display: flex;
-    translate: 100% 0;
+    inset: calc(var(--library-titlebar-height) + var(--lyrics-top-padding)) 0 150px 50%;
+    z-index: 7;
+    opacity: 0;
+    transform: translateX(var(--space-5));
     visibility: hidden;
     transition:
-        translate var(--queue-translate-motion),
-        visibility 0s var(--queue-translate-duration);
+        opacity var(--queue-motion),
+        transform var(--queue-motion),
+        visibility 0s var(--queue-motion-duration);
 }
 
 .bigscreenQueue[data-open] {
-    translate: 0 0;
+    opacity: 1;
+    transform: none;
     visibility: visible;
-    transition: translate var(--queue-translate-motion);
+    transition-delay: 0s;
+}
+
+@starting-style {
+    .bigscreenQueue[data-open] {
+        opacity: 0;
+        transform: translateX(var(--space-5));
+    }
 }
 
 :root:is([data-reduce-motion], [data-graphics="low"]) .bigscreenQueue {
     transition: none;
 }
 
-/* Not the panel itself, so the sticky rows inside can blur what scrolls under them too. */
-.bigscreenQueue::before {
-    position: absolute;
-    inset: 0;
-    content: "";
-    background: rgb(var(--surface-black-rgb) / 0.55);
-    backdrop-filter: blur(60px) saturate(1.1);
-    -webkit-backdrop-filter: blur(60px) saturate(1.1);
-}
-
-:root[data-graphics="low"] .bigscreenQueue::before {
-    background: rgb(var(--surface-black-rgb) / 0.9);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-}
-
-/* Use the same translation on the cover and lyrics, including when a slide reverses. */
-:root:has(.bigscreenQueue[data-open]) :is(#albumCover, #lyricsPage) {
-    translate: -100vw 0;
-}
-
 .bigscreenQueue .queueView {
+    --queue-row-inset: var(--space-3);
+    --queue-divider: rgb(255 255 255 / 0.16);
     position: relative;
     container: queue / inline-size;
     display: flex;
     flex-direction: column;
+    box-sizing: border-box;
     width: 100%;
     height: 100%;
     min-width: 0;
     min-height: 0;
-    font: 300 0.9rem "Stack Sans Text", Inter, sans-serif;
+    padding-inline: var(--space-4) var(--workspace-gutter);
+    font: 400 0.9rem var(--font-sans);
+    text-align: left;
 }
 
-.queueHeader {
+.queueView .queueHeader {
+    display: flex;
     flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-6);
     position: relative;
     z-index: 9;
-    /* Below the player's close button. */
-    padding-top: calc(var(--content-top-spacer) + 43px);
+    padding: 0 0 var(--space-2);
 }
 
 .queueHeader .libraryTitle {
     margin: 0;
-    font-size: 2.75rem;
-    line-height: 1.1;
+    font-size: clamp(1.875rem, 3vw, 2.75rem);
 }
 
 .queueHeader .libraryInfo {
+    flex-wrap: wrap;
     align-items: center;
-    margin-top: 6px;
+    gap: var(--space-2) var(--space-3);
+    margin: 0;
+}
+
+.queueHeader .selectionActionMenu {
+    position: static;
+    display: flex;
+    gap: var(--space-2);
+    width: auto;
+    overflow: visible;
+}
+
+.queueHeader .selectionActionMenu button {
+    width: auto;
+    height: var(--control-compact);
+    padding-inline: var(--space-3);
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-pill);
 }
 
 .queueTextButton {
     padding: 0;
     border: 0;
     background: transparent;
-    color: #a3a2a3;
+    color: var(--ink-secondary);
     font: inherit;
     font-weight: 600;
     cursor: default;
@@ -91,10 +110,11 @@
 .queueTextButton:hover,
 .queueTextButton:focus-visible {
     color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
 }
 
-/* The column header above, the scrolling rows below. Only the panel blurs (::before above): rows
-   fade out at the list's top edge instead of passing under a frosted header with a blur of its own. */
+/* Rows fade at the scroll edge beneath the fixed column labels. */
 .queueView #queueList {
     flex: 1;
     display: flex;
@@ -125,20 +145,19 @@
 .queueScroll::after {
     content: "";
     display: block;
-    height: calc(150px + 24px);
+    height: var(--space-6);
 }
 
 .queueView .columnInfo {
     position: relative;
     flex: none;
     margin: 0;
-    padding-top: 18px;
-    padding-bottom: 8px;
+    padding: var(--space-1) var(--queue-row-inset) var(--space-2);
     background: transparent;
 }
 
 .queueSection {
-    padding-top: 24px;
+    padding-top: var(--space-4);
 }
 
 .queueSection[hidden] {
@@ -148,32 +167,27 @@
 /* Small caps labels, like the sidebar's playlist groups, over a divider that starts each list. */
 .queueSectionTitle {
     margin: 0;
-    padding: 0 15px 10px;
-    border-bottom: 1px solid rgba(122, 122, 122, 0.45);
-    color: #b3b3b3;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    padding: 0 var(--queue-row-inset) var(--space-2);
+    border-bottom: 1px solid var(--queue-divider);
 }
 
 .queueHistoryBar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 8px 15px 0 0;
+    padding-inline-end: var(--queue-row-inset);
 }
 
 .queueHistoryBar .queueTextButton {
-    font-size: 0.8rem;
+    font-size: var(--text-caption);
 }
 
 /* Folded, history is one quiet row with no divider of its own. */
 .queueHistoryToggle {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding-top: 7px;
+    gap: var(--space-2);
+    padding-block-start: var(--space-2);
     border: 0;
     background: transparent;
     font-family: inherit;
@@ -182,7 +196,7 @@
 
 .queueHistoryToggle[aria-expanded="true"] {
     flex: 1;
-    border-bottom: 1px solid rgba(122, 122, 122, 0.45);
+    border-bottom: 1px solid var(--queue-divider);
 }
 
 .queueHistoryBar:has(.queueHistoryToggle[aria-expanded="true"]) {
@@ -190,8 +204,8 @@
 }
 
 .queueHistoryBar:has(.queueHistoryToggle[aria-expanded="true"]) .queueTextButton {
-    padding-bottom: 10px;
-    border-bottom: 1px solid rgba(122, 122, 122, 0.45);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--queue-divider);
 }
 
 .queueHistoryToggle:hover,
@@ -208,7 +222,7 @@
 }
 
 .queueHistoryBar + .queueSection[hidden] + .queueTail > .queueSection:first-child {
-    padding-top: 16px;
+    padding-top: var(--space-2);
 }
 
 /* Whichever section comes first sits close under the column header. */
@@ -220,11 +234,22 @@
 /* Rows are see-through over the swirl; their shades are washes of white, not the library's greys. */
 .bigscreenQueue .queueItem {
     --queue-row-shade: transparent;
+    height: 64px;
+    padding-inline: var(--queue-row-inset);
     background: var(--queue-row-shade);
 }
 
+.queueItem .trackDuration {
+    grid-column: -3;
+}
+
+.queueItem .coverImgContainer {
+    width: 48px;
+    height: 48px;
+}
+
 .bigscreenQueue .queueItem:is(:hover, [data-menu-open="true"]) {
-    --queue-row-shade: rgb(255 255 255 / 6%);
+    --queue-row-shade: var(--surface-hover);
 }
 
 .bigscreenQueue .queueItem[data-current="true"] {
@@ -253,7 +278,7 @@
 }
 
 .queueItem[data-played="true"] .trackDescriptor {
-    color: #a3a2a3;
+    color: var(--ink-muted);
 }
 
 .queueItem .trackName {
@@ -265,8 +290,8 @@
 .queueTrackArtist {
     display: none;
     overflow: hidden;
-    color: #a3a2a3;
-    font-size: 0.75rem;
+    color: var(--ink-muted);
+    font-size: var(--text-caption);
     font-weight: 400;
     text-overflow: ellipsis;
 }
@@ -274,7 +299,7 @@
 /* The lyrics view's "Back to current line" pill (LyricsView.css), for now playing. */
 .queueResume {
     position: absolute;
-    bottom: calc(150px + 24px);
+    bottom: var(--space-6);
     left: 50%;
     z-index: 10;
     display: flex;
@@ -314,14 +339,13 @@
 }
 
 .queueEmpty {
-    margin: 30px;
-    color: #a3a2a3;
+    margin: var(--space-6) var(--queue-row-inset);
 }
 
 @container queue (width < 780px) {
     .queueView #queueList {
-        --library-columns: var(--library-leading-width) minmax(140px, 2fr) minmax(100px, 1fr)
-            minmax(64px, 0.55fr) 40px;
+        --library-columns: var(--library-leading-width) minmax(0, 2fr) var(--library-artist-column)
+            var(--library-duration-fixed) 40px;
     }
 
     .queueView .albumColumn,
@@ -330,19 +354,20 @@
     .queueItem .extraCell {
         display: none;
     }
-
-    .queueView .durationColumn {
-        grid-column: 4;
-    }
-
-    .queueItem .trackCollectionMenuTrigger {
-        grid-column: 5;
-    }
 }
 
 @container queue (width < 560px) {
     .queueView #queueList {
-        --library-columns: var(--library-leading-width) minmax(0, 1fr) minmax(64px, auto) 40px;
+        --library-leading-width: 80px;
+        --library-columns: var(--library-leading-width) minmax(0, 1fr) var(--library-duration-fixed) 40px;
+    }
+
+    .queueView :is(.queueItem, .columnInfo) {
+        gap: var(--space-2);
+    }
+
+    .queueItem .trackLeading {
+        gap: var(--space-1);
     }
 
     .queueView .artistColumn,
@@ -352,14 +377,6 @@
 
     .queueTrackArtist {
         display: block;
-    }
-
-    .queueView .durationColumn {
-        grid-column: 3;
-    }
-
-    .queueItem .trackCollectionMenuTrigger {
-        grid-column: 4;
     }
 }
 

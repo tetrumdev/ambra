@@ -2,7 +2,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { BackgroundArtwork } from "../src/components/BigscreenArtwork";
 import { FluidGradientBackground } from "../src/components/FluidGradientBackground";
+import type { Track } from "../src/types/music";
 import { COLOR_TRANSITION_MS } from "../src/utils/swirlShader";
 
 const dom = new Window({ url: "http://localhost/" });
@@ -70,5 +72,43 @@ test("a new palette eases in, and a settled, still swirl stops drawing", async (
   } finally {
     await act(async () => root.unmount());
     host.remove();
+  }
+});
+
+test("Big Screen draws a desktop library cover's palette without using the server", async () => {
+  const thumbnail = "/Library/Caches/Ambra/covers/Album thumb.jpg";
+  const original = "/Music/Ambra/Artist/Album/cover.png";
+  const sources: string[] = [];
+  const colors = ["#ff0000", "#0000ff", "#0000ff", "#0000ff"];
+  const track = {
+    provider: "local",
+    cover: `asset://localhost/${encodeURIComponent(thumbnail)}`,
+    fullCover: `asset://localhost/${encodeURIComponent(original)}`,
+    nativeCover: original,
+  } as Track;
+  const globals = globalThis as typeof globalThis & { isTauri?: boolean };
+  const webview = dom as typeof dom & { __TAURI_INTERNALS__?: unknown };
+  globals.isTauri = true;
+  webview.__TAURI_INTERNALS__ = {
+    invoke(command: string, { source }: { source: string }) {
+      expect(command).toBe("local_artwork_palette");
+      sources.push(source);
+      return Promise.resolve(source === original ? { colors, weights: [0.5, 0.5, 0, 0] } : null);
+    },
+  };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<BackgroundArtwork track={track} active animate playing />));
+    await paint(performance.now() + COLOR_TRANSITION_MS + 50);
+    expect(sources).toEqual([thumbnail, original]);
+    expect(uniforms.get("u_colors[0]")?.slice(0, 6)).toEqual([1, 0, 0, 0, 0, 1]);
+    expect(frames.size).toBe(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    delete webview.__TAURI_INTERNALS__;
+    delete globals.isTauri;
   }
 });

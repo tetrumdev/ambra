@@ -12,14 +12,8 @@
     display: flex;
     align-items: center;
     max-width: min(480px, 80vw);
-    padding: 8px 16px;
-    border: 1px solid var(--border-control);
-    border-radius: var(--radius-pill);
-    background: rgba(22, 22, 22, 0.6);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
-    color: var(--ink);
-    font: 500 0.9rem var(--font-sans);
+    padding: var(--space-2) var(--space-4);
+    font-size: var(--text-small);
     white-space: nowrap;
 }
 

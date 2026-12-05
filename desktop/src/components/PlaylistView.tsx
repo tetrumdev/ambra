@@ -146,10 +146,10 @@ export function PlaylistView({
             <img src="/menu.svg" alt="" aria-hidden="true" />
           </PlaylistActions>
           {exportError && (
-            <p className="playlistImproveStatus" role="alert"><span>{exportError}</span></p>
+            <p className="playlistImproveStatus uiMessage" role="alert"><span>{exportError}</span></p>
           )}
           {(progress || improvementReport) && (
-            <p className="playlistImproveStatus" role="status">
+            <p className="playlistImproveStatus uiMessage" role="status">
               <span>{improvementMessage(progress, improvementReport)}</span>
               {canShow && (
                 <button type="button" className="playlistImproveShow" onClick={() => setShowing(value => value === "upgrades" ? null : "upgrades")}>
@@ -159,7 +159,7 @@ export function PlaylistView({
             </p>
           )}
           {!progress && suggestions.length > 0 && onApproveSuggestions && onDismissSuggestions && (
-            <p className="playlistImproveStatus" role="status">
+            <p className="playlistImproveStatus uiMessage" role="status">
               <span>Recommended: {suggestions.length} better cop{suggestions.length === 1 ? "y" : "ies"}</span>
               <button type="button" className="playlistImproveShow" onClick={() => setShowing(value => value === "suggestions" ? null : "suggestions")}>
                 {showing === "suggestions" ? "Hide" : "Show"}
@@ -169,7 +169,7 @@ export function PlaylistView({
             </p>
           )}
           {!progress && missingCount > 0 && onFindMissing && (
-            <p className="playlistImproveStatus" role="status">
+            <p className="playlistImproveStatus uiMessage" role="status">
               <span>{missingCount} missing</span>
               <button type="button" className="playlistImproveShow" disabled={Boolean(improvementProgress)} onClick={onFindMissing}>Find Missing Copies</button>
             </p>

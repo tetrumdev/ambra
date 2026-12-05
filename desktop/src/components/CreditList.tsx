@@ -13,7 +13,7 @@ export function CreditList({ rows, artistFor, onOpenArtist }: {
     <dl className="creditList">
       {rows.map(row => (
         <div key={row.role} className="creditRow">
-          <dt>{row.role}</dt>
+          <dt className="uiSectionLabel">{row.role}</dt>
           {row.entries.map(entry => {
             const artist = onOpenArtist ? artistFor?.(entry.name) : null;
             return (

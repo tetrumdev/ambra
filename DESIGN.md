@@ -1,0 +1,160 @@
+---
+name: Ambra Desktop
+description: A dark, artwork-led music workspace with serif page titles and compact playback controls.
+colors:
+  surface-black: "#0a0a0a"
+  surface-raised: "#121212"
+  surface-field: "#151515"
+  surface-selected: "#303030"
+  ink: "#ebebeb"
+  ink-inverse: "#000000"
+  ink-secondary: "#bdbdbd"
+  ink-muted: "#a3a2a3"
+  ink-subtle: "#8a8a8a"
+  border-subtle: "#2f2f2f"
+  border-input: "#666666"
+  focus-ring: "#f1f1f1"
+  error-text: "#ffb4b4"
+  error-surface: "#281c1c"
+  warning-indicator: "#e8b068"
+typography:
+  page-title:
+    fontFamily: "Source Serif 4"
+    fontSize: "clamp(2.625rem, 4.5vw, 3.5rem)"
+    fontWeight: 500
+    lineHeight: 1.1
+    letterSpacing: "-0.025em"
+  section-title:
+    fontFamily: "Stack Sans Text"
+    fontSize: "1.375rem"
+    fontWeight: 600
+    lineHeight: 1.25
+  section-label:
+    fontFamily: "Stack Sans Text"
+    fontSize: "0.75rem"
+    fontWeight: 600
+    letterSpacing: "0.06em"
+  body:
+    fontFamily: "Stack Sans Text"
+    fontSize: "1rem"
+    fontWeight: 400
+    lineHeight: 1.5
+  small:
+    fontFamily: "Stack Sans Text"
+    fontSize: "0.875rem"
+    fontWeight: 400
+    lineHeight: 1.5
+  control:
+    fontFamily: "Stack Sans Text"
+    fontSize: "0.85rem"
+    fontWeight: 600
+    lineHeight: 1.25
+rounded:
+  inset: "4px"
+  small: "8px"
+  field: "10px"
+  menu: "12px"
+  dialog: "16px"
+  pill: "999px"
+spacing:
+  step-1: "4px"
+  step-2: "8px"
+  step-3: "12px"
+  step-4: "16px"
+  step-5: "20px"
+  step-6: "24px"
+  step-8: "32px"
+components:
+  button-primary:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.ink-inverse}"
+    typography: "{typography.control}"
+    rounded: "{rounded.pill}"
+    height: "34px"
+  button-quiet:
+    textColor: "{colors.ink}"
+    typography: "{typography.control}"
+    rounded: "{rounded.pill}"
+    height: "34px"
+  field:
+    backgroundColor: "{colors.surface-field}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.field}"
+    height: "34px"
+  navigation-selection:
+    backgroundColor: "{colors.surface-selected}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.small}"
+  menu:
+    backgroundColor: "rgb(29 29 29 / 0.85)"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.menu}"
+  dialog:
+    backgroundColor: "rgb(22 22 22 / 0.88)"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.dialog}"
+    padding: "24px"
+---
+
+## Overview
+
+Ambra is a music workspace. Artwork gives each record its color and the player gives it room. The rest of the interface is quiet and dense enough to browse a large collection, queue tracks, or tune an output while listening. The browsing workspace uses near-black panels and serif titles. The full-window player carries the artwork and lyrics into an album-derived atmosphere.
+
+These conventions apply to the Tauri desktop client. The implemented values live in [tokens.css](desktop/src/design-system/tokens.css). Shared controls and type styles live beside it in [base-controls.css](desktop/src/design-system/base-controls.css), [controls.css](desktop/src/design-system/controls.css), and [typography.css](desktop/src/design-system/typography.css).
+
+## Colors
+
+- Use near-black for the workspace, raised charcoal for navigation and panels, and the field surface for editable values. Use the selected surface and an explicit state such as `aria-current`, `aria-pressed`, or `aria-selected` to mark the current choice.
+- Use primary ink for titles, values, and active controls, secondary ink for supporting copy, and muted ink for metadata and guidance. Subtle ink belongs on dark surfaces. Check the rendered contrast wherever text sits on artwork, translucent surfaces, or interaction fills.
+- Reserve warm status color for connection notices and the error palette for failures with appropriate recovery actions. Provider marks and the signal-path indicator retain their own colors.
+- Draw a two-pixel focus outline. Use light ink on dark surfaces and a dark inset on solid light buttons and selected light segments. Search puts the outline around the pill so it stays clear of the caret.
+
+## Typography
+
+- Use Source Serif 4 for page titles and keep short titles on a single line when space allows. Entity views may wrap a title, while collapsing collection headers fit it using their existing measured geometry.
+- Use Stack Sans Text for navigation, body, controls, captions, and sans-serif section titles. Use the compact uppercase label style over dividers in settings, stats panels, and both queue presentations.
+- Put descriptive copy and recovery messages at the small text size with a comfortable line height. Keep long technical messages able to wrap. Use tabular numerals for timestamps, duration, count readouts, and aligned statistics.
+- The dedicated lyric type sizes and weights are part of the player. Keep lyric visibility, line fitting, and motion with the lyric component.
+
+## Layout
+
+- Align workspace titles and content to the shared gutter, which scales from 30 to 44 pixels. Use 8–12 pixels between related controls and 24–32 pixels between sections.
+- Check the minimum supported window (850 × 600), the default window (1200 × 800), and a wider desktop. The workspace uses the remaining content width after resizable sidebars. Track and search columns reduce to fit when the playback sidebar is open.
+- Keep artwork square in cover grids and round in artist portraits. Card titles and metadata sit below the artwork. Track lists put the song first and progressively give up secondary columns as space tightens.
+- Preserve room for the bottom player in scrollable views. Dialogs are bounded by the window, and floating selectors use a top-layer popover or portal where clipping would otherwise occur.
+
+## Elevation & Depth
+
+Use a hairline or a tonal change for structural division between workspace regions. Glass belongs on floating controls, overlay menus, dialogs, and playback chrome. Use the shared inactive-window and low-graphics glass values so the surface still reads when blur is unavailable. Shadows on dialogs and floating feedback lift them above the content they interrupt.
+
+## Shapes
+
+Use small corners for artwork, rows, and navigation highlights. Fields, menus, and dialogs step up in radius with the size of the container. Use pills for transport controls, segmented choices, search, and primary and secondary actions. Keep a stable hit area around any icon that scales on press.
+
+## Components
+
+| Desktop surface | Screens, parts, and states |
+| --- | --- |
+| Startup and window chrome | Local-library hydration, title bar and drag regions, Back and Forward, window and full-screen modes, connection and sync disclosure, navigation swipe. |
+| Workspace navigation and search controls | Home, My Library sections, local and service playlist groups, sort and reorder behavior, sidebar filter, creation and naming, Settings, sidebar resize, global search and service picker, in-page filter and count. |
+| Home and recommendations | Recently Played, playlists, forgotten tracks, Discover, service mixes, source picker, horizontal rows, artwork, skeletons, empty and retry states. |
+| Library | Artists and Albums grids, Tracks and Downloaded collections, Listening Stats with timeframes, activity, genres and rankings, artwork placeholders, empty library and local import. |
+| Search | Tracks, artists and albums, featured and expanded results, provider identity, loading, no matches, service errors and retry. |
+| Artist, album, playlist and mix | Portraits and covers, collapsing collection header, saved and full tracklists, popular songs and releases, biographies, release groups, playback actions, cover preview, playlist naming, cover editing, export, packages, improvement and replacement, pending and unavailable states. |
+| Track rows and navigation | Playback and artwork targets, artist and album links, duration and metadata, quality and provider indicators, column sorting, picker and resize, keyboard cursor, unavailable rows, range selection, virtual spacers, drag previews and indicators. |
+| Playback | Persistent Now Playing bar, song details and actions, transport, seek and timestamps, volume and stage or device controls, quality light and signal path, playback errors. Full-window artwork, lyrics and their view picker, artwork lighting and placeholder, lyrics availability, source, offsets and resume. |
+| Queue and playback sidebar | Full-window queue and compact Queue and Lyrics tabs. Current song, history and recently played, upcoming rows, empty states, clearing, selection, reorder and resizing. |
+| Settings | General, Appearance, Lyrics, Outputs, DSP, Services, Server, Local, Keyboard and About. Preferences, switches and segmented controls, audio devices and stages, EQ bands and presets, convolution, service sign-in and devices, network discovery, saved servers, pairing and sessions, rescan, shortcut recording and reset, updates. |
+| Overlays and feedback | Playback, collection, column, artwork, album and playlist menus and pickers, track and album credits and versions, about information and provider sign-in, download destination and quality, download progress and errors, removal confirmations, file drop, updates, shortcut feedback, scrollbars and tooltips. |
+
+- Use `uiButton` for text actions and add `uiButtonPrimary` for the primary action in a group. Use `IconButton` for quiet icon-only actions and supply an accessible label. The track transport targets and full-window controls keep their own sizes because they serve different hit areas.
+- Use `uiField` for text and numeric fields, `uiSearch` for the search and filter bar, and `Dropdown` for longer single-choice lists. Bounded short choices use the settings segmented control with one tab stop and arrow-key movement.
+- Use `uiMenu` for floating surfaces, `uiMenuOption` for checked options, and `Dialog` for modal tasks. Escape dismisses a dialog or popup. Restore focus to the trigger when it still exists. Keep modal Tab navigation within the controls of the open dialog.
+- Use `uiPageTitle`, `uiSectionTitle`, and `uiSectionLabel` for their respective hierarchy levels. Use `uiMessage` for empty, loading, and error copy, with a status or alert role when it should be announced. Give empty collections a way to understand how they get populated.
+
+## Do's and Don'ts
+
+- Keep the artwork, title, primary action, and current selection easy to find. Use each surface's existing compact and expanded layouts.
+- Use visible text for important state, accessible names for icon controls, and keyboard focus that stays visible against the control and its surroundings.
+- Keep the existing motion helper, reduced-motion and low-graphics behavior, virtual windows, artwork lazy loading, and compositor-friendly playback updates. Check dense lists while the player is active before changing their geometry or adding effects.
+- Avoid new component dependencies for patterns already covered by the desktop primitives.

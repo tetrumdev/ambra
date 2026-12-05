@@ -109,7 +109,7 @@ export function DspPanel({ active, presetId, onPresetChange }: Props) {
 
   return <>
     <header className="settingsPageHeader">
-      <h1 className="settingsTitle">DSP<Help topic="DSP">
+      <h1 className="settingsTitle uiPageTitle">DSP<Help topic="DSP">
         <p>Headphone EQ, room correction and headroom, saved as presets you give to outputs.</p>
         <p>Playback is bit-perfect in exclusive mode with DSP off and volume at 100%. Otherwise it's processed in 64-bit and dithered to the device.</p>
       </Help></h1>
@@ -158,7 +158,7 @@ export function DspPanel({ active, presetId, onPresetChange }: Props) {
 
         <section className="dspSection" aria-label="Parametric EQ">
           <div className="dspSectionHeader">
-            <h2>Parametric EQ<Help topic="Parametric EQ">Drag a band to move it, scroll over it to change its width, double-click to add one and right-click to remove it.</Help></h2>
+            <h2 className="uiSectionTitle">Parametric EQ<Help topic="Parametric EQ">Drag a band to move it, scroll over it to change its width, double-click to add one and right-click to remove it.</Help></h2>
             <div className="dspSectionActions">
               <button type="button" className="uiButton" disabled={draft.bands.length >= 32} onClick={() => addBand({ enabled: true, kind: "peak", frequency: 1000, gainDb: 0, q: 1 })}>Add band</button>
               <button type="button" className="uiButton" onClick={() => eqFile.current?.click()}>Import AutoEq</button>
@@ -192,7 +192,7 @@ export function DspPanel({ active, presetId, onPresetChange }: Props) {
 
         <section className="dspSection" aria-label="Convolution">
           <div className="dspSectionHeader">
-            <h2>Convolution<Help topic="Convolution">Impulse responses from WAV files, for room correction or a headphone target. Add one per sample rate, mono or stereo.</Help></h2>
+            <h2 className="uiSectionTitle">Convolution<Help topic="Convolution">Impulse responses from WAV files, for room correction or a headphone target. Add one per sample rate, mono or stereo.</Help></h2>
             <button type="button" className="uiButton" disabled={!audio.native || importing} onClick={() => impulseFile.current?.click()}>{importing ? "Importing…" : "Import WAV"}</button>
           </div>
           <input ref={impulseFile} type="file" accept=".wav,audio/wav" hidden aria-label="Import convolution WAV"

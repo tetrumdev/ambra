@@ -23,12 +23,6 @@
     /* The player's own layout changes move like the rest of the app's views (utils/motion.ts). */
     --player-view-ease: var(--motion-smooth-ease);
     --player-view-duration: var(--motion-smooth-duration);
-    --queue-translate-motion: var(--motion-enter);
-    --queue-translate-duration: var(--motion-enter-duration);
-}
-
-:root[data-graphics="low"] {
-    --queue-translate-motion: 0ms;
 }
 
 #lyricsPage {
@@ -43,21 +37,15 @@
     z-index: 1;
     font-family: var(--font-sans);
     text-align: left;
-    background: linear-gradient(
-        110deg,
-        rgba(0, 0, 0, 0.48),
-        rgba(0, 0, 0, 0.24)
-    );
     /* On the cover's curve, so the lyrics and the cover move as one (BigscreenArtwork.tsx). */
-    transition: opacity var(--player-view-duration) var(--player-view-ease) 150ms,
-        translate var(--queue-translate-motion);
+    transition: opacity var(--player-view-duration) var(--player-view-ease) 150ms;
 }
 /* Resting through an outro nobody asked for: the same moves, drifting (utils/motion.ts). */
 #lyricsPage[data-resting="true"] {
     --player-view-ease: var(--motion-drift-ease);
     --player-view-duration: var(--motion-drift-duration);
 }
-/* Leaving: the backdrop fades and the lyrics drift left, under the cover moving out to centre. */
+/* The lyrics fade and drift left, under the cover moving out to centre. */
 #lyricsPage[data-shown="false"] {
     /* Short of nothing: WebKit goes back over every element under a fade that reaches exactly 0
        or sets off from it, and a song's lyrics are thousands. Nothing this faint reaches the screen. */
@@ -66,8 +54,7 @@
     pointer-events: none;
     transition:
         opacity var(--player-view-duration) var(--player-view-ease),
-        visibility 0s linear var(--player-view-duration),
-        translate var(--queue-translate-motion);
+        visibility 0s linear var(--player-view-duration);
 }
 
 .lyricsStage {
@@ -637,14 +624,11 @@ button.lyricLine:hover {
     transition: none;
 }
 
-/* Between songs: the old lyrics drift up and away while the new ones rise into place.
-   Only the arriving view keeps the backdrop, so the darkness never doubles. */
+/* Between songs, the old lyrics drift away while the new ones rise. */
 #lyricsPage[data-leaving="true"] {
-    background: none;
     transition:
         opacity 450ms ease,
-        visibility 0s linear var(--player-view-duration),
-        translate var(--queue-translate-motion);
+        visibility 0s linear var(--player-view-duration);
 }
 /* Under the next song's lyrics nothing reaches the old ones, and they are gone within the second.
    Staying as they are spares their every letter the two inherited changes above, which fell at
@@ -652,7 +636,7 @@ button.lyricLine:hover {
 #lyricsPage[data-leaving="true"][data-covered="true"] {
     visibility: visible;
     pointer-events: auto;
-    transition: opacity 450ms ease, translate var(--queue-translate-motion);
+    transition: opacity 450ms ease;
 }
 #lyricsPage[data-leaving="true"] .lyricsStage {
     transform: translateY(-5%);

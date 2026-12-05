@@ -18,3 +18,11 @@ export function localCoverSources(
     fullCover: playable(scanned.cover),
   };
 }
+
+/** The native decoder takes the path encoded by Tauri, or legacy embedded artwork. */
+export function localArtworkSource(cover: string): string | null {
+  if (/^data:image\/[\w.+-]+;base64,/.test(cover)) return cover;
+  const path = cover.match(/^(?:asset:\/\/localhost|https?:\/\/asset\.localhost)\/(.+)$/)?.[1];
+  if (!path) return null;
+  try { return decodeURIComponent(path); } catch { return null; }
+}

@@ -2,7 +2,7 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-5);
-    padding: 0 30px 40px;
+    padding: 0 var(--workspace-gutter) var(--space-8);
 }
 
 .statsBody > .settingsSegmented,
@@ -13,17 +13,17 @@
 
 .statsTiles {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--space-5);
 }
 
 .statsTile,
 .statsPanel {
     min-width: 0;
-    padding: 24px;
-    border: 1px solid var(--border-control);
-    border-radius: 18px;
-    background: #090909;
+    padding: var(--space-5);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
 }
 
 .statsTile {
@@ -33,25 +33,24 @@
 }
 
 .statsTileValue {
-    font-size: 2rem;
+    font-size: 1.75rem;
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
 }
 
 .statsTileLabel,
-.statsEmpty,
 .statsTopDetail,
 .statsActivityAxis {
     color: var(--ink-muted);
 }
 
+.statsTileLabel {
+    font-size: var(--text-control);
+}
+
 .statsPanel h2 {
     margin: 0 0 18px;
-    font-size: var(--text-caption);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--ink-secondary);
 }
 
 .statsEmpty {
@@ -101,7 +100,7 @@
 
 .statsGenres li {
     display: grid;
-    grid-template-columns: minmax(80px, 180px) minmax(0, 1fr) 3.5em;
+    grid-template-columns: minmax(0, min(30%, 180px)) minmax(0, 1fr) 3.5em;
     align-items: center;
     gap: var(--space-3);
 }
@@ -124,7 +123,7 @@
     display: block;
     height: 100%;
     border-radius: inherit;
-    background: var(--accent-warm);
+    background: var(--ink-secondary);
 }
 
 .statsGenreShare,
@@ -189,5 +188,19 @@
 @media (width < 900px) {
     .statsBody {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .statsTiles {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@container library-tracks (width < 760px) {
+    .statsBody {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .statsTiles {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }

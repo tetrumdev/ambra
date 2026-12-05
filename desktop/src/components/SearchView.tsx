@@ -444,29 +444,29 @@ export function SearchView({
       )}
 
       <div className="libraryHeader searchResultsHeader">
-        <h1 className="libraryTitle">Search</h1>
+        <h1 className="libraryTitle uiPageTitle">Search</h1>
         <p className="searchQuery">Results for “{query.trim()}”</p>
         <p
-          className="searchStatus"
+          className="searchStatus uiMessage"
           role="status"
         >
           {status}
         </p>
         {error && (
           <div className="searchError">
-            <p className="searchStatus" data-error="true" role="alert">{error}</p>
-            {canRetry && <button className="libraryShuffleBtn searchRetryButton" type="button" onClick={retry} disabled={isSearching}>{isSearching ? "Retrying…" : "Retry unavailable services"}</button>}
+            <p className="searchStatus uiMessage" role="alert">{error}</p>
+            {canRetry && <button className="uiButton searchRetryButton" type="button" onClick={retry} disabled={isSearching}>{isSearching ? "Retrying…" : "Retry unavailable services"}</button>}
           </div>
         )}
       </div>
 
-      {count === 0 && !isSearching && !error && <p className="searchEmptyState">No matches found. Try another artist, album, or track name.</p>}
+      {count === 0 && !isSearching && !error && <p className="searchEmptyState uiMessage">No matches found. Try another artist, album, or track name.</p>}
       {count > 0 && (
       <div className="searchContent">
       <div className="searchSectionLayout">
       <section className="searchTrackSection" data-primary={order[0] === "tracks"} style={sectionStyle("tracks")} aria-labelledby="searchTracksHeading">
-      <h2 className="searchSectionTitle"><span id="searchTracksHeading">Tracks</span>{showAll("tracks", tracks.length)}</h2>
-      {!featuredTrack && <p className="searchSectionEmpty">{isSearching ? "Searching tracks…" : "No tracks found"}</p>}
+      <h2 className="searchSectionTitle uiSectionTitle"><span id="searchTracksHeading">Tracks</span>{showAll("tracks", tracks.length)}</h2>
+      {!featuredTrack && <p className="searchSectionEmpty uiMessage">{isSearching ? "Searching tracks…" : "No tracks found"}</p>}
       {featuredTrack && (
         <div id="searchResults">
           <div id="firstResult">
@@ -504,16 +504,16 @@ export function SearchView({
       </section>
       <div className="searchEntitySections">
         <section data-primary={order[0] === "artists"} style={sectionStyle("artists")} aria-labelledby="searchArtistsHeading">
-          <h2><span id="searchArtistsHeading">Artists</span>{showAll("artists", artists.length)}</h2>
-          {!artists.length && <p className="searchEntityEmpty">{isSearching ? "Searching artists…" : "No artists found"}</p>}
+          <h2 className="uiSectionTitle"><span id="searchArtistsHeading">Artists</span>{showAll("artists", artists.length)}</h2>
+          {!artists.length && <p className="searchEntityEmpty uiMessage">{isSearching ? "Searching artists…" : "No artists found"}</p>}
           {shownArtists.map(artist => <button type="button" className="searchEntity searchArtist" key={artist.id} data-glide={`artist:${artist.id}`} onPointerEnter={() => prefetchArtistPage(artist)} onFocus={() => prefetchArtistPage(artist)} onClick={() => onOpenEntity({ kind: "artist", artist })}>
             <ArtistPortrait key={artist.id} artist={artist} />
             <div className="searchEntityInfo"><strong>{artist.name}</strong><small>Artist</small></div>
           </button>)}
         </section>
         <section data-primary={order[0] === "albums"} style={sectionStyle("albums")} aria-labelledby="searchAlbumsHeading">
-          <h2><span id="searchAlbumsHeading">Albums</span>{showAll("albums", albums.length)}</h2>
-          {!albums.length && <p className="searchEntityEmpty">{isSearching ? "Searching albums…" : "No albums found"}</p>}
+          <h2 className="uiSectionTitle"><span id="searchAlbumsHeading">Albums</span>{showAll("albums", albums.length)}</h2>
+          {!albums.length && <p className="searchEntityEmpty uiMessage">{isSearching ? "Searching albums…" : "No albums found"}</p>}
           {shownAlbums.map(album => {
             const title = `${album.title}${album.version && !album.title.toLowerCase().includes(album.version.toLowerCase()) ? ` (${album.version})` : ""}`;
             const quality = albumQuality(album);

@@ -80,6 +80,7 @@ type StageDraft = {
 type ExtraCtrlsProps = {
   onToggleQueue?: () => void;
   queueSidebarOpen?: boolean;
+  queuePanelId?: string;
 };
 
 type VolumePanel = "ambra" | "spotify";
@@ -112,6 +113,7 @@ function VolumeMenu({ anchor, onClose, panel, onPanelChange, spotify, children }
 export function ExtraCtrls({
   onToggleQueue,
   queueSidebarOpen,
+  queuePanelId,
 }: ExtraCtrlsProps) {
   const hasNativeAudio = isTauri();
   const audio = useAudioSettings();
@@ -1129,7 +1131,7 @@ export function ExtraCtrls({
         type="button"
         aria-label="Queue"
         aria-expanded={queueSidebarOpen}
-        aria-controls={queueSidebarOpen ? "playbackSidebar" : undefined}
+        aria-controls={queueSidebarOpen ? queuePanelId : undefined}
         onClick={onToggleQueue}
         onKeyDown={(event) => {
           if (event.key === " ") event.stopPropagation();

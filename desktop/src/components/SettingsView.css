@@ -7,36 +7,28 @@
     grid-row: 1;
     box-sizing: border-box;
     height: 100%;
-    padding: 30px 20px calc(var(--player-height) + 20px) 30px;
-    border-right: 1px solid var(--border-control);
+    padding: var(--space-6) var(--space-4) calc(var(--player-height) + var(--space-5));
+    border-right: 1px solid var(--border-subtle);
     overflow-y: auto;
     font-family: var(--font-sans);
     /* Above the page, which slides beneath it while a swipe drags it. */
     z-index: 1;
-    background: var(--surface-black);
+    background: var(--surface-raised);
 }
 
 .settingsSidebar h2 {
-    margin: 4px 0 18px;
-    color: var(--ink);
-    font-size: 1rem;
-    font-weight: 600;
+    margin: var(--space-1) var(--space-2) var(--space-3);
 }
 
 .settingsSidebar nav {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 14px;
+    gap: var(--space-1);
 }
 
 .settingsSidebar nav button {
-    padding: 0;
-    border: 0;
-    background: none;
-    font: inherit;
-    font-size: 1rem;
-    text-align: left;
+    min-height: var(--space-8);
 }
 
 /* ---------- Page ---------- */
@@ -70,16 +62,13 @@
 .settingsTitle {
     flex: 1;
     margin: 0;
-    font-family: var(--font-serif);
-    font-size: 3rem;
-    font-weight: 500;
-    line-height: 1.1;
 }
 
 .settingsMuted {
     margin: 0;
+    max-width: 70ch;
     color: var(--ink-muted);
-    font-size: var(--text-control);
+    font-size: var(--text-small);
     line-height: 1.5;
 }
 
@@ -111,20 +100,15 @@
     margin: 0;
     padding-bottom: var(--settings-item-gap);
     border-bottom: 1px solid var(--border-subtle);
-    color: var(--ink-muted);
-    font-size: var(--text-caption);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
 }
 
 .settingRow {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--settings-item-gap) 24px;
+    gap: var(--settings-item-gap) var(--space-4);
     min-height: 56px;
-    padding: 8px 0;
+    padding: var(--space-2) 0;
     border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -138,20 +122,29 @@
     overflow-wrap: anywhere;
 }
 
-.settingRowLabel,
 .settingRowHint {
     display: block;
 }
 
 .settingRowLabel {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    max-width: 100%;
     color: var(--ink);
-    font-size: 0.95rem;
+    font-size: var(--text-small);
+    font-weight: var(--weight-medium);
+}
+
+.settingRowLabel > .settingsHelp {
+    flex: none;
+    margin-inline-start: 0;
 }
 
 .settingRowHint {
-    margin-top: 2px;
+    margin-top: var(--space-1);
     color: var(--ink-muted);
-    font-size: 0.8rem;
+    font-size: var(--text-control);
 }
 
 .settingRowControl {
@@ -181,38 +174,27 @@
 }
 
 /* ---------- Help ---------- */
-/* A quiet question mark after a heading that needs explaining, shown while the heading is
-   hovered (or the mark has focus); it opens the explanation in the app's glass. */
+/* A persistent help affordance, aligned with its setting or heading. */
 .settingsHelp {
     display: inline-grid;
     place-items: center;
-    width: 16px;
-    height: 16px;
-    margin-left: 8px;
+    width: var(--space-6);
+    height: var(--space-6);
+    margin-inline-start: var(--space-2);
     padding: 0;
-    border: 1px solid var(--border-control);
+    border: 1px solid var(--border-input);
     border-radius: 50%;
     background: transparent;
     color: var(--ink-muted);
-    font: 600 10px/1 var(--font-sans);
+    font: var(--weight-semibold) var(--text-caption)/1 var(--font-sans);
     letter-spacing: 0;
     text-transform: none;
     vertical-align: middle;
-    opacity: 0;
-    transition: opacity var(--motion-hover), color var(--motion-hover), border-color var(--motion-hover);
+    transition: color var(--motion-hover), border-color var(--motion-hover);
 }
 
 .settingsTitle .settingsHelp {
-    width: 20px;
-    height: 20px;
-    margin-left: 12px;
-    font-size: var(--text-caption);
-}
-
-:is(.settingRow, .settingsGroup > h2, .serverSetup > h2, .settingsPageHeader, .dspSectionHeader):hover .settingsHelp,
-.settingsHelp:focus-visible,
-.settingsHelp[aria-expanded="true"] {
-    opacity: 1;
+    margin-inline-start: var(--space-3);
 }
 
 .settingsHelp:hover,
@@ -231,20 +213,27 @@
 .settingsHelpPanel {
     position: fixed;
     display: grid;
-    gap: 6px;
+    gap: var(--space-2);
     width: min(340px, calc(100vw - 16px));
-    padding: 14px 16px;
+    padding: var(--space-3) var(--space-4);
     outline: none;
     box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
     font: 400 0.85rem/1.5 var(--font-sans);
 }
 
-.settingsHelpPanel > strong {
-    font-weight: 600;
+.settingsHelpPanel > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.settingsHelpPanel strong {
+    font-weight: var(--weight-semibold);
 }
 
 .settingsHelpText {
-    color: #d0d0d0;
+    color: var(--ink-secondary);
 }
 
 .settingsHelpText p {
@@ -300,14 +289,14 @@
 
 .settingsSegmented button {
     height: 28px;
-    padding: 0 14px;
+    padding: 0 var(--space-3);
     border: 0;
     border-radius: var(--radius-pill);
     background: transparent;
     color: var(--ink-secondary);
     font: inherit;
-    font-size: 0.8rem;
-    font-weight: 600;
+    font-size: var(--text-control);
+    font-weight: var(--weight-semibold);
     white-space: nowrap;
     transition: background-color var(--motion-hover), color var(--motion-hover);
 }
@@ -318,7 +307,12 @@
 
 .settingsSegmented button[aria-checked="true"] {
     background: var(--ink);
-    color: black;
+    color: var(--ink-inverse);
+}
+
+.settingsSegmented button[aria-checked="true"]:focus-visible {
+    outline-color: var(--focus-edge);
+    outline-offset: -4px;
 }
 
 .settingsChip {
@@ -703,8 +697,6 @@
 
 .dspSectionHeader h2 {
     margin: 0;
-    font-size: 1.1rem;
-    font-weight: 600;
 }
 
 .dspSectionActions {
@@ -804,7 +796,7 @@
 }
 
 .eqNode[data-off] text {
-    fill: #666;
+    fill: var(--ink-muted);
 }
 
 .dspBandChips {

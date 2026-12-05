@@ -295,7 +295,7 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
     browseEntity, librarySection, settingsTab, setSettingsTab,
     sidebarView, setPlaybackSidebarView, closePlaybackSidebar, sidebarWidth, setSidebarWidth,
     librarySidebarWidth, setLibrarySidebarWidth,
-    sessionPreferences, canNavigate, navigate, canGoBack, canGoForward, closeCurrentScreen, changeScreen,
+    sessionPreferences, canNavigate, navigate, canGoBack, canGoForward, closeCurrentScreen, selectPlayerView,
     openEntity: openBrowseEntity, openHome, openLibrarySection, selectPlaylist, openSettings, toggleQueue,
     openPlayer, playerOpenedByKeyRef, hasSearchPage, searchSummon, searchFocus, changeSearchQuery,
     confirmSearch, dismissSearch,
@@ -624,13 +624,14 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
         autoSync={preferences.ui.autoSyncLyrics}
         globalOffsetMs={preferences.ui.lyricsOffsetMs}
         animateSwirl={preferences.ui.animateSwirl}
+        queueOpen={isPlayerView && sidebarView !== null}
         skipDirection={skipDirection}
         openedByKey={playerOpenedByKeyRef}
         canGoBack={canGoBack}
         canGoForward={canGoForward}
         onNavigate={navigate}
         onExit={closeCurrentScreen}
-        onSelectView={changeScreen}
+        onSelectView={selectPlayerView}
       />
 
       <TrackColumnsContext.Provider value={trackColumns}>
@@ -753,14 +754,15 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
           <PlaylistView
             key={selectedPlaylist.id}
             playlist={selectedPlaylist}
+            emptyMessage={!mix && !selectedPlaylist.provider ? "Add songs from their library options to start this playlist." : undefined}
             artworkTracks={baseCollectionTracks}
             headerArtwork={mix?.imageUrl ? <AlbumArtwork src={mix.imageUrl} title={mix.title} /> : undefined}
             headerContent={mix && (mixError ? (
-              <p className="entityStatus" role="alert">
+              <p className="entityStatus uiMessage" role="alert">
                 Could not load this mix. <button type="button" className="entityLink" onClick={retryMix}>Retry</button>
               </p>
             ) : !mixTracks?.length && (
-              <p className="entityStatus" role="status">{mixConnected === false ? "Reconnect this music service to load the mix."
+              <p className="entityStatus uiMessage" role="status">{mixConnected === false ? "Reconnect this music service to load the mix."
                 : mixTracks ? "No playable songs are available yet." : "Loading songs…"}</p>
             ))}
             summary={mix && !mixTracks ? null : undefined}
@@ -787,7 +789,7 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
           />
         ) : playlistPending ? (
           <div className="libraryView smoothScroll" ref={registerScrollElement}>
-            <p className="playlistPending" role="status">
+            <p className="playlistPending uiMessage" role="status">
               {localOnly && serverConnectionInfo?.server
                 ? `This playlist opens once ${serverConnectionInfo.server.name} reconnects.`
                 : "Loading playlist…"}
@@ -797,6 +799,7 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
           <LibraryView
             key={`library:${librarySection}`}
             {...collectionViewProps}
+            loading={library.isRestoring}
             playlistStatsTracks={servicePlaylistStore.statsTracks}
             listeningEntries={listeningHistory.entries}
             section={librarySection}
@@ -850,7 +853,7 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
         direction={skipDirection}
       />
 
-      {/* Over the player, the queue is a page of its own that pushes the player aside. */}
+      {/* The player keeps its own queue open beside the cover. */}
       {isPlayerView && <BigscreenQueue
         open={sidebarView !== null}
         currentEntry={queue.currentEntry}
