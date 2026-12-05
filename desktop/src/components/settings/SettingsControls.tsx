@@ -1,7 +1,8 @@
 import { useFadeOutOnUnmount } from "../../hooks/useFadeOutOnUnmount";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useEscapeToClose } from "../../hooks/useEscapeToClose";
+import { IconButton } from "../../design-system/IconButton";
 
 /**
  * One setting: its name on the left, its control on the right. `hint` is a short status shown
@@ -11,7 +12,9 @@ export function SettingRow({ label, hint, help, children }: { label: string; hin
   const hintId = useId();
   return <div className="settingRow">
     <div className="settingRowText">
-      <span className="settingRowLabel">{label}{help && <Help topic={label}>{help}</Help>}</span>
+      <span className="settingRowLabel">
+        <span>{label}</span>{help && <Help topic={label}>{help}</Help>}
+      </span>
       {hint && <span className="settingRowHint" id={hintId}>{hint}</span>}
     </div>
     <div className="settingRowControl" aria-describedby={hint ? hintId : undefined}>{children}</div>
@@ -19,21 +22,22 @@ export function SettingRow({ label, hint, help, children }: { label: string; hin
 }
 
 /**
- * A question mark beside a heading, shown while the heading is hovered or the mark has focus.
- * Clicking it opens what the heading means, in the app's glass, beside the mark.
+ * A question mark beside a setting or heading opens its explanation.
  */
 export function Help({ topic, children }: { topic: string; children: ReactNode }) {
+  const id = useId();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const instant = useRef(false);
   return <>
-    <button ref={button} type="button" className="settingsHelp" aria-label={`About ${topic}`} aria-haspopup="dialog" aria-expanded={open}
+    <button ref={button} type="button" className="settingsHelp" aria-label={`About ${topic}`} aria-haspopup="dialog"
+      aria-expanded={open} aria-controls={open ? id : undefined}
       onClick={event => { event.stopPropagation(); instant.current = event.detail === 0; setOpen(current => !current); }}>?</button>
-    {open && <HelpPopover anchor={button} topic={topic} instant={instant.current} onClose={() => { setOpen(false); button.current?.focus(); }}>{children}</HelpPopover>}
+    {open && <HelpPopover id={id} anchor={button} topic={topic} instant={instant.current} onClose={() => { setOpen(false); button.current?.focus(); }}>{children}</HelpPopover>}
   </>;
 }
 
-function HelpPopover({ anchor, topic, instant, onClose, children }: { anchor: RefObject<HTMLButtonElement | null>; topic: string; instant: boolean; onClose: () => void; children: ReactNode }) {
+function HelpPopover({ id, anchor, topic, instant, onClose, children }: { id: string; anchor: RefObject<HTMLButtonElement | null>; topic: string; instant: boolean; onClose: () => void; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
   useFadeOutOnUnmount(panel);
   useEscapeToClose(true, onClose);
@@ -57,13 +61,19 @@ function HelpPopover({ anchor, topic, instant, onClose, children }: { anchor: Re
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [anchor]);
-  useEffect(() => { panel.current?.focus(); }, []);
+  const positioned = position !== null;
+  useLayoutEffect(() => {
+    if (positioned) panel.current?.focus();
+  }, [positioned]);
   return createPortal(
     <div className="settingsHelpBackdrop" onClick={onClose}>
-      <div ref={panel} className="settingsHelpPanel uiMenu" role="dialog" aria-label={topic} tabIndex={-1} data-instant={instant || undefined}
+      <div ref={panel} id={id} className="settingsHelpPanel uiMenu" role="dialog" aria-label={topic} tabIndex={-1} data-instant={instant || undefined}
         style={{ left: position?.left ?? 0, top: position?.top ?? 0, transformOrigin: position?.origin, visibility: position ? "visible" : "hidden" }}
         onClick={event => event.stopPropagation()}>
-        <strong>{topic}</strong>
+        <header>
+          <strong>{topic}</strong>
+          <IconButton icon="/x.svg" label="Close help" onClick={onClose} />
+        </header>
         <div className="settingsHelpText">{children}</div>
       </div>
     </div>,

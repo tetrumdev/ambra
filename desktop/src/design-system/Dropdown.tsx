@@ -1,6 +1,7 @@
 import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useEscapeToClose } from "../hooks/useEscapeToClose";
+import { moveTabFocus } from "../utils/keyboard";
 import { DropdownChevron } from "./DropdownChevron";
 import "./controls.css";
 
@@ -113,6 +114,7 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
       onKeyDown={event => {
         if (expanded && event.key === "Tab") {
           close();
+          moveTabFocus(event.nativeEvent, trigger.current);
           return;
         }
         const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";

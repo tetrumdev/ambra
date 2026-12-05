@@ -171,8 +171,8 @@ function AlbumView({
             <AlbumArtistLinks album={album} tracks={catalogTracks ?? saved} onOpenEntity={props.onOpenEntity} />
             {album.releaseDate ? ` · ${album.releaseDate.slice(0, 4)}` : ""}
             {streamed && <>
-              <button type="button" className="entityBylineAction" onClick={() => setDialog("credits")}>Credits</button>
-              <button type="button" className="entityBylineAction" onClick={() => setDialog("versions")}>Versions</button>
+              <button type="button" className="entityBylineAction" aria-haspopup="dialog" onClick={() => setDialog("credits")}>Credits</button>
+              <button type="button" className="entityBylineAction" aria-haspopup="dialog" onClick={() => setDialog("versions")}>Versions</button>
               <button type="button" className="entityBylineAction" aria-haspopup="dialog" onClick={() => setDialog("about")}>About</button>
             </>}
           </p>
@@ -196,12 +196,12 @@ function AlbumView({
             </nav>
           )}
           {loading && (
-            <p className="entityStatus" role="status">
+            <p className="entityStatus uiMessage" role="status">
               Loading tracks…
             </p>
           )}
           {error && (
-            <p className="entityStatus" role="alert">
+            <p className="entityStatus uiMessage" role="alert">
               {error}{" "}
               <button
                 type="button"
@@ -213,7 +213,7 @@ function AlbumView({
             </p>
           )}
           {!loading && !error && !tracks.length && (
-            <p className="entityStatus">
+            <p className="entityStatus uiMessage">
               {entire
                 ? "No tracks available."
                 : "No saved songs from this album."}

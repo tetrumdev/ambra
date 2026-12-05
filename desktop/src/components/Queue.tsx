@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { QueueEntry, QueueHistoryEntry, QueueId, Track } from "../types/music";
 import { useRangeSelection } from "../hooks/useRangeSelection";
 import { useOptimisticOrder, useTrackReorder } from "../hooks/useTrackReorder";
@@ -68,8 +69,7 @@ function queueEntries(entries: QueueEntry[]): DisplayEntry[] {
 
 const entryId = (entry: DisplayEntry) => entry.id;
 
-/** The whole queue as one track list: the player's queue panel (BigscreenQueue in App). */
-export function Queue(props: QueueProps) {
+function Queue({ open, ...props }: QueueProps & { open: boolean }) {
   const connectedServices = useServiceAvailability();
   const current = useMemo<DisplayEntry | undefined>(() => props.currentEntry ? {
     id: `current:${props.currentEntry.track.globalId}`, track: props.currentEntry.track, queueId: props.currentEntry.queueId, current: true,
@@ -105,6 +105,7 @@ export function Queue(props: QueueProps) {
   const selectableIds = useMemo(() => [...history, ...upcoming].filter(entry => isTrackAvailable(entry.track, connectedServices)).map(entry => entry.id), [history, upcoming, connectedServices]);
   const selection = useRangeSelection(selectableIds);
   const [menu, setMenu] = useState<{ kind: MenuKind; entry: DisplayEntry; x: number; y: number; flipY: number } | null>(null);
+  useEffect(() => { if (!open) setMenu(null); }, [open]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const currentRef = useRef<HTMLElement>(null);
   const tailRef = useRef<HTMLDivElement>(null);
@@ -227,7 +228,7 @@ export function Queue(props: QueueProps) {
 
   return (
     <PerfProfiler id="queue">
-      {menu && <TrackCollectionMenu key={`${menu.entry.id}:${menu.kind}`} trackId={menu.entry.track.globalId} onClose={() => setMenu(null)}
+      {open && menu && createPortal(<TrackCollectionMenu key={`${menu.entry.id}:${menu.kind}`} trackId={menu.entry.track.globalId} onClose={() => setMenu(null)}
         playlistOptions={menu.kind === "collection" ? props.playlistOptions : undefined}
         xPos={menu.x} yPos={menu.y} flipY={menu.flipY} actions={menu.kind === "playback" ? [
           { label: "Play from here", icon: "/skip.svg", onSelect: () => playEntry(menu.entry) },
@@ -237,31 +238,27 @@ export function Queue(props: QueueProps) {
           ...(props.addToLibrary && menu.entry.track.provider !== "local" && !props.savedTrackIds?.has(menu.entry.track.globalId)
             ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => props.addToLibrary!(menu.entry.track) }] : []),
           { label: "Credits", icon: "/credits.svg", onSelect: () => showTrackCredits(menu.entry.track) },
-        ]} />}
-      {selection.isSelecting && (
-        <div className="selectionActionMenu" role="group" aria-label="Selected queue entries">
-          <button type="button" className="selectionRemoveAction" disabled={!selection.selectedIds.size}
-            onClick={() => removeEntries([...history, ...upcoming].filter(entry => selection.selectedIds.has(entry.id)))}>Remove</button>
-          <button type="button" onClick={selection.clear}>Cancel</button>
-        </div>
-      )}
+        ]} />, document.body)}
       <div className="queueView">
         <header className="libraryHeader queueHeader">
-          <h1 className="libraryTitle">Queue</h1>
-          <div className="libraryInfo">
+          <h1 id="bigscreenQueueTitle" className="libraryTitle uiPageTitle">Queue</h1>
+          {selection.isSelecting ? <div className="selectionActionMenu" role="group" aria-label="Selected queue entries">
+            <button type="button" className="selectionRemoveAction" disabled={!selection.selectedIds.size}
+              onClick={() => removeEntries([...history, ...upcoming].filter(entry => selection.selectedIds.has(entry.id)))}>Remove</button>
+            <button type="button" onClick={selection.clear}>Cancel</button>
+          </div> : <div className="libraryInfo">
             <span>{upcoming.length ? `${upcoming.length} ${upcoming.length === 1 ? "song" : "songs"} up next` : "Nothing up next"}</span>
             {upcoming.length > 0 && <><span className="separator">•</span><span>{formatTotalDuration(duration)}</span>
               <span className="separator">•</span>
               <button type="button" className="queueTextButton" onClick={() => removeEntries(upcoming)}>Clear</button></>}
-          </div>
+          </div>}
         </header>
-        {/* The column header stands above the list rather than stuck inside it, so nothing scrolls
-            under it and the panel's one blur shows through everywhere (Queue.css). */}
+        {/* Keep the column labels visible above the scrolling rows. */}
         <div id="queueList" className="libraryView" data-selecting={selection.isSelecting ? "true" : undefined}>
           {(history.length > 0 || current || upcoming.length > 0) && <TrackColumnHeader headerRef={columnHeaderRef} />}
           <div className="queueScroll smoothScroll" ref={scrollRef} onScroll={trackScrollPosition}>
           {history.length > 0 && <div className="queueHistoryBar">
-            <button type="button" className="queueSectionTitle queueHistoryToggle" aria-expanded={historyShown}
+            <button type="button" className="queueSectionTitle queueHistoryToggle uiSectionLabel" aria-expanded={historyShown}
               aria-controls="queueHistory" onClick={toggleHistory}>
               <DropdownChevron />Played ({history.length})
             </button>
@@ -274,16 +271,16 @@ export function Queue(props: QueueProps) {
           </section>
           <div className="queueTail" ref={tailRef}>
             <section id="currentQueueTrack" className="queueSection" aria-label="Now playing" ref={currentRef} hidden={!current}>
-              <h2 className="queueSectionTitle">Now Playing</h2>
+              <h2 className="queueSectionTitle uiSectionLabel">Now Playing</h2>
               {current && <QueueRow entry={current} index={0} {...rowProps} selected={selection.selectedIds.has(current.id)}
                 menuOpen={menu?.entry.id === current.id} />}
             </section>
             <section id="upcomingQueueTracks" className="queueSection" aria-label="Upcoming tracks" hidden={!upcoming.length}>
-              <h2 className="queueSectionTitle">Up Next</h2>
+              <h2 className="queueSectionTitle uiSectionLabel">Up Next</h2>
               <QueueRows entries={upcoming} label="Upcoming queue" {...rowProps} onPointerDown={onUpcomingPointerDown}
                 draggedId={draggedTrackId} />
             </section>
-            {!history.length && !current && !upcoming.length && <p className="queueEmpty">Queue is empty</p>}
+            {!history.length && !current && !upcoming.length && <p className="queueEmpty uiMessage">Queue is empty</p>}
           </div>
           </div>
         </div>
@@ -390,7 +387,7 @@ function QueueRows({ entries, label, draggedId, ...props }: RowProps & {
   const rowsRef = useRef<HTMLDivElement>(null);
   const virtual = useVirtualWindow({
     count: entries.length, enabled: entries.length > 120, probeRef: rowsRef, probeIsContainer: true,
-    fallback: { rowHeight: 76 }, cacheKey: label, overscanRows: 10,
+    fallback: { rowHeight: 64 }, cacheKey: label, overscanRows: 10,
     pinnedIndex: draggedId ? entries.findIndex(entry => entry.id === draggedId) : null,
   });
   return (
@@ -470,27 +467,27 @@ const QueueRow = memo(function QueueRow({ entry, index, selecting: selectionActi
 });
 
 /**
- * The queue over the player, sliding in from the right (Queue.css). It holds its list once
- * opened, so closing slides the same rows back out.
+ * Keep the queue's rows mounted through the exit so the panel can reverse mid-transition.
  */
 export function BigscreenQueue({ open, ...props }: QueueProps & { open: boolean }) {
   const [retained, setRetained] = useState(open);
   if (open && !retained) setRetained(true);
   const instant = reducedMotion() || lowGraphics();
-  const slideDuration = expressiveMotion() ? motion.smooth.duration : motion.enter.duration;
+  const duration = expressiveMotion() ? motion.smooth.duration : motion.enter.duration;
   useEffect(() => {
     if (open || !retained) return;
     if (instant) { setRetained(false); return; }
     // A toggle before the next paint may leave no transition to end.
-    const timer = setTimeout(() => setRetained(false), slideDuration + 50);
+    const timer = setTimeout(() => setRetained(false), duration + 50);
     return () => clearTimeout(timer);
-  }, [open, retained, instant, slideDuration]);
-  const settle = (event: React.TransitionEvent<HTMLDivElement>) => {
-    if (!open && event.target === event.currentTarget && event.propertyName === "translate") setRetained(false);
+  }, [open, retained, instant, duration]);
+  const settle = (event: React.TransitionEvent<HTMLElement>) => {
+    if (!open && event.target === event.currentTarget && event.propertyName === "opacity") setRetained(false);
   };
   return (
-    <div className="bigscreenQueue" data-open={open || undefined} inert={!open} aria-hidden={!open} onTransitionEnd={settle}>
-      {(open || (retained && !instant)) && <Queue {...props} />}
-    </div>
+    <aside id="bigscreenQueue" className="bigscreenQueue" aria-labelledby="bigscreenQueueTitle"
+      data-open={open || undefined} inert={!open} aria-hidden={!open} onTransitionEnd={settle}>
+      {(open || (retained && !instant)) && <Queue {...props} open={open} />}
+    </aside>
   );
 }

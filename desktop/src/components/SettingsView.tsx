@@ -70,7 +70,7 @@ function PreferredServiceSetting() {
     ...(["qobuz", "tidal", "spotify"] as const).map(value => ({ value, label: musicProviderName(value) })),
   ];
   return <div className="settingsGroup">
-    <h2>Search</h2>
+    <h2 className="uiSectionLabel">Search</h2>
     <SettingRow label="Preferred service" help="Shown when several services have a song or album in the same quality. Songs and their albums always come from the same service.">
       <Segmented label="Preferred service" value={service} options={options} onChange={setPreferredService} />
     </SettingRow>
@@ -124,9 +124,9 @@ export function SettingsView({
     {audio.error && <p className="settingsError" role="alert">{audio.error}</p>}
 
     <section id="settings-panel-general" role="region" aria-labelledby="settings-tab-general" hidden={tab !== "general"}>
-      <header className="settingsPageHeader"><h1 className="settingsTitle">General</h1></header>
+      <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">General</h1></header>
       <div className="settingsGroup">
-        <h2>Sound</h2>
+        <h2 className="uiSectionLabel">Sound</h2>
         <SettingRow label="Volume normalization" hint={audio.native ? undefined : DESKTOP_ONLY}
           help="Evens out loudness between songs with one fixed gain per song or album. Dynamics are untouched: nothing is compressed or limited.">
           {/* Album keeps each album's own balance, so it is where normalization starts. */}
@@ -160,7 +160,7 @@ export function SettingsView({
         </SettingRow>}
       </div>
       <div className="settingsGroup">
-        <h2>Appearance</h2>
+        <h2 className="uiSectionLabel">Appearance</h2>
         <SettingRow label="Simplified animations" hint={reduceMotion ? "Paused while Reduce motion is on" : undefined}
           help="Use shorter transitions and fewer animations for page entrances, lists, and playback.">
           <Toggle label="Simplified animations" checked={simplifiedAnimations} disabled={reduceMotion}
@@ -168,13 +168,13 @@ export function SettingsView({
         </SettingRow>
       </div>
       <div className="settingsGroup">
-        <h2>Song controls</h2>
-        <SettingRow label="Combined song menu" help="Right-click a song to open its menu instantly. Double-click to play it. A single left-click does nothing.">
+        <h2 className="uiSectionLabel">Song controls</h2>
+        <SettingRow label="Combined song menu" help="Right-click a song to open its menu. Double-click the song or click its play button once to play it.">
           <Toggle label="Combined song menu" checked={songContextMenu} onChange={songContextMenu => onPreferencesChange({ songContextMenu })} />
         </SettingRow>
       </div>
       <div className="settingsGroup">
-        <h2>Library stats</h2>
+        <h2 className="uiSectionLabel">Library stats</h2>
         {(["qobuz", "tidal", "spotify"] as const).map(provider => {
           const label = `Include ${musicProviderName(provider)} playlists`;
           return <SettingRow key={provider} label={label} help="Include artists and albums from these playlists in My Library.">
@@ -187,9 +187,9 @@ export function SettingsView({
     </section>
 
     <section id="settings-panel-appearance" role="region" aria-labelledby="settings-tab-appearance" hidden={tab !== "appearance"}>
-      <header className="settingsPageHeader"><h1 className="settingsTitle">Appearance</h1></header>
+      <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Appearance</h1></header>
       <div className="settingsGroup">
-        <h2>Player</h2>
+        <h2 className="uiSectionLabel">Player</h2>
         <SettingRow label="Song specs" help="The song's format and bitrate, under the progress bar.">
           <Toggle label="Show song specs" checked={showAudioQuality} onChange={showAudioQuality => onPreferencesChange({ showAudioQuality })} />
         </SettingRow>
@@ -203,7 +203,7 @@ export function SettingsView({
     </section>
 
     <section id="settings-panel-lyrics" role="region" aria-labelledby="settings-tab-lyrics" hidden={tab !== "lyrics"}>
-      <header className="settingsPageHeader"><h1 className="settingsTitle">Lyrics</h1></header>
+      <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Lyrics</h1></header>
       <div className="settingsGroup">
         <SettingRow label="Lyric motion" help="Default follows Reduce motion. Full animates lyrics even with it on; Reduced keeps them still.">
           <Segmented label="Lyric motion" value={lyricMotion} onChange={lyricMotion => onPreferencesChange({ lyricMotion })}
@@ -235,11 +235,11 @@ export function SettingsView({
 
     <section id="settings-panel-outputs" role="region" aria-labelledby="settings-tab-outputs" hidden={tab !== "outputs"}>
       <header className="settingsPageHeader">
-        <h1 className="settingsTitle">Outputs</h1>
+        <h1 className="settingsTitle uiPageTitle">Outputs</h1>
         <button type="button" className="uiButton" onClick={() => void audio.refresh()} disabled={audio.loading || audio.saving}>Refresh</button>
       </header>
       <div className="settingsGroup">
-        <h2>{serverConnection?.clientName ?? "This computer"}</h2>
+        <h2 className="uiSectionLabel">{serverConnection?.clientName ?? "This computer"}</h2>
         {!audio.native && <p className="settingsMuted">Choosing devices needs the desktop app.</p>}
         {audio.loading ? <p className="settingsMuted" role="status">Loading outputs…</p> : <div className="settingsOutputs">
           {enabledOutputsFirst(audio.settings.outputs).filter(output => output.id === "" || audio.devices.some(device => device.id === output.id)).map(output => <LocalOutputCard key={output.id} output={output}
@@ -272,7 +272,7 @@ export function SettingsView({
     </section>
 
     <section id="settings-panel-about" role="region" aria-labelledby="settings-tab-about" hidden={tab !== "about"}>
-      <header className="settingsPageHeader"><h1 className="settingsTitle">About</h1></header>
+      <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">About</h1></header>
       <UpdateSettings />
     </section>
   </div>;
@@ -377,7 +377,7 @@ function UpdateSettings() {
     : update.status === "error" ? update.message
     : null;
   return <div className="settingsGroup">
-    <h2>Updates</h2>
+    <h2 className="uiSectionLabel">Updates</h2>
     <SettingRow label={version ? `AMBRA ${version}` : "AMBRA"} hint={status}>
       {update.status === "available"
         ? <button type="button" className="uiButton uiButtonPrimary" onClick={() => void installUpdate()}>Update and restart</button>
@@ -427,7 +427,7 @@ function RemoteEndpointOutputs({ endpoint }: { endpoint: RemoteEndpoint }) {
     return made;
   };
   return <div className="settingsGroup">
-    <h2>{endpoint.name}</h2>
+    <h2 className="uiSectionLabel">{endpoint.name}</h2>
     {error && <p className="settingsError" role="alert">{error}</p>}
     {outputs === null && !error && <p className="settingsMuted" role="status">Loading outputs…</p>}
     {outputs !== null && <div className="settingsOutputs">

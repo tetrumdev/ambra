@@ -44,43 +44,42 @@ export function isTypingTarget(target: EventTarget | null) {
 }
 
 export const SIDEBAR_ROOT = "#sidebarMain, .settingsSidebar";
-const SIDEBAR_CONTROLS = `:is(${SIDEBAR_ROOT}) :is(button, summary)`;
-const TEXT_FIELDS = "input, textarea, [contenteditable='true']";
+const TAB_STOPS = "button, summary, a[href], input, textarea, select, [contenteditable='true'], [tabindex]";
 const HIDDEN_TAB_STOPS = "[hidden], [inert], dialog:not([open]), details:not([open]) > :not(summary)";
+const ACTIVATABLE = "button, summary, a[href], input[type='checkbox'], input[type='radio'], [role='button']";
 
 export function acceptsPlayPauseShortcut(event: KeyboardEvent) {
   const target = event.target;
-  const activatesSidebar = (event.key === " " || event.key === "Enter")
+  const activatesControl = (event.key === " " || event.key === "Enter")
     && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
-    && target instanceof Element && target.closest(SIDEBAR_CONTROLS);
-  return !activatesSidebar && !isTypingTarget(target);
+    && target instanceof Element && target.closest(ACTIVATABLE);
+  return !activatesControl && !isTypingTarget(target);
 }
 
 /**
- * Tab moves between text fields and sidebar controls. Within a dialog it stays among the
- * dialog's fields, wrapping around.
+ * Keep Tab inside the desktop app and give every platform the same stops. Menus with
+ * their own Tab dismissal take the key themselves.
  */
-export function moveTabFocus(event: KeyboardEvent) {
-  if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey) return;
+export function moveTabFocus(event: KeyboardEvent, from: EventTarget | null = event.target) {
+  if (event.key !== "Tab" || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (!(from instanceof Element)) return;
+  document.documentElement.setAttribute("data-keyboard-nav", "");
+  if (from.closest(".dropdownMenu, .columnPickerMenu, #trackPlaybackMenu")) return;
+
   blockBrowserDefault(event);
-  const current = event.target;
-  if (!(current instanceof HTMLElement) || current.matches("select")) return;
-  const dialog = current.closest("[role='dialog'], dialog");
-  const typing = isTypingTarget(current);
-  if (!typing && current !== document.body && (dialog || !current.matches(SIDEBAR_CONTROLS))) return;
-  const selector = dialog ? TEXT_FIELDS : `${TEXT_FIELDS}, ${SIDEBAR_CONTROLS}`;
-  const stops = Array.from((dialog ?? document).querySelectorAll<HTMLElement>(selector)).filter(control =>
-    (isTypingTarget(control) || control.matches(SIDEBAR_CONTROLS))
-    && !control.matches(":disabled, [readonly], [tabindex='-1']")
+  const scope = from.closest(".uiMenuPopup, [role='dialog'], dialog")
+    ?? document.querySelector("dialog:modal") ?? document;
+  const stops = Array.from(scope.querySelectorAll<HTMLElement | SVGElement>(TAB_STOPS)).filter(control =>
+    (control.tabIndex >= 0 || control.matches("summary:not([tabindex]), [contenteditable='true']:not([tabindex])"))
+    && !control.matches(":disabled, [hidden], input[type='hidden']")
     && !control.closest(HIDDEN_TAB_STOPS) && control.getClientRects().length > 0
-    && getComputedStyle(control).visibility !== "hidden");
-  if (current === document.body && !stops.some(control => control.matches(SIDEBAR_CONTROLS))) return;
-  const index = stops.indexOf(current);
-  const next = index < 0 ? stops[event.shiftKey ? stops.length - 1 : 0]
-    : stops[(index + (event.shiftKey ? -1 : 1) + stops.length) % stops.length];
-  if (!next || next === current) return;
+    && !["hidden", "collapse"].includes(getComputedStyle(control).visibility));
+  const ordered = event.shiftKey ? stops.reverse() : stops;
+  const direction = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+  const next = ordered.find(control => from.compareDocumentPosition(control) & direction) ?? ordered[0];
+  if (!next || next === from) return;
   next.focus();
-  if (next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement) next.select();
+  if (isTypingTarget(next) && (next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement)) next.select();
 }
 
 /** The WebView's find-in-page, which Ambra's search replaces everywhere, development included. */
@@ -101,7 +100,7 @@ export function isBrowserShortcut(event: KeyPress) {
 }
 
 // Controls that use the arrow keys themselves: sliders, menus, lists and column resizing.
-const ARROW_KEY_OWNERS = "input[type='range'], [role='slider'], [role='menu'], [role='listbox'], [role='radiogroup'], [role='tablist'], select, .columnResizeHandle";
+const ARROW_KEY_OWNERS = "input[type='range'], [role='slider'], [role='separator'], [role='menu'], [role='listbox'], [role='radiogroup'], [role='tablist'], select, .columnResizeHandle";
 
 /**
  * Whether a single-key playback shortcut may act: nothing is being typed, nothing open such as a

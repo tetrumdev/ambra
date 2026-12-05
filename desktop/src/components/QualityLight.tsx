@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { AudioQuality, Track } from "../types/music";
 import { signalPathQuality } from "../utils/audioQuality";
 import { AudioControlsMenu } from "./AudioControlsMenu";
+import { IconButton } from "../design-system/IconButton";
 import "./QualityLight.css";
 
 type QualityLightProps = {
@@ -35,6 +36,7 @@ export function QualityLight({ track, audioQuality }: QualityLightProps) {
             <span className="qualityLightDot" aria-hidden="true" />
             <span className="qualityPanelTitle">{quality.label}</span>
             {quality.tier === "bitPerfect" && <span className="qualityPanelSubtitle">{quality.name}</span>}
+            <IconButton className="qualityPanelClose" icon="/x.svg" label="Close signal path" onClick={() => setOpen(false)} />
           </div>
           <dl className="qualityPanelRows">
             {quality.rows.map(row => (

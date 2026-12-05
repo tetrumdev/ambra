@@ -44,6 +44,6 @@ export function MusicDropZone({ onImport }: { onImport: (paths: string[]) => Pro
   }, [importPaths]);
 
   return <div className="musicDropZone" data-shown={over ? "true" : undefined} aria-hidden={!over}>
-    <div className="musicDropZoneBody">Drop to add to your library</div>
+    <div className="musicDropZoneBody uiFeedbackPill">Drop to add to your library</div>
   </div>;
 }

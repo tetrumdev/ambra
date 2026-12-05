@@ -51,7 +51,6 @@ type SidebarTracksProps = {
 
 type PlaybackSidebarProps = SidebarTracksProps & {
   view: PlaybackSidebarView;
-  /** Over the player, the panel floats as glass and leaves the lyrics to the stage. */
   preferredWidth: number | null;
   /** The width the user settled on, after a drag ends or a key resizes it. */
   onResize: (width: number) => void;
@@ -74,7 +73,7 @@ export function PlaybackSidebar({
       <header className="playbackSidebarHeader">
         <div className="playbackSidebarTabs" role="tablist" aria-label="Playback sidebar view">
           {views.map(({ id, label }) => (
-            <button key={id} type="button" role="tab" aria-selected={view === id} aria-controls="playbackSidebarPanel"
+            <button key={id} id={`playbackSidebarTab-${id}`} type="button" role="tab" aria-selected={view === id} aria-controls="playbackSidebarPanel"
               onClick={() => onChangeView(id)}>{label}</button>
           ))}
         </div>
@@ -83,7 +82,7 @@ export function PlaybackSidebar({
           <img className="closeBtn" src="/x.svg" alt="" />
         </button>
       </header>
-      <div className="playbackSidebarPanel" id="playbackSidebarPanel" role="tabpanel">
+      <div className="playbackSidebarPanel" id="playbackSidebarPanel" role="tabpanel" aria-labelledby={`playbackSidebarTab-${view}`}>
         {view === "lyrics" ? lyrics : <SidebarTracks {...tracks} />}
       </div>
     </aside>
@@ -349,7 +348,7 @@ function SidebarTracks({
 
       <div className="playbackSidebarScroll" ref={scroller} data-selecting={selection.isSelecting || undefined}>
         <>
-          {history.length > 0 && <div className="playbackSidebarHeading playbackSidebarHistoryBar">
+          {history.length > 0 && <div className="playbackSidebarHeading playbackSidebarHistoryBar uiSectionLabel">
             <button type="button" className="playbackSidebarHistoryToggle" aria-expanded={historyOpen}
               aria-controls="playbackSidebarHistory" onClick={toggleHistory}>
               <DropdownChevron />Played ({history.length})
@@ -358,21 +357,21 @@ function SidebarTracks({
             {historyOpen && queueHistory.length > 0 && <button type="button" className="playbackSidebarTextButton"
               onClick={() => removeEntries(queueHistory)}>Clear</button>}
           </div>}
-          {historyOpen && recentError && <p className="playbackSidebarMessage" role="alert">{recentError}</p>}
+          {historyOpen && recentError && <p className="playbackSidebarMessage uiMessage" role="alert">{recentError}</p>}
           {historyOpen && <SidebarRows id="playbackSidebarHistory" label="Played songs" entries={history} {...rowProps} />}
 
           <section className="playbackSidebarSection" ref={nowPlayingRef} aria-labelledby="playbackSidebarNowPlaying">
-            <h2 className="playbackSidebarHeading" id="playbackSidebarNowPlaying">Now Playing</h2>
+            <h2 className="playbackSidebarHeading uiSectionLabel" id="playbackSidebarNowPlaying">Now Playing</h2>
             {current
               ? <div className="playbackSidebarRows" role="list" aria-label="Now playing">
                   <SidebarRow entry={current} index={0} isPlaying={isPlaying} {...rowProps}
                     selected={false} menuOpen={menuId === current.id} dragging={false} />
                 </div>
-              : <p className="playbackSidebarMessage">Nothing is playing.</p>}
+              : <p className="playbackSidebarMessage uiMessage">Nothing is playing.</p>}
           </section>
 
           <section className="playbackSidebarSection" aria-labelledby="playbackSidebarUpNext">
-            <div className="playbackSidebarHeading">
+            <div className="playbackSidebarHeading uiSectionLabel">
               <h2 id="playbackSidebarUpNext">Up Next</h2>
               {upcoming.length > 0 && <>
                 <span className="playbackSidebarMeta">
@@ -383,7 +382,7 @@ function SidebarTracks({
             </div>
             {upcoming.length > 0
               ? <SidebarRows label="Upcoming songs" entries={upcoming} onPointerDown={onPointerDown} {...rowProps} />
-              : <p className="playbackSidebarMessage">Nothing up next.</p>}
+              : <p className="playbackSidebarMessage uiMessage">Nothing up next.</p>}
           </section>
         </>
       </div>

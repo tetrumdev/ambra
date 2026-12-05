@@ -42,9 +42,9 @@ export function LocalSettings({ onRescanLocalMusic }: Props) {
 
   return (
     <>
-      <header className="settingsPageHeader"><h1 className="settingsTitle">Local</h1></header>
+      <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Local</h1></header>
       <div className="settingsGroup">
-        <h2>Local music</h2>
+        <h2 className="uiSectionLabel">Local music</h2>
         <SettingRow label="Music folder" help="Files in Music/Ambra stay on this device and play without a server.">
           <button type="button" className="uiButton" onClick={() => void openImportFolder()} disabled={busy === "local"}>
             Open folder
