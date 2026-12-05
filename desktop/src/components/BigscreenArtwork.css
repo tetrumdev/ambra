@@ -12,7 +12,7 @@
     z-index: 6;
     visibility: hidden;
     /* Its size and place glide only when the layout switches (AlbumArtwork), never with a window resize. */
-    transition: opacity 400ms ease;
+    transition: opacity var(--motion-panel), translate var(--queue-translate-motion);
     --cover-pause-motion: 600ms cubic-bezier(0.2, 0.9, 0.25, 1.05);
 }
 
@@ -46,6 +46,9 @@
 /* An explicit 1 rather than `none`, so the step back starts from a number and glides. */
 #albumCover > * {
     scale: 1;
+}
+
+:root:not([data-graphics="low"], [data-reduce-motion]) #albumCover[data-active="true"] > * {
     /* Kept on their own compositor layers, so the step back neither repaints the masked glows each
        frame nor waits on promoting them, which stalled a pause's first frames. */
     will-change: scale;

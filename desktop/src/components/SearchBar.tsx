@@ -32,12 +32,9 @@ type SearchBarProps = {
   onProviderChange: (provider: SearchProvider) => void;
   onConfirm: () => void;
   focusRequest: SearchFocusRequest | null;
-  /**
-   * Away on pages without search: hidden at once when the page changes ("page"),
-   * fading when the listener dismisses a bar summoned there ("dismissed").
-   */
+  /** Hidden on pages without search unless the user summons it. */
   away?: "page" | "dismissed";
-  /** Summoned onto a page without search; it fades in. */
+  /** Summoned onto a page without search. */
   summoned?: boolean;
   /** Focus left the bar for somewhere else on the page. */
   onLeave?: () => void;
@@ -57,7 +54,6 @@ export function SearchBar({
 }: SearchBarProps) {
   const [searchExpanded, setSearchExpanded] = useState(Boolean(query));
   const input = useRef<HTMLInputElement>(null);
-  const inputControl = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<SearchFocusRequest["caret"] | null>(null);
 
   useEffect(() => {
@@ -83,8 +79,6 @@ export function SearchBar({
       focusPending();
       return;
     }
-    // The collapsed width is laid out first, so the bar widens the same way a click does.
-    void inputControl.current?.offsetWidth;
     setSearchExpanded(true);
   }, [focusRequest]);
 
@@ -107,7 +101,6 @@ export function SearchBar({
     >
       <div
         className="searchInputControl"
-        ref={inputControl}
         data-expanded={searchExpanded ? "true" : undefined}
       >
         {searchExpanded ? (

@@ -1,6 +1,6 @@
+import { useFadeOutOnUnmount } from "../../hooks/useFadeOutOnUnmount";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { useFadeOutOnUnmount } from "../../hooks/useFadeOutOnUnmount";
 import { useEscapeToClose } from "../../hooks/useEscapeToClose";
 
 /**
@@ -25,30 +25,33 @@ export function SettingRow({ label, hint, help, children }: { label: string; hin
 export function Help({ topic, children }: { topic: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const instant = useRef(false);
   return <>
     <button ref={button} type="button" className="settingsHelp" aria-label={`About ${topic}`} aria-haspopup="dialog" aria-expanded={open}
-      onClick={event => { event.stopPropagation(); setOpen(current => !current); }}>?</button>
-    {open && <HelpPopover anchor={button} topic={topic} onClose={() => { setOpen(false); button.current?.focus(); }}>{children}</HelpPopover>}
+      onClick={event => { event.stopPropagation(); instant.current = event.detail === 0; setOpen(current => !current); }}>?</button>
+    {open && <HelpPopover anchor={button} topic={topic} instant={instant.current} onClose={() => { setOpen(false); button.current?.focus(); }}>{children}</HelpPopover>}
   </>;
 }
 
-function HelpPopover({ anchor, topic, onClose, children }: { anchor: RefObject<HTMLButtonElement | null>; topic: string; onClose: () => void; children: ReactNode }) {
+function HelpPopover({ anchor, topic, instant, onClose, children }: { anchor: RefObject<HTMLButtonElement | null>; topic: string; instant: boolean; onClose: () => void; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
   useFadeOutOnUnmount(panel);
   useEscapeToClose(true, onClose);
-  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const [position, setPosition] = useState<{ left: number; top: number; origin: string } | null>(null);
   useLayoutEffect(() => {
     const mark = anchor.current;
     const element = panel.current;
     if (!mark || !element) return;
     const place = () => {
       const at = mark.getBoundingClientRect();
-      const size = element.getBoundingClientRect();
-      const left = Math.max(8, Math.min(at.left - 14, window.innerWidth - size.width - 8));
+      const { offsetWidth, offsetHeight } = element;
+      const left = Math.max(8, Math.min(at.left - 14, window.innerWidth - offsetWidth - 8));
       // Below the mark, or above it where the window ends first.
       const below = at.bottom + 8;
-      const top = below + size.height <= window.innerHeight - 8 ? below : Math.max(8, at.top - size.height - 8);
-      setPosition(current => current?.left === left && current.top === top ? current : { left, top });
+      const above = below + offsetHeight > window.innerHeight - 8;
+      const top = above ? Math.max(8, at.top - offsetHeight - 8) : below;
+      const origin = `${at.left + at.width / 2 - left}px ${above ? "bottom" : "top"}`;
+      setPosition(current => current?.left === left && current.top === top && current.origin === origin ? current : { left, top, origin });
     };
     place();
     window.addEventListener("resize", place);
@@ -57,8 +60,8 @@ function HelpPopover({ anchor, topic, onClose, children }: { anchor: RefObject<H
   useEffect(() => { panel.current?.focus(); }, []);
   return createPortal(
     <div className="settingsHelpBackdrop" onClick={onClose}>
-      <div ref={panel} className="settingsHelpPanel uiMenu" role="dialog" aria-label={topic} tabIndex={-1}
-        style={{ left: position?.left ?? 0, top: position?.top ?? 0, visibility: position ? "visible" : "hidden" }}
+      <div ref={panel} className="settingsHelpPanel uiMenu" role="dialog" aria-label={topic} tabIndex={-1} data-instant={instant || undefined}
+        style={{ left: position?.left ?? 0, top: position?.top ?? 0, transformOrigin: position?.origin, visibility: position ? "visible" : "hidden" }}
         onClick={event => event.stopPropagation()}>
         <strong>{topic}</strong>
         <div className="settingsHelpText">{children}</div>

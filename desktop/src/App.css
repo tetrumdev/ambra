@@ -206,13 +206,12 @@ button img {
 .devAudioControls,
 #extraCtrls #queueBtn {
     transition:
-        opacity 0.25s ease,
-        visibility 0.25s,
-        filter var(--motion-feedback);
+        opacity var(--motion-panel),
+        visibility var(--motion-panel-duration);
 }
 
 /* Opened from the keyboard, the player starts with these already hidden (App.tsx). */
-:root[data-bigscreen-snap] :is(
+:root:is([data-bigscreen-snap], [data-reduce-motion]) :is(
     .bigscreenClose,
     .bigscreenViewPicker,
     .volumeControlContainer,

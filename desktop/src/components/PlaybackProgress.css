@@ -74,13 +74,13 @@
 #progressBar::-webkit-slider-runnable-track {
     height: 6px;
     border-radius: var(--radius-pill);
-    transition: height var(--motion-snappy);
+    transition: scale var(--motion-feedback);
     /* The new song's bar over the last one's, which wipes off as a new song starts, its
        trailing edge fading rather than cut off. */
     background:
         /* A one-pixel soft edge: a hard stop lands on whole pixels, so a slowly playing bar
            stepped a pixel at a time; this shades the edge pixel by how far into it the bar is. */
-        linear-gradient(to right, var(--ink) calc(var(--progress) - 0.5px), transparent calc(var(--progress) + 0.5px)),
+        linear-gradient(to right, var(--ink) calc(var(--progress, 0%) - 0.5px), transparent calc(var(--progress, 0%) + 0.5px)),
         linear-gradient(
             to right,
             transparent var(--wipe-clear, 100%),
@@ -94,7 +94,8 @@
 
 /* Pressed or dragged, the bar swells under the pointer. */
 #progressBar:enabled:active::-webkit-slider-runnable-track {
-    height: 10px;
+    scale: 1 calc(10 / 6);
+    transition: scale var(--motion-press-down);
 }
 
 :root[data-reduce-motion] #progressBar::-webkit-slider-runnable-track {

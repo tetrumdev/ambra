@@ -98,12 +98,14 @@ export function holdSongForSkip(song: string | undefined) {
   };
 }
 
-/** Whether a skip is holding the song being left. */
-export const skipHeld = () => skipHold !== null;
+const subscribeSkipHold = (listener: () => void) => {
+  skipHoldListeners.add(listener);
+  return () => { skipHoldListeners.delete(listener); };
+};
 
 export function useLyricsHeldForSkip(song: string | undefined) {
   return useSyncExternalStore(
-    (listener) => { skipHoldListeners.add(listener); return () => { skipHoldListeners.delete(listener); }; },
+    subscribeSkipHold,
     () => song !== undefined && skipHold?.song === song,
   );
 }

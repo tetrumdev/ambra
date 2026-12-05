@@ -26,6 +26,14 @@
     padding-right: 14px;
 }
 
+:root:not([data-reduce-motion], [data-graphics="low"]) .updateNotice {
+    transition: opacity var(--motion-panel);
+
+    @starting-style {
+        opacity: 0;
+    }
+}
+
 .updateNoticeInstall {
     height: 28px;
     margin: 0;

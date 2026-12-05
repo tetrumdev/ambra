@@ -24,12 +24,17 @@
     visibility: hidden;
     opacity: 0;
     transition:
-        opacity 0.12s ease,
-        visibility 0s linear 0.12s;
+        opacity var(--motion-feedback),
+        visibility 0s linear var(--motion-feedback-duration);
 }
 
 .ambraTooltip[data-shown] {
     visibility: visible;
     opacity: 1;
-    transition: opacity 0.12s ease;
+    transition: opacity var(--motion-feedback);
+}
+
+.ambraTooltip[data-instant],
+:root:is([data-reduce-motion], [data-graphics="low"]) .ambraTooltip {
+    transition: none;
 }

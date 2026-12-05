@@ -15,6 +15,8 @@ import { TrackColumnHeader } from "./TrackColumnHeader";
 import { TrackExtraCells } from "./TrackExtraCells";
 import { PerfProfiler } from "./PerfProfiler";
 import { reducedMotion } from "../utils/reducedMotion";
+import { lowGraphics } from "../utils/graphicsTier";
+import { expressiveMotion, motion } from "../utils/motion";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { trackArtistNames } from "../utils/trackArtists";
 import { albumForTrack, type BrowseEntity } from "../utils/browse";
@@ -298,7 +300,6 @@ export function Queue(props: QueueProps) {
   );
 }
 
-const GLIDE = { duration: 340, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
 type Placed = { top: number; element: HTMLElement };
 
 /**
@@ -315,6 +316,11 @@ function useQueueMotion(scrollRef: React.RefObject<HTMLDivElement | null>, signa
   useLayoutEffect(() => {
     if (wasDragging.current && !draggedId) dragEnded.current = performance.now();
     wasDragging.current = !!draggedId;
+    if (reducedMotion() || lowGraphics()) {
+      placed.current = null;
+      shown.current = signature;
+      return;
+    }
     const scroller = scrollRef.current;
     if (!scroller) return;
     const origin = scroller.getBoundingClientRect().top - scroller.scrollTop;
@@ -327,29 +333,40 @@ function useQueueMotion(scrollRef: React.RefObject<HTMLDivElement | null>, signa
     const changed = shown.current !== signature;
     placed.current = now;
     shown.current = signature;
-    if (!before || !changed || draggedId || performance.now() - dragEnded.current < 500 || reducedMotion()) return;
+    if (!before || !changed || draggedId || performance.now() - dragEnded.current < 500) return;
+    const expressive = expressiveMotion();
+    const glide = expressive ? { duration: 340, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" } : motion.panel;
     const viewTop = scroller.scrollTop - 80;
     const viewBottom = scroller.scrollTop + scroller.clientHeight + 80;
     const seen = (top: number) => top > viewTop && top < viewBottom;
     for (const [id, { top, element }] of now) {
       const was = before.get(id);
       if (!was) {
-        if (seen(top)) element.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }], { ...GLIDE, delay: 80, fill: "backwards" });
+        if (seen(top)) {
+          if (expressive) element.animate(
+            [{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }],
+            { ...glide, delay: 80, fill: "backwards" },
+          );
+          else element.animate([{ opacity: 0.6 }, { opacity: 1 }], motion.feedback);
+        }
         continue;
       }
       const moved = was.top - top;
-      if (Math.abs(moved) > 0.5 && (seen(top) || seen(was.top))) element.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], GLIDE);
+      if (Math.abs(moved) > 0.5 && (seen(top) || seen(was.top))) element.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], glide);
     }
     for (const [id, { top, element }] of before) {
       if (now.has(id) || !seen(top)) continue;
       // The row React let go of, set back where it was for a moment to fade out.
       const ghost = document.createElement("div");
       ghost.className = "queueEntries queueGhost";
+      ghost.inert = true;
+      ghost.setAttribute("aria-hidden", "true");
       ghost.style.top = `${top}px`;
       element.dataset.queueGhost = "true";
       ghost.append(element);
       scroller.append(ghost);
-      ghost.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-14px) scale(0.98)" }], { ...GLIDE, duration: 260 }).finished
+      const end = expressive ? { opacity: 0, transform: "translateY(-14px) scale(0.98)" } : { opacity: 0 };
+      ghost.animate([{ opacity: 1 }, end], expressive ? { ...glide, duration: 260 } : motion.feedback).finished
         .catch(() => {}).finally(() => ghost.remove());
     }
   });
@@ -457,18 +474,23 @@ const QueueRow = memo(function QueueRow({ entry, index, selecting: selectionActi
  * opened, so closing slides the same rows back out.
  */
 export function BigscreenQueue({ open, ...props }: QueueProps & { open: boolean }) {
-  // "open" and "closed" slide; once a slide ends it settles ("shown", or unset), so lyrics
-  // mounted later for the next song don't replay it.
-  const [state, setState] = useState<"open" | "shown" | "closed" | undefined>(open ? "shown" : undefined);
-  if (open && state !== "open" && state !== "shown") setState("open");
-  else if (!open && (state === "open" || state === "shown")) setState("closed");
+  const [retained, setRetained] = useState(open);
+  if (open && !retained) setRetained(true);
+  const instant = reducedMotion() || lowGraphics();
+  const slideDuration = expressiveMotion() ? motion.smooth.duration : motion.enter.duration;
+  useEffect(() => {
+    if (open || !retained) return;
+    if (instant) { setRetained(false); return; }
+    // A toggle before the next paint may leave no transition to end.
+    const timer = setTimeout(() => setRetained(false), slideDuration + 50);
+    return () => clearTimeout(timer);
+  }, [open, retained, instant, slideDuration]);
   const settle = (event: React.TransitionEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget || event.propertyName !== "translate") return;
-    setState(current => current === "open" ? "shown" : current === "closed" ? undefined : current);
+    if (!open && event.target === event.currentTarget && event.propertyName === "translate") setRetained(false);
   };
   return (
-    <div className="bigscreenQueue" data-state={state} inert={!open} aria-hidden={!open} onTransitionEnd={settle}>
-      {state && <Queue {...props} />}
+    <div className="bigscreenQueue" data-open={open || undefined} inert={!open} aria-hidden={!open} onTransitionEnd={settle}>
+      {(open || (retained && !instant)) && <Queue {...props} />}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { expressiveMotion } from "../utils/motion";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { coreCommand, coreOutputs, coreView, coreViewAge, followCore, subscribeCore, type CoreOutput, type CoreView } from "../api/core";
 import { restoreGeneralOutputs } from "./useStages";
@@ -61,9 +62,9 @@ export function useCorePlayer(queue: QueueController): AudioPlayer {
   useEffect(followCore, []);
   const view = useSyncExternalStore(subscribeCore, coreView);
   const audio = useAudioSettings();
-  const [clock] = useState(createPlaybackClock);
   const [previousActivation, setPreviousActivation] = useState(0);
   const [nextActivation, setNextActivation] = useState(0);
+  const [clock] = useState(createPlaybackClock);
   const firstAudioRef = useRef<HTMLAudioElement>(null);
   const secondAudioRef = useRef<HTMLAudioElement>(null);
   const latestQueue = useRef(queue);
@@ -315,8 +316,10 @@ export function useCorePlayer(queue: QueueController): AudioPlayer {
         if (action) {
           event.preventDefault();
           if (event.repeat) return;
-          if (action === "next") setNextActivation(activation => activation + 1);
-          else setPreviousActivation(activation => activation + 1);
+          if (expressiveMotion()) {
+            const activate = action === "next" ? setNextActivation : setPreviousActivation;
+            activate(activation => activation + 1);
+          }
           transport.current.skip(action);
         }
       }
@@ -368,19 +371,19 @@ export function useCorePlayer(queue: QueueController): AudioPlayer {
     clock,
     duration,
     isPlaying: playingNow.current,
-    previousActivation,
-    nextActivation,
     playbackError: view?.error ?? null,
     isSessionRestored: view !== null,
     togglePlayback: async () => {
       await setPlaying(!playingNow.current);
     },
+    previousActivation,
+    nextActivation,
     previous: () => {
-      setPreviousActivation(activation => activation + 1);
+      if (expressiveMotion()) setPreviousActivation(activation => activation + 1);
       skip("previous");
     },
     next: () => {
-      setNextActivation(activation => activation + 1);
+      if (expressiveMotion()) setNextActivation(activation => activation + 1);
       skip("next");
     },
     seek: seekTo,
