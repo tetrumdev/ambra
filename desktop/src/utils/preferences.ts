@@ -11,6 +11,7 @@ import { readShortcutOverrides, type ShortcutOverrides } from "./shortcuts";
 export type AppScreen = "bigscreen" | "lyrics" | "home" | "library" | "search" | "settings";
 export type LyricMotion = "system" | "full" | "reduced";
 export type PlayerView = Extract<AppScreen, "bigscreen" | "lyrics">;
+export type PlaybackBarStyle = "default" | "simple";
 
 export function isPlayerScreen(screen: AppScreen): screen is PlayerView {
   return screen === "bigscreen" || screen === "lyrics";
@@ -41,6 +42,7 @@ export type AppPreferences = {
   ui: {
     screen: AppScreen;
     showAudioQuality: boolean;
+    playbackBarStyle: PlaybackBarStyle;
     songContextMenu: boolean;
     /** Instant transitions across the app; independent of the system's animation setting. */
     reduceMotion: boolean;
@@ -94,6 +96,7 @@ export const defaultPreferences: AppPreferences = {
   ui: {
     screen: "home",
     showAudioQuality: false,
+    playbackBarStyle: "default",
     songContextMenu: false,
     reduceMotion: false,
     simplifiedAnimations: false,
@@ -197,6 +200,7 @@ function migratePreferences(value: unknown): AppPreferences {
   const showAudioQuality = typeof ui.showAudioQuality === "boolean"
     ? ui.showAudioQuality
     : defaultPreferences.ui.showAudioQuality;
+  const playbackBarStyle = ui.playbackBarStyle === "simple" ? "simple" : defaultPreferences.ui.playbackBarStyle;
   const songContextMenu = ui.songContextMenu === true;
   const reduceMotion = typeof ui.reduceMotion === "boolean"
     ? ui.reduceMotion
@@ -263,7 +267,7 @@ function migratePreferences(value: unknown): AppPreferences {
     case 1:
       return {
         version: 4,
-        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
+        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, playbackBarStyle, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
         search: { ...defaultPreferences.search },
         playback: { ...defaultPreferences.playback },
       };
@@ -282,7 +286,7 @@ function migratePreferences(value: unknown): AppPreferences {
 
       return {
         version: 4,
-        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
+        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, playbackBarStyle, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
         search: { ...defaultPreferences.search },
         playback: { trackId, positionSeconds },
       };
@@ -307,6 +311,7 @@ function migratePreferences(value: unknown): AppPreferences {
         ui: {
           screen: screen === "search" && !query.trim() ? "library" : screen,
           showAudioQuality,
+          playbackBarStyle,
           songContextMenu,
           reduceMotion,
           simplifiedAnimations,
@@ -353,6 +358,7 @@ function migratePreferences(value: unknown): AppPreferences {
         ui: {
           screen: screen === "search" && !query.trim() ? "library" : screen,
           showAudioQuality,
+          playbackBarStyle,
           songContextMenu,
           reduceMotion,
           simplifiedAnimations,
