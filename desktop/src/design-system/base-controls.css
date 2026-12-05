@@ -1,7 +1,23 @@
-/* No focus rings anywhere, including WebKit's default one. */
-:focus,
-:focus-visible {
-    outline: none;
+/* Paint inside so the focus indicator survives clipping by lists, cards and chrome. */
+:where(button, a[href], input, textarea, select, summary, [tabindex], [contenteditable]):focus-visible,
+:where(:root[data-keyboard-nav]) [data-nav-cursor]:focus {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+}
+
+/* An outside indicator keeps clear of short text, the caret and small controls. */
+:is(a[href], input, textarea, select, .entityLink, .artistTextAction, .columnResizeHandle, .uiDialogClose):focus-visible {
+    outline-offset: 2px;
+}
+
+:where(.uiButtonPrimary, [role="switch"][aria-checked="true"]):focus-visible {
+    outline-color: var(--focus-edge);
+    outline-offset: -4px;
+}
+
+.settingsToggle:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
 }
 
 /* The root centres text; WebView2 (Windows) lets fields inherit that where WebKit doesn't,
@@ -9,6 +25,7 @@
 input,
 textarea {
     text-align: start;
+    caret-color: var(--ink);
 }
 
 .uiButton {

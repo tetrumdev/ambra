@@ -25,7 +25,7 @@
     width: fit-content;
     max-width: 100%;
     min-width: 0;
-    margin-bottom: 25px;
+    margin-bottom: var(--space-2);
 }
 
 .songMenuButton {
@@ -123,7 +123,8 @@
 
 #albumName,
 #artistName {
-    font-size: 0.8rem;
+    color: var(--ink-secondary);
+    font-size: var(--text-control);
 }
 
 #bottomInfoBar[data-variant="compact"] #albumName {
@@ -131,29 +132,37 @@
 }
 
 #bottomInfoBar[data-variant="compact"] #songInfo {
-    grid-column: 2;
+    grid-column: 1;
     grid-row: 1;
     align-self: center;
     min-width: 0;
+    margin-inline-start: calc(var(--compact-artwork-size) + var(--space-4));
 }
 
 #bottomInfoBar[data-variant="compact"] .songNameRow {
-    margin-bottom: 4px;
+    margin-bottom: 0;
 }
 
 #bottomInfoBar[data-variant="compact"] #songName {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: clip;
-    font-size: 1.45rem;
-    line-height: 1.25;
-    font-size: 1.1rem;
+    font-size: var(--text-body);
+    line-height: 1.3;
 }
 
 #bottomInfoBar[data-variant="compact"] #artistName {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: clip;
-    font-size: 0.8rem;
-    font-weight: 600;
+    color: var(--ink-secondary);
+    font-size: var(--text-control);
+}
+
+#bottomInfoBar[data-variant="compact"] #artistName .label {
+    display: none;
+}
+
+#bottomInfoBar[data-variant="compact"] #artistName .value {
+    font-weight: 400;
 }

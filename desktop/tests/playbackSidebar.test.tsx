@@ -295,6 +295,39 @@ test("the sidebar divider clamps drag and keyboard resizing and restores the cho
   }
 });
 
+test("Combined song menus preserve single-click playback from the full play button", async () => {
+  const { TrackList } = await import("../src/components/TrackList");
+  const { SongContextMenu } = await import("../src/utils/trackMenu");
+  const track = song("Combined play button");
+  const playTrack = mock(() => {});
+  const viewport = document.createElement("div");
+  document.body.append(viewport);
+  const root = createRoot(viewport);
+  const mouse = (target: Element, type: string, detail: number) => act(async () => {
+    target.dispatchEvent(new dom.MouseEvent(type, { detail, bubbles: true, cancelable: true }) as unknown as MouseEvent);
+  });
+
+  try {
+    await act(async () => root.render(<SongContextMenu.Provider value={true}>
+      <TrackList tracks={[track]} playTrack={playTrack} playStandalone={() => {}} addToQueue={() => {}} playNext={() => {}} />
+    </SongContextMenu.Provider>));
+    const button = viewport.querySelector(".trackPlayButton")!;
+    const title = viewport.querySelector(".trackName")!;
+    await mouse(title, "click", 1);
+    expect(playTrack).not.toHaveBeenCalled();
+    await mouse(button, "click", 1);
+    await mouse(button.querySelector("img")!, "click", 1);
+    expect(playTrack.mock.calls).toEqual([[track.globalId], [track.globalId]]);
+    await mouse(button, "dblclick", 2);
+    expect(playTrack).toHaveBeenCalledTimes(2);
+    await mouse(title, "dblclick", 2);
+    expect(playTrack).toHaveBeenCalledTimes(3);
+  } finally {
+    await act(async () => root.unmount());
+    viewport.remove();
+  }
+});
+
 test("Combined song menus open from the dots without starting playback", async () => {
   const { default: App } = await import("../src/App");
   const { AudioSettingsProvider } = await import("../src/hooks/AudioSettingsContext");
@@ -363,7 +396,7 @@ test("Combined song menus open from the dots without starting playback", async (
     await openPlaylist();
 
     const nestedTrigger = find(".trackCollectionMenuTrigger", row(second));
-    await mouse(find(".trackPlayButton", row(second)), "click", 1);
+    await mouse(find(".trackName", row(second)), "click", 1);
     expect(menu()).toBeNull();
     expect(loadPreferences().playback.trackId).toBe(first.globalId);
 

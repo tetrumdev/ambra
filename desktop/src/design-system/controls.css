@@ -43,6 +43,15 @@
     box-shadow: 0 0 7px rgb(255 255 255 / 0.3);
 }
 
+.uiSearch:has(input:focus-visible) {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+}
+
+.uiSearch input:focus-visible {
+    outline: none;
+}
+
 .uiSearch input::placeholder {
     color: var(--ink-secondary);
 }
@@ -63,6 +72,17 @@
 .uiMenuPopup {
     position: fixed;
     z-index: 20;
+}
+
+.uiFeedbackPill {
+    border: var(--border-width) solid var(--border-control);
+    border-radius: var(--radius-pill);
+    background: var(--glass-feedback);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-weight: var(--weight-medium);
 }
 
 :root:not([data-reduce-motion], [data-keyboard-nav], [data-graphics="low"]) .uiMenu:not([data-instant]) {
@@ -139,6 +159,7 @@
 
 .uiDialogClose {
     display: block;
+    min-height: var(--space-6);
     margin: 0 0 var(--space-4);
     padding: 0;
     border: 0;

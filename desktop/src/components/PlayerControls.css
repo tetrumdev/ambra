@@ -11,11 +11,8 @@
 }
 
 #bottomInfoBar[data-variant="compact"] #controls {
-    flex: 0 0 auto;
+    grid-column: 1;
     align-self: center;
-    justify-self: center;
-    align-items: center;
-    margin: 0;
 }
 
 #controls button {

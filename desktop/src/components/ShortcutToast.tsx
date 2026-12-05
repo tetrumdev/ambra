@@ -19,7 +19,7 @@ export function ShortcutToast() {
     return () => { window.removeEventListener("ambra:shortcut", show); clearTimeout(timer.current); };
   }, []);
   return <div className="shortcutToast" role="status" aria-live="polite">
-    {notice && <span className="shortcutToastBody" key={expressiveMotion() ? notice.sequence : undefined}>
+    {notice && <span className="shortcutToastBody uiFeedbackPill" key={expressiveMotion() ? notice.sequence : undefined}>
       <span key={notice.sequence} className="shortcutToastText">{notice.text}</span>
     </span>}
   </div>;

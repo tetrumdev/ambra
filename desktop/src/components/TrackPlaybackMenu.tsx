@@ -58,7 +58,11 @@ export function TrackPlaybackMenu({
           item?.focus({ preventScroll: true });
         }}
         onKeyDown={(event) => {
-          if (event.key === "Escape" || event.key === "Tab") { onClose(); return; }
+          if (event.key === "Escape" || event.key === "Tab") {
+            event.preventDefault();
+            onClose();
+            return;
+          }
           if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
           event.preventDefault();
           setKeyboardNavigation(true);

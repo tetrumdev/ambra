@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTrackColumns } from "../hooks/useTrackColumns";
 import { nextTrackSort, type TrackSort } from "../utils/trackCollectionOrder";
 import { isHideableColumn, isOptionalColumn, resizeColumnPair, trackColumns, type ColumnKey, type ColumnWidths } from "../utils/trackColumnWidths";
 import { MenuDotsIcon } from "./MenuDotsIcon";
-import { isUnmodifiedKey } from "../utils/keyboard";
+import { isUnmodifiedKey, moveTabFocus } from "../utils/keyboard";
 import "./TrackColumnHeader.css";
 
 type Props = {
@@ -186,6 +186,7 @@ function anchorPosition(button: HTMLElement) {
 
 /** Chooses every column but the song's name, for every song list. */
 function ColumnPicker() {
+  const id = useId();
   const { extra, setExtra, hidden, setHidden, excluded = [] } = useTrackColumns();
   const [position, setPosition] = useState<{ top: number; right: number } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -229,6 +230,12 @@ function ColumnPicker() {
 
   // Up and Down move between choices, as in a native menu.
   function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Tab") {
+      setPosition(null);
+      button.current?.focus();
+      moveTabFocus(event.nativeEvent, button.current);
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
     const items = [...event.currentTarget.querySelectorAll<HTMLElement>("[role='menuitemcheckbox']")];
@@ -238,11 +245,11 @@ function ColumnPicker() {
 
   return <div className="columnPicker">
     <button ref={button} type="button" className="columnPickerButton" aria-label="Choose columns" data-tooltip="Choose columns"
-      aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
+      aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={toggle}>
       <MenuDotsIcon />
     </button>
     {/* On the page itself: a scroller around the list would otherwise place this fixed menu relative to it. */}
-    {position && createPortal(<div ref={menu} className="columnPickerMenu uiMenu uiMenuPopup" role="menu" aria-label="Columns" onKeyDown={moveFocus}
+    {position && createPortal(<div ref={menu} id={id} className="columnPickerMenu uiMenu uiMenuPopup" role="menu" aria-label="Columns" onKeyDown={moveFocus}
       style={{ top: position.top, right: position.right }}>
       <span className="columnPickerHeading" aria-hidden="true">Show columns</span>
       {trackColumns.filter(column => column.key !== "track" && !excluded.includes(column.key)).map(column => {
@@ -252,7 +259,7 @@ function ColumnPicker() {
           if (isOptionalColumn(key)) setExtra(checked ? extra.filter(other => other !== key) : [...extra, key]);
           else if (isHideableColumn(key)) setHidden(checked ? [...hidden, key] : hidden.filter(other => other !== key));
         };
-        return <button key={key} type="button" role="menuitemcheckbox" aria-checked={checked} className="uiMenuOption"
+        return <button key={key} type="button" role="menuitemcheckbox" aria-checked={checked} className="uiMenuOption" tabIndex={-1}
           onClick={toggle}>
           <span className="uiMenuCheck" aria-hidden="true" />{column.label}
         </button>;

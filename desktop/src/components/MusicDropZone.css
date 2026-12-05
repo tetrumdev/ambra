@@ -1,7 +1,7 @@
 /* Covers the window while audio files are dragged over it, in the toast's glass (ShortcutToast.css). */
 .musicDropZone {
     position: fixed;
-    inset: 12px;
+    inset: var(--space-3);
     z-index: 70;
     display: grid;
     place-items: center;
@@ -18,13 +18,7 @@
 }
 
 .musicDropZoneBody {
-    padding: 12px 24px;
-    border: 1px solid var(--border-control);
-    border-radius: var(--radius-pill);
-    background: rgba(22, 22, 22, 0.6);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
-    color: var(--ink);
-    font: 500 1rem var(--font-sans);
+    padding: var(--space-3) var(--space-6);
+    font-size: var(--text-body);
 }
 

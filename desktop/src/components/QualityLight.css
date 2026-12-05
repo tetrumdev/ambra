@@ -73,6 +73,10 @@
     border-bottom: 1px solid var(--border-subtle);
 }
 
+.qualityPanelClose {
+    margin-inline-start: auto;
+}
+
 .qualityPanelTitle {
     font-size: var(--text-control);
     font-weight: 600;

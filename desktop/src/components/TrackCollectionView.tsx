@@ -80,6 +80,7 @@ export type TrackCollectionViewProps = TrackListProps & {
   headerContent?: ReactNode;
   headerArtwork?: ReactNode;
   content?: ReactNode;
+  emptyMessage?: string;
   /** After the tracks, such as an album's description. */
   footer?: ReactNode;
   /** One more item after the track count and length, such as an album's audio quality. */
@@ -106,6 +107,7 @@ export function TrackCollectionView({
   headerContent,
   headerArtwork,
   content,
+  emptyMessage,
   footer,
   showPlaybackActions = true,
   collapsibleHeader = false,
@@ -380,7 +382,7 @@ export function TrackCollectionView({
           <div className="libraryHeaderArtwork">{headerArtwork}</div>
         )}
         <div className={headerArtwork || collapsibleHeader ? "libraryHeaderBody" : undefined}>
-          <h1 className="libraryTitle">
+          <h1 className="libraryTitle uiPageTitle">
             {collapsibleHeader ? <span className="libraryTitleText">{title}</span> : title}
           </h1>
           {collapsibleHeader && showPlaybackActions && (
@@ -430,7 +432,9 @@ export function TrackCollectionView({
           </div>}
         </div>
       </div>
-      {content ?? <TrackList {...trackListProps} />}
+      {content ?? (isEmpty && emptyMessage
+        ? <p className="collectionEmpty uiMessage">{emptyMessage}</p>
+        : <TrackList {...trackListProps} />)}
       {footer}
     </div>
   );

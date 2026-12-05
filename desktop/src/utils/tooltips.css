@@ -1,5 +1,4 @@
-/* Same glass as the track menus (translucent #1d1d1d over a blur, var(--border-subtle)
-   hairline), at the size of a system tooltip. */
+/* The menu surface at the size of a system tooltip. */
 .ambraTooltip {
     position: fixed;
     top: 0;
@@ -9,13 +8,13 @@
     max-width: 240px;
     padding: 3px 7px;
     border: 1px solid var(--border-subtle);
-    border-radius: 6px;
-    color: #e6e6e6;
-    background: rgba(29, 29, 29, 0.8);
+    border-radius: var(--radius-xs);
+    color: var(--ink);
+    background: var(--glass-menu);
     backdrop-filter: var(--glass-blur);
     -webkit-backdrop-filter: var(--glass-blur);
     font-family: var(--font-sans);
-    font-size: 0.72rem;
+    font-size: var(--text-caption);
     line-height: 1.3;
     overflow-wrap: anywhere;
     pointer-events: none;

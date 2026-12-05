@@ -76,7 +76,7 @@ function HomeRow({
   return (
     <section className="homeSection" aria-label={title} aria-busy={loading || undefined}>
       <div className="homeSectionHeader">
-        <h2>{title}</h2>
+        <h2 className="uiSectionTitle">{title}</h2>
         {hasItems && (
           <div className="homeRowControls">
             {([-1, 1] as const).map((direction) => (
@@ -113,7 +113,7 @@ function HomeRow({
           {children}
         </ul>
       ) : (
-        <p className="homeEmpty" role="status">{empty}</p>
+        <p className="homeEmpty uiMessage" role="status">{empty}</p>
       )}
     </section>
   );
@@ -277,7 +277,7 @@ function ProviderHome({ provider, onOpenEntity }: {
           ))}
         </HomeRow>
       ))}
-      {error && <button className="homeRetry" type="button" onClick={retry}>Retry recommendations</button>}
+      {error && <button className="homeRetry uiButton" type="button" onClick={retry}>Retry recommendations</button>}
       {albums.length > 0 && (
         <HomeRow title={provider === "qobuz" ? "Release Watch" : "Recommended albums"} empty="" hasItems>
           {albums.map(album => (
@@ -314,7 +314,7 @@ export function HomeView({ registerScrollElement, onOpenEntity, selectedSource, 
   return (
     <div className="libraryView homeView smoothScroll" ref={registerScrollElement}>
       <header className="homeHeader">
-        <h1 className="libraryTitle">Home</h1>
+        <h1 className="libraryTitle uiPageTitle">Home</h1>
         <Dropdown label="Recommendation source" className="homeSource" value={source} onChange={onSelectSource}
           options={playlistSources.filter(value => value === "ambra" || connected?.[value])
             .map(value => ({ value, label: sourceNames[value] }))} />
@@ -354,7 +354,7 @@ function AmbraHome({ entries, tracks, playlists, error, onAction, onSelectPlayli
   return (
     <>
       {error && (
-        <p className="homeError" role="alert">
+        <p className="homeError uiMessage" role="alert">
           {error}
         </p>
       )}

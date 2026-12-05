@@ -146,19 +146,19 @@ export function ArtistView({ artist, ...props }: EntityViewProps<"artist"> & { a
     </p>}
     playbackActions={<button type="button" className="libraryShuffleBtn" disabled={!playable.length} onClick={() => props.onAction("queue", playable)}><img src="/add-to-queue.svg" alt="" /><span>ADD TO QUEUE</span></button>}
     content={<>
-      {profileLoading && <p className="artistStatus" role="status">Loading artist…</p>}
-      {profileError && <p className="artistStatus" role="alert">{profileError} <button type="button" className="entityLink" onClick={retryProfile}>Retry</button></p>}
-      {profile?.popularTracksError && <p className="artistStatus" role="alert">{profile.popularTracksError} <button type="button" className="entityLink" onClick={retryProfile}>Retry</button></p>}
-      {(!!popular.length || (artist.provider !== "local" && !profile)) && <section aria-busy={profileLoading}><h2 className="entitySectionTitle">Popular</h2>
+      {profileLoading && <p className="artistStatus uiMessage" role="status">Loading artist…</p>}
+      {profileError && <p className="artistStatus uiMessage" role="alert">{profileError} <button type="button" className="entityLink" onClick={retryProfile}>Retry</button></p>}
+      {profile?.popularTracksError && <p className="artistStatus uiMessage" role="alert">{profile.popularTracksError} <button type="button" className="entityLink" onClick={retryProfile}>Retry</button></p>}
+      {(!!popular.length || (artist.provider !== "local" && !profile)) && <section aria-busy={profileLoading}><h2 className="entitySectionTitle uiSectionTitle">Popular</h2>
         {!profile ? <div className="artistTrackSkeleton" aria-label="Loading popular tracks" role="status">{Array.from({ length: 5 }, (_, index) => <div key={index}><span /><span /></div>)}</div> : trackList(shownPopular, true)}
         {popular.length > 5 && <button type="button" className="artistTextAction" onClick={() => setExpandedPopular(value => !value)}>{expandedPopular ? "Show less" : "Show more"}</button>}
       </section>}
-      {releaseSections.map(section => <section key={section.title}><h2 className="entitySectionTitle">{section.title}</h2><CatalogAlbumGrid albums={section.albums} onOpenEntity={props.onOpenEntity} /></section>)}
-      {artist.provider !== "local" && !albumsLoaded && <section aria-busy={releasesLoading}><h2 className="entitySectionTitle">Albums</h2><div className="artistReleaseSkeleton" aria-label="Loading releases" role="status">{Array.from({ length: 4 }, (_, index) => <div key={index} />)}</div></section>}
-      {releasesLoading && <p className="artistStatus" role="status">Loading releases…</p>}
-      {releaseError && <p className="artistStatus" role="alert">{releaseError} <button type="button" className="entityLink" onClick={() => loadReleases([{ source: artist, offset: releases[artist.id]?.nextOffset ?? 0 }], true)}>Retry</button></p>}
+      {releaseSections.map(section => <section key={section.title}><h2 className="entitySectionTitle uiSectionTitle">{section.title}</h2><CatalogAlbumGrid albums={section.albums} onOpenEntity={props.onOpenEntity} /></section>)}
+      {artist.provider !== "local" && !albumsLoaded && <section aria-busy={releasesLoading}><h2 className="entitySectionTitle uiSectionTitle">Albums</h2><div className="artistReleaseSkeleton" aria-label="Loading releases" role="status">{Array.from({ length: 4 }, (_, index) => <div key={index} />)}</div></section>}
+      {releasesLoading && <p className="artistStatus uiMessage" role="status">Loading releases…</p>}
+      {releaseError && <p className="artistStatus uiMessage" role="alert">{releaseError} <button type="button" className="entityLink" onClick={() => loadReleases([{ source: artist, offset: releases[artist.id]?.nextOffset ?? 0 }], true)}>Retry</button></p>}
       {moreReleases.length > 0 && <button type="button" className="artistTextAction" disabled={releasesLoading} onClick={() => loadReleases(moreReleases.map(source => ({ source, offset: releases[source.id]!.nextOffset! })))}>More releases</button>}
-      {!!saved.length && <section><h2 className="entitySectionTitle">Saved songs</h2>{trackList(saved)}</section>}
+      {!!saved.length && <section><h2 className="entitySectionTitle uiSectionTitle">Saved songs</h2>{trackList(saved)}</section>}
     </>}
     />
   </>;

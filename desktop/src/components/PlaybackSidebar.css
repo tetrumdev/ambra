@@ -1,11 +1,8 @@
-/* The playback sidebar: the app's one queue, beside every screen. Its rows are the library's
-   own song rows (LibraryView.css), sized down for the column, under the section titles the
-   full queue used. Beside the library it is a column of the page, divided off like the
-   library sidebar; over the player it floats as the player's glass (AppChrome.css). */
+/* Queue and lyrics alongside the library. Track rows share the library's controls. */
 .playbackSidebar {
     --sidebar-divider: var(--border-subtle);
-    --sidebar-surface: var(--surface-black);
-    --sidebar-hover: var(--surface-field);
+    --sidebar-surface: var(--surface-raised);
+    --sidebar-inset: var(--space-4);
     position: absolute;
     inset: var(--library-titlebar-height) 0 var(--player-height) auto;
     width: var(--playback-sidebar-width);
@@ -17,13 +14,9 @@
     color: var(--ink);
     font-family: var(--font-sans);
     font-size: 0.9rem;
-    font-weight: 300;
+    font-weight: 400;
     text-align: left;
 }
-
-/* Resizing */
-
-/* Header: the library's section tabs and the queue's close x. */
 
 .playbackSidebarHeader {
     display: flex;
@@ -31,44 +24,48 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    height: 64px;
-    padding: 0 12px 0 15px;
+    min-height: 56px;
+    padding: 0 var(--space-2);
+    border-bottom: 1px solid var(--sidebar-divider);
 }
 
 .playbackSidebarTabs {
     display: flex;
     align-items: center;
-    gap: var(--space-5);
+    gap: var(--space-1);
     min-width: 0;
-    overflow: hidden;
 }
 
 .playbackSidebarTabs button {
     flex: none;
-    padding: 4px 0;
+    min-height: 32px;
+    padding: var(--space-1) var(--space-2);
     border: 0;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--ink-muted);
     font: inherit;
-    font-size: 1rem;
-    /* The sidebar's light 300 reads thin and spread out at tab size; match the library sidebar's 400. */
-    font-weight: 400;
+    font-size: var(--text-small);
+    font-weight: 500;
     white-space: nowrap;
 }
 
-.playbackSidebarTabs button:hover,
+.playbackSidebarTabs button:is(:hover, :focus-visible),
 .playbackSidebarTabs button[aria-selected="true"] {
     color: var(--ink);
-    text-decoration: underline;
-    text-underline-offset: 5px;
+}
+
+.playbackSidebarTabs button[aria-selected="true"] {
+    background: var(--surface-selection);
+    font-weight: var(--weight-semibold);
 }
 
 .playbackSidebarClose {
     display: grid;
     flex: none;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    width: var(--control-compact);
+    height: var(--control-compact);
     padding: 0;
     border: 0;
     background: transparent;
@@ -108,27 +105,22 @@
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding-bottom: 24px;
+    padding-block: var(--space-3) var(--space-6);
 }
 
 .playbackSidebarSection + .playbackSidebarSection {
-    margin-top: 24px;
+    margin-top: var(--space-5);
 }
 
 /* Section titles: the full queue's (uppercase, under a divider the rows continue). */
 .playbackSidebarHeading {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-2);
     min-width: 0;
     margin: 0;
-    padding: 0 15px 10px;
+    padding: 0 var(--sidebar-inset) var(--space-2);
     border-bottom: 1px solid var(--sidebar-divider);
-    color: var(--ink-secondary);
-    font-size: var(--text-caption);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
 }
 
 .playbackSidebarHeading h2 {
@@ -141,8 +133,11 @@
     flex: 1;
     min-width: 0;
     overflow: hidden;
-    color: #7c7c7c;
+    color: var(--ink-subtle);
+    font-weight: 400;
     font-variant-numeric: tabular-nums;
+    letter-spacing: normal;
+    text-transform: none;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -166,19 +161,17 @@
 
 .playbackSidebarMessage {
     margin: 0;
-    padding: 14px 15px;
-    color: var(--ink-muted);
-    line-height: 1.5;
+    padding: var(--space-3) var(--sidebar-inset);
 }
 
 /* Played songs fold into the section title above now playing. */
 .playbackSidebarHistoryBar {
-    padding-top: 6px;
+    padding-top: var(--space-1);
 }
 
 /* Folded, it is one quiet line with no divider of its own. */
 .playbackSidebarHistoryBar:has(.playbackSidebarHistoryToggle[aria-expanded="false"]) {
-    margin-bottom: 14px;
+    margin-bottom: var(--space-4);
     padding-bottom: 0;
     border-bottom-color: transparent;
 }
@@ -224,15 +217,15 @@
 /* Rows: the library's, at the sidebar's size. */
 
 .playbackSidebar .playbackSidebarRow {
-    --library-columns: 86px minmax(0, 1fr) 40px;
+    --library-columns: 80px minmax(0, 1fr) 32px;
     height: 64px;
-    gap: var(--space-3);
+    gap: var(--space-2);
+    padding-inline: var(--space-2);
     background-color: var(--sidebar-surface);
 }
 
-.playbackSidebar .playbackSidebarRow:hover,
-.playbackSidebar .playbackSidebarRow[data-menu-open="true"] {
-    background-color: var(--sidebar-hover);
+.playbackSidebar .playbackSidebarRow:is(:hover, [data-menu-open="true"], [data-now-playing]) {
+    background-color: var(--surface-hover);
 }
 
 .playbackSidebar .playbackSidebarRow[data-selected="true"] {
@@ -242,7 +235,11 @@
 .playbackSidebarRow .coverImgContainer {
     width: 46px;
     height: 46px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
+}
+
+.playbackSidebarRow .trackLeading {
+    gap: var(--space-1);
 }
 
 .playbackSidebarTrackText {
@@ -255,6 +252,7 @@
 
 .playbackSidebarTrackText .trackTitleText {
     justify-self: start;
+    max-width: 100%;
     line-height: 1.3;
 }
 
@@ -262,8 +260,8 @@
     min-width: 0;
     overflow: hidden;
     color: var(--ink-muted);
-    font-size: 0.8rem;
-    font-weight: 300;
+    font-size: var(--text-control);
+    font-weight: 400;
     line-height: 1.3;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -278,12 +276,4 @@
 /* Already played: still there to replay, but set back from what's coming. */
 .playbackSidebarRow[data-played]:not(:hover, [data-menu-open="true"], [data-selected="true"]) :is(.coverImgContainer, .trackName) {
     opacity: 0.55;
-}
-
-.playbackSidebar .playbackSidebarRow[data-now-playing] {
-    background-color: #191919;
-}
-
-.playbackSidebar .playbackSidebarRow[data-now-playing]:hover {
-    background-color: #1f1f1f;
 }

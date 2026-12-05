@@ -56,10 +56,10 @@ export function ServiceSettings({ active, onServiceConnected, playlistVisibility
     }
   };
   return <>
-    <header className="settingsPageHeader"><h1 className="settingsTitle">Services</h1></header>
+    <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Services</h1></header>
     {!connected && <p className="settingsMuted">Connect through Settings → Server to use streaming services.</p>}
     {(["tidal", "qobuz", "spotify"] as const).map(provider => <div className="settingsGroup" key={provider}>
-      <h2>{provider === "tidal" ? "Tidal" : provider === "qobuz" ? "Qobuz" : "Spotify"}</h2>
+      <h2 className="uiSectionLabel">{provider === "tidal" ? "Tidal" : provider === "qobuz" ? "Qobuz" : "Spotify"}</h2>
       <p role="status">{connected && status?.[provider] ? "Connected on server" : "Unavailable"}</p>
       <button type="button" className={`uiButton${status?.[provider] ? " settingsPillDone" : " uiButtonPrimary"}`}
         disabled={!connected || !isTauri() || busy !== null || status?.[provider] === true}

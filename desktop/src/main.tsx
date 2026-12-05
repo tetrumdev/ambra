@@ -3,12 +3,14 @@ import "./utils/installAbortSignalAny";
 import "./design-system/tokens.css";
 import "./design-system/fonts.css";
 import "./design-system/serif.css";
+import "./design-system/typography.css";
 import "./design-system/base-controls.css";
 import "./design-system/controls.css";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Root } from "./Root";
+import { WAKE_PLAYER_EVENT } from "./components/PlayerStage";
 import "./interaction.css";
 import "./scrollbars.css";
 import { installTooltips } from "./utils/tooltips";
@@ -44,7 +46,13 @@ followWindowFocus();
 window.addEventListener("keydown", (event) => {
   if (isBrowserFindShortcut(event)) blockBrowserDefault(event);
 }, true);
-window.addEventListener("keydown", moveTabFocus, true);
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Tab" && !event.altKey && !event.metaKey && !event.ctrlKey
+    && document.documentElement.hasAttribute("data-bigscreen-idle")) {
+    window.dispatchEvent(new Event(WAKE_PLAYER_EVENT));
+  }
+  moveTabFocus(event);
+}, true);
 // Development blocks them too; code changes still reload through Vite.
 window.addEventListener("keydown", (event) => {
   if (isBrowserShortcut(event)) blockBrowserDefault(event);

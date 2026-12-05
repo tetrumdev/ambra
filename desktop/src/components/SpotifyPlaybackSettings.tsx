@@ -13,7 +13,7 @@ export function SpotifyPlaybackSettings({ active, connected }: { active: boolean
     return () => { disposed = true; clearInterval(timer); };
   }, [active, connected]);
   return <section className="settingsGroup" aria-label="Spotify playback">
-    <h2>Spotify playback<Help topic="Spotify playback">Run <code>ambra spotify soloist setup</code> on the server to install and pair Soloist.</Help></h2>
+    <h2 className="uiSectionLabel">Spotify playback<Help topic="Spotify playback">Run <code>ambra spotify soloist setup</code> on the server to install and pair Soloist.</Help></h2>
     {connected && status && <p role="status">Preferred: {status.preferredQuality ?? status.requestedQuality}. Current renderer: {status.effectiveRenderer ?? "idle"}. {status.state.replace(/_/g, " ")}.</p>}
   </section>;
 }

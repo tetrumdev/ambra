@@ -201,7 +201,8 @@ export function NowPlayingBar({
         </div>
       </div>
       <div id="extraCtrlsCluster">
-        <ExtraCtrls onToggleQueue={onToggleQueue} queueSidebarOpen={queueSidebarOpen} />
+        <ExtraCtrls onToggleQueue={onToggleQueue} queueSidebarOpen={queueSidebarOpen}
+          queuePanelId={variant === "expanded" ? "bigscreenQueue" : "playbackSidebar"} />
       </div>
     </div>
   );

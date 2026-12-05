@@ -27,23 +27,21 @@
     padding-bottom: 16px;
 }
 .artistStatus {
-    margin: 20px 30px;
-    color: #aaa;
-    font-size: var(--text-control);
+    margin: var(--space-5) var(--workspace-gutter);
 }
-.artistTrackSkeleton { margin: 0 30px; }
+.artistTrackSkeleton { margin: 0 var(--workspace-gutter); }
 .artistTrackSkeleton > div { display: flex; align-items: center; gap: var(--space-5); height: 76px; }
-.artistTrackSkeleton span { display: block; background: #292929; border-radius: var(--radius-xs); }
+.artistTrackSkeleton span { display: block; background: var(--surface-selected); border-radius: var(--radius-xs); }
 .artistTrackSkeleton span:first-child { width: 48px; height: 48px; }
 .artistTrackSkeleton span:last-child { width: min(260px, 50%); height: 16px; }
-.artistReleaseSkeleton { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 28px; margin: 16px 30px; }
-.artistReleaseSkeleton > div { aspect-ratio: 1; background: #292929; border-radius: 6px; }
+.artistReleaseSkeleton { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 28px; margin: var(--space-4) var(--workspace-gutter); }
+.artistReleaseSkeleton > div { aspect-ratio: 1; background: var(--surface-selected); border-radius: var(--radius-sm); }
 .artistTextAction {
-    margin: 16px 30px 0;
+    margin: var(--space-4) var(--workspace-gutter) 0;
     padding: 5px 0;
     border: 0;
     background: transparent;
-    color: #aaa;
+    color: var(--ink-muted);
     font: inherit;
     font-size: 0.8rem;
 }

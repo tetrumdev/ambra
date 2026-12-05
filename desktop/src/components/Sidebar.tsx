@@ -208,7 +208,7 @@ export function Sidebar({
             const sections = librarySections.filter(({ label }) => matches("My Library") || matches(label));
             return sections.length > 0 && <details className="sidebarPlaylistGroup playlistDropdown sidebarLibraryGroup" open={query ? true : playlistGroups.library}
               onToggle={event => { if (!query) onTogglePlaylistGroup("library", event.currentTarget.open); }}>
-              <summary onClick={slideDetails}><DropdownChevron />My Library</summary>
+              <summary className="uiSectionLabel" onClick={slideDetails}><DropdownChevron />My Library</summary>
               <nav className="sidebarLibrarySections" aria-label="Library sections">
                 {sections.map(({ id, label }) => (
                   <button
@@ -227,7 +227,7 @@ export function Sidebar({
           {(ambraPlaylists.length > 0 || serviceGroups.some(group => servicePlaylistVisibility[group.provider]
             && (!query || filterPlaylists(musicProviderName(group.provider), group.playlists).length > 0))) && <>
             <hr className="sidebarDivider" />
-            <h2 className="sidebarHeading">Playlists</h2>
+            <h2 className="sidebarHeading uiSectionLabel">Playlists</h2>
           </>}
           <div id="playlistContainer">
             {/* While filtering, every group with a match stays open, without changing what's remembered. */}
@@ -254,7 +254,7 @@ export function Sidebar({
                 <PlaylistRows label={`${musicProviderName(provider)} playlists`} playlists={shown} activePlaylistId={activePlaylistId} onSelectPlaylist={onSelectPlaylist}
                   onReorder={query ? undefined : ids => onReorderPlaylists(provider, ids)} scrollRef={scrollRef}
                   actions={playlist => <PlaylistActions playlist={playlist} onRename={playlist.editable ? onRenamePlaylist : undefined} onDelete={playlist.editable ? onDeletePlaylist : undefined} actions={[{ label: "Duplicate Playlist", icon: "/duplicate.svg", onSelect: () => onDuplicatePlaylist(playlist) }]} />}>
-                  {group.error && <p className="sidebarSyncMessage" role="alert">{group.error}</p>}
+                  {group.error && <p className="sidebarSyncMessage uiMessage" role="alert">{group.error}</p>}
                 </PlaylistRows>
               </details>;
             })}
@@ -268,7 +268,8 @@ export function Sidebar({
             onClick={onOpenSettings}
             aria-current={isSettingsActive ? "page" : undefined}
           >
-            <img src="/settings.svg" alt="Settings" width={22} height={22} />
+            <img src="/settings.svg" alt="" width={18} height={18} />
+            <span>Settings</span>
           </button>
         </div>
       </div>
