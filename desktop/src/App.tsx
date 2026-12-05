@@ -142,6 +142,7 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
   const playlistImprovement = usePlaylistImprovement(playlistStore.playlists, playlistStore.tracks, playlistStore.replaceTracks, !localOnly);
   const servicePlaylistStore = useServicePlaylists(
     selectedPlaylistId, !localOnly, preferences.ui.screen === "home", preferences.ui.libraryStatsPlaylists,
+    preferences.ui.librarySidebarStyle === "spotify" ? preferences.ui.servicePlaylistVisibility : undefined,
   );
   const savedPlaylistOrder = useSyncExternalStore(subscribeServerState, () => getServerItem(PLAYLIST_ORDER_KEY));
   const playlistOrder = useMemo(
@@ -165,7 +166,7 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
     () => [...ambraPlaylists, ...orderPlaylists(servicePlaylistStore.playlists, [...playlistOrder.spotify, ...playlistOrder.qobuz, ...playlistOrder.tidal])],
     [ambraPlaylists, servicePlaylistStore.playlists, playlistOrder],
   );
-  const homePlaylists = useMemo(
+  const visiblePlaylists = useMemo(
     () => playlists.filter(playlist => !playlist.provider || preferences.ui.servicePlaylistVisibility[playlist.provider]),
     [playlists, preferences.ui.servicePlaylistVisibility],
   );
@@ -351,12 +352,12 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
   const playlistOptions = useMemo(
     () => ({
       // Services whose playlists are hidden in Settings stay out of the picker too.
-      playlists: homePlaylists.filter(playlist => playlist.editable !== false),
+      playlists: visiblePlaylists.filter(playlist => playlist.editable !== false),
       onAdd: addTrackToPlaylist, onCreate: createPlaylistWithTrack,
       onAddTracks: addTracksToPlaylist, onCreateWithTracks: createPlaylistWithTracks,
       groups: preferences.ui.playlistPickerGroups, onToggleGroup: togglePickerGroup,
     }),
-    [homePlaylists, addTrackToPlaylist, createPlaylistWithTrack, addTracksToPlaylist, createPlaylistWithTracks, preferences.ui.playlistPickerGroups, togglePickerGroup],
+    [visiblePlaylists, addTrackToPlaylist, createPlaylistWithTrack, addTracksToPlaylist, createPlaylistWithTracks, preferences.ui.playlistPickerGroups, togglePickerGroup],
   );
 
   const mix = browseEntity?.kind === "mix" ? browseEntity.mix : null;
@@ -673,6 +674,9 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
           onDeletePlaylist={deletePlaylist}
           playlists={ambraPlaylists}
           serviceGroups={serviceGroups}
+          artworkLibrary={preferences.ui.librarySidebarStyle === "spotify"
+            ? { playlists: visiblePlaylists, tracks: availableTracks }
+            : undefined}
           onReorderPlaylists={(group, ids) => {
             if (serverStateStatus().ready) {
               try { setServerItem(PLAYLIST_ORDER_KEY, JSON.stringify({ ...playlistOrder, [group]: ids })); }
@@ -745,7 +749,7 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
             registerScrollElement={registerScrollElement}
           />
         ) : isHomeView ? (
-          <HomeView entries={listeningHistory.entries} tracks={availableTracks} playlists={homePlaylists}
+          <HomeView entries={listeningHistory.entries} tracks={availableTracks} playlists={visiblePlaylists}
             error={listeningHistory.error} onAction={onEntityAction}
             onSelectPlaylist={selectPlaylist} onOpenEntity={openEntity}
             selectedSource={recommendationSource} onSelectSource={setRecommendationSource}

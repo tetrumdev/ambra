@@ -88,7 +88,7 @@ function usePlayingOn() {
 }
 
 type SettingsPreferences = Pick<AppPreferences["ui"],
-  "showAudioQuality" | "playbackBarStyle" | "reduceMotion" | "simplifiedAnimations" | "animateSwirl" | "lyricMotion" | "maxAnimationFps"
+  "showAudioQuality" | "playbackBarStyle" | "librarySidebarStyle" | "reduceMotion" | "simplifiedAnimations" | "animateSwirl" | "lyricMotion" | "maxAnimationFps"
   | "autoSyncLyrics" | "lyricsOffsetMs" | "servicePlaylistVisibility" | "libraryStatsPlaylists" | "shortcuts" | "songContextMenu"
 >;
 
@@ -111,7 +111,7 @@ export function SettingsView({
   onRescanLocalMusic, onServiceConnected, registerScrollElement,
 }: SettingsViewProps) {
   const {
-    showAudioQuality, playbackBarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps,
+    showAudioQuality, playbackBarStyle, librarySidebarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps,
     autoSyncLyrics, lyricsOffsetMs, servicePlaylistVisibility, libraryStatsPlaylists, shortcuts, songContextMenu,
   } = preferences;
   const animationLevel = reduceMotion ? 0 : simplifiedAnimations ? 1 : 2;
@@ -182,6 +182,13 @@ export function SettingsView({
 
     <section id="settings-panel-appearance" role="region" aria-labelledby="settings-tab-appearance" hidden={tab !== "appearance"}>
       <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Appearance</h1></header>
+      <div className="settingsGroup">
+        <h2 className="uiSectionLabel">Library</h2>
+        <SettingRow label="Sidebar style" help="Spotify shows playlist covers in one list. Choose which services appear in Services.">
+          <Segmented label="Sidebar style" value={librarySidebarStyle} onChange={librarySidebarStyle => onPreferencesChange({ librarySidebarStyle })}
+            options={[{ value: "default", label: "Default" }, { value: "spotify", label: "Spotify" }]} />
+        </SettingRow>
+      </div>
       <div className="settingsGroup">
         <h2 className="uiSectionLabel">Player</h2>
         <SettingRow label="Playback bar" help="Choose the layout outside the bigscreen player. Simple puts playback and seek controls on one row.">
