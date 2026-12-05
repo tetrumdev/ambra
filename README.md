@@ -2,23 +2,27 @@
 
 A Much Better Roon Alternative
 
+> [!IMPORTANT]
+> We are targeting a **Christmas full release on December 25th, 2026**. All builds and releases are not v1 and are missing features. Feel free to contribute or build from source to see what we have cooking up so far.
+
 ## What is AMBRA?
 
 AMBRA is an open-source music player for audiophiles, music lovers, and everyday listeners alike. It is designed to provide lossless audio playback from multiple streaming services, syncing across all your devices, and a beautiful and intuitive interface to bring it all together. If you're asking yourself "what's the point of this if I already have a streaming service?", the answer is that, with AMBRA, you get seamless live playback syncing and remote control on nearly every single one of your devices, a powerful DSP (Digital Signal Processing) engine that can make lossless modifications to the audio signal, a fast and responsive UI, and a lot more. We have a long road ahead of us and we hope you'll join us in our journey!
 
-## Screenshots
+## Preview
+| Lyrics | Playlist | Search |
+| :---: | :---: | :---: |
+| <img alt="image" src="https://github.com/user-attachments/assets/0c5ae64e-53ad-4c66-8c70-744ae68852d7" /> | <img alt="image" src="https://github.com/user-attachments/assets/f59cd9d6-74f3-4979-8ab9-db97ae304472" /> | <img alt="image" src="https://github.com/user-attachments/assets/48165221-9540-4336-8088-06cc7d02fdcd" /> |
 
-### Lyrics
+See them in full size later in the MD [here](#screenshots)
 
-<img width="2560" height="1440" alt="7b883d18-1e17-4ee0-aa21-23a53b205f09" src="https://github.com/user-attachments/assets/0c5ae64e-53ad-4c66-8c70-744ae68852d7" />
-
-### Playlist
-
-<img width="2559" height="1439" alt="image" src="https://github.com/user-attachments/assets/f59cd9d6-74f3-4979-8ab9-db97ae304472" />
-
-### Search
-
-<img width="2328" height="1174" alt="image" src="https://github.com/user-attachments/assets/48165221-9540-4336-8088-06cc7d02fdcd" />
+## Table of Contents
+1. [What is AMBRA](#what-is-ambra)
+2. [Preview](#preview)
+3. [To-Do](#to-do)
+4. [Techstack](#tech-stack)
+5. [Additional Info](#additional-info)
+6. [Screenshots](#screenshots)
 
 ## To-Do
 
@@ -82,3 +86,17 @@ We at Tetrum really care about quality in our products over everything else. Whi
 ### Contact Us
 
 https://github.com/tetrumdev/ambra/issues
+
+## Screenshots 
+
+### Lyrics
+
+<img width="2560" height="1440" alt="7b883d18-1e17-4ee0-aa21-23a53b205f09" src="https://github.com/user-attachments/assets/0c5ae64e-53ad-4c66-8c70-744ae68852d7" />
+
+### Playlist
+
+<img width="2559" height="1439" alt="image" src="https://github.com/user-attachments/assets/f59cd9d6-74f3-4979-8ab9-db97ae304472" />
+
+### Search
+
+<img width="2328" height="1174" alt="image" src="https://github.com/user-attachments/assets/48165221-9540-4336-8088-06cc7d02fdcd" />
