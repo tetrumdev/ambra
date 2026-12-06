@@ -85,6 +85,8 @@ function DeviceControls({ provider, active }: { provider: ConnectProvider; activ
         <span className="audioDeviceName" data-tooltip={device.name} data-tooltip-overflow="">{device.name}</span>
       </button>)}
     </div>
+    {status.devices.some(device => device.requiresActivation) &&
+      <p className="audioControlsNote">Start Spotify on an unavailable device to enable transfers.</p>}
     {pending?.type === "transfer" && <p className="audioControlsNote" role="status">Transferring playback…</p>}
     {!playback && !pending && <p className="audioControlsNote">Start a Spotify track to transfer playback.</p>}
     {playback && <div className="connectPlayback">

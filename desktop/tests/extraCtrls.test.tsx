@@ -158,6 +158,7 @@ test("Spotify Connect displays the active device and uses server-confirmed trans
         { id: "ambra", name: "Ambra", local: true, canTransfer: true },
         { id: "speaker", name: "Speaker", local: false, canTransfer: true },
         { id: "restricted", name: "Restricted", local: false, canTransfer: false },
+        { id: "lan:echo:1", name: "Echo Dot", local: false, canTransfer: false, requiresActivation: true },
       ],
       activeDeviceId,
       playback: { title: "Track", positionMs: 6000, durationMs: 90000, playing, buffering: false },
@@ -174,6 +175,8 @@ test("Spotify Connect displays the active device and uses server-confirmed trans
     const button = (text: string) => [...host.querySelectorAll("button")].find(row => row.textContent === text)!;
     expect(button("Speaker").getAttribute("aria-current")).toBe("true");
     expect(button("Restricted").disabled).toBe(true);
+    expect(button("Echo Dot").disabled).toBe(true);
+    expect(host.textContent).toContain("Start Spotify on an unavailable device to enable transfers.");
 
     await act(async () => button("Ambra").click());
     expect(commands).toEqual([{ type: "transfer", deviceId: "ambra" }]);

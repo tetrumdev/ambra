@@ -1,4 +1,7 @@
+mod lan;
+
 use std::{
+    collections::{HashMap, HashSet},
     io,
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -12,7 +15,7 @@ use librespot_playback::{
     mixer::{Mixer, MixerConfig, softmixer::SoftMixer},
     player::{Player, PlayerEvent},
 };
-use librespot_protocol::connect::{Cluster, ClusterUpdate};
+use librespot_protocol::connect::{Cluster, ClusterUpdate, DeviceInfo};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -42,6 +45,8 @@ pub struct Connect {
 struct State {
     connection: Option<Connection>,
     status: Status,
+    registered_devices: HashMap<String, DeviceInfo>,
+    lan_speakers: Vec<lan::Speaker>,
     cluster_at: i64,
     playback_at: Option<Instant>,
     local_playback: Option<Playback>,
@@ -166,6 +171,9 @@ impl Connect {
             spirc: spirc.clone(),
         });
         tokio::pin!(task);
+        let discovery = lan::discover(|speakers| self.update_lan_speakers(device_id, speakers));
+        tokio::pin!(discovery);
+        let mut discovering = true;
         let mut refresh = tokio::time::interval(Duration::from_secs(30));
         let mut registered = false;
         let registration_deadline = tokio::time::sleep(Duration::from_secs(25));
@@ -175,6 +183,13 @@ impl Connect {
                 _ = &mut task => break Some("Spotify Connect disconnected"),
                 _ = self.shutdown.cancelled() => break None,
                 _ = self.login_changed.notified() => if login_replaced() { break None; },
+                result = &mut discovery, if discovering => {
+                    discovering = false;
+                    self.update_lan_speakers(device_id, Vec::new());
+                    if let Err(error) = result {
+                        eprintln!("Spotify Connect local discovery stopped: {error}");
+                    }
+                }
                 _ = &mut registration_deadline, if !registered => break Some("Spotify Connect registration timed out"),
                 Ok(()) = registration.changed() => {
                     if let Some(cluster) = registration.borrow_and_update().as_ref() {
@@ -221,41 +236,21 @@ impl Connect {
         state.cluster_at = cluster.changed_timestamp_ms.max(state.cluster_at);
         state.status.state = ConnectionState::Ready;
         state.status.error = None;
-        state.status.devices = cluster
-            .device
-            .iter()
-            .filter(|(id, info)| valid_device_id(id) && !info.is_offline)
-            .map(|(id, info)| Device {
-                id: id.clone(),
-                name: if info.name.is_empty() {
-                    "Spotify device".into()
-                } else {
-                    info.name.clone()
-                },
-                local: id == own,
-                can_transfer: info.disallow_transfer_reasons.is_empty()
-                    && (info.can_play || info.capabilities.can_be_player),
-            })
-            .collect();
-        if !state.status.devices.iter().any(|device| device.local) {
-            state.status.devices.push(Device {
-                id: own.into(),
-                name: "Ambra".into(),
-                local: true,
-                can_transfer: true,
-            });
-        }
-        state.status.devices.sort_by(|a, b| {
-            b.local
-                .cmp(&a.local)
-                .then_with(|| a.name.cmp(&b.name))
-                .then_with(|| a.id.cmp(&b.id))
-        });
+        state.registered_devices = cluster.device.clone();
+        state.update_devices(own);
         state.status.active_device_id = Some(&cluster.active_device_id)
             .filter(|id| !id.is_empty())
             .cloned();
         state.status.playback = remote_playback(cluster);
         state.playback_at = Some(Instant::now());
+    }
+
+    fn update_lan_speakers(&self, own: &str, speakers: Vec<lan::Speaker>) {
+        let mut state = self.state.lock().unwrap();
+        state.lan_speakers = speakers;
+        if state.status.state == ConnectionState::Ready {
+            state.update_devices(own);
+        }
     }
 
     fn player_event(&self, event: PlayerEvent) -> bool {
@@ -486,6 +481,73 @@ impl Connect {
     }
 }
 
+impl State {
+    fn update_devices(&mut self, own: &str) {
+        let registered: Vec<_> = self
+            .registered_devices
+            .iter()
+            .filter(|(id, info)| valid_device_id(id) && !info.is_offline)
+            .collect();
+        let mut devices: Vec<_> = registered
+            .iter()
+            .map(|(id, info)| Device {
+                id: (*id).clone(),
+                name: if info.name.is_empty() {
+                    "Spotify device".into()
+                } else {
+                    info.name.clone()
+                },
+                local: id.as_str() == own,
+                can_transfer: info.disallow_transfer_reasons.is_empty()
+                    && (info.can_play || info.capabilities.can_be_player),
+                requires_activation: false,
+            })
+            .collect();
+        if !devices.iter().any(|device| device.local) {
+            devices.push(Device {
+                id: own.into(),
+                name: "Ambra".into(),
+                local: true,
+                can_transfer: true,
+                requires_activation: false,
+            });
+        }
+        let mut seen_lan = HashSet::new();
+        devices.extend(self.lan_speakers.iter().filter_map(|speaker| {
+            let registered_here = registered.iter().any(|(id, info)| {
+                (id.as_str() == speaker.id
+                    || info.device_id == speaker.id
+                    || info.deduplication_id == speaker.id)
+                    && speaker.alias_id.as_ref().is_none_or(|alias_id| {
+                        info.name == speaker.name
+                            || alias_id.parse().ok() == Some(info.selected_alias_id)
+                    })
+            });
+            if speaker.id == own
+                || registered_here
+                || !seen_lan.insert((&speaker.id, &speaker.alias_id))
+            {
+                return None;
+            }
+            let alias_id = speaker.alias_id.as_deref().unwrap_or_default();
+            Some(Device {
+                id: format!("lan:{}:{alias_id}", speaker.id),
+                name: speaker.name.clone(),
+                local: false,
+                can_transfer: false,
+                requires_activation: true,
+            })
+        }));
+        devices.sort_by(|a, b| {
+            b.local
+                .cmp(&a.local)
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        self.status.devices = devices;
+    }
+}
+
 fn valid_device_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
@@ -598,10 +660,7 @@ pub(super) fn epoch_ms() -> u64 {
 mod tests {
     use super::*;
     use librespot_core::{SpotifyUri, dealer::protocol};
-    use librespot_protocol::{
-        connect::DeviceInfo,
-        player::{PlayerState, ProvidedTrack},
-    };
+    use librespot_protocol::player::{PlayerState, ProvidedTrack};
 
     fn cluster(active: &str, changed_at: i64, paused: bool) -> Cluster {
         Cluster {
@@ -720,6 +779,57 @@ mod tests {
             connect.status().active_device_id.as_deref(),
             Some("speaker")
         );
+    }
+
+    #[test]
+    fn local_speakers_follow_discovery_and_use_the_registered_transfer_target() {
+        let connect = Connect::default();
+        connect.connecting(None);
+        let speaker = || lan::Speaker {
+            id: "echo-device".into(),
+            name: "Echo Dot".into(),
+            alias_id: Some("1".into()),
+        };
+        connect.update_lan_speakers("ambra", vec![speaker(), speaker()]);
+        assert!(connect.status().devices.is_empty());
+
+        connect.cluster("ambra", &cluster("speaker", 10, false));
+        let status = connect.status();
+        let echo = status
+            .devices
+            .iter()
+            .find(|device| device.name == "Echo Dot")
+            .unwrap();
+        assert!(!echo.can_transfer);
+        assert!(echo.requires_activation);
+        assert_eq!(status.devices.len(), 3);
+
+        let mut update = cluster("echo-connect", 20, false);
+        update.device.insert(
+            "echo-connect".into(),
+            DeviceInfo {
+                deduplication_id: "echo-device".into(),
+                name: "Echo Dot".into(),
+                selected_alias_id: 1,
+                can_play: true,
+                ..DeviceInfo::default()
+            },
+        );
+        connect.cluster("ambra", &update);
+        let status = connect.status();
+        let echo = status
+            .devices
+            .iter()
+            .find(|device| device.name == "Echo Dot")
+            .unwrap();
+        assert_eq!(echo.id, "echo-connect");
+        assert!(echo.can_transfer);
+        assert!(!echo.requires_activation);
+        assert_eq!(status.devices.len(), 3);
+
+        connect.cluster("ambra", &cluster("speaker", 30, false));
+        connect.update_lan_speakers("ambra", Vec::new());
+        assert_eq!(connect.status().devices.len(), 2);
     }
 
     #[test]

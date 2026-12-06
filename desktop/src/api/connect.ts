@@ -4,7 +4,7 @@ export type ConnectProvider = "spotify";
 
 export type ConnectStatus = {
   state: "signedOut" | "connecting" | "ready";
-  devices: { id: string; name: string; local: boolean; canTransfer: boolean }[];
+  devices: { id: string; name: string; local: boolean; canTransfer: boolean; requiresActivation?: boolean }[];
   activeDeviceId: string | null;
   playback: {
     title: string;
