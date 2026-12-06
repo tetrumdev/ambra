@@ -22,14 +22,15 @@ type AppNavigationOptions = {
   setPreferences: Dispatch<SetStateAction<AppPreferences>>;
   selectedPlaylistId: string | null;
   setSelectedPlaylistId: Dispatch<SetStateAction<string | null>>;
-  hasCurrentTrack: boolean;
+  currentTrackId: string | undefined;
   localOnly: boolean;
 };
 
 export function useAppNavigation({
   preferences, setPreferences, selectedPlaylistId, setSelectedPlaylistId,
-  hasCurrentTrack, localOnly,
+  currentTrackId, localOnly,
 }: AppNavigationOptions) {
+  const hasCurrentTrack = currentTrackId !== undefined;
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(preferences.ui.navigation?.settingsTab ?? "general");
   const [browseEntity, setBrowseEntity] = useState<BrowseEntity | null>(preferences.ui.navigation?.entity ?? null);
   const [librarySection, setLibrarySection] = useState<LibrarySection>(preferences.ui.navigation?.section ?? "tracks");
@@ -211,9 +212,14 @@ export function useAppNavigation({
     if (sidebarView === "queue" && !resting) closePlaybackSidebar();
     else setPlaybackSidebarView("queue");
   });
-  const selectPlayerView = useStableCallback((view: PlayerView) => {
+  const changePlayerView = (view: PlayerView) => {
     if (sidebarView) closePlaybackSidebar();
     changeScreen(view);
+  };
+  const [lyricsOpenedFor, setLyricsOpenedFor] = useState<string | null>(null);
+  const selectPlayerView = useStableCallback((view: PlayerView) => {
+    if (view === "lyrics" && currentTrackId !== undefined) setLyricsOpenedFor(currentTrackId);
+    changePlayerView(view);
   });
   // The player replaces Settings.
   const openPlayer = useStableCallback(() => {
@@ -232,11 +238,10 @@ export function useAppNavigation({
       if (!hasCurrentTrack) announceShortcut("Nothing is playing");
     }
   });
-  // Lyrics open in the sidebar, which the player's floating one leaves out, so the key steps out of the player for them.
   const toggleLyrics = useStableCallback(() => {
-    if (isPlayerView) changeScreen(playerReturnScreenRef.current);
-    else if (sidebarView === "lyrics") return closePlaybackSidebar();
-    setSidebarViews(current => ({ ...current, library: "lyrics" }));
+    if (isPlayerView) return selectPlayerView(screen === "lyrics" && !sidebarView ? "bigscreen" : "lyrics");
+    if (sidebarView === "lyrics") return closePlaybackSidebar();
+    setPlaybackSidebarView("lyrics");
   });
   const openSettings = useStableCallback(() => {
     if (screen === "settings") return;
@@ -396,7 +401,7 @@ export function useAppNavigation({
       toggleLyrics();
     } else if (matchesShortcut(event, "switchPlayerView") && isPlayerView) {
       event.preventDefault();
-      selectPlayerView(screen === "lyrics" ? "bigscreen" : "lyrics");
+      changePlayerView(screen === "lyrics" ? "bigscreen" : "lyrics");
     }
   });
   useEffect(() => {
@@ -409,7 +414,7 @@ export function useAppNavigation({
     browseEntity, librarySection, setLibrarySection, settingsTab, setSettingsTab,
     sidebarView, setPlaybackSidebarView, closePlaybackSidebar, sidebarWidth, setSidebarWidth,
     librarySidebarWidth, setLibrarySidebarWidth,
-    sessionPreferences, canNavigate, navigate, closeCurrentScreen, selectPlayerView,
+    sessionPreferences, canNavigate, navigate, closeCurrentScreen, selectPlayerView, lyricsOpenedFor,
     canGoBack: isSettingsView || isPlayerView || backAvailable,
     canGoForward: !isPlayerView && forwardAvailable,
     openEntity, openHome, openLibrarySection, selectPlaylist, openSettings, toggleQueue,

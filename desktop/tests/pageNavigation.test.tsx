@@ -2,9 +2,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { useAppNavigation } from "../src/hooks/useAppNavigation";
 import { usePageNavigation, type AppPage } from "../src/hooks/usePageNavigation";
 import { SettingsSidebar } from "../src/components/SettingsSidebar";
 import { AppChrome } from "../src/components/AppChrome";
+import { defaultPreferences } from "../src/utils/preferences";
 
 const dom = new Window({ url: "http://localhost/" });
 beforeAll(() => {
@@ -14,6 +16,55 @@ beforeAll(() => {
   });
 });
 afterAll(() => { dom.happyDOM.abort(); });
+
+test("L toggles full-screen lyrics in the player and sidebar lyrics outside it", async () => {
+  const trackId = "qobuz:track";
+  let navigation!: ReturnType<typeof useAppNavigation>;
+  function Harness() {
+    const [preferences, setPreferences] = useState(defaultPreferences);
+    const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+    navigation = useAppNavigation({
+      preferences, setPreferences, selectedPlaylistId, setSelectedPlaylistId,
+      currentTrackId: trackId, localOnly: false,
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  const press = (code: string) => act(async () => {
+    dom.dispatchEvent(new dom.KeyboardEvent("keydown", { code, cancelable: true }));
+  });
+  try {
+    await act(async () => root.render(<Harness />));
+    await act(async () => navigation.openPlayer());
+    expect(navigation.screen).toBe("bigscreen");
+
+    await press("KeyL");
+    expect(navigation.screen).toBe("lyrics");
+    expect(navigation.lyricsOpenedFor).toBe(trackId);
+    expect(navigation.sidebarView).toBeNull();
+
+    await press("KeyQ");
+    expect(navigation.sidebarView).toBe("queue");
+    await press("KeyL");
+    expect(navigation.screen).toBe("lyrics");
+    expect(navigation.sidebarView).toBeNull();
+
+    await press("KeyL");
+    expect(navigation.screen).toBe("bigscreen");
+    await act(async () => navigation.closeCurrentScreen());
+    expect(navigation.screen).toBe("home");
+    expect(navigation.sidebarView).toBeNull();
+
+    await press("KeyL");
+    expect(navigation.screen).toBe("home");
+    expect(navigation.sidebarView).toBe("lyrics");
+    await press("KeyL");
+    expect(navigation.sidebarView).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 
 const home: AppPage = {
   screen: "home", entity: null, playlistId: null, section: "tracks",

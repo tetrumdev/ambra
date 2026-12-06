@@ -57,31 +57,93 @@
     text-align: left;
 }
 
-.queueView .queueHeader {
+.queueHeader {
     display: flex;
     flex: none;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-1) var(--space-6);
-    position: relative;
-    z-index: 9;
-    padding: 0 0 var(--space-2);
-}
-
-.queueHeader .libraryTitle {
-    margin: 0;
-    font-size: clamp(1.875rem, 3vw, 2.75rem);
-}
-
-.queueHeader .libraryInfo {
-    flex-wrap: wrap;
-    align-items: center;
     gap: var(--space-2) var(--space-3);
-    margin: 0;
+    padding: 0 var(--queue-row-inset) var(--space-4);
+}
+
+.queueTabs {
+    --queue-tab-inset: 3px;
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: var(--queue-tab-inset);
+    border: 1px solid var(--queue-divider);
+    border-radius: var(--radius-pill);
+}
+
+.queueTabs::before {
+    position: absolute;
+    inset-block: var(--queue-tab-inset);
+    inset-inline-start: var(--queue-tab-inset);
+    width: calc(50% - var(--queue-tab-inset));
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--ink) 17%, var(--surface-selection));
+    content: "";
+    pointer-events: none;
+}
+
+.queueTabs:has(> button:last-child[aria-selected="true"])::before {
+    transform: translateX(100%);
+}
+
+.queueTabs:dir(rtl):has(> button:last-child[aria-selected="true"])::before {
+    transform: translateX(-100%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    :root:not([data-reduce-motion], [data-graphics="low"]) .queueTabs[data-animate]::before {
+        transition: transform var(--motion-feedback);
+    }
+}
+
+.queueTabs button {
+    position: relative;
+    min-height: var(--control-compact);
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--ink-secondary);
+    font: inherit;
+    font-size: var(--text-control);
+    font-weight: var(--weight-semibold);
+    white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .queueTabs button:hover {
+        color: var(--ink);
+    }
+}
+
+.queueTabs button[aria-selected="true"] {
+    color: var(--ink);
+}
+
+.queueTabs button:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+}
+
+.queueSummary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-inline-start: auto;
+    color: var(--ink-muted);
+    font-size: var(--text-caption);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 .queueHeader .selectionActionMenu {
+    margin-inline-start: auto;
     position: static;
     display: flex;
     gap: var(--space-2);
@@ -98,13 +160,13 @@
 }
 
 .queueTextButton {
-    padding: 0;
+    min-height: var(--control-compact);
+    padding: 0 var(--space-1);
     border: 0;
     background: transparent;
     color: var(--ink-secondary);
     font: inherit;
-    font-weight: 600;
-    cursor: default;
+    font-weight: var(--weight-semibold);
 }
 
 .queueTextButton:hover,
@@ -114,7 +176,6 @@
     text-underline-offset: 3px;
 }
 
-/* Rows fade at the scroll edge beneath the fixed column labels. */
 .queueView #queueList {
     flex: 1;
     display: flex;
@@ -138,7 +199,7 @@
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior-x: none;
-    mask-image: linear-gradient(to bottom, transparent, black 16px);
+    padding-top: var(--space-1);
 }
 
 /* Clear of the player bar (NowPlayingBar.css). */
@@ -153,82 +214,12 @@
     flex: none;
     margin: 0;
     padding: var(--space-1) var(--queue-row-inset) var(--space-2);
+    border-bottom: 1px solid var(--queue-divider);
     background: transparent;
 }
 
-.queueSection {
-    padding-top: var(--space-4);
-}
-
-.queueSection[hidden] {
+.queueView #queueList[data-empty] .columnInfo {
     display: none;
-}
-
-/* Small caps labels, like the sidebar's playlist groups, over a divider that starts each list. */
-.queueSectionTitle {
-    margin: 0;
-    padding: 0 var(--queue-row-inset) var(--space-2);
-    border-bottom: 1px solid var(--queue-divider);
-}
-
-.queueHistoryBar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding-inline-end: var(--queue-row-inset);
-}
-
-.queueHistoryBar .queueTextButton {
-    font-size: var(--text-caption);
-}
-
-/* Folded, history is one quiet row with no divider of its own. */
-.queueHistoryToggle {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding-block-start: var(--space-2);
-    border: 0;
-    background: transparent;
-    font-family: inherit;
-    cursor: default;
-}
-
-.queueHistoryToggle[aria-expanded="true"] {
-    flex: 1;
-    border-bottom: 1px solid var(--queue-divider);
-}
-
-.queueHistoryBar:has(.queueHistoryToggle[aria-expanded="true"]) {
-    align-items: stretch;
-}
-
-.queueHistoryBar:has(.queueHistoryToggle[aria-expanded="true"]) .queueTextButton {
-    padding-bottom: var(--space-2);
-    border-bottom: 1px solid var(--queue-divider);
-}
-
-.queueHistoryToggle:hover,
-.queueHistoryToggle:focus-visible {
-    color: var(--ink);
-}
-
-.queueHistoryToggle[aria-expanded="true"] .dropdownChevron {
-    transform: rotate(0);
-}
-
-.queueHistoryBar + .queueSection {
-    padding-top: 0;
-}
-
-.queueHistoryBar + .queueSection[hidden] + .queueTail > .queueSection:first-child {
-    padding-top: var(--space-2);
-}
-
-/* Whichever section comes first sits close under the column header. */
-.queueScroll > .queueSection:first-child,
-.queueScroll > .queueSection[hidden]:first-child + .queueTail > .queueSection:first-child {
-    padding-top: 8px;
 }
 
 /* Rows are see-through over the swirl; their shades are washes of white, not the library's greys. */
@@ -252,33 +243,8 @@
     --queue-row-shade: var(--surface-hover);
 }
 
-.bigscreenQueue .queueItem[data-current="true"] {
-    --queue-row-shade: rgb(255 255 255 / 9%);
-}
-
-.bigscreenQueue .queueItem[data-current="true"]:is(:hover, [data-menu-open="true"]) {
-    --queue-row-shade: rgb(255 255 255 / 12%);
-}
-
 .bigscreenQueue .queueItem[data-selected="true"] {
     --queue-row-shade: var(--surface-selection);
-}
-
-.queueView .queueItem[data-current="true"] .trackTitleText {
-    color: var(--ink);
-}
-
-/* The playing track cannot be started again from its own row. */
-.queueItem[data-current="true"] .trackPlayButton:disabled {
-    opacity: 0;
-}
-
-.queueItem[data-played="true"] .coverImg {
-    opacity: 0.55;
-}
-
-.queueItem[data-played="true"] .trackDescriptor {
-    color: var(--ink-muted);
 }
 
 .queueItem .trackName {
@@ -296,50 +262,8 @@
     text-overflow: ellipsis;
 }
 
-/* The lyrics view's "Back to current line" pill (LyricsView.css), for now playing. */
-.queueResume {
-    position: absolute;
-    bottom: var(--space-6);
-    left: 50%;
-    z-index: 10;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    box-sizing: border-box;
-    height: 42px;
-    padding: 0 18px;
-    border: 1px solid rgba(100, 100, 100, 0.4);
-    border-radius: 100px;
-    box-shadow: 0 0 25px 0 rgba(255, 255, 255, 0.1);
-    color: var(--ink);
-    background: var(--glass-control);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
-    font:
-        500 13px/1.4 "Stack Sans Text",
-        sans-serif;
-    white-space: nowrap;
-    cursor: default;
-    transform: translateX(-50%);
-    transition: scale var(--motion-feedback);
-    animation:
-        lyricsResumeAppear 250ms ease both,
-        lyricsControlsFade 250ms ease both;
-}
-
-.queueResume:active {
-    scale: 0.97;
-    transition: scale var(--motion-press-down);
-}
-
-.queueResume svg {
-    width: 14px;
-    height: 14px;
-    fill: currentColor;
-}
-
 .queueEmpty {
-    margin: var(--space-6) var(--queue-row-inset);
+    margin: var(--space-2) var(--queue-row-inset);
 }
 
 @container queue (width < 780px) {

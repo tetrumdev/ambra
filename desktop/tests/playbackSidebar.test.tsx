@@ -3,7 +3,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { TrackLyrics } from "../src/types/lyrics";
-import type { QueueItem, Track } from "../src/types/music";
+import type { QueueHistoryEntry, QueueItem, Track } from "../src/types/music";
 import { parsePlaylistSnapshot, PLAYLIST_STORAGE_KEY } from "../src/utils/playlistStorage";
 import { queueSnapshot } from "../src/utils/queueStorage";
 
@@ -232,6 +232,58 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     await act(async () => root.unmount());
     viewport.remove();
     localStorage.removeItem(PLAYLIST_STORAGE_KEY);
+  }
+});
+
+test("the big-screen queue switches between upcoming and played songs", async () => {
+  const { BigscreenQueue } = await import("../src/components/Queue");
+  const viewport = document.createElement("div");
+  document.body.append(viewport);
+  const root = createRoot(viewport);
+  const upcoming = [{ ...queueSong(song("Next song"), 2), queueId: 2 }];
+  let history: QueueHistoryEntry[] = ["Older song", "Latest song"].map((name, index) => ({
+    ...queueSong(song(name), index), historyId: String(index), playedAt: new Date(index * 1000).toISOString(),
+  }));
+  const replayed: string[] = [];
+  const cleared: string[] = [];
+  const render = () => root.render(<BigscreenQueue open upcomingEntries={upcoming} historyEntries={history}
+    jumpTo={() => {}} replayHistory={id => replayed.push(id)} reorderEntries={() => {}} deleteEntries={() => {}}
+    deleteHistoryEntries={ids => { cleared.push(...ids); history = []; render(); }} onOpenEntity={() => {}} />);
+  const tracks = (label: string) => [...viewport.querySelectorAll(`[aria-label="${label}"] .trackPlayButton`)]
+    .map(button => button.getAttribute("aria-label"));
+
+  try {
+    await act(async () => render());
+    const upNextTab = viewport.querySelector<HTMLButtonElement>("#bigscreenQueueTab-upcoming")!;
+    const playedTab = viewport.querySelector<HTMLButtonElement>("#bigscreenQueueTab-played")!;
+    const panel = viewport.querySelector('[role="tabpanel"]')!;
+    expect(viewport.querySelector("h1, [aria-label='Now playing']")).toBeNull();
+    expect(upNextTab.getAttribute("aria-selected")).toBe("true");
+    expect(tracks("Upcoming queue")).toEqual(["Play Next song"]);
+    expect(tracks("Played songs")).toEqual([]);
+
+    upNextTab.focus();
+    await act(async () => {
+      upNextTab.dispatchEvent(new dom.KeyboardEvent("keydown", {
+        key: "ArrowRight", bubbles: true, cancelable: true,
+      }) as unknown as KeyboardEvent);
+    });
+    expect(document.activeElement).toBe(playedTab);
+    expect(playedTab.getAttribute("aria-selected")).toBe("true");
+    expect(panel.getAttribute("aria-labelledby")).toBe(playedTab.id);
+    expect(tracks("Upcoming queue")).toEqual([]);
+    expect(tracks("Played songs")).toEqual(["Play Latest song", "Play Older song"]);
+    await act(async () => viewport.querySelector<HTMLButtonElement>('[aria-label="Play Latest song"]')!.click());
+    expect(replayed).toEqual(["1"]);
+    await act(async () => viewport.querySelector<HTMLButtonElement>('[aria-label="Clear played songs"]')!.click());
+    expect(cleared).toEqual(["1", "0"]);
+    expect(panel.textContent).toContain("No songs played yet.");
+
+    await act(async () => upNextTab.click());
+    expect(tracks("Upcoming queue")).toEqual(["Play Next song"]);
+  } finally {
+    await act(async () => root.unmount());
+    viewport.remove();
   }
 });
 

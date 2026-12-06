@@ -11,7 +11,6 @@ import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollection
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { MENU_WIDTH } from "../utils/trackMenu";
 import { showTrackCredits } from "../utils/trackCredits";
-import { DropdownChevron } from "../design-system/DropdownChevron";
 import { TrackColumnHeader } from "./TrackColumnHeader";
 import { TrackExtraCells } from "./TrackExtraCells";
 import { PerfProfiler } from "./PerfProfiler";
@@ -26,7 +25,6 @@ import "./LibraryView.css";
 import "./Queue.css";
 
 export type QueueProps = {
-  currentEntry: QueueEntry | undefined;
   upcomingEntries: QueueEntry[];
   historyEntries: QueueHistoryEntry[];
   jumpTo: (queueId: QueueId) => void;
@@ -46,9 +44,13 @@ type DisplayEntry = {
   track: Track;
   queueId?: QueueId;
   historyId?: string;
-  current?: boolean;
-  played?: boolean;
 };
+const queueTabs = [
+  { id: "upcoming", label: "Up Next" },
+  { id: "played", label: "Played" },
+] as const;
+type QueueTab = typeof queueTabs[number]["id"];
+
 type MenuKind = "playback" | "collection";
 type RowAction = "select" | MenuKind | "play";
 type EntryAction = (action: RowAction, event: React.MouseEvent<HTMLElement>, entry: DisplayEntry) => void;
@@ -71,124 +73,72 @@ const entryId = (entry: DisplayEntry) => entry.id;
 
 function Queue({ open, ...props }: QueueProps & { open: boolean }) {
   const connectedServices = useServiceAvailability();
-  const current = useMemo<DisplayEntry | undefined>(() => props.currentEntry ? {
-    id: `current:${props.currentEntry.track.globalId}`, track: props.currentEntry.track, queueId: props.currentEntry.queueId, current: true,
-  } : undefined, [props.currentEntry]);
+  const [{ tab, animateTab }, setTab] = useState<{ tab: QueueTab; animateTab: boolean }>({
+    tab: "upcoming", animateTab: false,
+  });
   const queuedUpcoming = useMemo(() => queueEntries(props.upcomingEntries), [props.upcomingEntries]);
   const queuedHistory = useMemo(() => props.historyEntries.map((entry): DisplayEntry => ({
-    id: `history:${entry.historyId}`, track: entry.track, historyId: entry.historyId, played: true,
-  })), [props.historyEntries]);
-  const entries = useMemo(() => [...queuedHistory, ...(current ? [current] : []), ...queuedUpcoming], [current, queuedUpcoming, queuedHistory]);
-  // History and upcoming reorder as one list; whatever lands behind now playing is history, the rest is up next.
+    id: `history:${entry.historyId}`, track: entry.track, historyId: entry.historyId,
+  })).reverse(), [props.historyEntries]);
+  const entries = useMemo(() => [...queuedUpcoming, ...queuedHistory], [queuedUpcoming, queuedHistory]);
+  const upcomingCount = queuedUpcoming.length;
   const reorder = useCallback((orderedIds: string[]) => {
     const refs = new Map<string, QueueEntryRef>();
     for (const entry of entries) {
       if (entry.historyId !== undefined) refs.set(entry.id, { historyId: entry.historyId });
-      else if (entry.queueId !== undefined && !entry.current) refs.set(entry.id, { queueId: entry.queueId });
+      else if (entry.queueId !== undefined) refs.set(entry.id, { queueId: entry.queueId });
     }
-    const split = current ? orderedIds.indexOf(current.id) : orderedIds.length;
-    const others = orderedIds.filter(id => id !== current?.id);
-    if (split < 0 || others.some(id => !refs.has(id))) return;
-    props.reorderEntries(others.slice(0, split).map(id => refs.get(id)!), others.slice(split).map(id => refs.get(id)!));
-  }, [entries, current, props.reorderEntries]);
-  // A drop shows at once, and the next drag starts from it, while the queue edit is on its way.
+    if (orderedIds.some(id => !refs.has(id))) return;
+    const ordered = orderedIds.map(id => refs.get(id)!);
+    // The queue stores history oldest first. The Played tab shows the newest songs first.
+    props.reorderEntries(ordered.slice(upcomingCount).reverse(), ordered.slice(0, upcomingCount));
+  }, [entries, upcomingCount, props.reorderEntries]);
+  // A drop shows at once, and the next drag starts from it, while the queue edit is still on its way.
   const [shown, reorderShown] = useOptimisticOrder(entries, entryId, reorder);
-  const { history, upcoming } = useMemo(() => {
-    const at = current ? shown.findIndex(entry => entry.id === current.id) : -1;
-    if (at < 0) return { history: queuedHistory, upcoming: queuedUpcoming };
-    return { history: shown.slice(0, at).map(entry => entry.played ? entry : { ...entry, played: true }), upcoming: shown.slice(at + 1) };
-  }, [shown, current, queuedHistory, queuedUpcoming]);
-  // History starts folded into a single row above now playing, so the queue opens on what is playing.
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const historyShown = historyOpen && history.length > 0;
-  const ids = useMemo(() => [...history, ...(current ? [current] : []), ...upcoming].map(entry => entry.id), [history, current, upcoming]);
-  const selectableIds = useMemo(() => [...history, ...upcoming].filter(entry => isTrackAvailable(entry.track, connectedServices)).map(entry => entry.id), [history, upcoming, connectedServices]);
+  const visible = useMemo(() => tab === "upcoming" ? shown.slice(0, upcomingCount) : shown.slice(upcomingCount), [shown, tab, upcomingCount]);
+  const ids = useMemo(() => visible.map(entryId), [visible]);
+  const selectableIds = useMemo(() => visible.filter(entry => isTrackAvailable(entry.track, connectedServices)).map(entryId), [visible, connectedServices]);
   const selection = useRangeSelection(selectableIds);
   const [menu, setMenu] = useState<{ kind: MenuKind; entry: DisplayEntry; x: number; y: number; flipY: number } | null>(null);
   useEffect(() => { if (!open) setMenu(null); }, [open]);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const currentRef = useRef<HTMLElement>(null);
-  const tailRef = useRef<HTMLDivElement>(null);
   const columnHeaderRef = useRef<HTMLDivElement>(null);
-  const followCurrent = useRef(true);
-  // Scrolled away from now playing, which offers the way back.
-  const [awayFromCurrent, setAwayFromCurrent] = useState(false);
-  const currentScrollTop = useCallback(() => {
-    const scroller = scrollRef.current;
-    const anchor = currentRef.current;
-    // Folded, history is one row; it stays in view instead of being scrolled past.
-    if (!scroller || !anchor || !historyShown) return 0;
-    return Math.max(0, anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
-  }, [historyShown]);
-  const jumpToCurrent = useCallback(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = currentScrollTop();
-    followCurrent.current = true;
-    setAwayFromCurrent(false);
-  }, [currentScrollTop]);
-  useLayoutEffect(() => {
-    if (!followCurrent.current) return;
-    const frame = requestAnimationFrame(jumpToCurrent);
-    return () => cancelAnimationFrame(frame);
-  }, [current?.id, history.length, jumpToCurrent]);
-  useLayoutEffect(() => {
-    const scroller = scrollRef.current;
-    const tail = tailRef.current;
-    if (!scroller || !tail) return;
-    // Now playing can always scroll to the top, even when little or nothing follows it.
-    const fit = () => {
-      tail.style.minHeight = `${scroller.clientHeight}px`;
-      if (followCurrent.current) jumpToCurrent();
-    };
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(scroller);
-    return () => observer.disconnect();
-  }, [jumpToCurrent]);
-
-  function trackScrollPosition() {
-    followCurrent.current = Math.abs((scrollRef.current?.scrollTop ?? 0) - currentScrollTop()) <= 24;
-    setAwayFromCurrent(!followCurrent.current);
-  }
-
-  // Where now playing sat on screen just before history unfolded above it.
-  const tailTopBeforeOpen = useRef<number | null>(null);
-  function toggleHistory() {
-    const open = !historyOpen;
-    tailTopBeforeOpen.current = open && scrollRef.current && tailRef.current
-      ? tailRef.current.getBoundingClientRect().top - scrollRef.current.getBoundingClientRect().top
-      : null;
-    setHistoryOpen(open);
-    followCurrent.current = !open;
-  }
-  // Unfolding reveals the latest plays, right above now playing, which moves down at most to the
-  // middle of the list; older plays are further up.
-  useLayoutEffect(() => {
-    const before = tailTopBeforeOpen.current;
-    tailTopBeforeOpen.current = null;
-    const scroller = scrollRef.current;
-    const tail = tailRef.current;
-    if (before === null || !scroller || !tail) return;
-    const grown = tail.getBoundingClientRect().top - scroller.getBoundingClientRect().top - before;
-    const shift = Math.min(grown, Math.max(0, scroller.clientHeight / 2 - before));
-    scroller.scrollTop += grown - shift;
-  }, [historyOpen]);
+  const reorderVisible = useCallback((orderedIds: string[]) => {
+    if (tab === "upcoming") reorderShown?.([...orderedIds, ...shown.slice(upcomingCount).map(entryId)]);
+    else reorderShown?.([...shown.slice(0, upcomingCount).map(entryId), ...orderedIds]);
+  }, [reorderShown, shown, tab, upcomingCount]);
   const { draggedTrackId, suppressClick, onPointerDown } = useTrackReorder(
-    ids, reorderShown, () => setMenu(null), scrollRef, scrollRef,
+    ids, reorderVisible, () => setMenu(null), scrollRef, scrollRef,
   );
-  useQueueMotion(scrollRef, ids.join("|"), draggedTrackId);
-  // Up next rows count from 0, but sit after history and now playing in the shared list.
-  const upcomingOffset = history.length + (current ? 1 : 0);
-  const onUpcomingPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>, index: number) =>
-    onPointerDown(event, upcomingOffset + index), [onPointerDown, upcomingOffset]);
   const signature = ids.join("|");
+  useQueueMotion(scrollRef, signature, draggedTrackId);
   useEffect(() => {
     selection.clear();
     setMenu(null);
   }, [signature, selection.clear]);
 
+  function selectTab(next: QueueTab, animateTab = false) {
+    if (tab === next || draggedTrackId) return;
+    selection.clear();
+    setMenu(null);
+    setTab({ tab: next, animateTab });
+  }
+
+  function moveTabFocus(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    let next: QueueTab;
+    if (event.key === "Home") next = "upcoming";
+    else if (event.key === "End") next = "played";
+    else if (event.key === "ArrowLeft" || event.key === "ArrowRight") next = tab === "upcoming" ? "played" : "upcoming";
+    else return;
+    event.preventDefault();
+    if (draggedTrackId) return;
+    selectTab(next);
+    event.currentTarget.querySelector<HTMLButtonElement>(`#bigscreenQueueTab-${next}`)?.focus();
+  }
+
   function playEntry(entry: DisplayEntry) {
-    if (entry.current) return;
-    if (entry.historyId) props.replayHistory(entry.historyId);
+    if (entry.historyId !== undefined) props.replayHistory(entry.historyId);
     else if (entry.queueId !== undefined) props.jumpTo(entry.queueId);
   }
 
@@ -204,9 +154,8 @@ function Queue({ open, ...props }: QueueProps & { open: boolean }) {
   const actions = useRef<EntryAction>(() => {});
   actions.current = (action, event, entry) => {
     if (!isTrackAvailable(entry.track) && action !== "collection") return;
-    if (entry.current && action !== "collection") return;
-    if (suppressClick.current && !entry.current && action !== "select") return;
-    if (isTrackAvailable(entry.track) && !entry.current && (action === "select" || selection.isSelecting)) {
+    if (suppressClick.current && event.detail !== 0 && action !== "select") return;
+    if (isTrackAvailable(entry.track) && (action === "select" || selection.isSelecting)) {
       event.preventDefault();
       event.stopPropagation();
       setMenu(null);
@@ -224,7 +173,7 @@ function Queue({ open, ...props }: QueueProps & { open: boolean }) {
   };
   const onAction = useCallback<EntryAction>((action, event, entry) => actions.current(action, event, entry), []);
   const rowProps = { selecting: selection.isSelecting, selectedIds: selection.selectedIds, menuEntryId: menu?.entry.id, menuKind: menu?.kind, onAction, onOpenEntity: props.onOpenEntity };
-  const duration = upcoming.reduce((total, entry) => total + entry.track.durationSeconds, 0);
+  const duration = visible.reduce((total, entry) => total + entry.track.durationSeconds, 0);
 
   return (
     <PerfProfiler id="queue">
@@ -240,58 +189,34 @@ function Queue({ open, ...props }: QueueProps & { open: boolean }) {
           { label: "Credits", icon: "/credits.svg", onSelect: () => showTrackCredits(menu.entry.track) },
         ]} />, document.body)}
       <div className="queueView">
-        <header className="libraryHeader queueHeader">
-          <h1 id="bigscreenQueueTitle" className="libraryTitle uiPageTitle">Queue</h1>
+        <header className="queueHeader">
+          <div className="queueTabs" role="tablist" aria-label="Queue view" data-animate={animateTab || undefined} onKeyDown={moveTabFocus}>
+            {queueTabs.map(({ id, label }) => <button key={id} id={`bigscreenQueueTab-${id}`} type="button"
+              role="tab" aria-selected={tab === id} aria-controls="queueList" tabIndex={tab === id ? 0 : -1}
+              onClick={event => selectTab(id, event.detail > 0)}>{label}</button>)}
+          </div>
           {selection.isSelecting ? <div className="selectionActionMenu" role="group" aria-label="Selected queue entries">
             <button type="button" className="selectionRemoveAction" disabled={!selection.selectedIds.size}
-              onClick={() => removeEntries([...history, ...upcoming].filter(entry => selection.selectedIds.has(entry.id)))}>Remove</button>
+              onClick={() => removeEntries(visible.filter(entry => selection.selectedIds.has(entry.id)))}>Remove</button>
             <button type="button" onClick={selection.clear}>Cancel</button>
-          </div> : <div className="libraryInfo">
-            <span>{upcoming.length ? `${upcoming.length} ${upcoming.length === 1 ? "song" : "songs"} up next` : "Nothing up next"}</span>
-            {upcoming.length > 0 && <><span className="separator">•</span><span>{formatTotalDuration(duration)}</span>
-              <span className="separator">•</span>
-              <button type="button" className="queueTextButton" onClick={() => removeEntries(upcoming)}>Clear</button></>}
+          </div> : visible.length > 0 && <div className="queueSummary">
+            <span>{visible.length.toLocaleString()} {visible.length === 1 ? "song" : "songs"}</span>
+            {tab === "upcoming" && <span>· {formatTotalDuration(duration)}</span>}
+            <button type="button" className="queueTextButton"
+              aria-label={tab === "upcoming" ? "Clear upcoming songs" : "Clear played songs"}
+              onClick={() => removeEntries(visible)}>Clear</button>
           </div>}
         </header>
-        {/* Keep the column labels visible above the scrolling rows. */}
-        <div id="queueList" className="libraryView" data-selecting={selection.isSelecting ? "true" : undefined}>
-          {(history.length > 0 || current || upcoming.length > 0) && <TrackColumnHeader headerRef={columnHeaderRef} />}
-          <div className="queueScroll smoothScroll" ref={scrollRef} onScroll={trackScrollPosition}>
-          {history.length > 0 && <div className="queueHistoryBar">
-            <button type="button" className="queueSectionTitle queueHistoryToggle uiSectionLabel" aria-expanded={historyShown}
-              aria-controls="queueHistory" onClick={toggleHistory}>
-              <DropdownChevron />Played ({history.length})
-            </button>
-            {historyShown && <button type="button" className="queueTextButton"
-              onClick={() => removeEntries(history)}>Clear</button>}
-          </div>}
-          <section id="queueHistory" className="queueSection" aria-label="Played tracks" hidden={!historyShown}>
-            {historyShown && <QueueRows entries={history} label="Queue history" {...rowProps} onPointerDown={onPointerDown}
-              draggedId={draggedTrackId} />}
-          </section>
-          <div className="queueTail" ref={tailRef}>
-            <section id="currentQueueTrack" className="queueSection" aria-label="Now playing" ref={currentRef} hidden={!current}>
-              <h2 className="queueSectionTitle uiSectionLabel">Now Playing</h2>
-              {current && <QueueRow entry={current} index={0} {...rowProps} selected={selection.selectedIds.has(current.id)}
-                menuOpen={menu?.entry.id === current.id} />}
-            </section>
-            <section id="upcomingQueueTracks" className="queueSection" aria-label="Upcoming tracks" hidden={!upcoming.length}>
-              <h2 className="queueSectionTitle uiSectionLabel">Up Next</h2>
-              <QueueRows entries={upcoming} label="Upcoming queue" {...rowProps} onPointerDown={onUpcomingPointerDown}
-                draggedId={draggedTrackId} />
-            </section>
-            {!history.length && !current && !upcoming.length && <p className="queueEmpty uiMessage">Queue is empty</p>}
-          </div>
+        <div id="queueList" className="libraryView" role="tabpanel" aria-labelledby={`bigscreenQueueTab-${tab}`}
+          data-empty={!visible.length || undefined} data-selecting={selection.isSelecting || undefined}>
+          {shown.length > 0 && <TrackColumnHeader headerRef={columnHeaderRef} />}
+          <div className="queueScroll smoothScroll" key={tab} ref={scrollRef}>
+            {visible.length > 0
+              ? <QueueRows entries={visible} label={tab === "upcoming" ? "Upcoming queue" : "Played songs"} {...rowProps}
+                  onPointerDown={onPointerDown} draggedId={draggedTrackId} />
+              : <p className="queueEmpty uiMessage">{tab === "upcoming" ? "Nothing up next." : "No songs played yet."}</p>}
           </div>
         </div>
-        {current && awayFromCurrent && (
-          <button type="button" className="queueResume" onClick={jumpToCurrent}>
-            <svg viewBox="0 0 20 20" aria-hidden="true">
-              <path d="m6 4 8 6-8 6Z" />
-            </svg>
-            Back to now playing
-          </button>
-        )}
       </div>
     </PerfProfiler>
   );
@@ -308,6 +233,7 @@ type Placed = { top: number; element: HTMLElement };
 function useQueueMotion(scrollRef: React.RefObject<HTMLDivElement | null>, signature: string, draggedId: string | null) {
   const placed = useRef<Map<string, Placed> | null>(null);
   const shown = useRef(signature);
+  const previousScroller = useRef<HTMLDivElement | null>(null);
   const dragEnded = useRef(0);
   const wasDragging = useRef(false);
   useLayoutEffect(() => {
@@ -326,7 +252,8 @@ function useQueueMotion(scrollRef: React.RefObject<HTMLDivElement | null>, signa
       if (element.dataset.queueGhost) continue;
       now.set(element.dataset.trackId!, { top: element.getBoundingClientRect().top - origin, element });
     }
-    const before = placed.current;
+    const before = previousScroller.current === scroller ? placed.current : null;
+    previousScroller.current = scroller;
     const changed = shown.current !== signature;
     placed.current = now;
     shown.current = signature;
@@ -420,7 +347,7 @@ const QueueRow = memo(function QueueRow({ entry, index, selecting: selectionActi
 }) {
   const connected = useServiceAvailability();
   const available = isTrackAvailable(entry.track, connected);
-  const selecting = selectionActive && !entry.current && available;
+  const selecting = selectionActive && available;
   const collectionMenuOpen = menuOpen && menuKind === "collection";
   const artists = trackArtistNames(entry.track);
   return (
@@ -428,16 +355,15 @@ const QueueRow = memo(function QueueRow({ entry, index, selecting: selectionActi
       data-unavailable={!available ? "true" : undefined}
       data-selected={selected ? "true" : undefined} data-selecting={selecting ? "true" : undefined}
       data-menu-open={menuOpen ? "true" : undefined}
-      data-current={entry.current ? "true" : undefined} data-reorderable={onPointerDown ? "true" : undefined}
-      data-played={entry.played ? "true" : undefined} aria-current={entry.current ? "true" : undefined}
+      data-reorderable={onPointerDown && available ? "true" : undefined}
       data-dragging={dragging ? "true" : undefined} draggable={false}
       onClickCapture={event => { if (selecting) onAction("select", event, entry); }}
-      onClick={entry.current ? undefined : event => onAction("playback", event, entry)}
-      onContextMenu={entry.current ? undefined : event => onAction("select", event, entry)}
+      onClick={event => onAction("playback", event, entry)}
+      onContextMenu={event => onAction("select", event, entry)}
       onPointerDown={available ? event => onPointerDown?.(event, index) : undefined} onDragStart={event => event.preventDefault()}>
       <div className="trackLeading" inert={!available}>
-        <button type="button" className="trackPlayButton" disabled={entry.current || !available}
-          aria-label={entry.current ? `${entry.track.name} is playing` : `Play ${entry.track.name}`}
+        <button type="button" className="trackPlayButton" disabled={!available}
+          aria-label={`Play ${entry.track.name}`}
           onClick={event => onAction("play", event, entry)}>
           <img src="/play.svg" alt="" aria-hidden="true" />
         </button>
@@ -485,7 +411,7 @@ export function BigscreenQueue({ open, ...props }: QueueProps & { open: boolean 
     if (!open && event.target === event.currentTarget && event.propertyName === "opacity") setRetained(false);
   };
   return (
-    <aside id="bigscreenQueue" className="bigscreenQueue" aria-labelledby="bigscreenQueueTitle"
+    <aside id="bigscreenQueue" className="bigscreenQueue" aria-label="Queue"
       data-open={open || undefined} inert={!open} aria-hidden={!open} onTransitionEnd={settle}>
       {(open || (retained && !instant)) && <Queue {...props} open={open} />}
     </aside>
