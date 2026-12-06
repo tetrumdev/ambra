@@ -29,7 +29,7 @@
     inset: 3px auto 3px 5px; /* where every other scroll area's thumb sits (ScrollbarOverlay.css) */
     width: 4px; /* Visible thumb remains narrow */
     border-radius: var(--radius-pill);
-    background: rgb(255 255 255 / 45%);
+    background: rgb(var(--ink-rgb) / 45%);
     /* Out of the way until the page scrolls or the pointer finds it. */
     opacity: 0;
     transition: opacity var(--motion-panel);
@@ -44,11 +44,11 @@
 .appScrollbar:hover .appScrollbarThumb::before,
 .appScrollbarThumb:hover::before,
 .appScrollbarThumb[data-dragging="true"]::before {
-    background: rgb(255 255 255 / 65%);
+    background: rgb(var(--ink-rgb) / 65%);
 }
 
 .appScrollbarThumb[data-dragging="true"]::before {
-    background: rgb(255 255 255 / 85%);
+    background: rgb(var(--ink-rgb) / 85%);
 }
 
 :root:is([data-reduce-motion], [data-graphics="low"]) .appScrollbar .appScrollbarThumb::before {

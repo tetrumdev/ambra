@@ -1,6 +1,6 @@
 ---
 name: Ambra Desktop
-description: A dark, artwork-led music workspace with serif page titles and compact playback controls.
+description: An artwork-led music workspace with serif page titles, compact playback controls, and Dark, AMBRA, and Light themes.
 colors:
   surface-black: "#0a0a0a"
   surface-raised: "#121212"
@@ -17,6 +17,13 @@ colors:
   error-text: "#ffb4b4"
   error-surface: "#281c1c"
   warning-indicator: "#e8b068"
+  ambra-accent: "#e6d3b1"
+  ambra-selection: "#352000"
+  light-canvas: "#f9f9f9"
+  light-raised: "#f0f0f0"
+  light-field: "#fdfdfd"
+  light-selected: "#dedede"
+  light-ink: "#202020"
 typography:
   page-title:
     fontFamily: "Source Serif 4"
@@ -98,14 +105,17 @@ components:
 
 ## Overview
 
-Ambra is a music workspace. Artwork gives each record its color and the player gives it room. The rest of the interface is quiet and dense enough to browse a large collection, queue tracks, or tune an output while listening. The browsing workspace uses near-black panels and serif titles. The full-window player carries the artwork and lyrics into an album-derived atmosphere.
+Ambra is a music workspace. Artwork gives each record its color and the player gives it room. The rest of the interface is quiet and dense enough to browse a large collection, queue tracks, or tune an output while listening. The browsing workspace pairs neutral surfaces with serif titles. The full-window player carries the artwork and lyrics into an album-derived atmosphere.
 
 These conventions apply to the Tauri desktop client. The implemented values live in [tokens.css](desktop/src/design-system/tokens.css). Shared controls and type styles live beside it in [base-controls.css](desktop/src/design-system/base-controls.css), [controls.css](desktop/src/design-system/controls.css), and [typography.css](desktop/src/design-system/typography.css).
 
 ## Colors
 
-- Use near-black for the workspace, raised charcoal for navigation and panels, and the field surface for editable values. Use the selected surface and an explicit state such as `aria-current`, `aria-pressed`, or `aria-selected` to mark the current choice.
-- Use primary ink for titles, values, and active controls, secondary ink for supporting copy, and muted ink for metadata and guidance. Subtle ink belongs on dark surfaces. Check the rendered contrast wherever text sits on artwork, translucent surfaces, or interaction fills.
+- Settings → Appearance → Theme offers Dark, AMBRA, and Light in a dropdown. Dark is the default for new installations and existing preferences without a theme. The choice applies immediately and is saved with desktop preferences.
+- Dark uses a near-black workspace, raised charcoal panels, and neutral selection fills. AMBRA uses the same dark surfaces with a deep amber fill for selected items and a pale amber accent on genre-share bars and the connector beside bound songs. The connector itself carries the binding color.
+- Light uses an off-white workspace, light gray panels, and dark ink in the same layout and hierarchy. Menus, fields, and the compact playback bar follow the chosen theme. The full-window player keeps dark chrome over its album-derived lighting.
+- Use the field surface for editable values. Use the selected surface and an explicit state such as `aria-current`, `aria-pressed`, or `aria-selected` to mark the current choice.
+- Use primary ink for titles, values, and active controls, secondary ink for supporting copy, and muted ink for metadata and guidance. Check the rendered contrast wherever text sits on artwork, translucent surfaces, or interaction fills.
 - Reserve warm status color for connection notices and the error palette for failures with appropriate recovery actions. Provider marks and the signal-path indicator retain their own colors.
 - Draw a two-pixel outline when Tab or Shift+Tab focuses a desktop control. Use light ink on dark surfaces and a dark inset on solid light buttons and selected light segments. Search puts the outline around the pill so it stays clear of the caret. Arrow navigation highlights the active list item with a surface tint.
 
@@ -125,7 +135,7 @@ These conventions apply to the Tauri desktop client. The implemented values live
 
 ## Elevation & Depth
 
-Use a hairline or a tonal change for structural division between workspace regions. Glass belongs on floating controls, overlay menus, dialogs, and playback chrome. Use the shared inactive-window and low-graphics glass values so the surface still reads when blur is unavailable. Shadows on dialogs and floating feedback lift them above the content they interrupt.
+Use a hairline or a tonal change for structural division between workspace regions. Glass belongs on floating controls, overlay menus, dialogs, and playback chrome. Use the theme's inactive-window and low-graphics glass values so the surface still reads when blur is unavailable. Shadows on dialogs and floating feedback lift them above the content they interrupt.
 
 ## Shapes
 
@@ -144,7 +154,7 @@ Use small corners for artwork, rows, and navigation highlights. Fields, menus, a
 | Track rows and navigation | Playback and artwork targets, artist and album links, duration and metadata, quality and provider indicators, column sorting, picker and resize, keyboard cursor, unavailable rows, range selection, virtual spacers, drag previews and indicators. |
 | Playback | Persistent Now Playing bar, song details and actions, transport, seek and timestamps, volume and stage or device controls, quality light and signal path, playback errors. Full-window artwork, lyrics and their view picker, artwork lighting and placeholder, lyrics availability, source, offsets and resume. |
 | Queue and playback sidebar | Full-window queue and compact Queue and Lyrics tabs. Current song, history and recently played, upcoming rows, empty states, clearing, selection, reorder and resizing. |
-| Settings | General, Appearance, Lyrics, Outputs, DSP, Services, Server, Local, Keyboard and About. Preferences, switches and segmented controls, audio devices and stages, EQ bands and presets, convolution, service sign-in and devices, network discovery, saved servers, pairing and sessions, rescan, shortcut recording and reset, updates. |
+| Settings | General, Appearance, Lyrics, Outputs, DSP, Services, Server, Local, Keyboard and About. Theme dropdown, switches and segmented controls, audio devices and stages, EQ bands and presets, convolution, service sign-in and devices, network discovery, saved servers, pairing and sessions, rescan, shortcut recording and reset, updates. |
 | Overlays and feedback | Playback, collection, column, artwork, album and playlist menus and pickers, track and album credits and versions, about information and provider sign-in, download destination and quality, download progress and errors, removal confirmations, file drop, updates, shortcut feedback, scrollbars and tooltips. |
 
 - Use `uiButton` for text actions and add `uiButtonPrimary` for the primary action in a group. Use `IconButton` for quiet icon-only actions and supply an accessible label. The track transport targets and full-window controls keep their own sizes because they serve different hit areas.

@@ -317,7 +317,7 @@
     width: 12px;
     /* A triangle's weight sits left of its box; nudge it to look centred. */
     margin-left: 2px;
-    filter: invert(1);
+    filter: invert(calc(1 - var(--icon-invert)));
 }
 
 .libraryCompactBtn img[src="/menu.svg"] {
@@ -557,7 +557,7 @@
 
 .libraryPlayBtn img {
     width: 14px;
-    filter: invert(1);
+    filter: invert(calc(1 - var(--icon-invert)));
 }
 
 .libraryShuffleBtn {
@@ -845,7 +845,7 @@
     inset-block: 0;
     inset-inline-start: -11px;
     width: 8px;
-    color: var(--ink-muted);
+    color: var(--accent-warm, var(--ink-muted));
     pointer-events: none;
 }
 

@@ -1,0 +1,141 @@
+/* Component colors that sit outside the shared palette. */
+:root[data-theme="light"] {
+    :is(.playlistArtworkGrid, .libraryEntityCard .artistPortrait .searchEntityImage) {
+        background: var(--surface-selected);
+    }
+
+    .libraryItem[data-now-playing]:not([data-selected="true"], [data-revealed="true"]) {
+        background-color: #eaeaea;
+    }
+
+    .libraryItem[data-now-playing]:not([data-selected="true"], [data-revealed="true"]):is(:hover, [data-menu-open="true"]),
+    .libraryItem[data-revealed="true"]:not([data-selected="true"]) {
+        background-color: var(--surface-selected);
+    }
+
+    .trackCollectionMenuTrigger::before {
+        background-color: var(--surface-hover);
+    }
+
+    :is(.extraCellEmpty, .lyricsView[data-compact] .lyricsCredit, .aboutDialog .aboutContent .creditsSource) {
+        color: var(--ink-subtle);
+    }
+
+    :is(.selectionActionMenu .selectionRemoveAction, .playlistMenuCreate [role="alert"], .settingsView .dspSignalPath em) {
+        color: var(--error-text);
+    }
+
+    .selectionDeleteButton {
+        color: var(--ink-inverse);
+    }
+
+    .homePlay {
+        --icon-invert: 0;
+    }
+
+    .homeCardOptions {
+        background: var(--glass-control);
+    }
+
+    .navigationSwipe {
+        border-color: var(--border-subtle);
+        background: var(--surface-raised);
+        color: var(--ink-secondary);
+    }
+
+    .navigationSwipe[data-ready="true"] {
+        border-color: var(--ink);
+        background: var(--ink);
+        color: var(--ink-inverse);
+    }
+
+    .lyricsView[data-compact] .lyricsNotice {
+        background: var(--glass-feedback);
+    }
+
+    .lyricsView[data-compact] .lyricsSyncNudges button {
+        background: var(--surface-raised);
+    }
+
+    .lyricsView[data-compact] .lyricsSyncNudges button:is(:hover, :focus-visible) {
+        background: var(--surface-selected);
+    }
+
+    :where(#bottomInfoBar[data-variant="compact"]) {
+        .audioDeviceToggle:is(:hover:not(:disabled), :focus-visible) {
+            background: var(--surface-hover);
+        }
+
+        .audioControlsNote {
+            color: var(--ink-muted);
+        }
+    }
+
+    .downloadActivityPanel footer {
+        border-color: var(--border-subtle);
+    }
+
+    .settingsView {
+        .settingsServiceMessage {
+            color: #32603b;
+        }
+
+        .dspPresetItem em,
+        .settingsChip[data-state="away"] {
+            color: #775016;
+        }
+
+        .dspPresetItem:hover {
+            background: var(--surface-hover);
+        }
+
+        .dspSignalPath li[data-clipping] {
+            background: var(--error-surface);
+        }
+
+        .dspWarning,
+        .serverNotice {
+            border-color: #b08343;
+            background: #faf0df;
+            color: #775016;
+        }
+
+        .eqGraph {
+            background: var(--surface-field);
+        }
+
+        .eqGrid line {
+            stroke: var(--border-subtle);
+        }
+
+        .eqGrid line[data-zero] {
+            stroke: var(--border-control);
+        }
+
+        .eqGrid text {
+            fill: var(--ink-subtle);
+        }
+
+        .eqNode:not([data-selected]) .eqNodeDot {
+            fill: var(--surface-field);
+        }
+
+        .dspBandChip:not([aria-selected="true"]),
+        .dspEmpty {
+            border-color: var(--border-subtle);
+        }
+
+        .dspBandChip:not([aria-selected="true"]) {
+            color: var(--ink-secondary);
+        }
+
+        .dspBandChip:not([aria-selected="true"]) b {
+            background: var(--surface-selected);
+        }
+
+        .settingsSaveBar,
+        .serverOffer {
+            background: var(--glass-menu);
+        }
+    }
+}

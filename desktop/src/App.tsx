@@ -112,6 +112,9 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
   // Rerenders when a service connects or drops, so what the pages offer stays current.
   const services = useServiceAvailability();
   const [preferences, setPreferences] = useState(loadPreferences);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = preferences.ui.theme;
+  }, [preferences.ui.theme]);
   const [recommendationSource, setRecommendationSource] = useState<RecommendationSource>(() => {
     const entity = preferences.ui.navigation?.entity;
     if (entity?.kind === "album" && entity.fromRecommendations && entity.album.provider !== "local") return entity.album.provider;

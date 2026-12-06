@@ -13,6 +13,7 @@ export type LyricMotion = "system" | "full" | "reduced";
 export type PlayerView = Extract<AppScreen, "bigscreen" | "lyrics">;
 export type PlaybackBarStyle = "default" | "simple";
 export type LibrarySidebarStyle = "default" | "spotify";
+export type Theme = "dark" | "ambra" | "light";
 
 export function isPlayerScreen(screen: AppScreen): screen is PlayerView {
   return screen === "bigscreen" || screen === "lyrics";
@@ -42,6 +43,7 @@ export type AppPreferences = {
   version: 4;
   ui: {
     screen: AppScreen;
+    theme: Theme;
     showAudioQuality: boolean;
     playbackBarStyle: PlaybackBarStyle;
     librarySidebarStyle: LibrarySidebarStyle;
@@ -97,6 +99,7 @@ export const defaultPreferences: AppPreferences = {
   version: 4,
   ui: {
     screen: "home",
+    theme: "dark",
     showAudioQuality: false,
     playbackBarStyle: "default",
     librarySidebarStyle: "default",
@@ -204,6 +207,7 @@ function migratePreferences(value: unknown): AppPreferences {
     ? ui.showAudioQuality
     : defaultPreferences.ui.showAudioQuality;
   const playbackBarStyle = ui.playbackBarStyle === "simple" ? "simple" : defaultPreferences.ui.playbackBarStyle;
+  const theme = ui.theme === "ambra" || ui.theme === "light" ? ui.theme : defaultPreferences.ui.theme;
   const librarySidebarStyle = ui.librarySidebarStyle === "spotify" ? "spotify" : defaultPreferences.ui.librarySidebarStyle;
   const songContextMenu = ui.songContextMenu === true;
   const reduceMotion = typeof ui.reduceMotion === "boolean"
@@ -271,7 +275,7 @@ function migratePreferences(value: unknown): AppPreferences {
     case 1:
       return {
         version: 4,
-        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, playbackBarStyle, librarySidebarStyle, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
+        ui: { screen: screen === "search" ? "library" : screen, theme, showAudioQuality, playbackBarStyle, librarySidebarStyle, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
         search: { ...defaultPreferences.search },
         playback: { ...defaultPreferences.playback },
       };
@@ -290,7 +294,7 @@ function migratePreferences(value: unknown): AppPreferences {
 
       return {
         version: 4,
-        ui: { screen: screen === "search" ? "library" : screen, showAudioQuality, playbackBarStyle, librarySidebarStyle, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
+        ui: { screen: screen === "search" ? "library" : screen, theme, showAudioQuality, playbackBarStyle, librarySidebarStyle, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
         search: { ...defaultPreferences.search },
         playback: { trackId, positionSeconds },
       };
@@ -315,6 +319,7 @@ function migratePreferences(value: unknown): AppPreferences {
         ui: {
           screen: screen === "search" && !query.trim() ? "library" : screen,
           showAudioQuality,
+          theme,
           playbackBarStyle,
           librarySidebarStyle,
           songContextMenu,
@@ -363,6 +368,7 @@ function migratePreferences(value: unknown): AppPreferences {
         ui: {
           screen: screen === "search" && !query.trim() ? "library" : screen,
           showAudioQuality,
+          theme,
           playbackBarStyle,
           librarySidebarStyle,
           songContextMenu,
@@ -393,14 +399,14 @@ function migratePreferences(value: unknown): AppPreferences {
   }
 }
 
-function loadLocalPreferences(): AppPreferences {
+function loadLocalPreferences(restoreLegacyScreen = true): AppPreferences {
   try {
     const savedPreferences = getPersistentItem(preferencesKey) ?? getPersistentItem("ambra.preferences");
     if (savedPreferences !== null) {
       return migratePreferences(JSON.parse(savedPreferences));
     }
 
-    const legacyScreen = getPersistentItem(legacyScreenKey);
+    const legacyScreen = restoreLegacyScreen ? getPersistentItem(legacyScreenKey) : null;
     if (isAppScreen(legacyScreen)) {
       removePersistentItem(legacyScreenKey);
       return {
@@ -415,6 +421,11 @@ function loadLocalPreferences(): AppPreferences {
   }
 
   return defaultPreferences;
+}
+
+/** Read the local palette while the rest of the app state is still loading. */
+export function loadTheme(): Theme {
+  return loadLocalPreferences(false).ui.theme;
 }
 
 /**

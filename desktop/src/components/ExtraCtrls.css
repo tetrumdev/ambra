@@ -100,6 +100,7 @@
 .audioDeviceToggle[aria-checked="true"] .audioDeviceBox {
     border-color: transparent;
     background: url("/check.svg") center / contain no-repeat;
+    filter: invert(var(--icon-invert));
 }
 
 /* The only output playing can't be unticked: it looks ticked, not unavailable. */
@@ -214,7 +215,7 @@
 
 /* The icons are white; on the ink pill they turn dark. */
 .audioStageTile[data-selected] .audioStageIconButton img {
-    filter: invert(1);
+    filter: invert(calc(1 - var(--icon-invert)));
 }
 
 .audioStageAdd {
@@ -339,8 +340,8 @@
         to right,
         var(--ink) 0%,
         var(--ink) var(--volume),
-        rgba(214, 214, 214, 0.45) var(--volume),
-        rgba(214, 214, 214, 0.45) 100%
+        rgb(var(--slider-rail-rgb) / 0.45) var(--volume),
+        rgb(var(--slider-rail-rgb) / 0.45) 100%
     );
 }
 

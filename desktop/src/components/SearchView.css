@@ -215,7 +215,7 @@
 .searchTrackSection[data-primary="true"] .searchResult[data-variant="featured"] .trackPlayButton img {
     width: 14px;
     height: 14px;
-    filter: invert(1);
+    filter: invert(calc(1 - var(--icon-invert)));
 }
 
 .searchTrackSection[data-primary="true"] .searchResult[data-variant="featured"] .searchResultMenuButton {

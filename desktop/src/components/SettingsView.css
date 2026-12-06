@@ -355,7 +355,7 @@
 .settingsChipActive {
     border-color: transparent;
     background: var(--ink);
-    color: black;
+    color: var(--ink-inverse);
 }
 
 /* ---------- Outputs ---------- */
@@ -770,7 +770,7 @@
 
 .eqBandCurve {
     fill: none;
-    stroke: rgb(255 255 255 / 0.35);
+    stroke: rgb(var(--ink-rgb) / 0.35);
     stroke-width: 1.25;
     stroke-dasharray: 4 4;
 }
@@ -813,7 +813,7 @@
 }
 
 .eqNode[data-selected] text {
-    fill: black;
+    fill: var(--ink-inverse);
 }
 
 .eqNode[data-off] .eqNodeDot {
@@ -868,7 +868,7 @@
 
 .dspBandChip[aria-selected="true"] b {
     background: var(--ink);
-    color: black;
+    color: var(--ink-inverse);
 }
 
 .dspBandChip[data-off] {
@@ -892,7 +892,7 @@
     height: 30px;
     border-radius: 50%;
     background: var(--ink);
-    color: black;
+    color: var(--ink-inverse);
     font-size: var(--text-control);
     font-weight: 700;
 }
@@ -963,7 +963,7 @@
     padding: 3px 10px;
     border-radius: var(--radius-pill);
     background: var(--ink);
-    color: black;
+    color: var(--ink-inverse);
     font-size: 0.72rem;
     font-weight: 700;
 }
@@ -1316,5 +1316,5 @@
 .shortcutBinding[data-recording] .shortcutBindingKeys,
 .shortcutBinding[data-recording] .shortcutRemove,
 .shortcutAdd[data-recording] {
-    color: black;
+    color: var(--ink-inverse);
 }

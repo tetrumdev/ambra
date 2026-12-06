@@ -98,7 +98,7 @@
             transparent var(--wipe-fade-out, 100%)
         ),
         linear-gradient(to right, var(--ink) var(--wipe-held, 0%), transparent var(--wipe-held, 0%)),
-        rgba(214, 214, 214, 0.45);
+        rgb(var(--slider-rail-rgb) / 0.45);
 }
 
 /* Pressed or dragged, the bar swells under the pointer. */

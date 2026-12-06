@@ -25,17 +25,17 @@
     width: 8px;
     scale: 0.5 1;
     border-radius: var(--radius-pill);
-    background: rgb(255 255 255 / 45%);
+    background: rgb(var(--ink-rgb) / 45%);
     transition: scale var(--motion-feedback);
 }
 
 .scrollbarOverlay:hover::before {
-    background: rgb(255 255 255 / 65%);
+    background: rgb(var(--ink-rgb) / 65%);
 }
 
 .scrollbarOverlay[data-dragging="true"]::before {
     scale: 1;
-    background: rgb(255 255 255 / 85%);
+    background: rgb(var(--ink-rgb) / 85%);
 }
 
 :root:is([data-reduce-motion], [data-graphics="low"]) .scrollbarOverlay,

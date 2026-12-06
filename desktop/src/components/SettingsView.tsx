@@ -7,7 +7,7 @@ import { useAudioSettings } from "../hooks/AudioSettingsContext";
 import { automaticUpdateChecks, checkForUpdate, installUpdate, setAutomaticUpdateChecks, updatesSupported, useAppUpdate } from "../hooks/useAppUpdate";
 import { enabledOutputsFirst, MAX_OUTPUT_LATENCY_MS, MAX_TARGET_LUFS, MIN_TARGET_LUFS, type AudioSettings, type DspPreset, type NormalizationMode, type OutputSettings } from "../utils/audioSettings";
 import { ANIMATION_FPS_OPTIONS } from "../utils/frameRate";
-import { MAX_LYRICS_OFFSET_MS, type AppPreferences } from "../utils/preferences";
+import { MAX_LYRICS_OFFSET_MS, type AppPreferences, type Theme } from "../utils/preferences";
 import { setVocalTiming, vocalTimingStatus, type StreamingProvider, type VocalTimingStatus } from "../api/server";
 import { musicProviderName } from "../utils/musicProviderName";
 import type { SettingsTab } from "./SettingsSidebar";
@@ -88,7 +88,7 @@ function usePlayingOn() {
 }
 
 type SettingsPreferences = Pick<AppPreferences["ui"],
-  "showAudioQuality" | "playbackBarStyle" | "librarySidebarStyle" | "reduceMotion" | "simplifiedAnimations" | "animateSwirl" | "lyricMotion" | "maxAnimationFps"
+  "theme" | "showAudioQuality" | "playbackBarStyle" | "librarySidebarStyle" | "reduceMotion" | "simplifiedAnimations" | "animateSwirl" | "lyricMotion" | "maxAnimationFps"
   | "autoSyncLyrics" | "lyricsOffsetMs" | "servicePlaylistVisibility" | "libraryStatsPlaylists" | "shortcuts" | "songContextMenu"
 >;
 
@@ -111,7 +111,7 @@ export function SettingsView({
   onRescanLocalMusic, onServiceConnected, registerScrollElement,
 }: SettingsViewProps) {
   const {
-    showAudioQuality, playbackBarStyle, librarySidebarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps,
+    theme, showAudioQuality, playbackBarStyle, librarySidebarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps,
     autoSyncLyrics, lyricsOffsetMs, servicePlaylistVisibility, libraryStatsPlaylists, shortcuts, songContextMenu,
   } = preferences;
   const animationLevel = reduceMotion ? 0 : simplifiedAnimations ? 1 : 2;
@@ -176,6 +176,12 @@ export function SettingsView({
 
     <section id="settings-panel-appearance" role="region" aria-labelledby="settings-tab-appearance" hidden={tab !== "appearance"}>
       <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Appearance</h1></header>
+      <div className="settingsGroup">
+        <SettingRow label="Theme">
+          <Dropdown<Theme> label="Theme" value={theme} onChange={theme => onPreferencesChange({ theme })}
+            options={[{ value: "dark", label: "Dark" }, { value: "ambra", label: "AMBRA" }, { value: "light", label: "Light" }]} />
+        </SettingRow>
+      </div>
       <div className="settingsGroup">
         <h2 className="uiSectionLabel">Library</h2>
         <SettingRow label="Sidebar style" help="Spotify shows playlist covers in one list. Choose which services appear in Services.">
