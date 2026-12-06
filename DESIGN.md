@@ -107,7 +107,7 @@ These conventions apply to the Tauri desktop client. The implemented values live
 - Use near-black for the workspace, raised charcoal for navigation and panels, and the field surface for editable values. Use the selected surface and an explicit state such as `aria-current`, `aria-pressed`, or `aria-selected` to mark the current choice.
 - Use primary ink for titles, values, and active controls, secondary ink for supporting copy, and muted ink for metadata and guidance. Subtle ink belongs on dark surfaces. Check the rendered contrast wherever text sits on artwork, translucent surfaces, or interaction fills.
 - Reserve warm status color for connection notices and the error palette for failures with appropriate recovery actions. Provider marks and the signal-path indicator retain their own colors.
-- Draw a two-pixel focus outline. Use light ink on dark surfaces and a dark inset on solid light buttons and selected light segments. Search puts the outline around the pill so it stays clear of the caret.
+- Draw a two-pixel outline when Tab or Shift+Tab focuses a desktop control. Use light ink on dark surfaces and a dark inset on solid light buttons and selected light segments. Search puts the outline around the pill so it stays clear of the caret. Arrow navigation highlights the active list item with a surface tint.
 
 ## Typography
 

@@ -371,6 +371,7 @@ test("Combined song menus open from the dots without starting playback", async (
     action!.click();
   });
   const trigger = '[aria-label="Combined song menu"]';
+  const appearanceTrigger = `#settings-panel-appearance:not([hidden]) ${trigger}`;
   const openPlaylist = () => click('[data-tooltip="Combined test playlist"].sidebarPlaylistName');
 
   try {
@@ -389,8 +390,10 @@ test("Combined song menus open from the dots without starting playback", async (
     await click(playlistStats("Qobuz"));
     await click(playlistStats("Tidal"));
     expect(loadPreferences().ui.libraryStatsPlaylists).toEqual({ qobuz: false, tidal: true, spotify: true });
-    expect((find(trigger) as HTMLInputElement).checked).toBe(false);
-    await click(trigger);
+    expect(viewport.querySelector(`#settings-panel-general ${trigger}`)).toBeNull();
+    await click("#settings-tab-appearance");
+    expect((find(appearanceTrigger) as HTMLInputElement).checked).toBe(false);
+    await click(appearanceTrigger);
     expect(loadPreferences().ui.songContextMenu).toBe(true);
     await click('.pageHistoryControls [aria-label="Back"]');
     await openPlaylist();
@@ -482,7 +485,8 @@ test("Combined song menus open from the dots without starting playback", async (
     expect(newQueued.isConnected).toBe(false);
 
     await click(".sidebarSettingsButton");
-    await click(trigger);
+    await click("#settings-tab-appearance");
+    await click(appearanceTrigger);
     expect(loadPreferences().ui.songContextMenu).toBe(false);
     await click('.pageHistoryControls [aria-label="Back"]');
     await openPlaylist();

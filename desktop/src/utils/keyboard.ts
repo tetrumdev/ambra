@@ -56,6 +56,14 @@ export function acceptsPlayPauseShortcut(event: KeyboardEvent) {
   return !activatesControl && !isTypingTarget(target);
 }
 
+export function clearTabFocus() {
+  document.activeElement?.removeAttribute("data-tab-focus");
+}
+
+function clearTabFocusOnBlur(event: Event) {
+  if (event.currentTarget instanceof Element) event.currentTarget.removeAttribute("data-tab-focus");
+}
+
 /**
  * Keep Tab inside the desktop app and give every platform the same stops. Menus with
  * their own Tab dismissal take the key themselves.
@@ -77,9 +85,12 @@ export function moveTabFocus(event: KeyboardEvent, from: EventTarget | null = ev
   const ordered = event.shiftKey ? stops.reverse() : stops;
   const direction = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
   const next = ordered.find(control => from.compareDocumentPosition(control) & direction) ?? ordered[0];
-  if (!next || next === from) return;
-  next.focus();
-  if (isTypingTarget(next) && (next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement)) next.select();
+  if (!next) return;
+  if (next !== from) next.focus();
+  if (document.activeElement !== next) return;
+  next.setAttribute("data-tab-focus", "");
+  next.addEventListener("blur", clearTabFocusOnBlur, { once: true });
+  if (next !== from && isTypingTarget(next) && (next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement)) next.select();
 }
 
 /** The WebView's find-in-page, which Ambra's search replaces everywhere, development included. */

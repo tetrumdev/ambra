@@ -78,10 +78,13 @@
     cursor: default;
 }
 
-/* The playback menu tracks arrow-key navigation independently of pointer hover. */
-#trackPlaybackMenu:focus {
+/* The menu panels take focus on open. Show focus on their actions when navigating. */
+#trackPlaybackMenu:focus,
+#trackCollectionMenu:focus {
     outline: none;
 }
+
+/* The playback menu tracks arrow-key navigation independently of pointer hover. */
 #trackPlaybackMenu[data-navigation="pointer"] .menuItem:hover,
 #trackPlaybackMenu[data-navigation="keyboard"] .menuItem:focus {
     background-color: var(--surface-hover);
