@@ -283,7 +283,7 @@ export function useAppNavigation({
       if (document.querySelector("#trackMenuBackdrop, [data-click-menu-backdrop]")
         || (event.target instanceof Element && event.target.closest("#searchBar")))
         return;
-      if (sidebarView && !isTypingTarget(event.target)) {
+      if (!isPlayerView && sidebarView && !isTypingTarget(event.target)) {
         if (!event.repeat) closePlaybackSidebar();
         return;
       }

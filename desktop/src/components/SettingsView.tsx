@@ -184,10 +184,17 @@ export function SettingsView({
       </div>
       <div className="settingsGroup">
         <h2 className="uiSectionLabel">Library</h2>
-        <SettingRow label="Sidebar style" help="Spotify shows playlist covers in one list. Choose which services appear in Services.">
+        <SettingRow label="Sidebar style" help="Spotify shows playlist covers in one list.">
           <Segmented label="Sidebar style" value={librarySidebarStyle} onChange={librarySidebarStyle => onPreferencesChange({ librarySidebarStyle })}
             options={[{ value: "default", label: "Default" }, { value: "spotify", label: "Spotify" }]} />
         </SettingRow>
+        {(["tidal", "qobuz", "spotify"] as const).map(provider => {
+          const label = `Show ${musicProviderName(provider)} playlists`;
+          return <SettingRow key={provider} label={label}>
+            <Toggle label={label} checked={servicePlaylistVisibility[provider]}
+              onChange={visible => onServicePlaylistVisibilityChange(provider, visible)} />
+          </SettingRow>;
+        })}
       </div>
       <div className="settingsGroup">
         <h2 className="uiSectionLabel">Song controls</h2>
@@ -275,8 +282,7 @@ export function SettingsView({
     </section>
 
     <section id="settings-panel-services" role="region" aria-labelledby="settings-tab-services" hidden={tab !== "services"}>
-      <ServiceSettings active={tab === "services"} onServiceConnected={onServiceConnected}
-        playlistVisibility={servicePlaylistVisibility} onPlaylistVisibilityChange={onServicePlaylistVisibilityChange} />
+      <ServiceSettings active={tab === "services"} onServiceConnected={onServiceConnected} />
       <PreferredServiceSetting />
     </section>
 
