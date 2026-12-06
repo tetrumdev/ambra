@@ -516,6 +516,7 @@ function App({
     canGoForward,
     closeCurrentScreen,
     selectPlayerView,
+    lyricsOpenedFor,
     openEntity: openBrowseEntity,
     openHome,
     openLibrarySection,
@@ -535,7 +536,7 @@ function App({
     setPreferences,
     selectedPlaylistId,
     setSelectedPlaylistId,
-    hasCurrentTrack: player.currentTrack !== undefined,
+    currentTrackId: player.currentTrack?.globalId,
     localOnly,
   });
   const latestSessionRef = useRef({
@@ -1111,6 +1112,7 @@ function App({
           queueOpen={isPlayerView && sidebarView !== null}
           skipDirection={skipDirection}
           openedByKey={playerOpenedByKeyRef}
+          lyricsOpenedFor={lyricsOpenedFor}
           canGoBack={canGoBack}
           canGoForward={canGoForward}
           onNavigate={navigate}
@@ -1568,7 +1570,6 @@ function App({
         {isPlayerView && (
           <BigscreenQueue
             open={sidebarView !== null}
-            currentEntry={queue.currentEntry}
             upcomingEntries={queue.upcomingEntries}
             historyEntries={queue.historyEntries}
             jumpTo={jumpToQueueEntry}
