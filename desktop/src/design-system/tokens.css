@@ -1,5 +1,6 @@
-/* Native equivalents are defined in mobile/src/theme.ts. */
-:root {
+/* The expanded player keeps dark chrome over the artwork's lighting. */
+:root,
+:root[data-theme="light"] :where(.playerStage, .bigscreenCtrls, .bigscreenQueue, #albumCover, #bottomInfoBar[data-variant="expanded"]) {
     color-scheme: dark;
 
     /* Match the compositor and the Tauri window for seamless transitions. */
@@ -8,8 +9,9 @@
     --surface-raised: #121212;
     --surface-field: #151515;
     --surface-selected: #303030;
-    --surface-hover: rgb(255 255 255 / 0.07);
+    --surface-hover: rgb(var(--ink-rgb) / 0.07);
     --surface-selection: var(--surface-selected);
+    --ink-rgb: 255 255 255;
     --ink: #ebebeb;
     --ink-inverse: #000;
     --ink-secondary: #bdbdbd;
@@ -22,6 +24,8 @@
     --focus-ring: #f1f1f1;
     --focus-edge: #101010;
     --action-hover: #dcdcdc;
+    --icon-invert: 0;
+    --slider-rail-rgb: 214 214 214;
     --disabled-opacity: 0.5;
 
     --border-width: 1px;
@@ -34,11 +38,75 @@
     --glass-menu: rgb(29 29 29 / 0.85);
     --glass-dialog: rgb(22 22 22 / 0.88);
     --glass-feedback: rgb(22 22 22 / 0.6);
+    --glass-control-steady: rgb(22 22 22 / 0.86);
+    --glass-panel-steady: #1a1a1a;
+    --glass-feedback-steady: rgb(22 22 22 / 0.92);
+    --glass-tooltip-steady: rgb(26 26 26 / 0.96);
+    --drag-card-rgb: 34 34 34;
+    --player-glass: rgb(59 59 59 / 0.5);
+    --player-glass-inactive: rgb(38 38 38 / 0.96);
+    --player-glass-low: #262626;
     --glass-blur: blur(20px);
     --glass-dialog-blur: blur(10px);
     --dialog-backdrop: rgb(0 0 0 / 0.55);
     --dialog-shadow: 0 20px 64px rgb(0 0 0 / 0.45);
+}
 
+:root[data-theme="ambra"] {
+    --surface-selection: #352000;
+    --accent-warm: #e6d3b1;
+    --warning-indicator: rgb(232 176 104 / 70%);
+}
+
+:root[data-theme="light"] {
+    color-scheme: light;
+
+    --surface-black-rgb: 249 249 249;
+    --surface-raised: #f0f0f0;
+    --surface-field: #fdfdfd;
+    --surface-selected: #dedede;
+    --ink-rgb: 0 0 0;
+    --ink: #202020;
+    --ink-inverse: #fff;
+    --ink-secondary: #474747;
+    --ink-muted: #565656;
+    --ink-subtle: #626262;
+    --error-text: #8b2424;
+    --error-surface: #fbe8e8;
+    --error-border: #b86b6b;
+    --warning-indicator: #94601c;
+    --focus-ring: #252525;
+    --focus-edge: #fff;
+    --action-hover: #393939;
+    --icon-invert: 1;
+    --slider-rail-rgb: 25 25 25;
+
+    --border-subtle: #d2d2d2;
+    --border-control: #929292;
+    --border-input: #808080;
+    --border-hover: #626262;
+
+    --glass-control: rgb(247 247 247 / 0.75);
+    --glass-menu: rgb(252 252 252 / 0.93);
+    --glass-dialog: rgb(252 252 252 / 0.96);
+    --glass-feedback: rgb(252 252 252 / 0.93);
+    --glass-control-steady: #f4f4f4;
+    --glass-panel-steady: #fafafa;
+    --glass-feedback-steady: #f8f8f8;
+    --glass-tooltip-steady: #fafafa;
+    --drag-card-rgb: 242 242 242;
+    --player-glass: rgb(244 244 244 / 0.8);
+    --player-glass-inactive: rgb(241 241 241 / 0.96);
+    --player-glass-low: #f1f1f1;
+    --dialog-backdrop: rgb(0 0 0 / 0.32);
+    --dialog-shadow: 0 20px 64px rgb(0 0 0 / 0.22);
+}
+
+:root[data-theme="light"] :where(.playerStage, .bigscreenCtrls, .bigscreenQueue, #albumCover, #bottomInfoBar[data-variant="expanded"]) {
+    color: var(--ink);
+}
+
+:root {
     --radius-xs: 4px;
     --radius-sm: 8px;
     --radius-field: 10px;
@@ -75,11 +143,12 @@
     --tracking-label: 0.06em;
 }
 
-:root:is([data-graphics="low"], [data-window-inactive]) {
-    --glass-control: rgb(22 22 22 / 0.86);
-    --glass-menu: #1a1a1a;
-    --glass-dialog: #1a1a1a;
-    --glass-feedback: #1a1a1a;
+:root:is([data-graphics="low"], [data-window-inactive]),
+:root[data-theme="light"]:is([data-graphics="low"], [data-window-inactive]) :where(.playerStage, .bigscreenCtrls, .bigscreenQueue, #albumCover, #bottomInfoBar[data-variant="expanded"]) {
+    --glass-control: var(--glass-control-steady);
+    --glass-menu: var(--glass-panel-steady);
+    --glass-dialog: var(--glass-panel-steady);
+    --glass-feedback: var(--glass-panel-steady);
     --glass-blur: none;
     --glass-dialog-blur: none;
 }

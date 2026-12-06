@@ -270,7 +270,7 @@
     height: 28px;
     cursor: default;
     align-items: center;
-    color: rgba(255, 255, 255, 0.5);
+    color: rgb(var(--ink-rgb) / 0.5);
     transition-property: color, filter;
 }
 

@@ -21,6 +21,10 @@
     --titlebar-content-left: var(--library-sidebar-width, 230px);
 }
 
+:root[data-theme="light"] .libraryTitlebar {
+    background: var(--surface-raised);
+}
+
 .libraryTitlebar::after {
     content: "";
     position: absolute;
@@ -78,7 +82,7 @@
 }
 
 .pageHistoryControls button:enabled:is(:hover, :focus-visible) {
-    background: rgb(255 255 255 / 16%);
+    background: rgb(var(--ink-rgb) / 16%);
 }
 
 .pageHistoryControls svg {

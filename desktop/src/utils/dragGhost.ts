@@ -143,7 +143,7 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
 
   if (reducedMotion() || lowGraphics()) {
     Object.assign(root.style, { width: `${compactWidth}px`, height: `${compactHeight}px`, borderRadius: "18px",
-      background: "rgb(34 34 34 / 96%)", boxShadow: "0 4px 16px rgb(0 0 0 / 45%)" });
+      background: "rgb(var(--drag-card-rgb) / 96%)", boxShadow: "0 4px 16px rgb(0 0 0 / 45%)" });
     for (const piece of pieces) {
       if (piece.kind === "other") { piece.el.remove(); continue; }
       piece.el.style.left = `${piece.kind === "cover" ? inset : titleLeft}px`;
@@ -233,7 +233,7 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
     const rx = (side: number, bulge: number) => `${Math.max(0, (base + bulge) * side).toFixed(1)}px`;
     root.style.borderRadius = `${rx(left * top, pour * 0.4)} ${rx(right * top, pour)} ${rx(right * bottom, pour)} ${rx(left * bottom, pour * 0.4)} / ${rx(top * left, pour * 0.6)} ${rx(top * right, pour * 0.8)} ${rx(bottom * right, pour * 0.8)} ${rx(bottom * left, pour * 0.6)}`;
     // Frosted glass over the list rather than a solid block.
-    root.style.backgroundColor = `color-mix(in srgb, rgb(34 34 34 / 0.5) ${Math.round(e * 100)}%, ${background})`;
+    root.style.backgroundColor = `color-mix(in srgb, rgb(var(--drag-card-rgb) / 0.5) ${Math.round(e * 100)}%, ${background})`;
     const frost = `blur(${18 * e}px) saturate(${1 + 0.4 * e})`;
     root.style.backdropFilter = frost;
     root.style.setProperty("-webkit-backdrop-filter", frost);

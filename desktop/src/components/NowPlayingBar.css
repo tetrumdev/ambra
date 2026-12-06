@@ -46,7 +46,7 @@
     position: absolute;
     inset: -150px 0 0 0;
     pointer-events: none;
-    background-color: rgba(59, 59, 59, 0.5);
+    background-color: var(--player-glass);
     backdrop-filter: blur(50px);
     -webkit-backdrop-filter: blur(50px);
     mask-image: linear-gradient(to bottom, transparent 150px, #000 150px);
@@ -55,7 +55,7 @@
 
 /* Unblurred, the half-clear tint shows the rows behind it sharply (main.tsx). */
 :root[data-window-inactive] .bottomInfoBarSurface::before {
-    background-color: rgb(38 38 38 / 0.96);
+    background-color: var(--player-glass-inactive);
 }
 
 /* The bar sits on the window's bottom edge, where there is nothing further to
