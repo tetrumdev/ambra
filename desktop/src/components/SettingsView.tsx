@@ -162,12 +162,6 @@ export function SettingsView({
         </SettingRow>}
       </div>
       <div className="settingsGroup">
-        <h2 className="uiSectionLabel">Song controls</h2>
-        <SettingRow label="Combined song menu" help="Right-click a song to open its menu. Double-click the song or click its play button once to play it.">
-          <Toggle label="Combined song menu" checked={songContextMenu} onChange={songContextMenu => onPreferencesChange({ songContextMenu })} />
-        </SettingRow>
-      </div>
-      <div className="settingsGroup">
         <h2 className="uiSectionLabel">Library stats</h2>
         {(["qobuz", "tidal", "spotify"] as const).map(provider => {
           const label = `Include ${musicProviderName(provider)} playlists`;
@@ -187,6 +181,12 @@ export function SettingsView({
         <SettingRow label="Sidebar style" help="Spotify shows playlist covers in one list. Choose which services appear in Services.">
           <Segmented label="Sidebar style" value={librarySidebarStyle} onChange={librarySidebarStyle => onPreferencesChange({ librarySidebarStyle })}
             options={[{ value: "default", label: "Default" }, { value: "spotify", label: "Spotify" }]} />
+        </SettingRow>
+      </div>
+      <div className="settingsGroup">
+        <h2 className="uiSectionLabel">Song controls</h2>
+        <SettingRow label="Combined song menu" help="Right-click a song to open its menu. Double-click the song or click its play button once to play it.">
+          <Toggle label="Combined song menu" checked={songContextMenu} onChange={songContextMenu => onPreferencesChange({ songContextMenu })} />
         </SettingRow>
       </div>
       <div className="settingsGroup">
