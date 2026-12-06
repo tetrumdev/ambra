@@ -141,7 +141,7 @@ export function PlaylistView({
             onDelete={onDelete}
             onChangeCover={onChangeCover}
             actions={menuActions}
-          downloadTrackIds={artworkTracks.map(track => track.globalId)}
+            downloadTrackIds={artworkTracks.map(track => track.globalId)}
           >
             <img src="/menu.svg" alt="" aria-hidden="true" />
           </PlaylistActions>
@@ -159,13 +159,15 @@ export function PlaylistView({
             </p>
           )}
           {!progress && suggestions.length > 0 && onApproveSuggestions && onDismissSuggestions && (
-            <p className="playlistImproveStatus uiMessage" role="status">
+            <p className="uiMessage playlistRecommendation" role="status">
               <span>Recommended: {suggestions.length} better cop{suggestions.length === 1 ? "y" : "ies"}</span>
-              <button type="button" className="playlistImproveShow" onClick={() => setShowing(value => value === "suggestions" ? null : "suggestions")}>
-                {showing === "suggestions" ? "Hide" : "Show"}
-              </button>
-              <button type="button" className="playlistImproveShow" onClick={() => { setShowing(null); onApproveSuggestions(); }}>Approve</button>
-              <button type="button" className="playlistImproveShow" onClick={() => { setShowing(null); onDismissSuggestions(); }}>Dismiss</button>
+              <span className="playlistRecommendationActions">
+                <button type="button" className="playlistImproveShow" onClick={() => setShowing(value => value === "suggestions" ? null : "suggestions")}>
+                  {showing === "suggestions" ? "Hide" : "Show"}
+                </button>
+                <button type="button" className="playlistImproveShow" onClick={() => { setShowing(null); onApproveSuggestions(); }}>Approve</button>
+                <button type="button" className="playlistImproveShow" onClick={() => { setShowing(null); onDismissSuggestions(); }}>Dismiss</button>
+              </span>
             </p>
           )}
           {!progress && missingCount > 0 && onFindMissing && (

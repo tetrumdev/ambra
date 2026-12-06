@@ -1,22 +1,32 @@
+/* In the desktop WebView, show the outline only on a control reached by Tab. */
+:where(:root[data-platform] :focus) {
+    outline: none;
+}
+
 /* Paint inside so the focus indicator survives clipping by lists, cards and chrome. */
-:where(button, a[href], input, textarea, select, summary, [tabindex], [contenteditable]):focus-visible,
-:where(:root[data-keyboard-nav]) [data-nav-cursor]:focus {
+:where(:root:not([data-platform])) :where(button, a[href], input, textarea, select, summary, [tabindex], [contenteditable]):focus-visible,
+:where([data-tab-focus]):focus {
     outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
 }
 
+/* Keep the active list item visible during arrow navigation. */
+:where(:root[data-keyboard-nav]) [data-nav-cursor]:focus {
+    background-image: linear-gradient(var(--surface-hover), var(--surface-hover));
+}
+
 /* An outside indicator keeps clear of short text, the caret and small controls. */
-:is(a[href], input, textarea, select, .entityLink, .artistTextAction, .columnResizeHandle, .uiDialogClose):focus-visible {
+:is(a[href], input, textarea, select, .entityLink, .artistTextAction, .columnResizeHandle, .uiDialogClose):focus {
     outline-offset: 2px;
 }
 
-:where(.uiButtonPrimary, [role="switch"][aria-checked="true"]):focus-visible {
+:where(.uiButtonPrimary, [role="switch"][aria-checked="true"]):focus {
     outline-color: var(--focus-edge);
     outline-offset: -4px;
 }
 
-.settingsToggle:focus-visible {
-    outline: 2px solid var(--focus-ring);
+.settingsToggle:focus {
+    outline-color: var(--focus-ring);
     outline-offset: 3px;
 }
 

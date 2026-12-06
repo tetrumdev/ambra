@@ -79,6 +79,25 @@ test("Tab reaches settings controls and wraps around a dialog's fields and actio
   expect(tab()).toBe("name");
 });
 
+test("only the current Tab stop has the Tab focus indicator", () => {
+  mount(`<button id="before">Before</button><input id="search"><button id="after">After</button>`);
+  const before = dom.document.querySelector<HTMLButtonElement>("#before")!;
+  const search = dom.document.querySelector<HTMLInputElement>("#search")!;
+  before.focus();
+  expect(before.hasAttribute("data-tab-focus")).toBe(false);
+
+  expect(tab()).toBe("search");
+  expect(search.hasAttribute("data-tab-focus")).toBe(true);
+
+  expect(tab(true)).toBe("before");
+  expect(search.hasAttribute("data-tab-focus")).toBe(false);
+  expect(before.hasAttribute("data-tab-focus")).toBe(true);
+
+  search.focus();
+  expect(search.hasAttribute("data-tab-focus")).toBe(false);
+  expect(before.hasAttribute("data-tab-focus")).toBe(false);
+});
+
 test("controls keep Space and Enter for activation while the seek slider allows playback shortcuts", () => {
   mount(`
     <div id="sidebarMain"><button id="playlist">Playlist</button></div>

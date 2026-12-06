@@ -1,7 +1,7 @@
 .libraryItem[data-unavailable="true"], .searchResult[data-unavailable="true"] {
   cursor: default;
 }
-.libraryItem[data-unavailable="true"] > :not(.trackCollectionMenuTrigger),
+.libraryItem[data-unavailable="true"] > :not(.trackCollectionMenuTrigger, .trackBinding),
 .searchResult[data-unavailable="true"] > :not(.searchResultMenuButton) {
   opacity: 0.38;
   pointer-events: none;
