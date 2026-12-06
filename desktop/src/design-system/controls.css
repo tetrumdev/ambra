@@ -59,6 +59,7 @@
 .uiMenu {
     opacity: 1;
     box-sizing: border-box;
+    font-size: 0.8rem;
     border: var(--border-width) solid var(--border-subtle);
     border-radius: var(--radius-md);
     background: var(--glass-menu);
@@ -100,14 +101,14 @@
     grid-template-columns: 14px minmax(0, 1fr);
     align-items: center;
     gap: var(--space-2);
-    height: 30px;
-    padding: 0 8px;
+    height: 34px;
+    padding: 0 12px;
     border: 0;
     border-radius: var(--radius-sm);
     color: var(--ink);
     background: transparent;
     font-family: var(--font-sans);
-    font-size: var(--text-control);
+    font-size: 0.8rem;
     text-align: left;
 }
 

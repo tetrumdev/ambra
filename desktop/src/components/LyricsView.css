@@ -442,8 +442,8 @@ button.lyricLine:hover {
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    height: 38px;
-    min-height: 38px;
+    height: 34px;
+    min-height: 34px;
 }
 .lyricsSources .menuItem[aria-checked="true"] {
     font-weight: 600;

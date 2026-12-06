@@ -1,5 +1,11 @@
 import { coverDataUrl } from "./utils/coverImage";
-import { isDownloadedOnServer, offlineSource, removeLocalDownloads, removeServerDownloads, useDownloadedTracks } from "./utils/offlineDownloads";
+import {
+  isDownloadedOnServer,
+  offlineSource,
+  removeLocalDownloads,
+  removeServerDownloads,
+  useDownloadedTracks,
+} from "./utils/offlineDownloads";
 import { isDeviceTrack } from "./utils/nativeAudioSource";
 import { DownloadDialog } from "./components/DownloadDialog";
 import { DownloadActivity } from "./components/DownloadActivity";
@@ -41,9 +47,25 @@ import { useQueue } from "./hooks/useQueue";
 import { useQueueStep } from "./hooks/useQueueStep";
 import { NowPlayingProvider } from "./hooks/useNowPlaying";
 import { isTauri } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { getServerConnection, subscribeServerConnection } from "./api/serverConnection";
-import { getServerItem, serverStateStatus, setServerItem, subscribeServerState } from "./utils/serverState";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  getServerConnection,
+  subscribeServerConnection,
+} from "./api/serverConnection";
+import {
+  getServerItem,
+  serverStateStatus,
+  setServerItem,
+  subscribeServerState,
+} from "./utils/serverState";
 import { useStableCallback } from "./hooks/useStableCallback";
 import { useAppNavigation } from "./hooks/useAppNavigation";
 import { usePageLayout } from "./hooks/usePageLayout";
@@ -57,9 +79,19 @@ import {
   type AppPreferences,
   type PlaylistGroup,
 } from "./utils/preferences";
-import { orderPlaylists, PLAYLIST_ORDER_KEY, sharedPlaylistOrder } from "./utils/playlistOrder";
+import {
+  orderPlaylists,
+  PLAYLIST_ORDER_KEY,
+  sharedPlaylistOrder,
+} from "./utils/playlistOrder";
 import type { GlobalTrackId, Playlist, Track } from "./types/music";
-import { configuredSearchProviders, loadRecommendationMix, resolveTrackPlayback, type SearchProvider, type StreamingProvider } from "./api/server";
+import {
+  configuredSearchProviders,
+  loadRecommendationMix,
+  resolveTrackPlayback,
+  type SearchProvider,
+  type StreamingProvider,
+} from "./api/server";
 import { useRecommendationRequest } from "./hooks/useRecommendationRequest";
 import {
   collectionQueueContext,
@@ -72,8 +104,15 @@ import { PageFilterBar } from "./components/PageFilterBar";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { useAutomaticUpdateChecks } from "./hooks/useAppUpdate";
 import { PageFilterProvider } from "./hooks/usePageFilter";
-import { TrackColumnsContext, type TrackColumnsStore } from "./hooks/useTrackColumns";
-import { hideableTrackColumns, optionalColumnsTemplate, orderedOptionalColumns } from "./utils/trackColumnWidths";
+import {
+  TrackColumnsContext,
+  type TrackColumnsStore,
+} from "./hooks/useTrackColumns";
+import {
+  hideableTrackColumns,
+  optionalColumnsTemplate,
+  orderedOptionalColumns,
+} from "./utils/trackColumnWidths";
 import { cachePlaylistArtwork } from "./utils/playlistArtworkCache";
 import { setReducedMotion } from "./utils/reducedMotion";
 import { setExpressiveMotion } from "./utils/motion";
@@ -92,7 +131,10 @@ import {
 
 import { usePlaylists } from "./hooks/usePlaylists";
 import { usePlaylistImprovement } from "./hooks/usePlaylistImprovement";
-import { isTrackAvailable, useServiceAvailability } from "./hooks/useServiceAvailability";
+import {
+  isTrackAvailable,
+  useServiceAvailability,
+} from "./hooks/useServiceAvailability";
 import "./components/UnavailableTracks.css";
 import { useCorePlayer } from "./hooks/useCorePlayer";
 import { useSettingsProfile } from "./hooks/useSettingsProfile";
@@ -102,7 +144,12 @@ import { TrackCreditsDialog } from "./components/TrackCreditsDialog";
 import { TrackVersionsDialog } from "./components/TrackVersionsDialog";
 import { SongContextMenu } from "./utils/trackMenu";
 
-function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false, onPlaybackRelease }: {
+function App({
+  localOnly,
+  sharedPlayback = false,
+  awaitingSharedPlayback = false,
+  onPlaybackRelease,
+}: {
   localOnly: boolean;
   sharedPlayback?: boolean;
   /** Still connecting to the server this app plays through; local playback isn't in use yet. */
@@ -115,134 +162,270 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = preferences.ui.theme;
   }, [preferences.ui.theme]);
-  const [recommendationSource, setRecommendationSource] = useState<RecommendationSource>(() => {
-    const entity = preferences.ui.navigation?.entity;
-    if (entity?.kind === "album" && entity.fromRecommendations && entity.album.provider !== "local") return entity.album.provider;
-    return entity?.kind === "mix" ? entity.mix.provider : "ambra";
-  });
+  const [recommendationSource, setRecommendationSource] =
+    useState<RecommendationSource>(() => {
+      const entity = preferences.ui.navigation?.entity;
+      if (
+        entity?.kind === "album" &&
+        entity.fromRecommendations &&
+        entity.album.provider !== "local"
+      )
+        return entity.album.provider;
+      return entity?.kind === "mix" ? entity.mix.provider : "ambra";
+    });
   useSettingsProfile(setPreferences);
   // Applied while rendering, before any child's effects read it.
   setReducedMotion(preferences.ui.reduceMotion);
-  const expressive = !preferences.ui.simplifiedAnimations && !preferences.ui.reduceMotion;
+  const expressive =
+    !preferences.ui.simplifiedAnimations && !preferences.ui.reduceMotion;
   setExpressiveMotion(expressive);
-  useEffect(() => { if (expressive) return installSmoothCaret(); }, [expressive]);
+  useEffect(() => {
+    if (expressive) return installSmoothCaret();
+  }, [expressive]);
   setMaxAnimationFps(preferences.ui.maxAnimationFps);
   const playlistStore = usePlaylists();
   const listeningHistory = useListeningHistory(sharedPlayback);
   useAutomaticUpdateChecks();
   const browseCache = useRef(new Map<string, EntityPage>());
   const [browseTracks, setBrowseTracks] = useState<Track[]>([]);
-  const rememberTracks = useCallback((tracks: Track[]) => setBrowseTracks(current => {
-    const known = new Map(current.map(track => [track.globalId, track]));
-    // Keep the same array when nothing changed so App and its memos don't rerun.
-    if (tracks.every(track => known.get(track.globalId) === track)) return current;
-    for (const track of tracks) known.set(track.globalId, track);
-    return [...known.values()];
-  }), []);
+  const rememberTracks = useCallback(
+    (tracks: Track[]) =>
+      setBrowseTracks((current) => {
+        const known = new Map(current.map((track) => [track.globalId, track]));
+        // Keep the same array when nothing changed so App and its memos don't rerun.
+        if (tracks.every((track) => known.get(track.globalId) === track))
+          return current;
+        for (const track of tracks) known.set(track.globalId, track);
+        return [...known.values()];
+      }),
+    [],
+  );
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(
-    () => preferences.ui.navigation?.playlistId?.replace(/^ambra-server-playlist:[^:]+:/, "") ?? null,
+    () =>
+      preferences.ui.navigation?.playlistId?.replace(
+        /^ambra-server-playlist:[^:]+:/,
+        "",
+      ) ?? null,
   );
-  const playlistImprovement = usePlaylistImprovement(playlistStore.playlists, playlistStore.tracks, playlistStore.replaceTracks, !localOnly);
+  const playlistImprovement = usePlaylistImprovement(
+    playlistStore.playlists,
+    playlistStore.tracks,
+    playlistStore.replaceTracks,
+    !localOnly,
+  );
   const servicePlaylistStore = useServicePlaylists(
-    selectedPlaylistId, !localOnly, preferences.ui.screen === "home", preferences.ui.libraryStatsPlaylists,
-    preferences.ui.librarySidebarStyle === "spotify" ? preferences.ui.servicePlaylistVisibility : undefined,
+    selectedPlaylistId,
+    !localOnly,
+    preferences.ui.screen === "home",
+    preferences.ui.libraryStatsPlaylists,
+    preferences.ui.librarySidebarStyle === "spotify"
+      ? preferences.ui.servicePlaylistVisibility
+      : undefined,
   );
-  const savedPlaylistOrder = useSyncExternalStore(subscribeServerState, () => getServerItem(PLAYLIST_ORDER_KEY));
+  const savedPlaylistOrder = useSyncExternalStore(subscribeServerState, () =>
+    getServerItem(PLAYLIST_ORDER_KEY),
+  );
   const playlistOrder = useMemo(
     () => sharedPlaylistOrder(savedPlaylistOrder, preferences.ui.playlistOrder),
     [savedPlaylistOrder, preferences.ui.playlistOrder],
   );
-  const playlistOrderReady = useSyncExternalStore(subscribeServerState, () => serverStateStatus().ready);
+  const playlistOrderReady = useSyncExternalStore(
+    subscribeServerState,
+    () => serverStateStatus().ready,
+  );
   // A server without an order yet takes the first device's, so the others match it from then on.
   useEffect(() => {
-    if (!playlistOrderReady || savedPlaylistOrder !== null || !Object.values(preferences.ui.playlistOrder).some(ids => ids.length)) return;
-    try { setServerItem(PLAYLIST_ORDER_KEY, JSON.stringify(preferences.ui.playlistOrder)); }
-    catch (error) { console.warn("Could not share playlist order:", error); }
+    if (
+      !playlistOrderReady ||
+      savedPlaylistOrder !== null ||
+      !Object.values(preferences.ui.playlistOrder).some((ids) => ids.length)
+    )
+      return;
+    try {
+      setServerItem(
+        PLAYLIST_ORDER_KEY,
+        JSON.stringify(preferences.ui.playlistOrder),
+      );
+    } catch (error) {
+      console.warn("Could not share playlist order:", error);
+    }
   }, [playlistOrderReady, savedPlaylistOrder, preferences.ui.playlistOrder]);
   // Every list of playlists follows the order dragged in the sidebar.
-  const ambraPlaylists = useMemo(() => orderPlaylists(playlistStore.playlists, playlistOrder.ambra), [playlistStore.playlists, playlistOrder.ambra]);
+  const ambraPlaylists = useMemo(
+    () => orderPlaylists(playlistStore.playlists, playlistOrder.ambra),
+    [playlistStore.playlists, playlistOrder.ambra],
+  );
   const serviceGroups = useMemo(
-    () => servicePlaylistStore.groups.map(group => ({ ...group, playlists: orderPlaylists(group.playlists, playlistOrder[group.provider]) })),
+    () =>
+      servicePlaylistStore.groups.map((group) => ({
+        ...group,
+        playlists: orderPlaylists(
+          group.playlists,
+          playlistOrder[group.provider],
+        ),
+      })),
     [servicePlaylistStore.groups, playlistOrder],
   );
   const playlists = useMemo(
-    () => [...ambraPlaylists, ...orderPlaylists(servicePlaylistStore.playlists, [...playlistOrder.spotify, ...playlistOrder.qobuz, ...playlistOrder.tidal])],
+    () => [
+      ...ambraPlaylists,
+      ...orderPlaylists(servicePlaylistStore.playlists, [
+        ...playlistOrder.spotify,
+        ...playlistOrder.qobuz,
+        ...playlistOrder.tidal,
+      ]),
+    ],
     [ambraPlaylists, servicePlaylistStore.playlists, playlistOrder],
   );
   const visiblePlaylists = useMemo(
-    () => playlists.filter(playlist => !playlist.provider || preferences.ui.servicePlaylistVisibility[playlist.provider]),
+    () =>
+      playlists.filter(
+        (playlist) =>
+          !playlist.provider ||
+          preferences.ui.servicePlaylistVisibility[playlist.provider],
+      ),
     [playlists, preferences.ui.servicePlaylistVisibility],
   );
   const [collectionSorts, setCollectionSorts] = useState<
     Record<string, TrackSort>
   >({});
   const searchQuery = preferences.search.query;
-  const [searchProviders, setSearchProviders] = useState<StreamingProvider[]>([]);
+  const [searchProviders, setSearchProviders] = useState<StreamingProvider[]>(
+    [],
+  );
   const searchProvidersRequest = useRef(0);
-  const searchProvider: SearchProvider = preferences.search.provider !== "all" && searchProviders.includes(preferences.search.provider)
-    ? preferences.search.provider
-    : "all";
+  const searchProvider: SearchProvider =
+    preferences.search.provider !== "all" &&
+    searchProviders.includes(preferences.search.provider)
+      ? preferences.search.provider
+      : "all";
   const refreshSearchProviders = useCallback(() => {
     if (localOnly) return;
     const request = ++searchProvidersRequest.current;
-    void configuredSearchProviders(undefined, true).then((providers) => {
-      if (request !== searchProvidersRequest.current) return;
-      setSearchProviders(providers);
-      setPreferences((current) => current.search.provider !== "all" && !providers.includes(current.search.provider)
-        ? { ...current, search: { ...current.search, provider: "all" } }
-        : current);
-    }).catch(() => {
-      if (request === searchProvidersRequest.current) setSearchProviders([]);
-    });
+    void configuredSearchProviders(undefined, true)
+      .then((providers) => {
+        if (request !== searchProvidersRequest.current) return;
+        setSearchProviders(providers);
+        setPreferences((current) =>
+          current.search.provider !== "all" &&
+          !providers.includes(current.search.provider)
+            ? { ...current, search: { ...current.search, provider: "all" } }
+            : current,
+        );
+      })
+      .catch(() => {
+        if (request === searchProvidersRequest.current) setSearchProviders([]);
+      });
   }, [localOnly]);
   useEffect(() => {
     if (localOnly) return;
     refreshSearchProviders();
-    return () => { searchProvidersRequest.current++; };
+    return () => {
+      searchProvidersRequest.current++;
+    };
   }, [refreshSearchProviders, localOnly, services]);
   const library = useMusicLibrary(localOnly, sharedPlayback);
   const search = useTrackSearch(localOnly ? "" : searchQuery, searchProvider);
   const downloadedTracks = useDownloadedTracks();
   const availableTracks = useMemo(() => {
     const tracksById = new Map<string, Track>();
-    for (const tracks of [downloadedTracks, listeningHistory.tracks, browseTracks, playlistStore.tracks, servicePlaylistStore.tracks, library.catalogTracks, search.knownTracks]) {
+    for (const tracks of [
+      downloadedTracks,
+      listeningHistory.tracks,
+      browseTracks,
+      playlistStore.tracks,
+      servicePlaylistStore.tracks,
+      library.catalogTracks,
+      search.knownTracks,
+    ]) {
       for (const track of tracks) tracksById.set(track.globalId, track);
     }
     const tracks = [...tracksById.values()];
-    return sharedPlayback ? tracks.filter(track => !isDeviceTrack(track)) : tracks;
-  }, [sharedPlayback, downloadedTracks, listeningHistory.tracks, browseTracks, playlistStore.tracks, servicePlaylistStore.tracks, library.catalogTracks, search.knownTracks]);
+    return sharedPlayback
+      ? tracks.filter((track) => !isDeviceTrack(track))
+      : tracks;
+  }, [
+    sharedPlayback,
+    downloadedTracks,
+    listeningHistory.tracks,
+    browseTracks,
+    playlistStore.tracks,
+    servicePlaylistStore.tracks,
+    library.catalogTracks,
+    search.knownTracks,
+  ]);
   // Root restores the playback mode and remounts when its queue authority changes.
   const [usingCore] = useState(sharedPlayback);
   /* eslint-disable react-hooks/rules-of-hooks -- `usingCore` never changes while mounted. */
-  const queue = usingCore ? useCoreQueue(availableTracks) : useQueue(availableTracks, preferences.playback.trackId,
-    // This computer's own queue was last saved when it last played locally, so it stays put
-    // while the server it plays through is connecting: it would show a song long since played.
-    !library.isRestoring && !awaitingSharedPlayback);
+  const queue = usingCore
+    ? useCoreQueue(availableTracks)
+    : useQueue(
+        availableTracks,
+        preferences.playback.trackId,
+        // This computer's own queue was last saved when it last played locally, so it stays put
+        // while the server it plays through is connecting: it would show a song long since played.
+        !library.isRestoring && !awaitingSharedPlayback,
+      );
   const playbackTracks = useMemo(() => {
     if (usingCore) return availableTracks;
     let tracks = availableTracks;
     if (queue.historyEntries.length || queue.entries.length) {
       const tracksById = new Map<string, Track>();
-      for (const track of availableTracks) tracksById.set(track.globalId, track);
+      for (const track of availableTracks)
+        tracksById.set(track.globalId, track);
       for (const entries of [queue.historyEntries, queue.entries]) {
         for (const { track } of entries) tracksById.set(track.globalId, track);
       }
       tracks = [...tracksById.values()];
     }
     return localOnly ? tracks.filter(isDeviceTrack) : tracks;
-  }, [availableTracks, queue.entries, queue.historyEntries, localOnly, usingCore]);
+  }, [
+    availableTracks,
+    queue.entries,
+    queue.historyEntries,
+    localOnly,
+    usingCore,
+  ]);
   const queueStep = useQueueStep(queue);
   // Which way the queue last moved, so the player cover slides in from that side.
   const skipDirectionRef = useRef({ direction: 1, at: 0 });
-  const skipDirection = useCallback(() =>
-    performance.now() - skipDirectionRef.current.at < 3000 ? skipDirectionRef.current.direction : 1, []);
-  const player = usingCore ? useCorePlayer(queue) : useAudioPlayer(playbackTracks, preferences.playback, {
-    next: () => { skipDirectionRef.current = { direction: 1, at: performance.now() }; return queue.next()?.track; },
-    completeCurrent: () => { skipDirectionRef.current = { direction: 1, at: performance.now() }; return queue.completeCurrent()?.track; },
-    previous: () => { skipDirectionRef.current = { direction: -1, at: performance.now() }; return queue.previous()?.track; },
-    peekNext: () => queue.peekNext()?.track,
-    nextTrack: queue.upcomingEntries[0]?.track,
-  }, listeningHistory.recordPlay, !awaitingSharedPlayback);
+  const markSkipDirection = useCallback((direction: "next" | "previous") => {
+    skipDirectionRef.current = {
+      direction: direction === "next" ? 1 : -1,
+      at: performance.now(),
+    };
+  }, []);
+  const skipDirection = useCallback(
+    () =>
+      performance.now() - skipDirectionRef.current.at < 3000
+        ? skipDirectionRef.current.direction
+        : 1,
+    [],
+  );
+  const player = usingCore
+    ? useCorePlayer(queue, markSkipDirection)
+    : useAudioPlayer(
+        playbackTracks,
+        preferences.playback,
+        {
+          next: () => {
+            markSkipDirection("next");
+            return queue.next()?.track;
+          },
+          completeCurrent: () => {
+            markSkipDirection("next");
+            return queue.completeCurrent()?.track;
+          },
+          previous: () => {
+            markSkipDirection("previous");
+            return queue.previous()?.track;
+          },
+          peekNext: () => queue.peekNext()?.track,
+          nextTrack: queue.upcomingEntries[0]?.track,
+        },
+        listeningHistory.recordPlay,
+        !awaitingSharedPlayback,
+      );
   /* eslint-enable react-hooks/rules-of-hooks */
   useStaleTrackRefresh(
     playlistStore.tracks,
@@ -262,13 +445,21 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
 
   useEffect(() => {
     if (localOnly) return;
-    const tracks = queue.upcomingEntries.slice(0, 2).map((entry) => entry.track);
+    const tracks = queue.upcomingEntries
+      .slice(0, 2)
+      .map((entry) => entry.track);
     if (player.currentTrack) tracks.unshift(player.currentTrack);
     const controller = new AbortController();
     void preloadLyrics(tracks, controller.signal);
-    if (preferences.ui.autoSyncLyrics && isTauri()) void prepareLyricSync(tracks, controller.signal);
+    if (preferences.ui.autoSyncLyrics && isTauri())
+      void prepareLyricSync(tracks, controller.signal);
     return () => controller.abort();
-  }, [player.currentTrack, queue.upcomingEntries, localOnly, preferences.ui.autoSyncLyrics]);
+  }, [
+    player.currentTrack,
+    queue.upcomingEntries,
+    localOnly,
+    preferences.ui.autoSyncLyrics,
+  ]);
 
   useEffect(() => {
     if (localOnly || library.isServerReachable || library.isLoading) return;
@@ -285,7 +476,12 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
       window.removeEventListener("online", retryStreamingMusic);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [localOnly, library.isLoading, library.isServerReachable, library.refreshStreamingMusic]);
+  }, [
+    localOnly,
+    library.isLoading,
+    library.isServerReachable,
+    library.refreshStreamingMusic,
+  ]);
   // Every shortcut handler reads the listener's own bindings from here.
   setShortcutOverrides(preferences.ui.shortcuts ?? {});
   const isFullscreen = useWindowFullscreen(
@@ -293,116 +489,252 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
     player.isPlaying,
   );
   const audioSettings = useAudioSettings();
-  useStartupWindow(!library.isRestoring && !audioSettings?.loading && isFullscreen !== null);
+  useStartupWindow(
+    !library.isRestoring && !audioSettings?.loading && isFullscreen !== null,
+  );
   const {
-    screen, isPlayerView, isSettingsView, isHomeView, isSearchView,
-    browseEntity, librarySection, settingsTab, setSettingsTab,
-    sidebarView, setPlaybackSidebarView, closePlaybackSidebar, sidebarWidth, setSidebarWidth,
-    librarySidebarWidth, setLibrarySidebarWidth,
-    sessionPreferences, canNavigate, navigate, canGoBack, canGoForward, closeCurrentScreen, selectPlayerView,
-    openEntity: openBrowseEntity, openHome, openLibrarySection, selectPlaylist, openSettings, toggleQueue,
-    openPlayer, playerOpenedByKeyRef, hasSearchPage, searchSummon, searchFocus, changeSearchQuery,
-    confirmSearch, dismissSearch,
+    screen,
+    isPlayerView,
+    isSettingsView,
+    isHomeView,
+    isSearchView,
+    browseEntity,
+    librarySection,
+    settingsTab,
+    setSettingsTab,
+    sidebarView,
+    setPlaybackSidebarView,
+    closePlaybackSidebar,
+    sidebarWidth,
+    setSidebarWidth,
+    librarySidebarWidth,
+    setLibrarySidebarWidth,
+    sessionPreferences,
+    canNavigate,
+    navigate,
+    canGoBack,
+    canGoForward,
+    closeCurrentScreen,
+    selectPlayerView,
+    openEntity: openBrowseEntity,
+    openHome,
+    openLibrarySection,
+    selectPlaylist,
+    openSettings,
+    toggleQueue,
+    openPlayer,
+    playerOpenedByKeyRef,
+    hasSearchPage,
+    searchSummon,
+    searchFocus,
+    changeSearchQuery,
+    confirmSearch,
+    dismissSearch,
   } = useAppNavigation({
-    preferences, setPreferences, selectedPlaylistId, setSelectedPlaylistId,
-    hasCurrentTrack: player.currentTrack !== undefined, localOnly,
+    preferences,
+    setPreferences,
+    selectedPlaylistId,
+    setSelectedPlaylistId,
+    hasCurrentTrack: player.currentTrack !== undefined,
+    localOnly,
   });
-  const latestSessionRef = useRef({ preferences: sessionPreferences, player, usingCore });
-  latestSessionRef.current = { preferences: sessionPreferences, player, usingCore };
-  useEffect(() => { onPlaybackRelease?.(() => latestSessionRef.current.player.release()); }, [onPlaybackRelease]);
+  const latestSessionRef = useRef({
+    preferences: sessionPreferences,
+    player,
+    usingCore,
+  });
+  latestSessionRef.current = {
+    preferences: sessionPreferences,
+    player,
+    usingCore,
+  };
+  useEffect(() => {
+    onPlaybackRelease?.(() => latestSessionRef.current.player.release());
+  }, [onPlaybackRelease]);
   function createPlaylist(name: string) {
     return playlistStore.create(name);
   }
 
   // The queue can restore songs that aren't in the library, history, or loaded search results.
   const findPlaylistTrack = (trackId: string) =>
-    availableTracks.find(track => track.globalId === trackId)
-      ?? queue.entries.find(({ track }) => track.globalId === trackId)?.track;
-  const addTrackToPlaylist = useStableCallback(async (playlistId: string, trackId: string) => {
-    const track = findPlaylistTrack(trackId);
-    if (!track || !isTrackAvailable(track)) return false;
-    if (playlists.find(playlist => playlist.id === playlistId)?.provider)
-      return servicePlaylistStore.addTrack(playlistId, track);
-    return playlistStore.addTrack(playlistId, await resolveTrackPlayback(track, AbortSignal.timeout(8000)));
-  });
-  const createPlaylistWithTrack = useStableCallback(async (name: string, trackId: string) => {
-    const track = findPlaylistTrack(trackId);
-    if (!track || !isTrackAvailable(track)) return false;
-    return Boolean(playlistStore.create(name, await resolveTrackPlayback(track, AbortSignal.timeout(8000))));
-  });
+    availableTracks.find((track) => track.globalId === trackId) ??
+    queue.entries.find(({ track }) => track.globalId === trackId)?.track;
+  const addTrackToPlaylist = useStableCallback(
+    async (playlistId: string, trackId: string) => {
+      const track = findPlaylistTrack(trackId);
+      if (!track || !isTrackAvailable(track)) return false;
+      if (playlists.find((playlist) => playlist.id === playlistId)?.provider)
+        return servicePlaylistStore.addTrack(playlistId, track);
+      return playlistStore.addTrack(
+        playlistId,
+        await resolveTrackPlayback(track, AbortSignal.timeout(8000)),
+      );
+    },
+  );
+  const createPlaylistWithTrack = useStableCallback(
+    async (name: string, trackId: string) => {
+      const track = findPlaylistTrack(trackId);
+      if (!track || !isTrackAvailable(track)) return false;
+      return Boolean(
+        playlistStore.create(
+          name,
+          await resolveTrackPlayback(track, AbortSignal.timeout(8000)),
+        ),
+      );
+    },
+  );
   // A whole album or other collection, in order; songs already in the playlist are skipped.
-  const addTracksToPlaylist = useStableCallback(async (playlistId: string, tracks: Track[]) => {
-    const playlist = playlists.find(playlist => playlist.id === playlistId);
-    const pending = tracks.filter(track => isTrackAvailable(track) && !playlist?.trackIds.includes(track.globalId));
-    if (!playlist || !pending.length) return false;
-    if (playlist.provider) {
-      for (const track of pending) if (!await servicePlaylistStore.addTrack(playlistId, track)) return false;
-      return true;
-    }
-    const resolved = await Promise.all(pending.map(track => resolveTrackPlayback(track, AbortSignal.timeout(8000))));
-    return resolved.every(track => playlistStore.addTrack(playlistId, track));
-  });
-  const createPlaylistWithTracks = useStableCallback(async (name: string, tracks: Track[]) => {
-    const pending = tracks.filter(track => isTrackAvailable(track));
-    if (!pending.length) return false;
-    const resolved = await Promise.all(pending.map(track => resolveTrackPlayback(track, AbortSignal.timeout(8000))));
-    return Boolean(playlistStore.duplicate(name, resolved));
-  });
-  const togglePickerGroup = useCallback((group: PlaylistGroup, expanded: boolean) => setPreferences(current => current.ui.playlistPickerGroups[group] === expanded ? current : {
-    ...current, ui: { ...current.ui, playlistPickerGroups: { ...current.ui.playlistPickerGroups, [group]: expanded } },
-  }), []);
+  const addTracksToPlaylist = useStableCallback(
+    async (playlistId: string, tracks: Track[]) => {
+      const playlist = playlists.find((playlist) => playlist.id === playlistId);
+      const pending = tracks.filter(
+        (track) =>
+          isTrackAvailable(track) &&
+          !playlist?.trackIds.includes(track.globalId),
+      );
+      if (!playlist || !pending.length) return false;
+      if (playlist.provider) {
+        for (const track of pending)
+          if (!(await servicePlaylistStore.addTrack(playlistId, track)))
+            return false;
+        return true;
+      }
+      const resolved = await Promise.all(
+        pending.map((track) =>
+          resolveTrackPlayback(track, AbortSignal.timeout(8000)),
+        ),
+      );
+      return resolved.every((track) =>
+        playlistStore.addTrack(playlistId, track),
+      );
+    },
+  );
+  const createPlaylistWithTracks = useStableCallback(
+    async (name: string, tracks: Track[]) => {
+      const pending = tracks.filter((track) => isTrackAvailable(track));
+      if (!pending.length) return false;
+      const resolved = await Promise.all(
+        pending.map((track) =>
+          resolveTrackPlayback(track, AbortSignal.timeout(8000)),
+        ),
+      );
+      return Boolean(playlistStore.duplicate(name, resolved));
+    },
+  );
+  const togglePickerGroup = useCallback(
+    (group: PlaylistGroup, expanded: boolean) =>
+      setPreferences((current) =>
+        current.ui.playlistPickerGroups[group] === expanded
+          ? current
+          : {
+              ...current,
+              ui: {
+                ...current.ui,
+                playlistPickerGroups: {
+                  ...current.ui.playlistPickerGroups,
+                  [group]: expanded,
+                },
+              },
+            },
+      ),
+    [],
+  );
   // Stable so playback-clock renders don't invalidate memoized track views.
   const playlistOptions = useMemo(
     () => ({
       // Services whose playlists are hidden in Settings stay out of the picker too.
-      playlists: visiblePlaylists.filter(playlist => playlist.editable !== false),
-      onAdd: addTrackToPlaylist, onCreate: createPlaylistWithTrack,
-      onAddTracks: addTracksToPlaylist, onCreateWithTracks: createPlaylistWithTracks,
-      groups: preferences.ui.playlistPickerGroups, onToggleGroup: togglePickerGroup,
+      playlists: visiblePlaylists.filter(
+        (playlist) => playlist.editable !== false,
+      ),
+      onAdd: addTrackToPlaylist,
+      onCreate: createPlaylistWithTrack,
+      onAddTracks: addTracksToPlaylist,
+      onCreateWithTracks: createPlaylistWithTracks,
+      groups: preferences.ui.playlistPickerGroups,
+      onToggleGroup: togglePickerGroup,
     }),
-    [visiblePlaylists, addTrackToPlaylist, createPlaylistWithTrack, addTracksToPlaylist, createPlaylistWithTracks, preferences.ui.playlistPickerGroups, togglePickerGroup],
+    [
+      visiblePlaylists,
+      addTrackToPlaylist,
+      createPlaylistWithTrack,
+      addTracksToPlaylist,
+      createPlaylistWithTracks,
+      preferences.ui.playlistPickerGroups,
+      togglePickerGroup,
+    ],
   );
 
   const mix = browseEntity?.kind === "mix" ? browseEntity.mix : null;
   const mixConnected = mix ? services?.[mix.provider] : undefined;
   const loadMix = useMemo(() => {
     if (!mix || mixConnected !== true) return null;
-    return (signal: AbortSignal) => loadRecommendationMix(mix.provider, mix.id, signal);
+    return (signal: AbortSignal) =>
+      loadRecommendationMix(mix.provider, mix.id, signal);
   }, [mix, mixConnected]);
-  const { value: mixTracks, error: mixError, retry: retryMix } = useRecommendationRequest(loadMix);
+  const {
+    value: mixTracks,
+    error: mixError,
+    retry: retryMix,
+  } = useRecommendationRequest(loadMix);
   useEffect(() => {
     if (mixTracks?.length) rememberTracks(mixTracks);
   }, [mixTracks, rememberTracks]);
-  const mixPlaylist = useMemo<Playlist | null>(() => mix && ({
-    id: `recommendation:${mix.provider}:${mix.id}`,
-    name: mix.title,
-    provider: mix.provider,
-    editable: false,
-    trackIds: mixTracks?.map(track => track.globalId) ?? [],
-  }), [mix, mixTracks]);
-  const selectedPlaylist = mixPlaylist ?? playlists.find((playlist) => {
-    return playlist.id === selectedPlaylistId;
-  });
+  const mixPlaylist = useMemo<Playlist | null>(
+    () =>
+      mix && {
+        id: `recommendation:${mix.provider}:${mix.id}`,
+        name: mix.title,
+        provider: mix.provider,
+        editable: false,
+        trackIds: mixTracks?.map((track) => track.globalId) ?? [],
+      },
+    [mix, mixTracks],
+  );
+  const selectedPlaylist =
+    mixPlaylist ??
+    playlists.find((playlist) => {
+      return playlist.id === selectedPlaylistId;
+    });
   // The app often opens before the server answers, so a saved playlist can't be found yet. Its
   // page waits for it instead of dropping back to the library, until its source has answered.
-  const serverConnectionInfo = useSyncExternalStore(subscribeServerConnection, getServerConnection);
-  const serverState = useSyncExternalStore(subscribeServerState, serverStateStatus);
-  const selectedPlaylistProvider = selectedPlaylistId?.match(/^service:([^:]+):/)?.[1];
+  const serverConnectionInfo = useSyncExternalStore(
+    subscribeServerConnection,
+    getServerConnection,
+  );
+  const serverState = useSyncExternalStore(
+    subscribeServerState,
+    serverStateStatus,
+  );
+  const selectedPlaylistProvider =
+    selectedPlaylistId?.match(/^service:([^:]+):/)?.[1];
   const selectedPlaylistGone = selectedPlaylistProvider
-    ? servicePlaylistStore.groups.some(group => group.provider === selectedPlaylistProvider)
+    ? servicePlaylistStore.groups.some(
+        (group) => group.provider === selectedPlaylistProvider,
+      )
     : !serverConnectionInfo?.server || (!localOnly && serverState.ready);
-  const playlistPending = selectedPlaylistId !== null && !selectedPlaylist && !selectedPlaylistGone;
-  const servicePlaylistError = servicePlaylistStore.error
-    ?? (selectedPlaylist ? servicePlaylistStore.errors[selectedPlaylist.id] : null);
+  const playlistPending =
+    selectedPlaylistId !== null && !selectedPlaylist && !selectedPlaylistGone;
+  const servicePlaylistError =
+    servicePlaylistStore.error ??
+    (selectedPlaylist
+      ? servicePlaylistStore.errors[selectedPlaylist.id]
+      : null);
   const [playlistErrorDismissed, setPlaylistErrorDismissed] = useState(false);
   useEffect(() => setPlaylistErrorDismissed(false), [servicePlaylistError]);
   const browseContextKey = browseEntity ? entityKey(browseEntity) : null;
-  const viewKey = isSettingsView ? "settings"
-    : browseContextKey ? `entity:${browseContextKey}`
-    : isSearchView ? "search" : isHomeView ? "home"
-    : selectedPlaylist || playlistPending ? `playlist:${selectedPlaylistId}`
-    : `library:${librarySection}`;
-  const { mainRef, activeScrollElement, registerScrollElement, pageFilter } = usePageLayout(viewKey, isPlayerView);
+  const viewKey = isSettingsView
+    ? "settings"
+    : browseContextKey
+      ? `entity:${browseContextKey}`
+      : isSearchView
+        ? "search"
+        : isHomeView
+          ? "home"
+          : selectedPlaylist || playlistPending
+            ? `playlist:${selectedPlaylistId}`
+            : `library:${librarySection}`;
+  const { mainRef, activeScrollElement, registerScrollElement, pageFilter } =
+    usePageLayout(viewKey, isPlayerView);
   const openEntity = useStableCallback((entity: BrowseEntity) => {
     if (entity.kind === "album" && entity.revealTrack) pageFilter?.onClose();
     openBrowseEntity(entity);
@@ -412,40 +744,84 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
     ? `playlist:${selectedPlaylist.id}`
     : "library:tracks";
   const collectionSort = collectionSorts[collectionSortKey] ?? null;
-  const libraryTracks = useMemo(() => librarySection === "downloaded"
-    ? downloadedTracks.map((track, index) => ({ ...track, libraryId: index + 1 }))
-    : library.tracks, [librarySection, downloadedTracks, library.tracks]);
+  const libraryTracks = useMemo(
+    () =>
+      librarySection === "downloaded"
+        ? downloadedTracks.map((track, index) => ({
+            ...track,
+            libraryId: index + 1,
+          }))
+        : library.tracks,
+    [librarySection, downloadedTracks, library.tracks],
+  );
   // Kept between renders: every list under it compares this array to skip its own work.
   const baseCollectionTracks = useMemo(
-    () => mixPlaylist ? mixTracks ?? [] : selectedPlaylist ? playlistTracks(selectedPlaylist, availableTracks) : libraryTracks,
+    () =>
+      mixPlaylist
+        ? (mixTracks ?? [])
+        : selectedPlaylist
+          ? playlistTracks(selectedPlaylist, availableTracks)
+          : libraryTracks,
     [mixPlaylist, mixTracks, selectedPlaylist, availableTracks, libraryTracks],
   );
   const collectionPackages = selectedPlaylist?.packages;
-  const collectionStats = collectionSort?.key === "plays" || collectionSort?.key === "lastPlayed"
-    ? listeningHistory.stats : undefined;
+  const collectionStats =
+    collectionSort?.key === "plays" || collectionSort?.key === "lastPlayed"
+      ? listeningHistory.stats
+      : undefined;
   const collection = useMemo(() => {
     if (!selectedPlaylist) {
-      return { playlist: null, tracks: sortCollectionTracks(libraryTracks, collectionSort, collectionStats) };
+      return {
+        playlist: null,
+        tracks: sortCollectionTracks(
+          libraryTracks,
+          collectionSort,
+          collectionStats,
+        ),
+      };
     }
     // Packaged songs stay together, in their own order, however the playlist is sorted.
-    const sorted = sortCollectionTracks(baseCollectionTracks, collectionSort, collectionStats);
-    return { playlist: selectedPlaylist, tracks: groupPackagedTracks(sorted, collectionPackages ?? []) };
-  }, [selectedPlaylist, libraryTracks, baseCollectionTracks, collectionSort, collectionPackages, collectionStats]);
+    const sorted = sortCollectionTracks(
+      baseCollectionTracks,
+      collectionSort,
+      collectionStats,
+    );
+    return {
+      playlist: selectedPlaylist,
+      tracks: groupPackagedTracks(sorted, collectionPackages ?? []),
+    };
+  }, [
+    selectedPlaylist,
+    libraryTracks,
+    baseCollectionTracks,
+    collectionSort,
+    collectionPackages,
+    collectionStats,
+  ]);
   const collectionTracks = collection.tracks;
   // Built when a song is played or queued from the page, not on every render.
-  const activeCollectionContext = () => collection.playlist
-    ? collectionQueueContext(collection.tracks, {
-        kind: "playlist",
-        id: collection.playlist.id,
-      }, collectionPackages)
-    : libraryQueueContext(collection.tracks);
+  const activeCollectionContext = () =>
+    collection.playlist
+      ? collectionQueueContext(
+          collection.tracks,
+          {
+            kind: "playlist",
+            id: collection.playlist.id,
+          },
+          collectionPackages,
+        )
+      : libraryQueueContext(collection.tracks);
 
   const duplicatePlaylist = () => {
     if (!selectedPlaylist) return;
-    const id = playlistStore.duplicate(selectedPlaylist.name, baseCollectionTracks);
+    const id = playlistStore.duplicate(
+      selectedPlaylist.name,
+      baseCollectionTracks,
+    );
     if (id) selectPlaylist(id);
   };
-  const isServicePlaylist = (id: string) => servicePlaylistStore.playlists.some(playlist => playlist.id === id);
+  const isServicePlaylist = (id: string) =>
+    servicePlaylistStore.playlists.some((playlist) => playlist.id === id);
   // An image that can't be read leaves the cover as it was.
   const changeAmbraCover = async (id: string, image: Blob | null) => {
     const cover = image ? await coverDataUrl(image).catch(() => null) : null;
@@ -453,26 +829,38 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
     return playlistStore.setCover(id, cover);
   };
   const renamePlaylist = (id: string, name: string) =>
-    isServicePlaylist(id) ? servicePlaylistStore.rename(id, name) : playlistStore.rename(id, name);
+    isServicePlaylist(id)
+      ? servicePlaylistStore.rename(id, name)
+      : playlistStore.rename(id, name);
   const deletePlaylist = async (id: string) => {
-    if (!await (isServicePlaylist(id) ? servicePlaylistStore.deletePlaylist(id) : playlistStore.deletePlaylist(id))) return false;
-    setSelectedPlaylistId(current => current === id ? null : current);
+    if (
+      !(await (isServicePlaylist(id)
+        ? servicePlaylistStore.deletePlaylist(id)
+        : playlistStore.deletePlaylist(id)))
+    )
+      return false;
+    setSelectedPlaylistId((current) => (current === id ? null : current));
     return true;
   };
 
-  const removeFromCollection = useStableCallback((trackIds: GlobalTrackId[]) => {
-    if (selectedPlaylist) {
-      if (selectedPlaylist.provider) void servicePlaylistStore.removeTracks(selectedPlaylist.id, trackIds).catch(() => {});
-      else playlistStore.removeTracks(selectedPlaylist.id, trackIds);
-    } else if (librarySection === "downloaded") {
-      const local = trackIds.filter(id => offlineSource(id));
-      const server = trackIds.filter(isDownloadedOnServer);
-      if (local.length) void removeLocalDownloads(local).catch(() => {});
-      if (server.length) void removeServerDownloads(server).catch(() => {});
-    } else {
-      library.removeTracks(trackIds);
-    }
-  });
+  const removeFromCollection = useStableCallback(
+    (trackIds: GlobalTrackId[]) => {
+      if (selectedPlaylist) {
+        if (selectedPlaylist.provider)
+          void servicePlaylistStore
+            .removeTracks(selectedPlaylist.id, trackIds)
+            .catch(() => {});
+        else playlistStore.removeTracks(selectedPlaylist.id, trackIds);
+      } else if (librarySection === "downloaded") {
+        const local = trackIds.filter((id) => offlineSource(id));
+        const server = trackIds.filter(isDownloadedOnServer);
+        if (local.length) void removeLocalDownloads(local).catch(() => {});
+        if (server.length) void removeServerDownloads(server).catch(() => {});
+      } else {
+        library.removeTracks(trackIds);
+      }
+    },
+  );
 
   const changeCollectionSort = useStableCallback((sort: TrackSort) => {
     setCollectionSorts((current) => ({
@@ -481,15 +869,23 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
     }));
   });
 
-  const reorderCollectionTracks = useStableCallback((orderedTrackIds: GlobalTrackId[]) => {
-    if (selectedPlaylist) {
-      if (selectedPlaylist.provider) void servicePlaylistStore.reorderTracks(selectedPlaylist.id, orderedTrackIds).catch(() => {});
-      else if (!playlistStore.reorderTracks(selectedPlaylist.id, orderedTrackIds)) return;
-    } else {
-      library.reorderTracks(orderedTrackIds);
-    }
-    changeCollectionSort(null);
-  });
+  const reorderCollectionTracks = useStableCallback(
+    (orderedTrackIds: GlobalTrackId[]) => {
+      if (selectedPlaylist) {
+        if (selectedPlaylist.provider)
+          void servicePlaylistStore
+            .reorderTracks(selectedPlaylist.id, orderedTrackIds)
+            .catch(() => {});
+        else if (
+          !playlistStore.reorderTracks(selectedPlaylist.id, orderedTrackIds)
+        )
+          return;
+      } else {
+        library.reorderTracks(orderedTrackIds);
+      }
+      changeCollectionSort(null);
+    },
+  );
 
   useEffect(() => {
     savePreferences(sessionPreferences);
@@ -502,7 +898,10 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
     const save = () => {
       const time = player.clock.get();
       const playback = track
-        ? { trackId: track.globalId, positionSeconds: player.isPlaying ? Math.floor(time / 5) * 5 : time }
+        ? {
+            trackId: track.globalId,
+            positionSeconds: player.isPlaying ? Math.floor(time / 5) * 5 : time,
+          }
         : { trackId: null, positionSeconds: 0 };
       const key = `${playback.trackId}:${playback.positionSeconds}`;
       if (key === saved) return;
@@ -511,7 +910,13 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
     };
     save();
     return player.clock.subscribe(save);
-  }, [player.clock, player.currentTrack, player.isPlaying, player.isSessionRestored, usingCore]);
+  }, [
+    player.clock,
+    player.currentTrack,
+    player.isPlaying,
+    player.isSessionRestored,
+    usingCore,
+  ]);
 
   useEffect(() => {
     const saveLatestSession = () => {
@@ -520,12 +925,14 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
 
       savePreferences(latest.preferences);
       if (latest.usingCore) return;
-      savePlayback(latest.player.currentTrack
-        ? {
-            trackId: latest.player.currentTrack.globalId,
-            positionSeconds: latest.player.clock.get(),
-          }
-        : { trackId: null, positionSeconds: 0 });
+      savePlayback(
+        latest.player.currentTrack
+          ? {
+              trackId: latest.player.currentTrack.globalId,
+              positionSeconds: latest.player.clock.get(),
+            }
+          : { trackId: null, positionSeconds: 0 },
+      );
     };
 
     window.addEventListener("beforeunload", saveLatestSession);
@@ -536,35 +943,76 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
     };
   }, []);
 
-  const libraryTrackIds = useMemo(() => new Set(library.tracks.map(track => track.globalId)), [library.tracks]);
-  const addEntityTrack = useStableCallback((track: Track) => { if (track.provider !== "local") void library.addTrack(track.provider, track.providerTrackId); });
+  const libraryTrackIds = useMemo(
+    () => new Set(library.tracks.map((track) => track.globalId)),
+    [library.tracks],
+  );
+  const addEntityTrack = useStableCallback((track: Track) => {
+    if (track.provider !== "local")
+      void library.addTrack(track.provider, track.providerTrackId);
+  });
   // One at a time, so the songs land in the library in album order.
   const addEntityTracks = useStableCallback(async (tracks: Track[]) => {
-    for (const track of tracks) if (track.provider !== "local") await library.addTrack(track.provider, track.providerTrackId);
+    for (const track of tracks)
+      if (track.provider !== "local")
+        await library.addTrack(track.provider, track.providerTrackId);
   });
   // The now-playing title's library menu.
   const currentTrackId = player.currentTrack?.globalId;
-  const currentInLibrary = currentTrackId !== undefined && libraryTrackIds.has(currentTrackId);
+  const currentInLibrary =
+    currentTrackId !== undefined && libraryTrackIds.has(currentTrackId);
   const currentSongMenu = useMemo(
-    () => ({ playlistOptions, inLibrary: currentInLibrary, showAlbumLink: !isPlayerView, onAddToLibrary: addEntityTrack }),
+    () => ({
+      playlistOptions,
+      inLibrary: currentInLibrary,
+      showAlbumLink: !isPlayerView,
+      onAddToLibrary: addEntityTrack,
+    }),
     [playlistOptions, currentInLibrary, isPlayerView, addEntityTrack],
   );
 
   const {
-    onEntityAction, playFromCollection, shuffleCollection,
-    playStandaloneFromCollection, addToQueueFromCollection, playNextFromCollection,
-    playStandaloneFromSearch, addToQueueFromSearch, playNextFromSearch, selectedSearchTrack,
-    jumpToQueueEntry, replayQueueHistoryEntry, deleteQueueEntries,
+    onEntityAction,
+    playFromCollection,
+    shuffleCollection,
+    playStandaloneFromCollection,
+    addToQueueFromCollection,
+    playNextFromCollection,
+    playStandaloneFromSearch,
+    addToQueueFromSearch,
+    playNextFromSearch,
+    selectedSearchTrack,
+    jumpToQueueEntry,
+    replayQueueHistoryEntry,
+    deleteQueueEntries,
   } = usePlaybackActions({
-    queue, player, activeCollectionContext, search, searchQuery, searchProvider,
-    browseContextKey: browseContextKey ?? "browse", rememberTracks,
+    queue,
+    player,
+    activeCollectionContext,
+    search,
+    searchQuery,
+    searchProvider,
+    browseContextKey: browseContextKey ?? "browse",
+    rememberTracks,
   });
-  const togglePlayback = useStableCallback(() => { void player.togglePlayback(); });
-  const updateUiPreferences = useCallback((patch: Partial<AppPreferences["ui"]>) => {
-    setPreferences(current => ({ ...current, ui: { ...current.ui, ...patch } }));
-  }, []);
+  const togglePlayback = useStableCallback(() => {
+    void player.togglePlayback();
+  });
+  const updateUiPreferences = useCallback(
+    (patch: Partial<AppPreferences["ui"]>) => {
+      setPreferences((current) => ({
+        ...current,
+        ui: { ...current.ui, ...patch },
+      }));
+    },
+    [],
+  );
 
-  const serviceReadOnly = Boolean(selectedPlaylist?.provider && (!selectedPlaylist.editable || servicePlaylistStore.busy.has(selectedPlaylist.id)));
+  const serviceReadOnly = Boolean(
+    selectedPlaylist?.provider &&
+    (!selectedPlaylist.editable ||
+      servicePlaylistStore.busy.has(selectedPlaylist.id)),
+  );
   const collectionViewProps = {
     onOpenEntity: openEntity,
     tracks: collectionTracks,
@@ -576,11 +1024,15 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
     removeTracks: serviceReadOnly ? undefined : removeFromCollection,
     reorderTracks: serviceReadOnly ? undefined : reorderCollectionTracks,
     // Only AMBRA's own playlists can bind songs into packages; the library and service playlists can't hold them.
-    ...(selectedPlaylist && !selectedPlaylist.provider ? {
-      packages: collectionPackages,
-      bindTracks: (trackIds: GlobalTrackId[]) => playlistStore.bindTracks(selectedPlaylist.id, trackIds),
-      unbindTracks: (trackIds: GlobalTrackId[]) => playlistStore.unbindTracks(selectedPlaylist.id, trackIds),
-    } : {}),
+    ...(selectedPlaylist && !selectedPlaylist.provider
+      ? {
+          packages: collectionPackages,
+          bindTracks: (trackIds: GlobalTrackId[]) =>
+            playlistStore.bindTracks(selectedPlaylist.id, trackIds),
+          unbindTracks: (trackIds: GlobalTrackId[]) =>
+            playlistStore.unbindTracks(selectedPlaylist.id, trackIds),
+        }
+      : {}),
     sort: collectionSort,
     onSortChange: changeCollectionSort,
     shuffleCollection,
@@ -591,330 +1043,607 @@ function App({ localOnly, sharedPlayback = false, awaitingSharedPlayback = false
   const chosenTrackColumns = preferences.ui.trackColumns;
   useLayoutEffect(() => {
     const template = optionalColumnsTemplate(chosenTrackColumns);
-    if (template) document.documentElement.style.setProperty("--library-extra-columns", template);
-    else document.documentElement.style.removeProperty("--library-extra-columns");
+    if (template)
+      document.documentElement.style.setProperty(
+        "--library-extra-columns",
+        template,
+      );
+    else
+      document.documentElement.style.removeProperty("--library-extra-columns");
   }, [chosenTrackColumns]);
   // Standard columns left out are dropped from every grid by the root's stylesheet (LibraryView.css).
   const hiddenTrackColumns = preferences.ui.hiddenTrackColumns;
   useLayoutEffect(() => {
-    if (hiddenTrackColumns.length) document.documentElement.dataset.hiddenColumns = hiddenTrackColumns.join(" ");
+    if (hiddenTrackColumns.length)
+      document.documentElement.dataset.hiddenColumns =
+        hiddenTrackColumns.join(" ");
     else delete document.documentElement.dataset.hiddenColumns;
   }, [hiddenTrackColumns]);
-  const trackColumns = useMemo<TrackColumnsStore>(() => ({
-    extra: chosenTrackColumns,
-    setExtra: columns => setPreferences(current => ({
-      ...current, ui: { ...current.ui, trackColumns: orderedOptionalColumns(columns).map(column => column.key) },
-    })),
-    hidden: hiddenTrackColumns,
-    setHidden: columns => setPreferences(current => ({
-      ...current, ui: { ...current.ui, hiddenTrackColumns: hideableTrackColumns.filter(key => columns.includes(key)) },
-    })),
-    stats: listeningHistory.stats,
-  }), [chosenTrackColumns, hiddenTrackColumns, listeningHistory.stats]);
+  const trackColumns = useMemo<TrackColumnsStore>(
+    () => ({
+      extra: chosenTrackColumns,
+      setExtra: (columns) =>
+        setPreferences((current) => ({
+          ...current,
+          ui: {
+            ...current.ui,
+            trackColumns: orderedOptionalColumns(columns).map(
+              (column) => column.key,
+            ),
+          },
+        })),
+      hidden: hiddenTrackColumns,
+      setHidden: (columns) =>
+        setPreferences((current) => ({
+          ...current,
+          ui: {
+            ...current.ui,
+            hiddenTrackColumns: hideableTrackColumns.filter((key) =>
+              columns.includes(key),
+            ),
+          },
+        })),
+      stats: listeningHistory.stats,
+    }),
+    [chosenTrackColumns, hiddenTrackColumns, listeningHistory.stats],
+  );
 
   return (
     <SongContextMenu.Provider value={preferences.ui.songContextMenu}>
-    <NowPlayingProvider trackId={player.currentTrack?.globalId} isPlaying={player.isPlaying} togglePlayback={togglePlayback}>
-      <PlayerStage
-        screen={screen}
-        preferredView={preferences.ui.playerView}
-        isFullscreen={isFullscreen}
-        track={player.currentTrack}
-        clock={player.clock}
-        duration={player.duration}
-        playing={player.isPlaying}
-        onSeek={player.seek}
-        motion={preferences.ui.lyricMotion}
-        autoSync={preferences.ui.autoSyncLyrics}
-        globalOffsetMs={preferences.ui.lyricsOffsetMs}
-        animateSwirl={preferences.ui.animateSwirl}
-        queueOpen={isPlayerView && sidebarView !== null}
-        skipDirection={skipDirection}
-        openedByKey={playerOpenedByKeyRef}
-        canGoBack={canGoBack}
-        canGoForward={canGoForward}
-        onNavigate={navigate}
-        onExit={closeCurrentScreen}
-        onSelectView={selectPlayerView}
-      />
+      <NowPlayingProvider
+        trackId={player.currentTrack?.globalId}
+        isPlaying={player.isPlaying}
+        togglePlayback={togglePlayback}
+      >
+        <PlayerStage
+          screen={screen}
+          preferredView={preferences.ui.playerView}
+          isFullscreen={isFullscreen}
+          track={player.currentTrack}
+          clock={player.clock}
+          duration={player.duration}
+          playing={player.isPlaying}
+          onSeek={player.seek}
+          motion={preferences.ui.lyricMotion}
+          autoSync={preferences.ui.autoSyncLyrics}
+          globalOffsetMs={preferences.ui.lyricsOffsetMs}
+          animateSwirl={preferences.ui.animateSwirl}
+          queueOpen={isPlayerView && sidebarView !== null}
+          skipDirection={skipDirection}
+          openedByKey={playerOpenedByKeyRef}
+          canGoBack={canGoBack}
+          canGoForward={canGoForward}
+          onNavigate={navigate}
+          onExit={closeCurrentScreen}
+          onSelectView={selectPlayerView}
+        />
 
-      <TrackColumnsContext.Provider value={trackColumns}>
-      <PageFilterProvider query={pageFilter?.query ?? ""}>
-      {/* Stays mounted, hidden, behind the player, so closing it is instant and every scroll position holds. */}
-      <main ref={mainRef} className="appScreen" id={isSettingsView ? "settings" : isSearchView ? "search" : "library"}
-        data-hidden={isPlayerView || undefined} inert={isPlayerView && searchSummon !== "on"}>
-        {/* On every screen; where a screen has no search of its own it waits hidden until summoned. */}
-        {!localOnly && <SearchBar
-          query={searchQuery}
-          onQueryChange={changeSearchQuery}
-          provider={searchProvider}
-          providers={searchProviders}
-          onProviderChange={(provider) => setPreferences((current) => ({
-            ...current,
-            search: { ...current.search, provider },
-          }))}
-          onConfirm={confirmSearch}
-          focusRequest={searchFocus}
-          away={hasSearchPage || searchSummon === "on" ? undefined : searchSummon === "dismissed" ? "dismissed" : "page"}
-          summoned={!hasSearchPage && searchSummon === "on"}
-          onLeave={dismissSearch}
-        />}
-        {!isSettingsView && playlistStore.error && <p role="alert">{playlistStore.error}</p>}
-        {/* One handle for the library and settings sidebars, which share the column. */}
-        <SidebarResize edge="right" property="--library-sidebar-width" label="Sidebar width"
-          min={180} max={420} defaultWidth={() => 230} preferredWidth={librarySidebarWidth} onResize={setLibrarySidebarWidth} />
-        {isSettingsView ? <SettingsSidebar tab={settingsTab} onSelect={setSettingsTab} /> : <Sidebar
-          isHomeActive={isHomeView}
-          onOpenHome={openHome}
-          isSettingsActive={isSettingsView}
-          onOpenSettings={openSettings}
-          activeLibrarySection={!isSettingsView && !isSearchView && !isHomeView && !browseEntity && !selectedPlaylist && !playlistPending ? librarySection : null}
-          activePlaylistId={!isSettingsView && !isSearchView && !isHomeView ? selectedPlaylist?.id ?? null : null}
-          onOpenLibrarySection={openLibrarySection}
-          onCreatePlaylist={createPlaylist}
-          onRenamePlaylist={renamePlaylist}
-          onDuplicatePlaylist={duplicatePlaylist}
-          onDeletePlaylist={deletePlaylist}
-          playlists={ambraPlaylists}
-          serviceGroups={serviceGroups}
-          artworkLibrary={preferences.ui.librarySidebarStyle === "spotify"
-            ? { playlists: visiblePlaylists, tracks: availableTracks }
-            : undefined}
-          onReorderPlaylists={(group, ids) => {
-            if (serverStateStatus().ready) {
-              try { setServerItem(PLAYLIST_ORDER_KEY, JSON.stringify({ ...playlistOrder, [group]: ids })); }
-              catch (error) { console.warn("Could not share playlist order:", error); }
-            }
-            // Kept on this device too, for when it's away from the server.
-            setPreferences(current => ({
-              ...current, ui: { ...current.ui, playlistOrder: { ...current.ui.playlistOrder, [group]: ids } },
-            }));
-          }}
-          servicePlaylistVisibility={preferences.ui.servicePlaylistVisibility}
-          playlistGroups={preferences.ui.playlistGroups}
-          onTogglePlaylistGroup={(group, expanded) => setPreferences(current => current.ui.playlistGroups[group] === expanded ? current : {
-            ...current, ui: { ...current.ui, playlistGroups: { ...current.ui.playlistGroups, [group]: expanded } },
-          })}
-          onSelectPlaylist={selectPlaylist}
-        />}
-        {isSettingsView ? (
-          <SettingsView
-            tab={settingsTab}
-            onTabChange={setSettingsTab}
-            preferences={preferences.ui}
-            onPreferencesChange={updateUiPreferences}
-            registerScrollElement={registerScrollElement}
-            onRescanLocalMusic={library.rescanLocalMusic}
-            onServiceConnected={() => {
-              void servicePlaylistStore.refresh();
-              search.retry();
-              void library.refreshStreamingMusic().catch(() => {});
-            }}
-            onServicePlaylistVisibilityChange={(provider, visible) => setPreferences(current => ({
-              ...current, ui: { ...current.ui, servicePlaylistVisibility: { ...current.ui.servicePlaylistVisibility, [provider]: visible } },
-            }))}
-          />
-        ) : browseEntity && browseEntity.kind !== "mix" ? <EntityView key={browseContextKey} entity={browseEntity} cache={browseCache.current}
-          libraryTracks={library.tracks} catalogTracks={browseEntity.kind === "album" && browseEntity.revealTrack && browseEntity.album.provider === "local" ? library.catalogTracks : undefined}
-          onOpenEntity={openEntity} onAction={onEntityAction}
-          onAddTrack={addEntityTrack} onAddTracks={addEntityTracks}
-          rememberTracks={rememberTracks} playlistOptions={playlistOptions} registerScrollElement={registerScrollElement} /> : isSearchView ? (
-          <SearchView
-            onOpenEntity={openEntity}
-            playlistOptions={playlistOptions}
-            query={searchQuery}
-            provider={searchProvider}
-            tracks={search.results}
-            order={search.order}
-            isSearching={search.isSearching}
-            artists={search.artists}
-            albums={search.albums}
-            canRetry={search.canRetry}
-            retry={search.retry}
-            error={search.error}
-            playStandalone={playStandaloneFromSearch}
-            addToQueue={addToQueueFromSearch}
-            playNext={playNextFromSearch}
-            addToLibrary={(trackId) => {
-              const track = selectedSearchTrack(trackId);
-              if (
-                track &&
-                (track.provider === "tidal" ||
-                  track.provider === "qobuz" ||
-                  track.provider === "spotify")
-              ) {
-                void library.addTrack(track.provider, track.providerTrackId);
+        <TrackColumnsContext.Provider value={trackColumns}>
+          <PageFilterProvider query={pageFilter?.query ?? ""}>
+            {/* Stays mounted, hidden, behind the player, so closing it is instant and every scroll position holds. */}
+            <main
+              ref={mainRef}
+              className="appScreen"
+              id={
+                isSettingsView
+                  ? "settings"
+                  : isSearchView
+                    ? "search"
+                    : "library"
               }
-            }}
-            onAlbumAction={onEntityAction}
-            addTracksToLibrary={addEntityTracks}
+              data-hidden={isPlayerView || undefined}
+              inert={isPlayerView && searchSummon !== "on"}
+            >
+              {/* On every screen; where a screen has no search of its own it waits hidden until summoned. */}
+              {!localOnly && (
+                <SearchBar
+                  query={searchQuery}
+                  onQueryChange={changeSearchQuery}
+                  provider={searchProvider}
+                  providers={searchProviders}
+                  onProviderChange={(provider) =>
+                    setPreferences((current) => ({
+                      ...current,
+                      search: { ...current.search, provider },
+                    }))
+                  }
+                  onConfirm={confirmSearch}
+                  focusRequest={searchFocus}
+                  away={
+                    hasSearchPage || searchSummon === "on"
+                      ? undefined
+                      : searchSummon === "dismissed"
+                        ? "dismissed"
+                        : "page"
+                  }
+                  summoned={!hasSearchPage && searchSummon === "on"}
+                  onLeave={dismissSearch}
+                />
+              )}
+              {!isSettingsView && playlistStore.error && (
+                <p role="alert">{playlistStore.error}</p>
+              )}
+              {/* One handle for the library and settings sidebars, which share the column. */}
+              <SidebarResize
+                edge="right"
+                property="--library-sidebar-width"
+                label="Sidebar width"
+                min={180}
+                max={420}
+                defaultWidth={() => 230}
+                preferredWidth={librarySidebarWidth}
+                onResize={setLibrarySidebarWidth}
+              />
+              {isSettingsView ? (
+                <SettingsSidebar tab={settingsTab} onSelect={setSettingsTab} />
+              ) : (
+                <Sidebar
+                  isHomeActive={isHomeView}
+                  onOpenHome={openHome}
+                  isSettingsActive={isSettingsView}
+                  onOpenSettings={openSettings}
+                  activeLibrarySection={
+                    !isSettingsView &&
+                    !isSearchView &&
+                    !isHomeView &&
+                    !browseEntity &&
+                    !selectedPlaylist &&
+                    !playlistPending
+                      ? librarySection
+                      : null
+                  }
+                  activePlaylistId={
+                    !isSettingsView && !isSearchView && !isHomeView
+                      ? (selectedPlaylist?.id ?? null)
+                      : null
+                  }
+                  onOpenLibrarySection={openLibrarySection}
+                  onCreatePlaylist={createPlaylist}
+                  onRenamePlaylist={renamePlaylist}
+                  onDuplicatePlaylist={duplicatePlaylist}
+                  onDeletePlaylist={deletePlaylist}
+                  playlists={ambraPlaylists}
+                  serviceGroups={serviceGroups}
+                  artworkLibrary={
+                    preferences.ui.librarySidebarStyle === "spotify"
+                      ? { playlists: visiblePlaylists, tracks: availableTracks }
+                      : undefined
+                  }
+                  onReorderPlaylists={(group, ids) => {
+                    if (serverStateStatus().ready) {
+                      try {
+                        setServerItem(
+                          PLAYLIST_ORDER_KEY,
+                          JSON.stringify({ ...playlistOrder, [group]: ids }),
+                        );
+                      } catch (error) {
+                        console.warn("Could not share playlist order:", error);
+                      }
+                    }
+                    // Kept on this device too, for when it's away from the server.
+                    setPreferences((current) => ({
+                      ...current,
+                      ui: {
+                        ...current.ui,
+                        playlistOrder: {
+                          ...current.ui.playlistOrder,
+                          [group]: ids,
+                        },
+                      },
+                    }));
+                  }}
+                  servicePlaylistVisibility={
+                    preferences.ui.servicePlaylistVisibility
+                  }
+                  playlistGroups={preferences.ui.playlistGroups}
+                  onTogglePlaylistGroup={(group, expanded) =>
+                    setPreferences((current) =>
+                      current.ui.playlistGroups[group] === expanded
+                        ? current
+                        : {
+                            ...current,
+                            ui: {
+                              ...current.ui,
+                              playlistGroups: {
+                                ...current.ui.playlistGroups,
+                                [group]: expanded,
+                              },
+                            },
+                          },
+                    )
+                  }
+                  onSelectPlaylist={selectPlaylist}
+                />
+              )}
+              {isSettingsView ? (
+                <SettingsView
+                  tab={settingsTab}
+                  onTabChange={setSettingsTab}
+                  preferences={preferences.ui}
+                  onPreferencesChange={updateUiPreferences}
+                  registerScrollElement={registerScrollElement}
+                  onRescanLocalMusic={library.rescanLocalMusic}
+                  onServiceConnected={() => {
+                    void servicePlaylistStore.refresh();
+                    search.retry();
+                    void library.refreshStreamingMusic().catch(() => {});
+                  }}
+                  onServicePlaylistVisibilityChange={(provider, visible) =>
+                    setPreferences((current) => ({
+                      ...current,
+                      ui: {
+                        ...current.ui,
+                        servicePlaylistVisibility: {
+                          ...current.ui.servicePlaylistVisibility,
+                          [provider]: visible,
+                        },
+                      },
+                    }))
+                  }
+                />
+              ) : browseEntity && browseEntity.kind !== "mix" ? (
+                <EntityView
+                  key={browseContextKey}
+                  entity={browseEntity}
+                  cache={browseCache.current}
+                  libraryTracks={library.tracks}
+                  catalogTracks={
+                    browseEntity.kind === "album" &&
+                    browseEntity.revealTrack &&
+                    browseEntity.album.provider === "local"
+                      ? library.catalogTracks
+                      : undefined
+                  }
+                  onOpenEntity={openEntity}
+                  onAction={onEntityAction}
+                  onAddTrack={addEntityTrack}
+                  onAddTracks={addEntityTracks}
+                  rememberTracks={rememberTracks}
+                  playlistOptions={playlistOptions}
+                  registerScrollElement={registerScrollElement}
+                />
+              ) : isSearchView ? (
+                <SearchView
+                  onOpenEntity={openEntity}
+                  playlistOptions={playlistOptions}
+                  query={searchQuery}
+                  provider={searchProvider}
+                  tracks={search.results}
+                  order={search.order}
+                  isSearching={search.isSearching}
+                  artists={search.artists}
+                  albums={search.albums}
+                  canRetry={search.canRetry}
+                  retry={search.retry}
+                  error={search.error}
+                  playStandalone={playStandaloneFromSearch}
+                  addToQueue={addToQueueFromSearch}
+                  playNext={playNextFromSearch}
+                  addToLibrary={(trackId) => {
+                    const track = selectedSearchTrack(trackId);
+                    if (
+                      track &&
+                      (track.provider === "tidal" ||
+                        track.provider === "qobuz" ||
+                        track.provider === "spotify")
+                    ) {
+                      void library.addTrack(
+                        track.provider,
+                        track.providerTrackId,
+                      );
+                    }
+                  }}
+                  onAlbumAction={onEntityAction}
+                  addTracksToLibrary={addEntityTracks}
+                  savedTrackIds={libraryTrackIds}
+                  registerScrollElement={registerScrollElement}
+                />
+              ) : isHomeView ? (
+                <HomeView
+                  entries={listeningHistory.entries}
+                  tracks={availableTracks}
+                  playlists={visiblePlaylists}
+                  error={listeningHistory.error}
+                  onAction={onEntityAction}
+                  onSelectPlaylist={selectPlaylist}
+                  onOpenEntity={openEntity}
+                  selectedSource={recommendationSource}
+                  onSelectSource={setRecommendationSource}
+                  registerScrollElement={registerScrollElement}
+                />
+              ) : selectedPlaylist ? (
+                <PlaylistView
+                  key={selectedPlaylist.id}
+                  playlist={selectedPlaylist}
+                  emptyMessage={
+                    !mix && !selectedPlaylist.provider
+                      ? "Add songs from their library options to start this playlist."
+                      : undefined
+                  }
+                  artworkTracks={baseCollectionTracks}
+                  headerArtwork={
+                    mix?.imageUrl ? (
+                      <AlbumArtwork src={mix.imageUrl} title={mix.title} />
+                    ) : undefined
+                  }
+                  headerContent={
+                    mix &&
+                    (mixError ? (
+                      <p className="entityStatus uiMessage" role="alert">
+                        Could not load this mix.{" "}
+                        <button
+                          type="button"
+                          className="entityLink"
+                          onClick={retryMix}
+                        >
+                          Retry
+                        </button>
+                      </p>
+                    ) : (
+                      !mixTracks?.length && (
+                        <p className="entityStatus uiMessage" role="status">
+                          {mixConnected === false
+                            ? "Reconnect this music service to load the mix."
+                            : mixTracks
+                              ? "No playable songs are available yet."
+                              : "Loading songs…"}
+                        </p>
+                      )
+                    ))
+                  }
+                  summary={mix && !mixTracks ? null : undefined}
+                  onRename={
+                    selectedPlaylist.editable === false
+                      ? undefined
+                      : renamePlaylist
+                  }
+                  onDuplicate={
+                    !mix || baseCollectionTracks.length
+                      ? duplicatePlaylist
+                      : undefined
+                  }
+                  onDelete={
+                    selectedPlaylist.editable === false
+                      ? undefined
+                      : deletePlaylist
+                  }
+                  savedTrackIds={libraryTrackIds}
+                  addToLibrary={(id) => {
+                    const track = baseCollectionTracks.find(
+                      (track) => track.globalId === id,
+                    );
+                    if (track) addEntityTrack(track);
+                  }}
+                  onImprove={
+                    selectedPlaylist.provider
+                      ? undefined
+                      : () => playlistImprovement.improve(selectedPlaylist.id)
+                  }
+                  onChangeCover={
+                    mix
+                      ? undefined
+                      : !selectedPlaylist.provider
+                        ? (image) =>
+                            void changeAmbraCover(selectedPlaylist.id, image)
+                        : selectedPlaylist.provider !== "spotify" ||
+                            selectedPlaylist.editable
+                          ? (image) =>
+                              void servicePlaylistStore.setCover(
+                                selectedPlaylist.id,
+                                image,
+                              )
+                          : undefined
+                  }
+                  improvementProgress={playlistImprovement.progress}
+                  improvementReport={
+                    playlistImprovement.reports[selectedPlaylist.id]
+                  }
+                  suggestions={
+                    selectedPlaylist.provider
+                      ? undefined
+                      : playlistImprovement.suggestions[selectedPlaylist.id]
+                  }
+                  onApproveSuggestions={() =>
+                    playlistImprovement.approve(selectedPlaylist.id)
+                  }
+                  onDismissSuggestions={() =>
+                    playlistImprovement.dismiss(selectedPlaylist.id)
+                  }
+                  onFindMissing={
+                    selectedPlaylist.provider
+                      ? undefined
+                      : () =>
+                          playlistImprovement.findMissing(selectedPlaylist.id)
+                  }
+                  replaceTrack={
+                    selectedPlaylist.provider
+                      ? undefined
+                      : (trackId, copy) =>
+                          void playlistStore.replaceTracks(
+                            selectedPlaylist.id,
+                            new Map([[trackId, copy]]),
+                          )
+                  }
+                  onExit={playlistImprovement.clear}
+                  {...collectionViewProps}
+                />
+              ) : playlistPending ? (
+                <div
+                  className="libraryView smoothScroll"
+                  ref={registerScrollElement}
+                >
+                  <p className="playlistPending uiMessage" role="status">
+                    {localOnly && serverConnectionInfo?.server
+                      ? `This playlist opens once ${serverConnectionInfo.server.name} reconnects.`
+                      : "Loading playlist…"}
+                  </p>
+                </div>
+              ) : (
+                <LibraryView
+                  key={`library:${librarySection}`}
+                  {...collectionViewProps}
+                  loading={library.isRestoring}
+                  playlistStatsTracks={servicePlaylistStore.statsTracks}
+                  listeningEntries={listeningHistory.entries}
+                  section={librarySection}
+                />
+              )}
+            </main>
+            {pageFilter && <PageFilterBar {...pageFilter} />}
+          </PageFilterProvider>
+        </TrackColumnsContext.Provider>
+        {!isPlayerView && <UpdateNotice />}
+        <DownloadDialog />
+        <DownloadActivity tracks={availableTracks} hidden={isPlayerView} />
+        {!isPlayerView &&
+          !isSettingsView &&
+          servicePlaylistError &&
+          !playlistErrorDismissed && (
+            <div
+              className="playlistSyncError"
+              role="alert"
+              data-playback-error={!!player.playbackError}
+            >
+              <span
+                data-tooltip={servicePlaylistError}
+                data-tooltip-overflow=""
+              >
+                {servicePlaylistError}
+              </span>
+              <button
+                type="button"
+                aria-label="Dismiss playlist error"
+                data-tooltip="Dismiss"
+                onClick={() => setPlaylistErrorDismissed(true)}
+              >
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="m3 3 6 6m0-6-6 6" />
+                </svg>
+              </button>
+            </div>
+          )}
+
+        <TrackCreditsDialog
+          onOpenArtist={(artist) => openEntity({ kind: "artist", artist })}
+        />
+        <TrackVersionsDialog />
+        <NowPlayingBar
+          onOpenEntity={openEntity}
+          songMenu={currentSongMenu}
+          variant={isPlayerView ? "expanded" : "compact"}
+          compactStyle={preferences.ui.playbackBarStyle}
+          track={player.currentTrack}
+          audioQuality={player.audioQuality}
+          showAudioQuality={preferences.ui.showAudioQuality}
+          clock={player.clock}
+          duration={player.duration}
+          isPlaying={player.isPlaying}
+          previousActivation={player.previousActivation}
+          nextActivation={player.nextActivation}
+          playbackError={player.playbackError}
+          audioDecks={player.audioDecks}
+          onPrevious={player.previous}
+          onTogglePlayback={player.togglePlayback}
+          onNext={player.next}
+          canGoBack={queue.historyEntries.length > 0}
+          queueStep={queueStep}
+          canSkip={queue.upcomingEntries.length > 0}
+          onSeek={player.seek}
+          onOpenBigscreen={openPlayer}
+          onToggleQueue={toggleQueue}
+          queueSidebarOpen={sidebarView !== null}
+          direction={skipDirection}
+        />
+
+        {/* The player keeps its own queue open beside the cover. */}
+        {isPlayerView && (
+          <BigscreenQueue
+            open={sidebarView !== null}
+            currentEntry={queue.currentEntry}
+            upcomingEntries={queue.upcomingEntries}
+            historyEntries={queue.historyEntries}
+            jumpTo={jumpToQueueEntry}
+            replayHistory={replayQueueHistoryEntry}
+            reorderEntries={queue.reorderEntries}
+            deleteEntries={deleteQueueEntries}
+            deleteHistoryEntries={queue.removeHistoryEntries}
+            playlistOptions={playlistOptions}
             savedTrackIds={libraryTrackIds}
-            registerScrollElement={registerScrollElement}
-          />
-        ) : isHomeView ? (
-          <HomeView entries={listeningHistory.entries} tracks={availableTracks} playlists={visiblePlaylists}
-            error={listeningHistory.error} onAction={onEntityAction}
-            onSelectPlaylist={selectPlaylist} onOpenEntity={openEntity}
-            selectedSource={recommendationSource} onSelectSource={setRecommendationSource}
-            registerScrollElement={registerScrollElement} />
-        ) : selectedPlaylist ? (
-          <PlaylistView
-            key={selectedPlaylist.id}
-            playlist={selectedPlaylist}
-            emptyMessage={!mix && !selectedPlaylist.provider ? "Add songs from their library options to start this playlist." : undefined}
-            artworkTracks={baseCollectionTracks}
-            headerArtwork={mix?.imageUrl ? <AlbumArtwork src={mix.imageUrl} title={mix.title} /> : undefined}
-            headerContent={mix && (mixError ? (
-              <p className="entityStatus uiMessage" role="alert">
-                Could not load this mix. <button type="button" className="entityLink" onClick={retryMix}>Retry</button>
-              </p>
-            ) : !mixTracks?.length && (
-              <p className="entityStatus uiMessage" role="status">{mixConnected === false ? "Reconnect this music service to load the mix."
-                : mixTracks ? "No playable songs are available yet." : "Loading songs…"}</p>
-            ))}
-            summary={mix && !mixTracks ? null : undefined}
-            onRename={selectedPlaylist.editable === false ? undefined : renamePlaylist}
-            onDuplicate={!mix || baseCollectionTracks.length ? duplicatePlaylist : undefined}
-            onDelete={selectedPlaylist.editable === false ? undefined : deletePlaylist}
-            savedTrackIds={libraryTrackIds}
-            addToLibrary={id => { const track = baseCollectionTracks.find(track => track.globalId === id); if (track) addEntityTrack(track); }}
-            onImprove={selectedPlaylist.provider ? undefined : () => playlistImprovement.improve(selectedPlaylist.id)}
-            onChangeCover={mix ? undefined
-              : !selectedPlaylist.provider ? image => void changeAmbraCover(selectedPlaylist.id, image)
-              : selectedPlaylist.provider !== "spotify" || selectedPlaylist.editable
-                ? image => void servicePlaylistStore.setCover(selectedPlaylist.id, image) : undefined}
-            improvementProgress={playlistImprovement.progress}
-            improvementReport={playlistImprovement.reports[selectedPlaylist.id]}
-            suggestions={selectedPlaylist.provider ? undefined : playlistImprovement.suggestions[selectedPlaylist.id]}
-            onApproveSuggestions={() => playlistImprovement.approve(selectedPlaylist.id)}
-            onDismissSuggestions={() => playlistImprovement.dismiss(selectedPlaylist.id)}
-            onFindMissing={selectedPlaylist.provider ? undefined : () => playlistImprovement.findMissing(selectedPlaylist.id)}
-            replaceTrack={selectedPlaylist.provider ? undefined
-              : (trackId, copy) => void playlistStore.replaceTracks(selectedPlaylist.id, new Map([[trackId, copy]]))}
-            onExit={playlistImprovement.clear}
-            {...collectionViewProps}
-          />
-        ) : playlistPending ? (
-          <div className="libraryView smoothScroll" ref={registerScrollElement}>
-            <p className="playlistPending uiMessage" role="status">
-              {localOnly && serverConnectionInfo?.server
-                ? `This playlist opens once ${serverConnectionInfo.server.name} reconnects.`
-                : "Loading playlist…"}
-            </p>
-          </div>
-        ) : (
-          <LibraryView
-            key={`library:${librarySection}`}
-            {...collectionViewProps}
-            loading={library.isRestoring}
-            playlistStatsTracks={servicePlaylistStore.statsTracks}
-            listeningEntries={listeningHistory.entries}
-            section={librarySection}
+            addToLibrary={addEntityTrack}
+            onOpenEntity={openEntity}
           />
         )}
-      </main>
-      {pageFilter && <PageFilterBar {...pageFilter} />}
-      </PageFilterProvider>
-      </TrackColumnsContext.Provider>
-      {!isPlayerView && <UpdateNotice />}
-      <DownloadDialog />
-      <DownloadActivity tracks={availableTracks} hidden={isPlayerView} />
-      {!isPlayerView && !isSettingsView && servicePlaylistError && !playlistErrorDismissed && (
-        <div className="playlistSyncError" role="alert" data-playback-error={!!player.playbackError}>
-          <span data-tooltip={servicePlaylistError} data-tooltip-overflow="">{servicePlaylistError}</span>
-          <button type="button" aria-label="Dismiss playlist error" data-tooltip="Dismiss"
-            onClick={() => setPlaylistErrorDismissed(true)}>
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-              <path d="m3 3 6 6m0-6-6 6" />
-            </svg>
-          </button>
-        </div>
-      )}
 
-      <TrackCreditsDialog onOpenArtist={(artist) => openEntity({ kind: "artist", artist })} />
-      <TrackVersionsDialog />
-      <NowPlayingBar
-        onOpenEntity={openEntity}
-        songMenu={currentSongMenu}
-        variant={isPlayerView ? "expanded" : "compact"}
-        compactStyle={preferences.ui.playbackBarStyle}
-        track={player.currentTrack}
-        audioQuality={player.audioQuality}
-        showAudioQuality={preferences.ui.showAudioQuality}
-        clock={player.clock}
-        duration={player.duration}
-        isPlaying={player.isPlaying}
-        previousActivation={player.previousActivation}
-        nextActivation={player.nextActivation}
-        playbackError={player.playbackError}
-        audioDecks={player.audioDecks}
-        onPrevious={player.previous}
-        onTogglePlayback={player.togglePlayback}
-        onNext={player.next}
-        canGoBack={queue.historyEntries.length > 0}
-        queueStep={queueStep}
-        canSkip={queue.upcomingEntries.length > 0}
-        onSeek={player.seek}
-        onOpenBigscreen={openPlayer}
-        onToggleQueue={toggleQueue}
-        queueSidebarOpen={sidebarView !== null}
-        direction={skipDirection}
-      />
-
-      {/* The player keeps its own queue open beside the cover. */}
-      {isPlayerView && <BigscreenQueue
-        open={sidebarView !== null}
-        currentEntry={queue.currentEntry}
-        upcomingEntries={queue.upcomingEntries}
-        historyEntries={queue.historyEntries}
-        jumpTo={jumpToQueueEntry}
-        replayHistory={replayQueueHistoryEntry}
-        reorderEntries={queue.reorderEntries}
-        deleteEntries={deleteQueueEntries}
-        deleteHistoryEntries={queue.removeHistoryEntries}
-        playlistOptions={playlistOptions}
-        savedTrackIds={libraryTrackIds}
-        addToLibrary={addEntityTrack}
-        onOpenEntity={openEntity}
-      />}
-
-      {sidebarView && !isPlayerView && <PlaybackSidebar
-        view={sidebarView}
-        preferredWidth={sidebarWidth}
-        onResize={setSidebarWidth}
-        onChangeView={setPlaybackSidebarView}
-        onClose={closePlaybackSidebar}
-        currentTrack={player.currentTrack}
-        isPlaying={player.isPlaying}
-        onTogglePlayback={player.togglePlayback}
-        upcoming={queue.upcomingEntries}
-        history={queue.historyEntries}
-        onJumpTo={jumpToQueueEntry}
-        onReplayHistory={replayQueueHistoryEntry}
-        onRemove={deleteQueueEntries}
-        onRemoveHistory={queue.removeHistoryEntries}
-        onReorder={ids => queue.reorderEntries(
-          queue.historyEntries.map(({ historyId }) => ({ historyId })),
-          ids.map(queueId => ({ queueId })),
+        {sidebarView && !isPlayerView && (
+          <PlaybackSidebar
+            view={sidebarView}
+            preferredWidth={sidebarWidth}
+            onResize={setSidebarWidth}
+            onChangeView={setPlaybackSidebarView}
+            onClose={closePlaybackSidebar}
+            currentTrack={player.currentTrack}
+            isPlaying={player.isPlaying}
+            onTogglePlayback={player.togglePlayback}
+            upcoming={queue.upcomingEntries}
+            history={queue.historyEntries}
+            onJumpTo={jumpToQueueEntry}
+            onReplayHistory={replayQueueHistoryEntry}
+            onRemove={deleteQueueEntries}
+            onRemoveHistory={queue.removeHistoryEntries}
+            onReorder={(ids) =>
+              queue.reorderEntries(
+                queue.historyEntries.map(({ historyId }) => ({ historyId })),
+                ids.map((queueId) => ({ queueId })),
+              )
+            }
+            onOpenEntity={openEntity}
+            lyrics={
+              <LyricsView
+                key={player.currentTrack?.globalId}
+                compact
+                track={player.currentTrack}
+                clock={player.clock}
+                playing={player.isPlaying}
+                onSeek={player.seek}
+                motion={preferences.ui.lyricMotion}
+                autoSync={preferences.ui.autoSyncLyrics}
+                globalOffsetMs={preferences.ui.lyricsOffsetMs}
+              />
+            }
+            recent={listeningHistory.entries}
+            recentError={listeningHistory.error}
+            onRecentAction={(action, track) =>
+              onEntityAction(action, [track], track.globalId)
+            }
+            playlistOptions={playlistOptions}
+            savedTrackIds={libraryTrackIds}
+            addToLibrary={addEntityTrack}
+          />
         )}
-        onOpenEntity={openEntity}
-        lyrics={<LyricsView key={player.currentTrack?.globalId} compact
-          track={player.currentTrack} clock={player.clock} playing={player.isPlaying} onSeek={player.seek}
-          motion={preferences.ui.lyricMotion} autoSync={preferences.ui.autoSyncLyrics} globalOffsetMs={preferences.ui.lyricsOffsetMs} />}
-        recent={listeningHistory.entries}
-        recentError={listeningHistory.error}
-        onRecentAction={(action, track) => onEntityAction(action, [track], track.globalId)}
-        playlistOptions={playlistOptions}
-        savedTrackIds={libraryTrackIds}
-        addToLibrary={addEntityTrack}
-      />}
 
-      <AppScrollbar scrollElement={activeScrollElement} hidden={isPlayerView} />
-      <ScrollbarOverlay exclude={activeScrollElement} />
-      <ShortcutToast />
-      <MusicDropZone onImport={library.importFiles} />
-      <NavigationSwipe canNavigate={canNavigate} navigate={navigate} screenRef={mainRef} contextKey={`${screen}:${viewKey}:${settingsTab}`} />
-    </NowPlayingProvider>
+        <AppScrollbar
+          scrollElement={activeScrollElement}
+          hidden={isPlayerView}
+        />
+        <ScrollbarOverlay exclude={activeScrollElement} />
+        <ShortcutToast />
+        <MusicDropZone onImport={library.importFiles} />
+        <NavigationSwipe
+          canNavigate={canNavigate}
+          navigate={navigate}
+          screenRef={mainRef}
+          contextKey={`${screen}:${viewKey}:${settingsTab}`}
+        />
+      </NowPlayingProvider>
     </SongContextMenu.Provider>
   );
 }

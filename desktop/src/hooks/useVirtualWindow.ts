@@ -28,6 +28,8 @@ type Options = {
   overscanRows?: number;
   /** Keep this item mounted (e.g. the row being dragged). */
   pinnedIndex?: number | null;
+  /** Keep a contiguous range mounted (e.g. every row in a carried package). */
+  pinnedRange?: readonly [number, number] | null;
 };
 
 // Geometry is stable between visits, and scroll restoration depends on the first
@@ -47,6 +49,7 @@ export function useVirtualWindow(options: Options): WindowRange {
   const { count, enabled, probeRef, probeIsContainer, cacheKey } = options;
   const overscanRows = options.overscanRows ?? 8;
   const pinnedIndex = options.pinnedIndex ?? null;
+  const pinnedRange = options.pinnedRange ?? null;
 
   const metricsRef = useRef<WindowMetrics>({
     rowHeight: options.fallback.rowHeight,
@@ -57,10 +60,12 @@ export function useVirtualWindow(options: Options): WindowRange {
   });
   const countRef = useRef(count);
   const pinnedRef = useRef(pinnedIndex);
+  const pinnedRangeRef = useRef(pinnedRange);
   const scrollerRef = useRef<HTMLElement | Window | null>(null);
   const hasMeasuredRef = useRef(false);
   countRef.current = count;
   pinnedRef.current = pinnedIndex;
+  pinnedRangeRef.current = pinnedRange;
 
   const initial = useMemo(
     () =>
@@ -72,6 +77,7 @@ export function useVirtualWindow(options: Options): WindowRange {
             viewportHeight: typeof window === "undefined" ? 800 : window.innerHeight,
             overscanRows,
             pinnedIndex,
+            pinnedRange,
           })
         : everything(count),
     // Only the first render; later ranges come from scrolling and measurement.
@@ -93,6 +99,7 @@ export function useVirtualWindow(options: Options): WindowRange {
         viewportHeight: measurer.viewportHeight(scroller),
         overscanRows,
         pinnedIndex: pinnedRef.current,
+        pinnedRange: pinnedRangeRef.current,
       });
       if (sameRange(next, rangeRef.current)) return;
       rangeRef.current = next;
@@ -172,7 +179,7 @@ export function useVirtualWindow(options: Options): WindowRange {
     if (!enabled) return;
     measure();
     recompute(false);
-  }, [enabled, count, pinnedIndex, range.startRow, range.endRow, measure, recompute]);
+  }, [enabled, count, pinnedIndex, pinnedRange, range.startRow, range.endRow, measure, recompute]);
 
   return useMemo(() => (enabled ? range : everything(count)), [enabled, range, count]);
 }

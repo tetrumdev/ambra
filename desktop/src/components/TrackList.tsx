@@ -155,7 +155,8 @@ export function TrackList({
   const reorderRules = useMemo<ReorderRules | undefined>(() => shownPackages.length ? {
     resolve: (sourceId, target) => packageDrop(shownPackages, sourceId, target),
     move: (ids, sourceId, target) => movePackaged(ids, shownPackages, sourceId, target),
-  } : undefined, [shownPackages]);
+    group: sourceId => packed.get(sourceId)?.[0] === sourceId ? packed.get(sourceId)! : [sourceId],
+  } : undefined, [shownPackages, packed]);
   const firstTrack = tracks[0];
   const outputId = useSyncExternalStore(subscribeCore, () => coreView()?.output?.endpointId);
   useEffect(() => {
@@ -164,7 +165,7 @@ export function TrackList({
   }, [firstTrack, connected, outputId]);
   const warmTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(warmTimer.current), []);
-  const { draggedTrackId, suppressClick, onPointerDown } = useTrackReorder(
+  const { draggedTrackId, draggedGroupIds, collapsedGroupIds, suppressClick, onPointerDown } = useTrackReorder(
     trackIds,
     reorderTracks,
     () => {
@@ -185,6 +186,11 @@ export function TrackList({
     () => (draggedTrackId === null ? null : trackIds.indexOf(draggedTrackId)),
     [draggedTrackId, trackIds],
   );
+  const pinnedRange = useMemo<readonly [number, number] | null>(() => {
+    if (!draggedGroupIds.length) return null;
+    const indices = draggedGroupIds.map(id => trackIds.indexOf(id)).filter(index => index >= 0);
+    return indices.length ? [Math.min(...indices), Math.max(...indices)] : null;
+  }, [draggedGroupIds, trackIds]);
   const virtual = useVirtualWindow({
     count: tracks.length,
     enabled: tracks.length > VIRTUALIZE_AFTER_ROWS,
@@ -193,7 +199,8 @@ export function TrackList({
     fallback: { rowHeight: 76 },
     cacheKey: "track-list",
     overscanRows: 10,
-    pinnedIndex: draggedIndex,
+    pinnedIndex: pinnedRange ? null : draggedIndex,
+    pinnedRange,
   });
   const scrollToRevealedTrack = useStableCallback(() => {
     if (!reveal.highlighted) return;
@@ -466,6 +473,7 @@ export function TrackList({
             reorderable={Boolean(reorderTracks) && isTrackAvailable(track, connected)}
             dragging={draggedTrackId === track.globalId || Boolean(draggedPackage?.includes(track.globalId))}
             packagePosition={packagePosition}
+            packageCarried={collapsedGroupIds.includes(track.globalId)}
             revealed={reveal.highlighted && reveal.target === track.globalId}
             nowPlaying={nowPlayingState(nowPlaying, track.globalId)}
             onAction={onRowAction}
@@ -480,7 +488,7 @@ export function TrackList({
 }
 
 type RowAction = "select" | "playback" | "context" | "collection" | "combined" | "play" | "start" | "warm" | "cancelWarm";
-const TrackRow = memo(function TrackRow({ track, index, position, available, removable, onOpenEntity, saved, showTrackNumbers, showRank, showDiscNumbers, showArtwork, selected, selecting, combinedMenu, menuOpen, collectionMenuOpen, showProviderIcon, reorderable, dragging, packagePosition, revealed, nowPlaying, onAction, onPointerDown }: {
+const TrackRow = memo(function TrackRow({ track, index, position, available, removable, onOpenEntity, saved, showTrackNumbers, showRank, showDiscNumbers, showArtwork, selected, selecting, combinedMenu, menuOpen, collectionMenuOpen, showProviderIcon, reorderable, dragging, packagePosition, packageCarried, revealed, nowPlaying, onAction, onPointerDown }: {
   track: Track;
   available: boolean;
   removable: boolean;
@@ -502,6 +510,7 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
   reorderable: boolean;
   dragging: boolean;
   packagePosition?: "first" | "middle" | "last";
+  packageCarried: boolean;
   /** Highlighted until the listener interacts with the page. */
   revealed: boolean;
   nowPlaying: NowPlayingState;
@@ -522,6 +531,7 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
       data-reorderable={reorderable ? "true" : undefined}
       data-dragging={dragging ? "true" : undefined}
       data-package={packagePosition}
+      data-package-carried={packageCarried ? "true" : undefined}
       data-revealed={revealed ? "true" : undefined}
       data-now-playing={nowPlaying}
       aria-current={nowPlaying ? "true" : undefined}
