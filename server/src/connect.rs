@@ -25,6 +25,8 @@ pub struct Device {
     name: String,
     local: bool,
     can_transfer: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    requires_activation: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
