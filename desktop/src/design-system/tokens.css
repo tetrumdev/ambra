@@ -35,7 +35,7 @@
     --border-hover: #8a8a8a;
 
     --glass-control: rgb(22 22 22 / 0.4);
-    --glass-menu: rgb(29 29 29 / 0.85);
+    --glass-menu: rgb(29 29 29 / 0.6);
     --glass-dialog: rgb(22 22 22 / 0.88);
     --glass-feedback: rgb(22 22 22 / 0.6);
     --glass-control-steady: rgb(22 22 22 / 0.86);
@@ -87,7 +87,7 @@
     --border-hover: #626262;
 
     --glass-control: rgb(247 247 247 / 0.75);
-    --glass-menu: rgb(252 252 252 / 0.93);
+    --glass-menu: rgb(252 252 252 / 0.6);
     --glass-dialog: rgb(252 252 252 / 0.96);
     --glass-feedback: rgb(252 252 252 / 0.93);
     --glass-control-steady: #f4f4f4;

@@ -35,7 +35,14 @@ const EARLY = 0.35;
 const SWEEP_X = 1800;
 const SWEEP_Y = 1100;
 
-type Piece = { el: HTMLElement; left: number; top: number; width: number; height: number; kind: "cover" | "title" | "other" };
+type Piece = {
+  el: HTMLElement;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  kind: "cover" | "title" | "other";
+};
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 const lerp = (from: number, to: number, t: number) => from + (to - from) * t;
@@ -61,7 +68,9 @@ function freezeDeep(source: Element, clone: HTMLElement) {
   freeze(source, clone);
   const sources = source.querySelectorAll("*");
   const clones = clone.querySelectorAll<HTMLElement>("*");
-  sources.forEach((element, index) => { if (clones[index]) freeze(element, clones[index]); });
+  sources.forEach((element, index) => {
+    if (clones[index]) freeze(element, clones[index]);
+  });
 }
 
 /** How wide a piece runs with all its content (title, badge, provider mark) and no truncation. */
@@ -73,67 +82,139 @@ function naturalWidth(el: HTMLElement) {
   return natural;
 }
 
-export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): Ghost {
+export function liftRow(
+  row: HTMLElement,
+  pointerX: number,
+  pointerY: number,
+  stacked = false,
+): Ghost {
   const rect = row.getBoundingClientRect();
   const width = rect.width;
   const height = rect.height;
   const background = getComputedStyle(row).backgroundColor;
   const root = row.cloneNode(false) as HTMLElement;
+  const stack = stacked ? document.createElement("div") : null;
+  if (stack) {
+    stack.setAttribute("aria-hidden", "true");
+    Object.assign(stack.style, {
+      position: "fixed",
+      left: "0",
+      top: "0",
+      margin: "0",
+      padding: "0",
+      border: "1px solid rgb(255 255 255 / 0.14)",
+      display: "block",
+      pointerEvents: "none",
+      zIndex: "999",
+      boxSizing: "border-box",
+      opacity: "0",
+      visibility: "visible",
+      transformOrigin: "50% 50%",
+      background: "rgb(var(--drag-card-rgb) / 0.3)",
+      backdropFilter: "blur(12px)",
+      boxShadow: "0 8px 20px rgb(0 0 0 / 0.25)",
+    });
+    stack.style.setProperty("-webkit-backdrop-filter", "blur(12px)");
+  }
   freeze(row, root);
   Object.assign(root.style, {
-    position: "fixed", left: "0", top: "0", margin: "0", padding: "0", border: "0", display: "block",
-    overflow: "hidden", pointerEvents: "none", zIndex: "1000", boxSizing: "border-box", opacity: "1", visibility: "visible",
+    position: "fixed",
+    left: "0",
+    top: "0",
+    margin: "0",
+    padding: "0",
+    border: "0",
+    display: "block",
+    overflow: "hidden",
+    pointerEvents: "none",
+    zIndex: "1000",
+    boxSizing: "border-box",
+    opacity: "1",
+    visibility: "visible",
     transformOrigin: "50% 50%",
   });
   root.setAttribute("aria-hidden", "true");
   root.inert = true;
 
   const coverSource = row.querySelector<HTMLElement>(".coverImgContainer");
-  const titleSource = row.querySelector<HTMLElement>(".trackName, .sidebarPlaylistName");
+  const titleSource = row.querySelector<HTMLElement>(
+    ".trackName, .sidebarPlaylistName",
+  );
   const sources: HTMLElement[] = [];
   for (const child of Array.from(row.children) as HTMLElement[]) {
     // The cover shares a cell with the play button; each goes its own way.
-    if (coverSource && child !== coverSource && child.contains(coverSource)) sources.push(...Array.from(child.children) as HTMLElement[]);
+    if (coverSource && child !== coverSource && child.contains(coverSource))
+      sources.push(...(Array.from(child.children) as HTMLElement[]));
     else sources.push(child);
   }
-  const pieces: Piece[] = sources.filter(source => source.getClientRects().length).map(source => {
-    const box = source.getBoundingClientRect();
-    const el = source.cloneNode(true) as HTMLElement;
-    freezeDeep(source, el);
-    Object.assign(el.style, {
-      position: "absolute", margin: "0", boxSizing: "border-box", transformOrigin: "0 0",
-      left: `${box.left - rect.left}px`, top: `${box.top - rect.top}px`, width: `${box.width}px`, height: `${box.height}px`,
+  const pieces: Piece[] = sources
+    .filter((source) => source.getClientRects().length)
+    .map((source) => {
+      const box = source.getBoundingClientRect();
+      const el = source.cloneNode(true) as HTMLElement;
+      freezeDeep(source, el);
+      Object.assign(el.style, {
+        position: "absolute",
+        margin: "0",
+        boxSizing: "border-box",
+        transformOrigin: "0 0",
+        left: `${box.left - rect.left}px`,
+        top: `${box.top - rect.top}px`,
+        width: `${box.width}px`,
+        height: `${box.height}px`,
+      });
+      // The title's text sizes to itself in the card, not to the column widths it was copied at.
+      if (source === titleSource)
+        for (const inner of el.querySelectorAll<HTMLElement>("*")) {
+          if (inner instanceof SVGElement || inner instanceof HTMLImageElement)
+            continue;
+          inner.style.removeProperty("width");
+          inner.style.removeProperty("inline-size");
+        }
+      root.appendChild(el);
+      return {
+        el,
+        left: box.left - rect.left,
+        top: box.top - rect.top,
+        width: box.width,
+        height: box.height,
+        kind:
+          source === coverSource
+            ? "cover"
+            : source === titleSource
+              ? "title"
+              : "other",
+      };
     });
-    // The title's text sizes to itself in the card, not to the column widths it was copied at.
-    if (source === titleSource) for (const inner of el.querySelectorAll<HTMLElement>("*")) {
-      if (inner instanceof SVGElement || inner instanceof HTMLImageElement) continue;
-      inner.style.removeProperty("width");
-      inner.style.removeProperty("inline-size");
-    }
-    root.appendChild(el);
-    return { el, left: box.left - rect.left, top: box.top - rect.top, width: box.width, height: box.height, kind: source === coverSource ? "cover" : source === titleSource ? "title" : "other" };
-  });
 
   // The card: cover and title side by side, grown, with room around them.
-  const cover = pieces.find(piece => piece.kind === "cover");
-  const title = pieces.find(piece => piece.kind === "title");
+  const cover = pieces.find((piece) => piece.kind === "cover");
+  const title = pieces.find((piece) => piece.kind === "title");
   const compactHeight = height * TALLER;
   // The cover sits as far in from the side as from the top and bottom.
   const inset = cover ? (compactHeight - cover.height * GROW) / 2 : PAD;
   const titleLeft = cover ? inset + cover.width * GROW + GAP : inset;
+  if (stack) document.body.appendChild(stack);
   document.body.appendChild(root);
   // The card shows just the cover and the name: the service mark fades and closes up after the
   // name, so the card ends with its usual padding and nothing pops out of it.
-  const marks = title ? Array.from(title.el.querySelectorAll<HTMLElement>(".providerIcon")).map(el => {
-    const { width: markWidth } = el.getBoundingClientRect();
-    const gap = parseFloat(getComputedStyle(title.el).columnGap) || 0;
-    Object.assign(el.style, { flexShrink: "0", overflow: "hidden" });
-    return { el, width: markWidth, gap };
-  }) : [];
+  const marks = title
+    ? Array.from(title.el.querySelectorAll<HTMLElement>(".providerIcon")).map(
+        (el) => {
+          const { width: markWidth } = el.getBoundingClientRect();
+          const gap = parseFloat(getComputedStyle(title.el).columnGap) || 0;
+          Object.assign(el.style, { flexShrink: "0", overflow: "hidden" });
+          return { el, width: markWidth, gap };
+        },
+      )
+    : [];
   for (const mark of marks) mark.el.style.display = "none";
   const titleWidth = title ? Math.min(naturalWidth(title.el), TITLE_MAX) : 0;
   for (const mark of marks) mark.el.style.display = "";
-  const compactWidth = Math.min(width, titleLeft + titleWidth * GROW + Math.max(inset, PAD) + 4);
+  const compactWidth = Math.min(
+    width,
+    titleLeft + titleWidth * GROW + Math.max(inset, PAD) + 4,
+  );
   const grabX = pointerX - rect.left;
   const grabY = pointerY - rect.top;
   // However it was grabbed, the card settles centred on the pointer.
@@ -142,20 +223,58 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
   let lastPointer = { x: pointerX, y: pointerY };
 
   if (reducedMotion() || lowGraphics()) {
-    Object.assign(root.style, { width: `${compactWidth}px`, height: `${compactHeight}px`, borderRadius: "18px",
-      background: "rgb(var(--drag-card-rgb) / 96%)", boxShadow: "0 4px 16px rgb(0 0 0 / 45%)" });
+    Object.assign(root.style, {
+      width: `${compactWidth}px`,
+      height: `${compactHeight}px`,
+      borderRadius: "18px",
+      background: "rgb(var(--drag-card-rgb) / 96%)",
+      backdropFilter: lowGraphics() ? "none" : "blur(12px)",
+      boxShadow: "0 4px 16px rgb(0 0 0 / 45%)",
+    });
+    const stillFrost = lowGraphics() ? "none" : "blur(12px)";
+    root.style.setProperty("-webkit-backdrop-filter", stillFrost);
     for (const piece of pieces) {
-      if (piece.kind === "other") { piece.el.remove(); continue; }
+      if (piece.kind === "other") {
+        piece.el.remove();
+        continue;
+      }
       piece.el.style.left = `${piece.kind === "cover" ? inset : titleLeft}px`;
       piece.el.style.top = `${(compactHeight - piece.height * GROW) / 2}px`;
       piece.el.style.scale = String(GROW);
       if (piece.kind === "title") piece.el.style.width = `${titleWidth}px`;
     }
     for (const mark of marks) mark.el.remove();
-    const follow = (x: number, y: number) => { root.style.transform = `translate(${x - compactGrabX}px, ${y - compactGrabY}px)`; };
-    const remove = () => root.remove();
+    if (stack) {
+      Object.assign(stack.style, {
+        width: `${compactWidth}px`,
+        height: `${compactHeight}px`,
+        borderRadius: "18px",
+        opacity: "1",
+        backgroundColor:
+          "color-mix(in srgb, rgb(var(--drag-card-rgb) / 96%) 88%, black)",
+        backdropFilter: stillFrost,
+      });
+      stack.style.setProperty("-webkit-backdrop-filter", stillFrost);
+    }
+    const follow = (x: number, y: number) => {
+      root.style.transform = `translate(${x - compactGrabX}px, ${y - compactGrabY}px)`;
+      if (stack)
+        stack.style.transform = `translate(${x - compactGrabX}px, ${y - compactGrabY + 8}px) scale(0.95)`;
+    };
+    const remove = () => {
+      root.remove();
+      stack?.remove();
+    };
     follow(pointerX, pointerY);
-    return { follow, remove, finish: remove, land: (_target, done) => { remove(); done(); } };
+    return {
+      follow,
+      remove,
+      finish: remove,
+      land: (_target, done) => {
+        remove();
+        done();
+      },
+    };
   }
 
   /**
@@ -178,7 +297,10 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
   /** A slight swing about the pointer as it's swept sideways, on its own pendulum spring. */
   const tilt = { at: 0, speed: 0 };
   /** The card trails the pointer on a stiff spring instead of being bolted to it. */
-  const position = { x: { at: rect.left, speed: 0 }, y: { at: rect.top, speed: 0 } };
+  const position = {
+    x: { at: rect.left, speed: 0 },
+    y: { at: rect.top, speed: 0 },
+  };
   /** How far the corners bulge, followed smoothly so they never snap as the motion changes. */
   const bulge = { at: 0, speed: 0 };
   /** How far along the draw-in is, only ever moving one way, so the pieces it hides only fade. */
@@ -189,13 +311,28 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
   /** A brief swell as the row is picked up. */
   let pop = 1;
   let popX = 1;
-  let landing: { from: { x: number; y: number }; to: DOMRect | null; width: number; height: number; pieces: number; start: number; done: () => void } | null = null;
+  let landing: {
+    from: { x: number; y: number };
+    to: DOMRect | null;
+    width: number;
+    height: number;
+    pieces: number;
+    start: number;
+    done: () => void;
+  } | null = null;
   const lifted = performance.now();
   let last = lifted;
   let frame = 0;
 
-  function spring(value: { at: number; speed: number }, target: number, stiffness: number, damping: number, dt: number) {
-    value.speed += (stiffness * (target - value.at) - damping * value.speed) * dt;
+  function spring(
+    value: { at: number; speed: number },
+    target: number,
+    stiffness: number,
+    damping: number,
+    dt: number,
+  ) {
+    value.speed +=
+      (stiffness * (target - value.at) - damping * value.speed) * dt;
     value.at += value.speed * dt;
   }
 
@@ -230,13 +367,24 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
     const right = ax < 0 ? 1 + 0.5 * ax : 1;
     const top = ay > 0 ? 1 - 0.5 * ay : 1;
     const bottom = ay < 0 ? 1 + 0.5 * ay : 1;
-    const rx = (side: number, bulge: number) => `${Math.max(0, (base + bulge) * side).toFixed(1)}px`;
+    const rx = (side: number, bulge: number) =>
+      `${Math.max(0, (base + bulge) * side).toFixed(1)}px`;
     root.style.borderRadius = `${rx(left * top, pour * 0.4)} ${rx(right * top, pour)} ${rx(right * bottom, pour)} ${rx(left * bottom, pour * 0.4)} / ${rx(top * left, pour * 0.6)} ${rx(top * right, pour * 0.8)} ${rx(bottom * right, pour * 0.8)} ${rx(bottom * left, pour * 0.6)}`;
     // Frosted glass over the list rather than a solid block.
     root.style.backgroundColor = `color-mix(in srgb, rgb(var(--drag-card-rgb) / 0.5) ${Math.round(e * 100)}%, ${background})`;
     const frost = `blur(${18 * e}px) saturate(${1 + 0.4 * e})`;
     root.style.backdropFilter = frost;
     root.style.setProperty("-webkit-backdrop-filter", frost);
+    if (stack) {
+      stack.style.width = `${w}px`;
+      stack.style.height = `${h}px`;
+      stack.style.transform = `translate(${x}px, ${y + 9}px) rotate(${tilt.at.toFixed(2)}deg) scale(${scaleX * 0.95}, ${scaleY * 0.95})`;
+      stack.style.borderRadius = root.style.borderRadius;
+      stack.style.opacity = String(e);
+      stack.style.backgroundColor = `color-mix(in srgb, ${root.style.backgroundColor} 88%, black)`;
+      stack.style.backdropFilter = frost;
+      stack.style.setProperty("-webkit-backdrop-filter", frost);
+    }
     // A close shadow under its edge and a wide, soft one below, so it reads as held up off the list.
     root.style.boxShadow = `0 ${4 * e}px ${12 * e}px rgb(0 0 0 / ${0.35 * e}), 0 ${20 * e}px ${48 * e}px rgb(0 0 0 / ${0.55 * e}), inset 0 0 0 1px rgb(255 255 255 / ${0.1 * e})`;
     const ep = pieces_.at;
@@ -251,8 +399,9 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
       const top = (compactHeight - piece.height * GROW) / 2;
       // The title trails the cover a little, as if carried along in the flow.
       const t = piece.kind === "title" ? lerp(ep, clamp(ew), 0.35) : ep;
-      piece.el.style.transform = `translate(${(pieceLeft - piece.left) * t}px, ${(top - piece.top) * ep + (h - compactHeight) / 2 * e}px) scale(${scale})`;
-      if (piece.kind === "title") piece.el.style.width = `${lerp(piece.width, titleWidth, clamp(ep))}px`;
+      piece.el.style.transform = `translate(${(pieceLeft - piece.left) * t}px, ${(top - piece.top) * ep + ((h - compactHeight) / 2) * e}px) scale(${scale})`;
+      if (piece.kind === "title")
+        piece.el.style.width = `${lerp(piece.width, titleWidth, clamp(ep))}px`;
     }
     for (const mark of marks) {
       mark.el.style.opacity = String(clamp(1 - progress / EARLY));
@@ -279,20 +428,37 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
       spring(bulge, 0, 260, 26, dt);
       const to = landing.to;
       pop = expressiveMotion() ? 1 - LAND_DIP * k : lerp(pop, 1, k);
-      popX = 1 - (1 - pop) * Math.min(1, PHONE_ROW_WIDTH / Math.max(1, to?.width ?? PHONE_ROW_WIDTH));
+      popX =
+        1 -
+        (1 - pop) *
+          Math.min(
+            1,
+            PHONE_ROW_WIDTH / Math.max(1, to?.width ?? PHONE_ROW_WIDTH),
+          );
       if (to) {
         x = lerp(landing.from.x, to.left, k);
         y = lerp(landing.from.y, to.top, k);
       } else root.style.opacity = String(1 - k);
       draw();
-      if (t >= 1) { const { done } = landing; remove(); done(); return; }
+      if (t >= 1) {
+        const { done } = landing;
+        remove();
+        done();
+        return;
+      }
     } else {
       const t = clamp((now - lifted) / LIFT_MS);
       spring(width_, 1, 300, 26, dt);
       spring(height_, 1, 170, 20, dt);
       spring(pieces_, 1, 220, 24, dt);
       progress = Math.max(progress, clamp(width_.at));
-      spring(bulge, Math.abs(width_.speed) * 5 + Math.abs(height_.speed) * 3, 260, 26, dt);
+      spring(
+        bulge,
+        Math.abs(width_.speed) * 5 + Math.abs(height_.speed) * 3,
+        260,
+        26,
+        dt,
+      );
       pop = popX = 1 + 0.05 * Math.sin(Math.PI * t);
       if (dt > 0) {
         const smooth = 1 - Math.exp(-dt / 0.045);
@@ -301,17 +467,43 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
       }
       lastPointer = pointer;
       jiggle(dt);
-      spring(position.x, pointer.x - lerp(grabX, compactGrabX, clamp(width_.at)), 900, 48, dt);
-      spring(position.y, pointer.y - lerp(grabY, compactGrabY, clamp(height_.at)), 900, 48, dt);
+      spring(
+        position.x,
+        pointer.x - lerp(grabX, compactGrabX, clamp(width_.at)),
+        900,
+        48,
+        dt,
+      );
+      spring(
+        position.y,
+        pointer.y - lerp(grabY, compactGrabY, clamp(height_.at)),
+        900,
+        48,
+        dt,
+      );
       x = position.x.at;
       y = position.y.at;
       draw();
-      const atRest = (value: { at: number; speed: number }, target: number, tolerance: number) =>
-        Math.abs(value.at - target) < tolerance && Math.abs(value.speed) < tolerance * 10;
-      if (t >= 1 && atRest(width_, 1, 0.001) && atRest(height_, 1, 0.001) && atRest(pieces_, 1, 0.001)
-        && atRest(stretchX, 0, 0.001) && atRest(stretchY, 0, 0.001) && atRest(tilt, 0, 0.01)
-        && atRest(bulge, 0, 0.1) && atRest(position.x, pointer.x - compactGrabX, 0.1)
-        && atRest(position.y, pointer.y - compactGrabY, 0.1)) return;
+      const atRest = (
+        value: { at: number; speed: number },
+        target: number,
+        tolerance: number,
+      ) =>
+        Math.abs(value.at - target) < tolerance &&
+        Math.abs(value.speed) < tolerance * 10;
+      if (
+        t >= 1 &&
+        atRest(width_, 1, 0.001) &&
+        atRest(height_, 1, 0.001) &&
+        atRest(pieces_, 1, 0.001) &&
+        atRest(stretchX, 0, 0.001) &&
+        atRest(stretchY, 0, 0.001) &&
+        atRest(tilt, 0, 0.01) &&
+        atRest(bulge, 0, 0.1) &&
+        atRest(position.x, pointer.x - compactGrabX, 0.1) &&
+        atRest(position.y, pointer.y - compactGrabY, 0.1)
+      )
+        return;
     }
     frame = requestAnimationFrame(tick);
   }
@@ -320,6 +512,7 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
     cancelAnimationFrame(frame);
     frame = 0;
     root.remove();
+    stack?.remove();
   }
 
   function resume() {
@@ -331,9 +524,20 @@ export function liftRow(row: HTMLElement, pointerX: number, pointerY: number): G
   draw();
   frame = requestAnimationFrame(tick);
   return {
-    follow(nextX, nextY) { pointer = { x: nextX, y: nextY }; resume(); },
+    follow(nextX, nextY) {
+      pointer = { x: nextX, y: nextY };
+      resume();
+    },
     land(target, done) {
-      landing = { from: { x, y }, to: target, width: width_.at, height: height_.at, pieces: pieces_.at, start: performance.now(), done };
+      landing = {
+        from: { x, y },
+        to: target,
+        width: width_.at,
+        height: height_.at,
+        pieces: pieces_.at,
+        start: performance.now(),
+        done,
+      };
       resume();
     },
     finish() {
