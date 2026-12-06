@@ -29,6 +29,7 @@ type PlayerStageProps = {
   queueOpen: boolean;
   skipDirection: () => number;
   openedByKey: RefObject<boolean>;
+  lyricsOpenedFor: string | null;
   onExit: () => void;
   onSelectView: (view: PlayerView) => void;
   canGoBack: boolean;
@@ -39,7 +40,7 @@ type PlayerStageProps = {
 export const PlayerStage = memo(function PlayerStage({
   screen, preferredView, isFullscreen, track, clock, duration, playing, onSeek,
   motion, autoSync, globalOffsetMs, animateSwirl, queueOpen, skipDirection, openedByKey, onExit, onSelectView,
-  canGoBack, canGoForward, onNavigate,
+  lyricsOpenedFor, canGoBack, canGoForward, onNavigate,
 }: PlayerStageProps) {
   const isPlayerView = isPlayerScreen(screen);
   // Lyrics are the chosen view, but a song without synced ones shows its cover until one with them comes back.
@@ -47,11 +48,6 @@ export const PlayerStage = memo(function PlayerStage({
   const lyricsAvailability = useLyricsAvailability(track, prefersLyrics);
   // A song whose chosen lyrics source has none, or whose lyrics have no timings, shows its cover
   // when lyrics carry over from another song, but opening lyrics for it still shows them.
-  const [lyricsOpenedFor, setLyricsOpenedFor] = useState<string | null>(null);
-  const selectView = (view: PlayerView) => {
-    if (view === "lyrics" && track) setLyricsOpenedFor(track.globalId);
-    onSelectView(view);
-  };
   // While a song's lyrics are still being looked up, the layout holds where it was.
   const showLyricsRef = useRef(false);
   if (!prefersLyrics) showLyricsRef.current = false;
@@ -170,7 +166,7 @@ export const PlayerStage = memo(function PlayerStage({
         canGoForward={canGoForward}
         onNavigate={onNavigate}
         onExit={onExit}
-        onSelectPlayerView={selectView}
+        onSelectPlayerView={onSelectView}
       />
 
       {(track || isPlayerView) && (
