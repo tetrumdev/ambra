@@ -89,6 +89,7 @@ This is under the GPL-3.0 license because we believe in the continuation of OSS.
 ### Contact Us
 
 https://github.com/tetrumdev/ambra/issues
+<a href="mailto:contact@tetrum.dev">contact@tetrum.dev</a>
 
 ## Screenshots 
 
