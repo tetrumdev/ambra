@@ -349,9 +349,11 @@ test("the sidebar divider clamps drag and keyboard resizing and restores the cho
 
 test("Combined song menus preserve single-click playback from the full play button", async () => {
   const { TrackList } = await import("../src/components/TrackList");
+  const { NowPlayingProvider } = await import("../src/hooks/useNowPlaying");
   const { SongContextMenu } = await import("../src/utils/trackMenu");
   const track = song("Combined play button");
   const playTrack = mock(() => {});
+  const togglePlayback = mock(() => {});
   const viewport = document.createElement("div");
   document.body.append(viewport);
   const root = createRoot(viewport);
@@ -359,10 +361,16 @@ test("Combined song menus preserve single-click playback from the full play butt
     target.dispatchEvent(new dom.MouseEvent(type, { detail, bubbles: true, cancelable: true }) as unknown as MouseEvent);
   });
 
+  const render = (playing?: boolean) => act(async () => root.render(
+    <SongContextMenu.Provider value={true}>
+      <NowPlayingProvider trackId={playing === undefined ? undefined : track.globalId} isPlaying={playing ?? false} togglePlayback={togglePlayback}>
+        <TrackList tracks={[track]} showRank playTrack={playTrack} playStandalone={() => {}} addToQueue={() => {}} playNext={() => {}} />
+      </NowPlayingProvider>
+    </SongContextMenu.Provider>,
+  ));
+
   try {
-    await act(async () => root.render(<SongContextMenu.Provider value={true}>
-      <TrackList tracks={[track]} playTrack={playTrack} playStandalone={() => {}} addToQueue={() => {}} playNext={() => {}} />
-    </SongContextMenu.Provider>));
+    await render();
     const button = viewport.querySelector(".trackPlayButton")!;
     const title = viewport.querySelector(".trackName")!;
     await mouse(title, "click", 1);
@@ -373,6 +381,19 @@ test("Combined song menus preserve single-click playback from the full play butt
     await mouse(button, "dblclick", 2);
     expect(playTrack).toHaveBeenCalledTimes(2);
     await mouse(title, "dblclick", 2);
+    expect(playTrack).toHaveBeenCalledTimes(3);
+
+    await render(true);
+    expect(button.getAttribute("aria-label")).toBe(`Pause ${track.name}`);
+    expect(button.querySelector("img")?.getAttribute("src")).toBe("/pause.svg");
+    await mouse(button, "click", 1);
+    expect(togglePlayback).toHaveBeenCalledTimes(1);
+
+    await render(false);
+    expect(button.getAttribute("aria-label")).toBe(`Play ${track.name}`);
+    expect(button.querySelector("img")?.getAttribute("src")).toBe("/play.svg");
+    await mouse(button, "click", 1);
+    expect(togglePlayback).toHaveBeenCalledTimes(2);
     expect(playTrack).toHaveBeenCalledTimes(3);
   } finally {
     await act(async () => root.unmount());
