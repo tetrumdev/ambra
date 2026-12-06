@@ -1217,15 +1217,12 @@
     object-fit: contain;
 }
 
-/* The song the player has loaded, in whatever list it appears: a steady shade, lighter
-   than hover, so it can be found at a glance while scrolling a long playlist. Its play
-   button stays lit and turns into pause (TrackList.tsx). */
-.libraryItem[data-now-playing] {
+/* In playlists the row's play/pause button indicates the loaded song. */
+:where(.libraryView:not(.playlistView), .playbackSidebar) .libraryItem[data-now-playing] {
     background-color: #191919;
 }
 
-.libraryItem[data-now-playing]:hover,
-.libraryItem[data-now-playing][data-menu-open="true"] {
+:where(.libraryView:not(.playlistView), .playbackSidebar) .libraryItem[data-now-playing]:is(:hover, [data-menu-open="true"]) {
     background-color: #1f1f1f;
 }
 
@@ -1236,7 +1233,7 @@
 }
 
 /* Selection outranks both shades. */
-.libraryItem[data-selected="true"][data-now-playing],
+:where(.libraryView:not(.playlistView), .playbackSidebar) .libraryItem[data-selected="true"][data-now-playing],
 .libraryItem[data-selected="true"][data-revealed="true"] {
     background-color: var(--surface-selection);
 }

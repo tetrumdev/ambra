@@ -1,14 +1,21 @@
 /* Component colors that sit outside the shared palette. */
+:root[data-theme="light"]
+    :where(.libraryView:not(.playlistView), .playbackSidebar)
+    .libraryItem[data-now-playing]:not([data-selected="true"], [data-revealed="true"]) {
+    background-color: #eaeaea;
+}
+
+:root[data-theme="light"]
+    :where(.libraryView:not(.playlistView), .playbackSidebar)
+    .libraryItem[data-now-playing]:not([data-selected="true"], [data-revealed="true"]):is(:hover, [data-menu-open="true"]) {
+    background-color: var(--surface-selected);
+}
+
 :root[data-theme="light"] {
     :is(.playlistArtworkGrid, .libraryEntityCard .artistPortrait .searchEntityImage) {
         background: var(--surface-selected);
     }
 
-    .libraryItem[data-now-playing]:not([data-selected="true"], [data-revealed="true"]) {
-        background-color: #eaeaea;
-    }
-
-    .libraryItem[data-now-playing]:not([data-selected="true"], [data-revealed="true"]):is(:hover, [data-menu-open="true"]),
     .libraryItem[data-revealed="true"]:not([data-selected="true"]) {
         background-color: var(--surface-selected);
     }

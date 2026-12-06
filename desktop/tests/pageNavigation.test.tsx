@@ -6,13 +6,13 @@ import { useAppNavigation } from "../src/hooks/useAppNavigation";
 import { usePageNavigation, type AppPage } from "../src/hooks/usePageNavigation";
 import { SettingsSidebar } from "../src/components/SettingsSidebar";
 import { AppChrome } from "../src/components/AppChrome";
-import { defaultPreferences } from "../src/utils/preferences";
+import { defaultPreferences, type AppPreferences } from "../src/utils/preferences";
 
 const dom = new Window({ url: "http://localhost/" });
 beforeAll(() => {
   Object.assign(globalThis, {
     window: dom, document: dom.document, navigator: dom.navigator,
-    HTMLElement: dom.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
+    Element: dom.Element, HTMLElement: dom.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
   });
 });
 afterAll(() => { dom.happyDOM.abort(); });
@@ -65,6 +65,47 @@ test("L toggles full-screen lyrics in the player and sidebar lyrics outside it",
     await act(async () => root.unmount());
   }
 });
+
+for (const playerView of ["bigscreen", "lyrics"] as const) {
+  test(`Escape exits the ${playerView} player view with the queue open`, async () => {
+    let navigation!: ReturnType<typeof useAppNavigation>;
+    function Harness() {
+      const [preferences, setPreferences] = useState<AppPreferences>(() => ({
+        ...defaultPreferences,
+        ui: { ...defaultPreferences.ui, screen: "library", playerView },
+      }));
+      const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+      navigation = useAppNavigation({
+        preferences, setPreferences, selectedPlaylistId, setSelectedPlaylistId,
+        currentTrackId: "qobuz:track", localOnly: false,
+      });
+      return null;
+    }
+
+    const root = createRoot(document.createElement("div"));
+    const escape = () => act(async () => {
+      dom.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", code: "Escape", cancelable: true }));
+    });
+    try {
+      await act(async () => root.render(<Harness />));
+      await act(async () => navigation.toggleQueue());
+      await act(async () => navigation.openPlayer());
+      await act(async () => navigation.toggleQueue());
+      expect(navigation.screen).toBe(playerView);
+      expect(navigation.sidebarView).toBe("queue");
+
+      await escape();
+      expect(navigation.screen).toBe("library");
+      expect(navigation.sidebarView).toBe("queue");
+
+      await escape();
+      expect(navigation.screen).toBe("library");
+      expect(navigation.sidebarView).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+}
 
 const home: AppPage = {
   screen: "home", entity: null, playlistId: null, section: "tracks",
