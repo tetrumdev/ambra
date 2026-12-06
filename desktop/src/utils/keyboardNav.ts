@@ -255,6 +255,7 @@ export function installPointerCursor() {
     if (pointerInput && !document.documentElement.hasAttribute("data-keyboard-nav")
       && target instanceof HTMLElement && target.matches(PRESSABLE) && !target.matches(NAV_ITEMS) && !target.closest(POPUP_CONTROLS)) target.blur();
   };
+  const onWindowBlur = () => showKeyboardCursor(true);
   const onKeyDown = (event: KeyboardEvent) => {
     pointerInput = false;
     // Letters typed into a field aren't shortcuts, even when they share a key with one.
@@ -264,11 +265,13 @@ export function installPointerCursor() {
   window.addEventListener("pointerdown", onPointerDown, true);
   window.addEventListener("pointermove", onPointerMove, true);
   window.addEventListener("pointerup", onPointerUp, true);
+  window.addEventListener("blur", onWindowBlur);
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("focusin", onFocusIn, true);
   return () => {
     window.removeEventListener("focusin", onFocusIn, true);
     window.removeEventListener("pointerup", onPointerUp, true);
+    window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("pointerdown", onPointerDown, true);
     window.removeEventListener("pointermove", onPointerMove, true);
     window.removeEventListener("keydown", onKeyDown, true);

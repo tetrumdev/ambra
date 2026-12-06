@@ -836,6 +836,20 @@
 
 .libraryItem[data-package] {
     position: relative;
+    transition: height var(--motion-panel), opacity var(--motion-hover);
+}
+
+.libraryItem[data-package-carried="true"] {
+    height: 0;
+    min-height: 0;
+    padding-block: 0;
+    overflow: hidden;
+    opacity: 0;
+}
+
+:root:is([data-reduce-motion], [data-graphics="low"])
+    .libraryItem[data-package] {
+    transition: none;
 }
 
 /* Anchor the connector in the gap before the menu column, even when duration is hidden. */

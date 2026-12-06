@@ -24,6 +24,8 @@ export type WindowInput = WindowMetrics & {
   step?: number;
   /** An item that must stay mounted (e.g. the row being dragged). */
   pinnedIndex?: number | null;
+  /** A contiguous item range that must stay mounted. */
+  pinnedRange?: readonly [number, number] | null;
 };
 
 export type WindowRange = {
@@ -64,10 +66,13 @@ export function computeWindow(input: WindowInput): WindowRange {
   startRow = clamp(Math.floor(startRow / step) * step, 0, rows - 1);
   endRow = clamp(Math.ceil(endRow / step) * step, startRow + 1, rows);
 
-  if (input.pinnedIndex !== undefined && input.pinnedIndex !== null && input.pinnedIndex >= 0) {
-    const pinnedRow = clamp(Math.floor(input.pinnedIndex / safeColumns), 0, rows - 1);
-    startRow = Math.min(startRow, pinnedRow);
-    endRow = Math.max(endRow, pinnedRow + 1);
+  const pinnedIndexes = [input.pinnedIndex, ...(input.pinnedRange ?? [])]
+    .filter((index): index is number => index !== undefined && index !== null && index >= 0 && index < count);
+  if (pinnedIndexes.length) {
+    const firstPinnedRow = clamp(Math.floor(Math.min(...pinnedIndexes) / safeColumns), 0, rows - 1);
+    const lastPinnedRow = clamp(Math.floor(Math.max(...pinnedIndexes) / safeColumns), 0, rows - 1);
+    startRow = Math.min(startRow, firstPinnedRow);
+    endRow = Math.max(endRow, lastPinnedRow + 1);
   }
 
   // A spacer is its own row in a grid/flex layout, so the gap that follows (or

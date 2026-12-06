@@ -27,6 +27,26 @@ function onlyWhen(selector: string, state: string) {
   return `:where(:root${state}) ${selector}`;
 }
 
+/** Keeps hover styles on an item while its popup is expanded, including its ancestors. */
+function popupSelector(selector: string) {
+  let result = "";
+  const functions: string[] = [];
+  for (let index = 0; index < selector.length; index++) {
+    if (selector.startsWith(":hover", index) && !/[\w-]/.test(selector[index + 6] ?? "")) {
+      result += functions.includes("has")
+        ? ':is(:hover, :where([aria-expanded="true"]))'
+        : ':is(:hover, :where([aria-expanded="true"]), :where(:has([aria-expanded="true"])))';
+      index += 5;
+      continue;
+    }
+    const char = selector[index];
+    if (char === "(") functions.push(result.match(/:([\w-]+)$/)?.[1] ?? "");
+    else if (char === ")") functions.pop();
+    result += char;
+  }
+  return result;
+}
+
 /** The selector with each `:hover` matching what the keyboard is on instead. */
 function keyboardSelector(selector: string) {
   let result = "";
@@ -54,8 +74,8 @@ export function keyboardHover() {
         const hovers = rule.selectors.filter(selector => selector.includes(":hover"));
         if (!hovers.length) return;
         // In a rule of its own: a selector the engine rejects would drop the whole rule.
-        rule.cloneAfter({ selectors: hovers.map(selector => onlyWhen(keyboardSelector(selector), KEYBOARD)) });
-        rule.selectors = rule.selectors.map(selector => selector.includes(":hover") ? onlyWhen(selector, POINTER) : selector);
+        rule.cloneAfter({ selectors: hovers.map(selector => onlyWhen(keyboardSelector(popupSelector(selector)), KEYBOARD)) });
+        rule.selectors = rule.selectors.map(selector => selector.includes(":hover") ? onlyWhen(popupSelector(selector), POINTER) : selector);
       });
     },
   };

@@ -10,13 +10,15 @@ A Much Better Roon Alternative
 AMBRA is an open-source music player for audiophiles, music lovers, and everyday listeners alike. It is designed to provide lossless audio playback from multiple streaming services, syncing across all your devices, and a beautiful and intuitive interface to bring it all together. If you're asking yourself "what's the point of this if I already have a streaming service?", the answer is that, with AMBRA, you get seamless live playback syncing and remote control on nearly every single one of your devices, a powerful DSP (Digital Signal Processing) engine that can make lossless modifications to the audio signal, a fast and responsive UI, and a lot more. We have a long road ahead of us and we hope you'll join us in our journey!
 
 ## Preview
-| Lyrics | Playlist | Search |
-| :---: | :---: | :---: |
+
+|                                                  Lyrics                                                   |                                                 Playlist                                                  |                                                  Search                                                   |
+| :-------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------: |
 | <img alt="image" src="https://github.com/user-attachments/assets/0c5ae64e-53ad-4c66-8c70-744ae68852d7" /> | <img alt="image" src="https://github.com/user-attachments/assets/f59cd9d6-74f3-4979-8ab9-db97ae304472" /> | <img alt="image" src="https://github.com/user-attachments/assets/48165221-9540-4336-8088-06cc7d02fdcd" /> |
 
 See them in full size later in the MD [here](#screenshots)
 
 ## Table of Contents
+
 1. [What is AMBRA](#what-is-ambra)
 2. [Preview](#preview)
 3. [To-Do](#to-do)
@@ -83,7 +85,8 @@ Tauri, Vite, React, and Bun
 
 We at Tetrum really care about quality in our products over everything else. While AI is a fantastic tool, it isn't sufficient to replace the work and intention of programmers. Do we use AI in our products? Yes. Do we still ensure the product is _ours_ with intention behind every decision and not mindless slop? Also yes. If you have any skills you'd like to contribute to the team to further reduce our AI usage, feel free to get in touch!
 
-### License 
+### License
+
 This is under the GPL-3.0 license because we believe in the continuation of OSS. If you fork or use our code please open source it so the world can benefit from it. Happy coding!
 
 ### Contact Us
@@ -92,7 +95,7 @@ https://github.com/tetrumdev/ambra/issues
 <br>
 Email: <a href="mailto:contact@tetrum.dev">contact@tetrum.dev</a>
 
-## Screenshots 
+## Screenshots
 
 ### Lyrics
 
