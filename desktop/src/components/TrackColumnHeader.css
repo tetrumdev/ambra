@@ -83,7 +83,7 @@
     padding: 0;
     border: 0;
     background: transparent;
-    color: rgba(255, 255, 255, 0.5);
+    color: rgb(var(--ink-rgb) / 0.5);
     opacity: 0;
     transition: opacity var(--motion-feedback), color var(--motion-feedback);
 }

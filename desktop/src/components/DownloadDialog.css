@@ -25,7 +25,7 @@
 .downloadTargets img {
     width: 16px;
     height: 16px;
-    filter: invert(1);
+    filter: invert(calc(1 - var(--icon-invert)));
 }
 
 .downloadTargets .downloadClientTarget {
@@ -35,12 +35,12 @@
 }
 
 .downloadTargets .downloadClientTarget:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.07);
+    background: var(--surface-hover);
     border-color: var(--ink-subtle);
 }
 
 .downloadClientTarget img {
-    filter: none;
+    filter: invert(var(--icon-invert));
 }
 
 .downloadClients {

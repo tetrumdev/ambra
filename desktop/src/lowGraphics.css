@@ -1,6 +1,6 @@
 /* The low graphics tier (utils/graphicsTier.ts): set only on a device that can't keep up.
    Blurring what lies behind a surface, or a whole line of lyrics, is the most expensive
-   thing the app asks of a GPU, so here the glass turns to plain dark surfaces, opaque
+   thing the app asks of a GPU, so here the glass turns to plain surfaces, opaque
    enough to stay readable over whatever scrolls beneath, and the lyrics stay sharp.
    A window in the background (followWindowFocus) gets the same plain surfaces: glass
    behind another window flickers and spends the GPU on a view nobody is using. */
@@ -15,18 +15,18 @@
 :root:is([data-graphics="low"], [data-window-inactive]) .shortcutToastBody,
 :root:is([data-graphics="low"], [data-window-inactive]) .musicDropZoneBody,
 :root:is([data-graphics="low"], [data-window-inactive]) .lyricsNotice {
-    background: rgba(22, 22, 22, 0.92);
+    background: var(--glass-feedback-steady);
 }
 
 :root:is([data-graphics="low"], [data-window-inactive]) .ambraTooltip {
-    background: rgba(26, 26, 26, 0.96);
+    background: var(--glass-tooltip-steady);
 }
 
-/* The now-playing bar: about the tone its glass has over the app's dark pages. With no
+/* The now-playing bar: about the tone its glass has over the app's pages. With no
    blur there is no kernel to feed, so the layer shrinks to the bar and needs no mask. */
 :root:is([data-graphics="low"], [data-window-inactive]) .bottomInfoBarSurface::before {
     inset: 0;
-    background-color: rgb(38, 38, 38);
+    background-color: var(--player-glass-low);
     mask-image: none;
     -webkit-mask-image: none;
 }

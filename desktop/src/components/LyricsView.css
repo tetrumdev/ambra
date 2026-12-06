@@ -141,7 +141,7 @@
     font-variation-settings: "wght" 650;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    color: rgba(255, 255, 255, 0.72);
+    color: rgb(var(--ink-rgb) / 0.72);
     transition:
         color 400ms ease,
         text-shadow 400ms ease;
@@ -155,7 +155,7 @@ button.lyricLine {
 }
 button.lyricLine:hover {
     color: var(--ink);
-    text-shadow: 0 0 24px rgba(255, 255, 255, 0.15);
+    text-shadow: 0 0 24px rgb(var(--ink-rgb) / 0.15);
 }
 .lyricsViewport[data-following="false"] .lyricGroup {
     opacity: 0.75;
@@ -192,7 +192,7 @@ button.lyricLine:hover {
 }
 .lyricSinger {
     display: block;
-    color: rgba(255, 255, 255, 0.6);
+    color: rgb(var(--ink-rgb) / 0.6);
     font-size: 11px;
     line-height: 1.5;
     margin: 10px 0 5px;
@@ -220,7 +220,7 @@ button.lyricLine:hover {
     background-image: linear-gradient(
         to right,
         var(--ink) calc(var(--lyric-head) - 90%),
-        rgba(255, 255, 255, 0.45) calc(var(--lyric-head) + 90%)
+        rgb(var(--ink-rgb) / 0.45) calc(var(--lyric-head) + 90%)
     );
     background-clip: text;
     -webkit-background-clip: text;
@@ -238,7 +238,7 @@ button.lyricLine:hover {
     background-image: linear-gradient(
         to left,
         var(--ink) calc(var(--lyric-head) - 90%),
-        rgba(255, 255, 255, 0.45) calc(var(--lyric-head) + 90%)
+        rgb(var(--ink-rgb) / 0.45) calc(var(--lyric-head) + 90%)
     );
 }
 
@@ -281,13 +281,13 @@ button.lyricLine:hover {
     will-change: auto;
 }
 .lyricsPlain .lyricLine {
-    color: rgba(255, 255, 255, 0.92);
+    color: rgb(var(--ink-rgb) / 0.92);
 }
 .lyricsSyncNote {
     padding: 15px 18px 0;
     margin: 0;
     font-size: 13px;
-    color: rgba(255, 255, 255, 0.55);
+    color: rgb(var(--ink-rgb) / 0.55);
 }
 .lyricsMessage {
     margin: auto;
@@ -297,15 +297,15 @@ button.lyricLine:hover {
     line-height: 1.5;
     letter-spacing: -0.025em;
     text-wrap: balance;
-    color: rgba(255, 255, 255, 0.75);
+    color: rgb(var(--ink-rgb) / 0.75);
 }
 .lyricsMessage p {
     margin: 0 0 20px;
 }
 .lyricsMessage button {
     color: var(--ink);
-    background: rgba(255, 255, 255, 0.12);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgb(var(--ink-rgb) / 0.12);
+    border: 1px solid rgb(var(--ink-rgb) / 0.12);
     border-radius: var(--radius-pill);
     padding: 10px 20px;
     font:
@@ -316,7 +316,7 @@ button.lyricLine:hover {
         transform var(--motion-snappy);
 }
 .lyricsMessage button:hover {
-    background: rgba(255, 255, 255, 0.22);
+    background: rgb(var(--ink-rgb) / 0.22);
 }
 :root:not([data-window-waking]) .lyricsMessage button:active {
     transform: scale(0.97);
@@ -335,7 +335,7 @@ button.lyricLine:hover {
     padding: 0 6px;
     border: 1px solid rgba(100, 100, 100, 0.4);
     border-radius: var(--radius-pill);
-    box-shadow: 0 0 25px 0 rgba(255, 255, 255, 0.1);
+    box-shadow: 0 0 25px 0 rgb(var(--ink-rgb) / 0.1);
     transform: translateX(-50%);
     animation: lyricsResumeAppear 250ms ease both;
 }
@@ -505,12 +505,12 @@ button.lyricLine:hover {
 .lyricsSyncLabel {
     font-size: 13px;
     line-height: 1.4;
-    color: rgba(255, 255, 255, 0.6);
+    color: rgb(var(--ink-rgb) / 0.6);
 }
 .lyricsCredit {
     font-size: var(--text-caption);
     line-height: 1.4;
-    color: rgba(255, 255, 255, 0.4);
+    color: rgb(var(--ink-rgb) / 0.4);
 }
 .lyricsNotice {
     position: absolute;
@@ -518,7 +518,7 @@ button.lyricLine:hover {
     left: 50%;
     z-index: 1;
     padding: 8px 16px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    border: 1px solid rgb(var(--ink-rgb) / 0.12);
     border-radius: var(--radius-pill);
     white-space: nowrap;
     color: var(--ink);
