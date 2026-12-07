@@ -8,7 +8,20 @@ name = "ambra"
 path = "src/main.rs"
 
 [dependencies]
+aes = "0.8"
+anyhow = "1"
+ctr = "0.9"
+hmac = "0.12"
+pbkdf2 = "0.12"
+rand = "0.9"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha1 = "0.10"
+webpki = { package = "rustls-webpki", version = "0.103", features = ["ring"] }
+thiserror = "2"
+zeroize = "1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ambra-connect-discovery = { path = "../crates/ambra-connect-discovery" }
 ambra-net = { path = "../crates/ambra-net" }
 ambra-vault = { path = "../crates/ambra-vault" }
 ambra-lyric-sync = { path = "../crates/ambra-lyric-sync" }

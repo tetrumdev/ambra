@@ -3,6 +3,13 @@
 <plist version="1.0"><dict>
     <key>CFBundleIdentifier</key><string>dev.tetrum.ambra-server</string>
     <key>CFBundleName</key><string>Ambra Server</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Ambra Server finds Spotify Connect and Google Cast receivers on its local network.</string>
+    <key>NSBonjourServices</key>
+    <array>
+      <string>_spotify-connect._tcp</string>
+      <string>_googlecast._tcp</string>
+    </array>
     <key>NSAudioCaptureUsageDescription</key>
     <string>Ambra Server captures only its Soloist process to stream Spotify audio to your selected Ambra output.</string>
 </dict></plist>

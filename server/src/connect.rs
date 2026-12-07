@@ -10,12 +10,60 @@ use serde::{Deserialize, Serialize};
     rename_all_fields = "camelCase"
 )]
 pub enum Command {
-    Transfer { device_id: String },
+    Transfer {
+        device_id: String,
+    },
     Play,
     Pause,
     Previous,
     Next,
-    Seek { position_ms: u32 },
+    Seek {
+        position_ms: u32,
+    },
+    Volume {
+        percent: u8,
+    },
+    Shuffle {
+        enabled: bool,
+    },
+    Repeat {
+        mode: RepeatMode,
+    },
+    Queue {
+        uri: String,
+    },
+    Start {
+        uri: String,
+        position_ms: Option<u32>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum RepeatMode {
+    Off,
+    Context,
+    Track,
+}
+
+impl RepeatMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Context => "context",
+            Self::Track => "track",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Controls {
+    volume_percent: Option<u8>,
+    supports_volume: bool,
+    shuffle: Option<bool>,
+    repeat: Option<RepeatMode>,
+    disallowed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -27,6 +75,10 @@ pub struct Device {
     can_transfer: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     requires_activation: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    restricted: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    discovery_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -47,6 +99,9 @@ pub struct Status {
     active_device_id: Option<String>,
     playback: Option<Playback>,
     error: Option<String>,
+    controls: Controls,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    web_authorization_required: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

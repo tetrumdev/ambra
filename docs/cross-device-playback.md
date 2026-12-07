@@ -36,6 +36,45 @@ and server-generated `ambra://pair/` links use encrypted pairing. Approve the co
 `ambra approve <code>` on the server machine. Joining, switching, and disconnecting
 preserve device files, playlists, history, and settings. See [ownership and migration](local-clients.md).
 
+## Spotify Connect
+
+Open the desktop volume menu and choose **Spotify Connect**. Ambra Server combines
+Spotify's live Connect cluster, the account Web API, and receivers on its network.
+The desktop app also checks its own network while the picker is open. It reports
+receiver names and identities to the picker. Spotify credentials and control
+requests stay on the server. On macOS, allow Local Network access for the Ambra
+process that needs to discover receivers.
+
+To add Web API discovery, create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
+Add the callback `http://127.0.0.1:8898/login` to that app. If the server uses
+`AMBRA_SPOTIFY_OAUTH_PORT`, use that port in the callback. With Ambra Server running,
+authorize the app from the server machine and select the same Spotify Premium
+account already connected to Ambra.
+
+```sh
+ambra spotify connect authorize <client-id>
+```
+
+The server refreshes this separate grant and removes it when you sign Spotify out
+of Ambra. Account-associated devices may be available across networks. Spotify
+decides which devices it lists, so an idle or signed-out device may need Spotify
+opened on it first.
+
+Selecting a server-discovered ZeroConf or Google Cast receiver starts Spotify on
+that receiver before the transfer. Cast authenticates the receiver before sending
+a device token. Sonos and other restricted devices use Spotify's Connect
+transport when an eligible Connect identity is available. An idle receiver found
+only by the desktop can be selected after it comes online in the Spotify account
+or becomes reachable on the server's network.
+
+To verify with hardware, put the server and a Spotify phone on different networks
+and start Spotify on the phone. Check that it appears in the picker, transfer to
+and from it, and change playback and volume from each side. Repeat with a paused
+track to check that the transfer preserves its state. On the server's LAN,
+select an idle ZeroConf speaker and a Google Cast receiver. Check Echo group
+names and verify transfer, seek, and volume on a Sonos. The automated tests cover
+a simulated cloud-only account device and Cast authentication protocol fixtures.
+
 ## Synced outputs
 
 In the volume menu, the box beside an output (or a right-click on it) adds that output to the
