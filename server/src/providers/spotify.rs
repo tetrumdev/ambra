@@ -1,3 +1,4 @@
+mod connect_auth;
 mod recommendations;
 mod playlists;
 
@@ -42,6 +43,8 @@ const DEFAULT_OAUTH_PORT: u16 = 8898;
 const AUDIO_CACHE_LIMIT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const OAUTH_REFRESH_MARGIN: Duration = Duration::from_secs(60);
 const SESSION_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) use connect_auth::FILE as CONNECT_WEB_AUTH_FILE;
+
 const OAUTH_TOKEN_ENDPOINT: &str = "https://accounts.spotify.com/api/token";
 const SEARCH_ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
 const SEARCH_OPERATION: &str = "findTracks";
@@ -56,6 +59,9 @@ pub struct SpotifyProvider {
     session: Session,
     http_client: reqwest::Client,
     search_auth: Arc<Mutex<SpotifySearchAuth>>,
+    connect_web_auth: Arc<Mutex<Option<connect_auth::Grant>>>,
+    #[cfg(test)]
+    connect_web_base: Option<String>,
     connected: Arc<AtomicBool>,
     oauth_refresh_path: Arc<PathBuf>,
     oauth_client_id: Arc<String>,
@@ -155,6 +161,14 @@ impl SpotifyProvider {
         let auth = self.search_auth.lock().await;
         session.login5().set_auth_token(librespot_token_for_search(&auth));
         Ok(Credentials::with_access_token(access_token))
+    }
+
+    pub(crate) fn spotify_web_request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let base = "https://api.spotify.com/v1";
+        #[cfg(test)]
+        let base = self.connect_web_base.as_deref().unwrap_or(base);
+        self.http_client.request(method, format!("{base}{path}"))
+            .timeout(Duration::from_secs(8))
     }
 
     pub fn connect_bitrate(&self) -> librespot_playback::config::Bitrate {
@@ -280,8 +294,12 @@ impl SpotifyProvider {
         );
         println!("Spotify logged in as {}", session.username());
 
+        let connect_web_auth = Arc::new(Mutex::new(connect_auth::Grant::load(&session.username())));
         Ok(Some(Self {
             session,
+            connect_web_auth,
+            #[cfg(test)]
+            connect_web_base: None,
             http_client,
             search_auth: Arc::new(Mutex::new(search_auth)),
             connected: Arc::new(AtomicBool::new(true)),
@@ -1175,14 +1193,24 @@ fn make_cache_private(_path: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
+impl SpotifyProvider {
+    pub(crate) async fn test_connect_provider(base: String) -> Self {
+        let mut provider = tests::TestProvider::new(false).0.clone();
+        *provider.search_auth.lock().await = SpotifySearchAuth::Static("test-web-bearer".into());
+        provider.connect_web_base = Some(base);
+        provider
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use librespot_metadata::audio::AudioFileFormat;
 
-    struct TestProvider(SpotifyProvider);
+    pub(super) struct TestProvider(pub(super) SpotifyProvider);
 
     impl TestProvider {
-        fn new(expired: bool) -> Self {
+        pub(super) fn new(expired: bool) -> Self {
             // The clock can read the same for tests started together (coarsely on Windows), so a
             // counter keeps each test's directory its own.
             static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1206,6 +1234,8 @@ mod tests {
                     .timeout(Duration::from_secs(2))
                     .build()
                     .unwrap(),
+                connect_web_auth: Arc::default(),
+                connect_web_base: None,
                 search_auth: Arc::new(Mutex::new(SpotifySearchAuth::Refreshable(OAuthToken {
                     access_token: "test-old-access".to_owned(),
                     refresh_token: "old-refresh".to_owned(),

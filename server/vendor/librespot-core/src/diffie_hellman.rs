@@ -56,6 +56,19 @@ impl DhLocalKeys {
         self.public_key.to_bytes_be()
     }
 
+    /// Validates an independently discovered peer key before deriving a secret.
+    pub fn checked_shared_secret(&self, remote_key: &[u8]) -> Option<Vec<u8>> {
+        if remote_key.len() > 96 {
+            return None;
+        }
+        let remote = BigUint::from_bytes_be(remote_key);
+        let one = BigUint::one();
+        if remote <= one || remote >= &*DH_PRIME - &one {
+            return None;
+        }
+        Some(powm(&remote, &self.private_key, &DH_PRIME).to_bytes_be())
+    }
+
     pub fn shared_secret(&self, remote_key: &[u8]) -> Vec<u8> {
         let shared_key = powm(
             &BigUint::from_bytes_be(remote_key),
