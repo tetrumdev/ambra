@@ -37,6 +37,7 @@ USAGE:
     ambra login complete tidal|qobuz              Enter the callback URL securely
     ambra logout spotify|tidal|qobuz             Remove a server provider account
     ambra services status                        Provider connection status
+    ambra spotify connect authorize <client-id>  Authorize a Spotify Developer app for Connect
     ambra spotify status                         Sanitized playback backend status
     ambra spotify soloist setup                  Set up lossless Spotify and start pairing
     ambra spotify soloist reset|check|sign-out
@@ -174,6 +175,11 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
                     if status[provider] == true { "connected" } else { "not connected" }
                 ))
                 .join("\n"))
+        }
+        ["spotify", "connect", "authorize", client_id] => {
+            println!("Complete Spotify Web API authorization in the server's browser.");
+            local("POST", "/api/local/spotify/connect/authorize", Some(json!({ "clientId": client_id }))).await?;
+            Ok("Spotify Web API access is connected.".into())
         }
         ["spotify", "status"] => pretty(local("GET", "/api/spotify/playback/status", None).await?),
         ["spotify", "soloist", "setup"] => setup_soloist().await,
@@ -413,7 +419,7 @@ const SOLOIST_SETUP_PATH: &str = "/api/local/spotify/playback?waitForInstall=tru
 async fn local(method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(match path {
-            "/api/auth/spotify/start" => 180,
+            "/api/auth/spotify/start" | "/api/local/spotify/connect/authorize" => 180,
             SOLOIST_SETUP_PATH => 360,
             _ => 45,
         }))

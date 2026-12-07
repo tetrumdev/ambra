@@ -156,6 +156,7 @@ test("Spotify Connect displays the active device and uses server-confirmed trans
       state: "ready",
       devices: [
         { id: "ambra", name: "Ambra", local: true, canTransfer: true },
+        { id: "other-ambra", name: "Ambra", local: false, canTransfer: true },
         { id: "speaker", name: "Speaker", local: false, canTransfer: true },
         { id: "restricted", name: "Restricted", local: false, canTransfer: false },
         { id: "lan:echo:1", name: "Echo Dot", local: false, canTransfer: false, requiresActivation: true },
@@ -174,13 +175,14 @@ test("Spotify Connect displays the active device and uses server-confirmed trans
     await act(async () => root!.render(<ConnectDevices provider="spotify" connected />));
     const button = (text: string) => [...host.querySelectorAll("button")].find(row => row.textContent === text)!;
     expect(button("Speaker").getAttribute("aria-current")).toBe("true");
+    expect(button("Ambra").disabled).toBe(false);
     expect(button("Restricted").disabled).toBe(true);
     expect(button("Echo Dot").disabled).toBe(true);
     expect(host.textContent).toContain("Start Spotify on an unavailable device to enable transfers.");
 
-    await act(async () => button("Ambra").click());
+    await act(async () => button("Ambra (this server)").click());
     expect(commands).toEqual([{ type: "transfer", deviceId: "ambra" }]);
-    expect(button("Ambra").getAttribute("aria-current")).toBe("true");
+    expect(button("Ambra (this server)").getAttribute("aria-current")).toBe("true");
 
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Pause Spotify"]')!.click());
     expect(commands.at(-1)).toEqual({ type: "pause" });
@@ -189,10 +191,64 @@ test("Spotify Connect displays the active device and uses server-confirmed trans
     const lastStatus = statusRequests.at(-1)!;
     await act(async () => root!.render(<ConnectDevices provider="spotify" connected active={false} />));
     expect(lastStatus.aborted).toBe(true);
-    expect(button("Ambra").getAttribute("aria-current")).toBe("true");
+    expect(button("Ambra (this server)").getAttribute("aria-current")).toBe("true");
   } finally {
     await act(async () => root?.unmount());
     root = undefined;
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("Spotify Connect streams remote playback and sends advanced controls to the server", async () => {
+  const oldFetch = globalThis.fetch;
+  const commands: unknown[] = [];
+  let stream: ReadableStreamDefaultController<Uint8Array>;
+  let streamSignal: AbortSignal | null = null;
+  let volumePercent = 37;
+  const encoder = new TextEncoder();
+  const publish = () => stream.enqueue(encoder.encode(JSON.stringify({
+    state: "ready",
+    devices: [{ id: "cellular-phone", name: "Cellular phone", local: false, canTransfer: true }],
+    activeDeviceId: "cellular-phone",
+    playback: { title: "Remote track", positionMs: 6000, durationMs: 90000, playing: false, buffering: false },
+    controls: { volumePercent, supportsVolume: true, shuffle: false, repeat: "off", disallowed: ["skipping_prev"] },
+    error: null,
+  }) + "\n"));
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      commands.push(JSON.parse(String(init.body)));
+      return new Response(null, { status: 204 });
+    }
+    expect(String(url)).toEndWith("/api/connect/spotify/events");
+    streamSignal = init?.signal ?? null;
+    return new Response(new ReadableStream({
+      start(controller) {
+        stream = controller;
+        init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+        publish();
+      },
+    }), { headers: { "Content-Type": "application/x-ndjson" } });
+  }) as typeof fetch;
+  try {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<ConnectDevices provider="spotify" connected />));
+    const volume = () => host.querySelector<HTMLInputElement>('[aria-label="Spotify volume"]')!;
+    expect(volume().value).toBe("37");
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Previous Spotify track"]')!.disabled).toBe(true);
+    await act(async () => {
+      volumePercent = 42;
+      publish();
+    });
+    expect(volume().value).toBe("42");
+    const shuffle = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Shuffle")!;
+    await act(async () => shuffle().click());
+    expect(commands).toEqual([{ type: "shuffle", enabled: true }]);
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    expect(streamSignal?.aborted).toBe(true);
     globalThis.fetch = oldFetch;
   }
 });

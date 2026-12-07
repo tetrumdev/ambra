@@ -46,6 +46,7 @@ mod server_install;
 mod server_link;
 mod server_pairing;
 mod service_login;
+mod spotify_discovery;
 mod window_drag;
 mod window_size;
 
@@ -1125,6 +1126,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            spotify_discovery::scan_spotify_receivers,
             server_pairing::local_pairing,
             load_persistent_state,
             save_persistent_state,

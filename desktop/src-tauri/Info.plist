@@ -12,6 +12,13 @@
   <string>AMBRA</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Ambra finds Spotify Connect and Google Cast devices on this Mac's network.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_spotify-connect._tcp</string>
+    <string>_googlecast._tcp</string>
+  </array>
   <key>NSAudioCaptureUsageDescription</key>
   <string>When another app plays AMBRA's sound for it (a volume or EQ tool), AMBRA listens to how late it comes out, so this Mac stays in step with your other devices.</string>
   <key>NSAppTransportSecurity</key>

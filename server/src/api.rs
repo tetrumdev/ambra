@@ -287,6 +287,8 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         .merge(crate::soloist::router(state.soloist.clone()).layer(Extension(state.spotify_connect.clone())))
         .route("/api/connect/spotify", get(spotify_connect_status).post(spotify_connect_command)
             .layer(Extension(connect_core.clone())))
+        .route("/api/connect/spotify/events", get(spotify_connect_events))
+        .route("/api/local/spotify/connect/authorize", post(spotify_connect_authorize))
         .merge(crate::impulses::router())
         .merge(crate::remote::router())
         .merge(crate::local_music::router(user_state.clone(), library_events))
@@ -520,7 +522,7 @@ fn path_needs_providers(path: &str) -> bool {
         && !path.starts_with("/api/impulses/")
         && !path.starts_with("/api/session")
         && !path.starts_with("/api/spotify/playback/")
-        && path != "/api/connect/spotify"
+        && !path.starts_with("/api/connect/spotify")
         && !path.starts_with("/api/playback/live/")
         && !path.starts_with("/api/music/local/")
         // Downloaded copies play without their service; only fetching a new one needs it.
@@ -915,7 +917,7 @@ async fn disconnect_auth(
                     spotify.disconnect();
                 }
                 state.spotify_connect.login_changed.notify_one();
-                for file in ["spotify/oauth.json", "spotify/credentials.json"] {
+                for file in ["spotify/oauth.json", "spotify/credentials.json", crate::providers::spotify::CONNECT_WEB_AUTH_FILE] {
                     crate::service_auth::remove(crate::storage::config_path(file)).map_err(ApiError::internal)?;
                 }
             }
@@ -2739,8 +2741,44 @@ async fn spotify_provider(state: &AppState) -> Result<SpotifyProvider, ApiError>
     Ok(provider)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SpotifyConnectAuthorization {
+    client_id: String,
+}
+
+async fn spotify_connect_authorize(
+    State(state): State<AppState>,
+    Json(request): Json<SpotifyConnectAuthorization>,
+) -> Result<StatusCode, ApiError> {
+    let _login = state.spotify_login.lock().await;
+    let provider = current_spotify(&state).filter(SpotifyProvider::is_connected)
+        .ok_or_else(|| not_signed_in(MusicProvider::Spotify))?;
+    provider.authorize_connect_web(request.client_id).await.map_err(ApiError::upstream)?;
+    state.spotify_connect.web_authorized();
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn spotify_connect_status(State(state): State<AppState>) -> impl IntoResponse {
     ([(CACHE_CONTROL, "no-store")], Json(state.spotify_connect.status()))
+}
+
+async fn spotify_connect_events(State(state): State<AppState>) -> Response {
+    let connect = state.spotify_connect;
+    let mut receiver = connect.subscribe();
+    receiver.borrow_and_update();
+    let lines = stream::unfold((connect, receiver, true), |(connect, mut receiver, first)| async move {
+        if !first {
+            tokio::select! {
+                result = receiver.changed() => result.ok()?,
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {},
+            }
+        }
+        let mut line = serde_json::to_vec(&connect.status()).ok()?;
+        line.push(b'\n');
+        Some((Ok::<_, std::convert::Infallible>(line), (connect, receiver, false)))
+    });
+    ([(CONTENT_TYPE, "application/x-ndjson"), (CACHE_CONTROL, "no-store")], Body::from_stream(lines)).into_response()
 }
 
 async fn spotify_connect_command(

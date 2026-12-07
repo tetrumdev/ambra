@@ -592,3 +592,25 @@
     justify-content: center;
     gap: var(--space-2);
 }
+
+.connectOptions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+}
+
+.connectOptions .uiMenuOption {
+    width: auto;
+}
+
+.connectQueue {
+    display: grid;
+    gap: var(--space-1);
+    margin-bottom: var(--space-1);
+}
+
+.connectQueue input {
+    min-width: 0;
+    width: 100%;
+}
