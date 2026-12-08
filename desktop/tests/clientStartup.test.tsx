@@ -63,13 +63,21 @@ afterAll(() => { globalThis.fetch = originalFetch; dom.happyDOM.abort(); });
 for (const configured of [false, true]) test(`normal UI opens with ${configured ? "unreachable paired server" : "no server configured"}`, async () => {
   paired = configured;
   const container = document.createElement("div"); const root = createRoot(container);
-  await act(async () => { root.render(<Root />); await new Promise(resolve => setTimeout(resolve, 10)); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
-  expect(container.textContent).toContain("Normal local player true");
-  expect(container.textContent).not.toContain("Add a server");
-  if (configured) expect(container.textContent).toContain("Home disconnected");
-  expect(calls.some(command => command.includes("start_local") || command === "import_local_music" || command === "set_shared_output")).toBe(false);
-  await act(async () => root.unmount());
+  try {
+    await act(async () => { root.render(<Root />); await new Promise(resolve => setTimeout(resolve, 10)); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    expect(container.textContent).toContain("Normal local player true");
+    expect(container.textContent).not.toContain("Add a server");
+    if (configured) {
+      const notice = container.querySelector<HTMLButtonElement>('[aria-label="Connection and sync notices"]');
+      expect(notice).not.toBeNull();
+      await act(async () => notice!.click());
+      expect(container.textContent).toContain("Can't reach Home.");
+    }
+    expect(calls.some(command => command.includes("start_local") || command === "import_local_music" || command === "set_shared_output")).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
 test("Server settings opens optional setup, discovers external servers and accepts pairing links without hosting controls", async () => {
   paired = false;
@@ -96,12 +104,11 @@ test("Server settings opens optional setup, discovers external servers and accep
     [...container.querySelectorAll("button")].find(button => button.textContent === "Connect")!.click();
   });
   expect(calls).toContain("start_pairing");
-  const command = container.querySelector<HTMLInputElement>('input[aria-label="Pairing approval command"]')!;
-  expect(command.readOnly).toBe(true);
-  expect(command.value).toBe("ambra approve 123456");
-  const copy = [...container.querySelectorAll("button")].find(button => button.textContent === "Copy command")!;
+  expect(container.textContent).toContain("Settings → Server → Settings → Devices");
+  expect(container.textContent).toContain("123 456");
+  const copy = [...container.querySelectorAll("button")].find(button => button.textContent === "Copy code")!;
   await act(async () => copy.click());
-  expect(await navigator.clipboard.readText()).toBe("ambra approve 123456");
+  expect(await navigator.clipboard.readText()).toBe("123456");
   expect(copy.textContent).toBe("Copied");
   expect(localStorage.getItem("ambra.playlists.v1")).toBe("keep local playlists");
   await act(async () => root.unmount());

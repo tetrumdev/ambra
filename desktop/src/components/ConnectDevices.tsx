@@ -142,7 +142,7 @@ function DeviceControls({ provider, active }: { provider: ConnectProvider; activ
 
   if (statusError) return <p className="uiMessage connectMessage" role="alert">{statusError}</p>;
   if (!status) return <p className="uiMessage connectMessage" role="status">Loading Spotify Connect…</p>;
-  if (status.state === "signedOut") return <p className="uiMessage connectMessage">Sign in to Spotify in Settings → Services.</p>;
+  if (status.state === "signedOut") return <p className="uiMessage connectMessage">Sign in to Spotify in Settings → Server → Settings.</p>;
   if (status.state === "connecting") return <p className="uiMessage connectMessage" role="status">{status.error ?? "Connecting to Spotify…"}</p>;
 
   const error = commandError ?? status.error;

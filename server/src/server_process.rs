@@ -34,16 +34,16 @@ pub fn local_address() -> SocketAddr {
         .and_then(|address| crate::server_config::parse_bind(&address).ok())
         .or_else(|| recorded)
         .unwrap_or_else(configured_address);
-    SocketAddr::from(([127, 0, 0, 1], configured.port()))
+    crate::server_paths::loopback(configured)
 }
 
 pub async fn start(bind: Option<String>) -> Result<String, String> {
-    let client = reqwest::Client::builder().timeout(Duration::from_millis(500)).build().map_err(|e| e.to_string())?;
+    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(500)).build().map_err(|e| e.to_string())?;
     let current = local_address();
     if is_running(&client, current).await { return Ok(format!("Ambra server is already running at http://{current}.")); }
     let address = bind.as_deref().map(crate::server_config::parse_bind).transpose()?
         .unwrap_or_else(configured_address);
-    let local = SocketAddr::from(([127, 0, 0, 1], address.port()));
+    let local = crate::server_paths::loopback(address);
     let log_path = crate::storage::data_path("server.log");
     let log = OpenOptions::new().create(true).append(true).open(&log_path).map_err(|e| e.to_string())?;
     // Run a copy so app updates and CLI reinstalls can replace their executable while the

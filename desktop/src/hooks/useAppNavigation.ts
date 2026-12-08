@@ -7,7 +7,7 @@ import type { SearchFocusRequest } from "../components/SearchBar";
 import type { SettingsTab } from "../components/SettingsSidebar";
 import { entityKey, type BrowseEntity } from "../utils/browse";
 import { isTypingTarget, wasKeyHandled } from "../utils/keyboard";
-import { isPlayerScreen, type AppPreferences, type AppScreen, type PlayerView } from "../utils/preferences";
+import { isPlayerScreen, type AppPreferences, type AppScreen, type PlayerView, type ServerTab } from "../utils/preferences";
 import { announceShortcut, matchesShortcut, matchingShortcut } from "../utils/shortcuts";
 import { usePageNavigation, type AppPage } from "./usePageNavigation";
 import { useStableCallback } from "./useStableCallback";
@@ -32,6 +32,7 @@ export function useAppNavigation({
 }: AppNavigationOptions) {
   const hasCurrentTrack = currentTrackId !== undefined;
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(preferences.ui.navigation?.settingsTab ?? "general");
+  const [serverTab, setServerTab] = useState<ServerTab>(preferences.ui.navigation?.serverTab ?? "connection");
   const [browseEntity, setBrowseEntity] = useState<BrowseEntity | null>(preferences.ui.navigation?.entity ?? null);
   const [librarySection, setLibrarySection] = useState<LibrarySection>(preferences.ui.navigation?.section ?? "tracks");
   const screen = preferences.ui.screen;
@@ -95,11 +96,12 @@ export function useAppNavigation({
         playlistId: selectedPlaylistId,
         section: librarySection,
         settingsTab,
+        serverTab,
         sidebar: { ...sidebarViews, width: sidebarWidth },
         librarySidebarWidth,
       },
     },
-  }), [preferences, localOnly, browseEntity, selectedPlaylistId, librarySection, settingsTab, sidebarViews, sidebarWidth, librarySidebarWidth]);
+  }), [preferences, localOnly, browseEntity, selectedPlaylistId, librarySection, settingsTab, serverTab, sidebarViews, sidebarWidth, librarySidebarWidth]);
 
   const changeScreen = useStableCallback((nextScreen: AppScreen) => {
     if (isPlayerScreen(nextScreen) && !isPlayerView && !hasCurrentTrack) return;
@@ -411,7 +413,7 @@ export function useAppNavigation({
 
   return {
     screen, isPlayerView, isSettingsView, isHomeView, isSearchView,
-    browseEntity, librarySection, setLibrarySection, settingsTab, setSettingsTab,
+    browseEntity, librarySection, setLibrarySection, settingsTab, setSettingsTab, serverTab, setServerTab,
     sidebarView, setPlaybackSidebarView, closePlaybackSidebar, sidebarWidth, setSidebarWidth,
     librarySidebarWidth, setLibrarySidebarWidth,
     sessionPreferences, canNavigate, navigate, closeCurrentScreen, selectPlayerView, lyricsOpenedFor,

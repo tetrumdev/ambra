@@ -38,24 +38,40 @@
     min-height: var(--space-8);
 }
 
+.settingsServerNavigation {
+    width: 100%;
+}
+
+.settingsSidebar .settingsServerToggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.settingsServerToggle[aria-expanded="true"] .dropdownChevron {
+    transform: rotate(0);
+}
+
 /* ---------- Page ---------- */
 .settingsView {
     --settings-section-gap: var(--space-8);
     --settings-item-gap: var(--space-3);
 }
 
-.settingsView > section {
+.settingsView > section,
+.settingsServerPanel {
     display: flex;
     flex-direction: column;
     gap: var(--settings-section-gap);
     max-width: 960px;
 }
 
-:where(.settingsView > section, .settingsGroup, .serverSetup) > p {
+:where(.settingsView > section, .settingsServerPanel, .settingsGroup, .serverSetup) > p {
     margin: 0;
 }
 
-.settingsView [hidden] {
+:is(.settingsView, .settingsSidebar) [hidden] {
     display: none !important;
 }
 
@@ -1324,4 +1340,146 @@
 .shortcutBinding[data-recording] .shortcutRemove,
 .shortcutAdd[data-recording] {
     color: var(--ink-inverse);
+}
+
+/* Local server controls within Services */
+.serverSettingsDisclosure {
+    border-block-start: 1px solid var(--border-subtle);
+    min-inline-size: 0;
+}
+
+.settingsGroup > .serverSettingsDisclosure {
+    margin-block-start: 0;
+}
+
+.settingsGroup > .settingRow:has(+ .serverSettingsDisclosure) {
+    border-block-end: 0;
+}
+
+.serverSettingsDisclosure > summary {
+    min-block-size: 44px;
+    padding: var(--space-3) 0;
+    box-sizing: border-box;
+    color: var(--ink);
+    font-size: var(--text-small);
+    font-weight: var(--weight-medium);
+    cursor: pointer;
+}
+
+.serverSettingsDisclosure > summary::marker {
+    color: var(--ink-muted);
+}
+
+.serverSettingsDisclosure > summary:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+}
+
+.serverSettingsDisclosure > summary .settingsMuted {
+    margin-inline-start: var(--space-2);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+}
+
+.serverSettingsDisclosure[open] {
+    padding-block-end: var(--space-4);
+}
+
+.serverSettingsDisclosure h3 {
+    color: var(--ink-secondary);
+    font-size: var(--text-control);
+    font-weight: var(--weight-semibold);
+    margin: var(--space-4) 0 var(--space-2);
+}
+
+.serverSettingsDisclosure p,
+.serverSettingsDisclosure .serverPair {
+    margin-block: var(--space-2) 0;
+}
+
+.serverSettingsDisclosure code,
+.serverSettingsPath {
+    overflow-wrap: anywhere;
+}
+
+.serverSettingsField {
+    inline-size: min(15rem, 100%);
+}
+
+.serverSettingsFooter {
+    margin-block-start: var(--space-3);
+}
+
+.serverSettingsTechnical {
+    margin-block-start: var(--space-3);
+}
+
+.serverSettingsTechnical pre {
+    margin: 0;
+    max-block-size: 18rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: var(--space-3);
+    color: var(--ink-secondary);
+    background: var(--surface-field);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-caption);
+}
+
+.serverSettingsDisclosure .serverPairLink {
+    flex-basis: 17rem;
+    min-inline-size: 0;
+}
+
+.serverPairLink label,
+.serverConsent,
+.serverActionDialog p {
+    font-size: var(--text-small);
+    line-height: 1.5;
+}
+
+.serverPairLink > .settingsActions {
+    margin-block-start: var(--space-2);
+}
+
+.serverPairLink .serverPairInput {
+    flex: 1 1 9rem;
+    min-inline-size: 0;
+}
+
+.serverSettingsDisclosure > form + .settingRow {
+    margin-block-start: var(--space-3);
+}
+
+.serverConsent {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    margin-block-start: var(--space-3);
+    color: var(--ink-secondary);
+}
+
+.serverConsent input {
+    margin-block-start: var(--space-1);
+    accent-color: var(--ink);
+}
+
+.serverActionDialog {
+    max-inline-size: min(28rem, calc(100vw - 2rem));
+}
+
+.serverActionDialog h2 {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.serverActionDialog p {
+    color: var(--ink-secondary);
+    margin: var(--space-3) 0 var(--space-5);
+}
+
+.serverActionDialog .settingsActions {
+    justify-content: flex-end;
 }
