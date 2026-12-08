@@ -83,11 +83,10 @@ export function AudioControlsMenu({
   useLayoutEffect(() => {
     if (!positioned) return;
     // With nothing to operate, the panel itself takes focus so Escape still closes it.
-    (panel.current
-      ?.querySelector<HTMLElement>(
-        '[role="radio"][aria-checked="true"]:not(:disabled), button:not(:disabled), input:not(:disabled)',
-      ) ?? panel.current)
-      ?.focus();
+    const surface = panel.current;
+    const selected = surface?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]:not(:disabled, [inert] *)');
+    const firstControl = surface?.querySelector<HTMLElement>(":is(button, input):not(:disabled, [inert] *)");
+    (selected ?? firstControl ?? surface)?.focus();
   }, [positioned]);
 
   useEffect(() => {

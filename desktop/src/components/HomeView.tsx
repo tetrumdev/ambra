@@ -18,6 +18,7 @@ import {
 import type { Playlist, Track } from "../types/music";
 import type { ListeningEntry } from "../hooks/useListeningHistory";
 import { TrackArtwork } from "./TrackArtwork";
+import { TrackTitleLink } from "./TrackTitleLink";
 import { PlaylistCover } from "./PlaylistCover";
 import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
 import { SongContextMenu, isKeyboardMenuClick, songMenuPosition } from "../utils/trackMenu";
@@ -175,7 +176,7 @@ function SongCards({
           >
             <MenuDotsIcon />
           </button>
-          <span className="homeCardTitle" data-tooltip={track.name} data-tooltip-overflow="">{track.name}</span>
+          <TrackTitleLink track={track} onOpenEntity={onOpenEntity} className="homeCardTitle" />
           <div className="homeCardDetail homeCardArtists">
             <ArtistLinks track={track} onOpenEntity={onOpenEntity} />
           </div>
