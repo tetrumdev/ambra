@@ -20,6 +20,7 @@ import { showTrackVersions } from "../utils/trackVersions";
 import { TrackArtwork } from "./TrackArtwork";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { ArtistLinks } from "./ArtistLinks";
+import { TrackTitleLink } from "./TrackTitleLink";
 import { trackArtistNames } from "../utils/trackArtists";
 import { PerfProfiler } from "./PerfProfiler";
 import { TrackColumnHeader } from "./TrackColumnHeader";
@@ -57,6 +58,8 @@ export type TrackListProps = {
   tracks: Track[];
   revealTrack?: TrackReveal;
   onOpenEntity?: (entity: BrowseEntity) => void;
+  /** Song titles reveal their track, and album names open the album page. */
+  linkTrackTitles?: boolean;
   savedTrackIds?: ReadonlySet<string>;
   showTrackNumbers?: boolean;
   showArtwork?: boolean;
@@ -101,6 +104,7 @@ const trackId = (track: Track) => track.globalId;
 export function TrackList({
   tracks: givenTracks,
   revealTrack,
+  linkTrackTitles = false,
   onOpenEntity, savedTrackIds, showTrackNumbers = false, showRank = false, showArtwork = true,
   playTrack,
   playStandalone,
@@ -469,6 +473,7 @@ export function TrackList({
           <TrackRow key={track.globalId} track={track} index={index} position={positions?.get(track.globalId) ?? index}
             available={isTrackAvailable(track, connected)} removable={Boolean(removeTracks)}
             onOpenEntity={onOpenEntity && isTrackAvailable(track, connected) ? openEntity : undefined} saved={savedTrackIds?.has(track.globalId)} showTrackNumbers={showTrackNumbers} showRank={showRank} showDiscNumbers={showDiscNumbers} showArtwork={showArtwork}
+            linkTrackTitles={linkTrackTitles}
             selected={selection.selectedIds.has(track.globalId)}
             selecting={selection.isSelecting && isTrackAvailable(track, connected)}
             combinedMenu={combinedMenu}
@@ -506,7 +511,7 @@ function bindTiming(step: number) {
 }
 
 type RowAction = "select" | "playback" | "context" | "collection" | "combined" | "play" | "start" | "warm" | "cancelWarm";
-const TrackRow = memo(function TrackRow({ track, index, position, available, removable, onOpenEntity, saved, showTrackNumbers, showRank, showDiscNumbers, showArtwork, selected, selecting, combinedMenu, menuOpen, collectionMenuOpen, showProviderIcon, reorderable, dragging, packagePosition, packageCarried, bindStep, withinDrag, revealed, nowPlaying, onAction, onPointerDown }: {
+const TrackRow = memo(function TrackRow({ track, index, position, available, removable, onOpenEntity, linkTrackTitles, saved, showTrackNumbers, showRank, showDiscNumbers, showArtwork, selected, selecting, combinedMenu, menuOpen, collectionMenuOpen, showProviderIcon, reorderable, dragging, packagePosition, packageCarried, bindStep, withinDrag, revealed, nowPlaying, onAction, onPointerDown }: {
   track: Track;
   available: boolean;
   removable: boolean;
@@ -514,6 +519,7 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
   /** Where the song sits in the whole, unfiltered list. */
   position: number;
   onOpenEntity?: (entity: BrowseEntity) => void;
+  linkTrackTitles: boolean;
   saved?: boolean;
   showTrackNumbers: boolean;
   showRank: boolean;
@@ -580,7 +586,7 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
           <img src={nowPlaying === "playing" ? "/pause.svg" : "/play.svg"} alt="" aria-hidden="true" />
         </button>
         {showArtwork && (
-          // Only the play button plays; the cover opens the song's playback options, like its title.
+          // Only the play button plays; the cover opens the song's playback options.
           <button type="button" className="coverImgContainer" data-playback-menu-trigger data-drag-handle
             disabled={!available} aria-label={`Playback options for ${track.name}`}>
             <TrackArtwork track={track} alt="" className="coverImg" draggable={false} />
@@ -592,7 +598,9 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
         data-playback-menu-trigger
       >
         <span className="trackTitleText trackTitleWithDetails">
-          <span className="trackTitleText" data-tooltip={track.name} data-tooltip-overflow="">{track.name}</span>
+          {onOpenEntity && linkTrackTitles && !selecting
+            ? <TrackTitleLink track={track} onOpenEntity={onOpenEntity} />
+            : <span className="trackTitleText" data-tooltip={track.name} data-tooltip-overflow="">{track.name}</span>}
           {saved && (
             <svg className="savedTrackBadge" viewBox="0 0 16 16" role="img" aria-label="In your library">
               <title>In your library</title>
@@ -606,7 +614,13 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
         )}
       </span>
       <span className="artistName trackDescriptor">{onOpenEntity ? <ArtistLinks track={track} onOpenEntity={onOpenEntity} /> : trackArtistNames(track)}</span>
-      <span className="albumName trackDescriptor">{onOpenEntity ? <button type="button" className="entityLink" onClick={event => { event.stopPropagation(); onOpenEntity({ kind: "album", album: albumForTrack(track), revealTrack: { trackId: track.globalId } }); }}>{track.album}</button> : track.album}</span>
+      <span className="albumName trackDescriptor">
+        {onOpenEntity ? <button type="button" className="entityLink" onClick={event => {
+          event.stopPropagation();
+          const album = albumForTrack(track);
+          onOpenEntity(linkTrackTitles ? { kind: "album", album } : { kind: "album", album, revealTrack: { trackId: track.globalId } });
+        }}>{track.album}</button> : track.album}
+      </span>
       <TrackExtraCells track={track} />
       <span
         className="trackDuration trackDescriptor"

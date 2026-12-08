@@ -148,6 +148,7 @@ function AlbumView({
       title={album.title}
       tracks={tracks}
       revealTrack={revealTrack}
+      linkTrackTitles
       playlistOptions={props.playlistOptions}
       headerArtwork={
         <AlbumArtwork
