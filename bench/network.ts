@@ -68,6 +68,8 @@ export class FixtureStore {
     return this.files.get(id)?.get(key) ?? this.all.get(key);
   }
 
+  hasRecordings() { return this.all.size > 0; }
+
   set(id: string, key: string, fixture: Fixture) {
     const clean = { ...fixture, body: scrub(fixture.body) };
     if (!this.files.has(id)) this.files.set(id, new Map());

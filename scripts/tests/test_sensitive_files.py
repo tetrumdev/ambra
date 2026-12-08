@@ -35,6 +35,23 @@ class SensitiveFilesTest(unittest.TestCase):
     def test_credential_file_blocked(self):
         self.check_file(pathlib.Path("credentials.json"), b"{}", 1)
 
+    def test_environment_override_blocked(self):
+        self.check_file(pathlib.Path("mobile/.env.production"), b"PORT=8000", 1)
+
+    def test_local_provider_state_blocked(self):
+        self.check_file(pathlib.Path("scratch/spotify/connect-web.json"), b"{}", 1)
+
+    def test_binary_signing_file_blocked(self):
+        self.check_file(pathlib.Path("mobile/signing.p12"), b"\x00\xff", 1)
+
+    def test_only_existing_cast_fixture_key_allowed(self):
+        path = pathlib.Path("server/src/connect/spotify/testdata/cast/device-key.pk8")
+        self.check_file(path, (ROOT / path).read_bytes(), 0)
+        self.check_file(path, b"\x00\xff", 1)
+
+    def test_recorded_catalog_file_blocked(self):
+        self.check_file(pathlib.Path("bench/fixtures/sample.json.gz"), b"\x00\xff", 1)
+
     def test_secret_content_blocked(self):
         secret = ('{"password": "' + "x" * 32 + '"}').encode()
         self.check_file(pathlib.Path("report.json"), secret, 1)

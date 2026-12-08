@@ -192,7 +192,7 @@ export function score(label: Label, view: View, pool: { tracks: Track[]; albums:
   let copyOk: boolean | null = null;
   const leader = view.tracks[0];
   if (label.t && leader && trackHit(leader, label.t)) {
-    const copies = [...view.allTracks, ...view.candidates].filter(copy => sameSong(copy, leader));
+    const copies = view.candidates.filter(copy => sameSong(copy, leader));
     const checks: boolean[] = [];
     if (copies.some(losslessCopy)) checks.push(losslessCopy(leader));
     if (copies.some(copy => !compilationCopy(copy))) checks.push(!compilationCopy(leader));
