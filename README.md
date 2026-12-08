@@ -19,7 +19,7 @@ See them in full size later in the MD [here](#screenshots)
 
 ## Table of Contents
 
-1. [What is AMBRA](#what-is-ambra)
+1. [What is AMBRA?](#what-is-ambra)
 2. [Preview](#preview)
 3. [To-Do](#to-do)
 4. [Techstack](#tech-stack)
