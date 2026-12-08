@@ -26,10 +26,12 @@ function sourceFiles(directory: string): string[] {
 
 test("clients contain no server host or Spotify capture implementation", () => {
   for (const file of [...sourceFiles("desktop/src-tauri/src"), ...sourceFiles("mobile/modules"), ...sourceFiles("desktop/src/api")]) {
-    expect(read(file), file).not.toMatch(/ActivateAudioInterfaceAsync|AudioHardwareCreateProcessTap|module-pipe-sink|VBCABLE|vbaudio_cable|Get-AuthenticodeSignature|Windows\.Media\.Internal\.AudioPolicyConfig|librespot::|librespot[-_](?:core|audio|playback)|soloist\/(?:install|pair|reset|sign-out)|start_local_server|Command::new\([^\n]*\bambra(?:-server)?(?:\.exe)?["']|sidecar\s*\(/);
+    expect(read(file), file).not.toMatch(/ActivateAudioInterfaceAsync|AudioHardwareCreateProcessTap|module-pipe-sink|VBCABLE|vbaudio_cable|Get-AuthenticodeSignature|Windows\.Media\.Internal\.AudioPolicyConfig|librespot::|librespot[-_](?:core|audio|playback)|start_local_server|Command::new\([^\n]*\bambra(?:-server)?(?:\.exe)?["']|sidecar\s*\(/);
+  }
+  for (const file of sourceFiles("desktop/src/api")) {
+    expect(read(file), file).not.toContain("/api/local/");
   }
   const api = read("desktop/src/api/spotifyPlayback.ts");
   expect(api).not.toContain("POST");
-  expect(api).not.toContain("/api/local/");
   expect(api).toContain("/api/spotify/playback/status");
 });

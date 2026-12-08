@@ -1242,7 +1242,7 @@ struct ConfigureQuery {
 }
 
 pub fn router<S: Clone + Send + Sync + 'static>(manager: Arc<Manager>) -> Router<S> {
-    Router::new()
+    let routes = Router::new()
         .route("/api/spotify/playback/status", get(status))
         .route("/api/local/spotify/playback", get(settings).post(configure))
         .route("/api/local/spotify/soloist/pair", post(pair))
@@ -1252,9 +1252,27 @@ pub fn router<S: Clone + Send + Sync + 'static>(manager: Arc<Manager>) -> Router
         .route(
             "/api/playback/live/{stream_id}",
             get(live).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
-        )
-        .with_state(manager)
+        );
+    #[cfg(target_os = "windows")]
+    let routes = routes.route("/api/local/spotify/soloist/driver", post(setup_driver));
+    routes.with_state(manager)
 }
+
+#[cfg(target_os = "windows")]
+async fn setup_driver(
+    RouteState(manager): RouteState<Arc<Manager>>,
+) -> Result<Json<serde_json::Value>, Error> {
+    let status = manager.status();
+    if status.effective_renderer == Some(PlaybackBackend::Soloist)
+        && matches!(status.state, State::Playing | State::Buffering)
+    {
+        return Err(Error::new(ErrorCode::Busy, "Pause shared Spotify playback before configuring the server audio driver."));
+    }
+    let message = windows_driver::install().await?;
+    manager.schedule_refresh();
+    Ok(Json(serde_json::json!({ "message": message })))
+}
+
 async fn status(RouteState(manager): RouteState<Arc<Manager>>) -> Json<Status> {
     Json(manager.status())
 }

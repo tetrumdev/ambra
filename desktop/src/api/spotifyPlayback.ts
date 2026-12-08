@@ -8,6 +8,8 @@ export type SoloistStatus = {
   build: { version: string; buildTimestamp: number; expiresAt: number; refreshAt: number } | null;
   needsRefresh: boolean;
   apiKeyPresent: boolean;
+  losslessEnabled: boolean;
+  downloadConsent: boolean;
   paired: boolean;
   accountMatches: boolean | null;
   requestedQuality: SoloistQuality;

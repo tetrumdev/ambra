@@ -105,6 +105,21 @@ impl ServerConfig {
         Ok(config)
     }
 
+    /// Reading settings from desktop must preserve damaged files for recovery.
+    pub(crate) fn load_for_management() -> Result<Self, String> {
+        let path = Self::path();
+        match fs::read(&path) {
+            Ok(bytes) => Self::decode(&bytes)
+                .map_err(|error| format!("Could not read settings in {}: {error}", path.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let config = Self::new();
+                config.save()?;
+                Ok(config)
+            }
+            Err(error) => Err(format!("Could not read settings in {}: {error}", path.display())),
+        }
+    }
+
     /// The saved settings, or new ones (saved straight away so the ID stays put).
     pub fn load() -> Self {
         let path = Self::path();

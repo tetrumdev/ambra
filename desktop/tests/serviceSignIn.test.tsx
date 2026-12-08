@@ -13,6 +13,8 @@ let connected: ServiceAuthStatus = { tidal: false, qobuz: false, spotify: false 
 let finish!: (url: string) => void;
 let close!: (error: Error) => void;
 let ignoreClose = false;
+let localRunning = false;
+let localAccounts: ServiceAuthStatus;
 const tauri = { ...await import("@tauri-apps/api/core") };
 mock.module("@tauri-apps/api/core", () => ({ ...tauri, isTauri: () => true,
   invoke: async (command: string, args?: Record<string, unknown>) => {
@@ -21,6 +23,20 @@ mock.module("@tauri-apps/api/core", () => ({ ...tauri, isTauri: () => true,
       mode: "join", baseUrl: `http://${address}:38147`, token: null, fallback: false,
       server: { id: address, name: address, publicKey: address }, clientId: "desktop", clientName: "Desktop",
     };
+    if (command === "local_server_overview" && localRunning) return {
+      installation: { installed: true, available: true, path: "/test/ambra" },
+      config: { id: "local", name: "Home server", bind: "0.0.0.0:38147", listening: "0.0.0.0:38147",
+        discovery: true, p2p: true, tailcat: true, pwnat: false, publicEndpoint: null, pairedClients: 0, path: "/test/server.json" },
+      configurationError: null, windows: false,
+    };
+    if (command === "local_server_action") {
+      const action = args?.action as { type: string; provider: StreamingProvider };
+      if (action.type === "service-status") return localAccounts;
+      if (action.type === "sign-out") {
+        localAccounts = { ...localAccounts, [action.provider]: false };
+        return localAccounts;
+      }
+    }
     if (command === "open_service_login") return new Promise<string>((resolve, reject) => { finish = resolve; close = reject; });
     if (command === "cancel_service_login" && !ignoreClose) close?.(new Error("Sign-in cancelled"));
     return null;
@@ -50,7 +66,8 @@ beforeAll(() => {
 });
 beforeEach(async () => {
   address = "first"; await connectToServer();
-  requests.length = 0; native.length = 0; ignoreClose = false;
+  requests.length = 0; native.length = 0; ignoreClose = false; localRunning = false;
+  localAccounts = { tidal: true, qobuz: false, spotify: false };
   connected = { tidal: false, qobuz: false, spotify: false };
 });
 afterAll(() => { globalThis.fetch = originalFetch; dom.happyDOM.abort(); });
@@ -115,5 +132,34 @@ test("Services completes automatic sign-in with optional callback entry availabl
     expect(onConnected.mock.calls.length).toBe(callbacks + 1);
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+test("local account sign-out is routed to this computer when another server is selected", async () => {
+  localRunning = true;
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const onConnected = mock();
+  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")]
+    .find(item => item.getAttribute("aria-label") === label || item.textContent === label)!;
+  try {
+    await act(async () => root.render(<ClientConnectionContext.Provider value={{
+      connected: true, sharedPlayback: false, network: { state: "ConnectedLocal" },
+      setSharedPlayback: async () => {}, reconnect: () => {},
+    }}><ServiceSettings active onServiceConnected={onConnected} /></ClientConnectionContext.Provider>));
+    expect(button("Sign out of Tidal")).toBeUndefined();
+    await act(async () => { button("Account server: first").click(); });
+    await act(async () => { button("This computer").click(); });
+    await act(async () => { button("Sign out of Tidal").click(); });
+    await act(async () => { document.querySelector<HTMLButtonElement>("dialog .uiButtonPrimary")!.click(); });
+    expect(native.some(call => call.command === "local_server_action" &&
+      JSON.stringify(call.args?.action) === JSON.stringify({ type: "sign-out", provider: "tidal" }))).toBe(true);
+    expect(localAccounts.tidal).toBe(false);
+    expect(requests.some(request => request.url.endsWith("/disconnect"))).toBe(false);
+    expect(onConnected).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
   }
 });

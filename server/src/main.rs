@@ -25,6 +25,8 @@ mod playlists;
 mod providers;
 mod recommendations;
 mod remote;
+#[path = "../../shared/server_paths.rs"]
+mod server_paths;
 mod server_process;
 mod server_config;
 mod session;

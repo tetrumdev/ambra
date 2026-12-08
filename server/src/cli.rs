@@ -90,6 +90,14 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
     match words.as_slice() {
         ["help" | "--help" | "-h"] => Ok(HELP.into()),
         ["status"] => status().await,
+        ["desktop-config"] => crate::network::offline_config(None),
+        ["desktop-config", "save"] => {
+            use std::io::Read;
+            let mut input = String::new();
+            std::io::stdin().take(16 * 1024).read_to_string(&mut input).map_err(|error| error.to_string())?;
+            let change = serde_json::from_str(&input).map_err(|error| error.to_string())?;
+            crate::network::offline_config(Some(change))
+        }
         ["network", "status"] => {
             match local("GET", "/api/local/network", None).await {
                 Ok(status) => pretty(status),
@@ -409,8 +417,8 @@ async fn setup_windows_driver() -> Result<String, String> {
 }
 
 fn local_url(path: &str) -> String {
-    let port = crate::server_process::local_address().port();
-    format!("http://127.0.0.1:{port}{path}")
+    let address = crate::server_process::local_address();
+    format!("http://{address}{path}")
 }
 
 const SOLOIST_SETUP_PATH: &str = "/api/local/spotify/playback?waitForInstall=true";
@@ -418,6 +426,8 @@ const SOLOIST_SETUP_PATH: &str = "/api/local/spotify/playback?waitForInstall=tru
 /// A local-only API call; `Err` says whether the server is running at all.
 async fn local(method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
     let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(match path {
             "/api/auth/spotify/start" | "/api/local/spotify/connect/authorize" => 180,
             SOLOIST_SETUP_PATH => 360,

@@ -58,6 +58,28 @@ test("the library sidebar defaults to Default and remembers the Spotify style", 
   }
 });
 
+test("Server remembers its subtab in the device view and migrates the old Services tab", () => {
+  const deviceViewKey = "ambra.device-view.v1";
+  const previousView = getPersistentItem(deviceViewKey);
+  const previousPreferences = getPersistentItem(preferencesKey);
+  try {
+    setPersistentItem(deviceViewKey, JSON.stringify({ version: 4, ui: { navigation: { settingsTab: "server" } } }));
+    const preferences = loadPreferences();
+    const navigation = preferences.ui.navigation!;
+    expect(navigation.serverTab).toBe("connection");
+    savePreferences({ ...preferences, ui: { ...preferences.ui, navigation: { ...navigation, serverTab: "settings" } } });
+    expect(loadPreferences().ui.navigation?.serverTab).toBe("settings");
+
+    setPersistentItem(deviceViewKey, JSON.stringify({ version: 4, ui: { navigation: { settingsTab: "services" } } }));
+    expect(loadPreferences().ui.navigation).toMatchObject({ settingsTab: "server", serverTab: "settings" });
+  } finally {
+    if (previousView === null) removePersistentItem(deviceViewKey);
+    else setPersistentItem(deviceViewKey, previousView);
+    if (previousPreferences === null) removePersistentItem(preferencesKey);
+    else setPersistentItem(preferencesKey, previousPreferences);
+  }
+});
+
 test("local playlists, queue, settings and history persist without any server", async () => {
   let calls = 0;
   const original = globalThis.fetch;
