@@ -1,9 +1,3 @@
-/* Desktop icons give slightly on press while their hit areas stay fixed. */
-:root {
-    --icon-pressed-scale: 0.97;
-    --icon-pressed-filter: none;
-}
-
 /* Frequent hover changes are brief, and keyboard highlights update immediately. */
 :where(:root:not([data-keyboard-nav], [data-reduce-motion], [data-graphics="low"])) :where(
     .libraryItem,

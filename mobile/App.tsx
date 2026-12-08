@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AppState, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { Unpaired, follow, restore, networkStatus, playingHere, serverAnswering, subscribeReachability, wantsOffline } from "./src/client";
+import { Unpaired, follow, restore, networkStatus, serverAnswering, subscribeReachability, wantsOffline } from "./src/client";
 import { deviceOnline, subscribeDevicePath } from "./modules/ambra-network/src";
 import { Pairing } from "./src/Pairing";
 import { Player } from "./src/Player";
@@ -17,11 +17,16 @@ import { useOfflineSession } from "./src/offlineSession";
 
 /**
  * The server counts as away after this long out of reach, and downloads play from the phone;
- * at once when the phone has no network at all. A song this phone is already playing from the
- * server plays on (it's downloaded ahead) and the switch waits for it to stop.
+ * at once when the phone has no network at all. The phone's own player carries on through the
+ * switch, so a song it is playing plays on (`offlineSession.ts`).
  */
 const OFFLINE_AFTER_MS = 5_000;
 const TICK_MS = 2000;
+/**
+ * Opened, or back in front, the connection gets this long before anything says it's down: it
+ * looks connected meanwhile, as it nearly always is a moment later.
+ */
+const CONNECT_GRACE_MS = 8_000;
 
 
 type Saved = { address: string | null; paired: boolean };
@@ -40,13 +45,23 @@ export default function App() {
   const [unreachableSince, setUnreachableSince] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [cut, setCut] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [settling, setSettling] = useState(true);
   // A play or skip the server didn't answer: downloads take over at once.
   const [wanted, setWanted] = useState(false);
   const { phone } = useDownloads();
-  const offline = paired && unreachableSince !== null && phone.size > 0 && (wanted || (!busy && (cut || now - unreachableSince >= OFFLINE_AFTER_MS)));
+  const offline = paired && unreachableSince !== null && phone.size > 0 && (wanted || cut || now - unreachableSince >= OFFLINE_AFTER_MS);
   useOfflineSession(offline);
   useEffect(() => { void startPhoneDownloads(); }, []);
+  useEffect(() => {
+    let timer = setTimeout(() => setSettling(false), CONNECT_GRACE_MS);
+    const state = AppState.addEventListener("change", current => {
+      if (current !== "active") return;
+      clearTimeout(timer);
+      setSettling(true);
+      timer = setTimeout(() => setSettling(false), CONNECT_GRACE_MS);
+    });
+    return () => { clearTimeout(timer); state.remove(); };
+  }, []);
   useEffect(() => {
     if (!paired) return;
     forgetState();
@@ -85,7 +100,6 @@ export default function App() {
       const noNetwork = !deviceOnline();
       const connected = !noNetwork && status.state.startsWith("Connected") && serverAnswering();
       setCut(noNetwork);
-      setBusy(!connected && playingHere());
       setWanted(!connected && wantsOffline());
       setNetworkError(connected ? null : noNetwork ? "No network" : status.error ?? (status.state.startsWith("Connected") ? "The server isn't answering" : `Server ${status.state.toLowerCase()}`));
       // Back from being away: what changed meanwhile is loaded again. (Not inside the state
@@ -121,7 +135,7 @@ export default function App() {
       <SafeAreaProvider style={{ flex: 1 }}>
         <StatusBar style="light" />
         {!saved || (!fontsLoaded && !fontError) ? <View style={{ flex: 1 }} /> : paired
-          ? <Player connectionError={networkError} onChangeServer={changeServer} />
+          ? <Player connectionError={settling ? null : networkError} onChangeServer={changeServer} />
           : <Pairing savedAddress={changingServer ? null : saved.address} initialError={networkError}
             onCancel={changingServer ? () => {
               void restore().then(value => { setSaved(value); setNetworkError(null); setChangingServer(false); }).catch(error => setNetworkError(String(error)));

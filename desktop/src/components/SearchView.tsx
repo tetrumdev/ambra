@@ -16,7 +16,7 @@ import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
 import {
-  MENU_WIDTH, SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
+  SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
   pauseTrackAction, trackPlaybackActions,
 } from "../utils/trackMenu";
 import { showTrackCredits } from "../utils/trackCredits";
@@ -59,6 +59,7 @@ type OpenMenu = {
   x: number;
   y: number;
   flipY?: number;
+  alignEnd?: boolean;
 } | {
   kind: "playback" | "collection" | "combined";
   trackId: GlobalTrackId;
@@ -68,6 +69,7 @@ type OpenMenu = {
   flipY?: number;
   openedWithKeyboard?: boolean;
   returnFocusTo?: HTMLElement;
+  alignEnd?: boolean;
 };
 
 type SearchResultProps = {
@@ -352,7 +354,7 @@ export function SearchView({
     if (event.type === "contextmenu") return { x: event.clientX, y: event.clientY, flipY: event.clientY };
     const triggerRect = event.currentTarget.getBoundingClientRect();
     const gap = 4;
-    return { x: triggerRect.right - MENU_WIDTH - 1, y: triggerRect.bottom + gap, flipY: triggerRect.top - gap };
+    return { x: triggerRect.right - 1, y: triggerRect.bottom + gap, flipY: triggerRect.top - gap, alignEnd: true };
   }
 
   // Each album's songs, loaded when its menu first opens.
@@ -420,6 +422,7 @@ export function SearchView({
           xPos={openMenu.x}
           yPos={openMenu.y}
           flipY={openMenu.flipY}
+          alignEnd={openMenu.alignEnd}
           onClose={() => setOpenMenu(null)}
         />
       )}
@@ -431,6 +434,7 @@ export function SearchView({
           xPos={openMenu.x}
           yPos={openMenu.y}
           flipY={openMenu.flipY}
+          alignEnd={openMenu.alignEnd}
           returnFocusTo={openMenu.returnFocusTo}
           actions={[
             ...(openMenu.kind === "combined" && menuTrack ? [

@@ -14,6 +14,11 @@ export type Ghost = {
   land(target: DOMRect | null, done: () => void): void;
   /** Ends a landing at once (its row is wanted again), or just goes. */
   finish(): void;
+  /**
+   * A song merging into it from below (`size` in px): its lower edge sucks in, then pops back
+   * out to its size, like a drop taking in another.
+   */
+  gulp(size: number): void;
   remove(): void;
 };
 
@@ -148,7 +153,8 @@ export function liftRow(
     else sources.push(child);
   }
   const pieces: Piece[] = sources
-    .filter((source) => source.getClientRects().length)
+    // A bound song's line stays with the list (it shows in the row's slot), not on the copy.
+    .filter((source) => source.getClientRects().length && !source.classList.contains("trackBinding"))
     .map((source) => {
       const box = source.getBoundingClientRect();
       const el = source.cloneNode(true) as HTMLElement;
@@ -270,6 +276,7 @@ export function liftRow(
       follow,
       remove,
       finish: remove,
+      gulp: () => {},
       land: (_target, done) => {
         remove();
         done();
@@ -303,6 +310,8 @@ export function liftRow(
   };
   /** How far the corners bulge, followed smoothly so they never snap as the motion changes. */
   const bulge = { at: 0, speed: 0 };
+  /** How far the lower edge is drawn in (negative), springing back (see gulp). */
+  const swallow = { at: 0, speed: 0 };
   /** How far along the draw-in is, only ever moving one way, so the pieces it hides only fade. */
   let progress = 0;
   let x = rect.left;
@@ -347,8 +356,9 @@ export function liftRow(
     const ew = width_.at;
     const eh = height_.at;
     const e = clamp(eh);
-    const w = lerp(width, compactWidth, ew);
-    const h = lerp(height, compactHeight, eh);
+    // Swelling, it thins a little across, as liquid keeps its volume.
+    const w = lerp(width, compactWidth, ew) - swallow.at * 0.6;
+    const h = lerp(height, compactHeight, eh) + swallow.at;
     root.style.width = `${w}px`;
     root.style.height = `${h}px`;
     // Swept fast, it stretches along the move and thins across it (a squash when the overshoot runs
@@ -426,6 +436,7 @@ export function liftRow(
       velocity.x = velocity.y = 0;
       jiggle(dt);
       spring(bulge, 0, 260, 26, dt);
+      spring(swallow, 0, 260, 21, dt);
       const to = landing.to;
       pop = expressiveMotion() ? 1 - LAND_DIP * k : lerp(pop, 1, k);
       popX =
@@ -460,6 +471,7 @@ export function liftRow(
         dt,
       );
       pop = popX = 1 + 0.05 * Math.sin(Math.PI * t);
+      spring(swallow, 0, 260, 21, dt);
       if (dt > 0) {
         const smooth = 1 - Math.exp(-dt / 0.045);
         velocity.x = lerp(velocity.x, (pointer.x - lastPointer.x) / dt, smooth);
@@ -500,6 +512,7 @@ export function liftRow(
         atRest(stretchY, 0, 0.001) &&
         atRest(tilt, 0, 0.01) &&
         atRest(bulge, 0, 0.1) &&
+        atRest(swallow, 0, 0.05) &&
         atRest(position.x, pointer.x - compactGrabX, 0.1) &&
         atRest(position.y, pointer.y - compactGrabY, 0.1)
       )
@@ -538,6 +551,12 @@ export function liftRow(
         start: performance.now(),
         done,
       };
+      resume();
+    },
+    gulp(size) {
+      if (landing) return;
+      // Kicked inward: a nearly damped spring pulls it in, then pops it back out to size.
+      swallow.speed -= size * 28;
       resume();
     },
     finish() {

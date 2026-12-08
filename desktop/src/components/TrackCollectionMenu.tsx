@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Playlist, Track } from "../types/music";
 import { DropdownChevron } from "../design-system/DropdownChevron";
 import { TrackMenuBackdrop } from "./TrackMenuBackdrop";
-import { MENU_WIDTH, menuBounds } from "../utils/trackMenu";
+import { menuBounds } from "../utils/trackMenu";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { isDownloadable, isDownloadedOnServer, offlineSource, openDownloadDialog, removeLocalDownloads, removeServerDownloads } from "../utils/offlineDownloads";
 import { serverOnline } from "../api/serverConnection";
@@ -49,13 +49,13 @@ type TrackCollectionMenuProps = {
   /** The trigger already says Add to Playlist, so open its picker directly. */
   startWithPlaylistPicker?: boolean;
   returnFocusTo?: HTMLElement;
-  /** As wide as its labels, for a short menu opened at the cursor. */
-  fitContent?: boolean;
+  /** xPos is the menu's right edge, for a menu lined up under the trigger that opened it. */
+  alignEnd?: boolean;
   /** False for a playback-only menu whose song's other menu already offers downloads. */
   downloads?: boolean;
 };
 
-export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, playlistOptions, placement = "below", flipY, tracks, startWithPlaylistPicker = false, returnFocusTo, downloads = true, fitContent = false }: TrackCollectionMenuProps) {
+export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, playlistOptions, placement = "below", flipY, tracks, startWithPlaylistPicker = false, returnFocusTo, downloads = true, alignEnd = false }: TrackCollectionMenuProps) {
   const collection = tracks !== undefined;
   const connected = useServiceAvailability();
   const available = collection || isTrackAvailable(trackId, connected);
@@ -100,9 +100,8 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
       // A menu opened at the cursor turns to its left at the view's edge; one already lined up
       // with its trigger fits, and a wider playlist chooser only shifts in.
       const naturalWidth = element.offsetWidth || width;
-      const turnWidth = Math.min(MENU_WIDTH, naturalWidth);
-      const turn = xPos + turnWidth > bounds.right && xPos - turnWidth >= bounds.left;
-      const left = Math.max(bounds.left, Math.min(turn ? xPos - turnWidth : xPos, bounds.right - naturalWidth));
+      const turn = alignEnd || (xPos + naturalWidth > bounds.right && xPos - naturalWidth >= bounds.left);
+      const left = Math.max(bounds.left, Math.min(turn ? xPos - naturalWidth : xPos, bounds.right - naturalWidth));
       // Only the menu's natural size decides the flip, so its open/close scale never flips it back.
       const naturalHeight = element.offsetHeight || height;
       const bottom = bounds.bottom;
@@ -119,12 +118,12 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
       observer.disconnect();
       window.removeEventListener("resize", reposition);
     };
-  }, [xPos, yPos, placement, flipY]);
+  }, [xPos, yPos, placement, flipY, alignEnd]);
   useEffect(() => { panel.current?.focus(); }, [choosingPlaylist]);
   useEffect(() => () => {
     if (returnFocusTo?.isConnected) returnFocusTo.focus({ preventScroll: true });
   }, [returnFocusTo]);
-  const width = choosingPlaylist ? 260 : fitContent ? "max-content" : MENU_WIDTH;
+  const width = choosingPlaylist ? 260 : "max-content";
   return (
     <TrackMenuBackdrop song={Boolean(trackId)} onClose={onClose}>
       <div ref={panel} id="trackCollectionMenu" className="uiMenu uiMenuPopup" tabIndex={-1} style={{
@@ -162,7 +161,7 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
           </form>
         </> : <>
         {actions.map(action => (
-          <button type="button" key={action.id ?? action.label} className="menuItem" disabled={action.disabled} onClick={() => { action.onSelect(); onClose(); }}>
+          <button type="button" key={action.id ?? action.label} className="menuItem" data-action={action.id} disabled={action.disabled} onClick={() => { action.onSelect(); onClose(); }}>
             <img className="menuIcon" src={action.icon} alt="" aria-hidden="true" />
             <span className="menuItemLabel">{action.label}</span>
           </button>

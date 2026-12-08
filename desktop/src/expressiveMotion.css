@@ -1,9 +1,4 @@
 /* Original desktop transition timings. Both styles share the same controls. */
-:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) {
-    --icon-pressed-scale: 0.82;
-    --icon-pressed-filter: brightness(86%);
-}
-
 :where(:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"])) :where(
     .libraryItem, .menuItem, .uiMenuOption, .selectionActionMenu button, .selectionDeleteButton,
     .lyricsSyncNudges button, .lyricsMessage button, .playbackError button, .sidebarBtn,

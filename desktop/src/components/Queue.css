@@ -67,68 +67,15 @@
     padding: 0 var(--queue-row-inset) var(--space-4);
 }
 
-.queueTabs {
-    --queue-tab-inset: 3px;
-    position: relative;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding: var(--queue-tab-inset);
-    border: 1px solid var(--queue-divider);
-    border-radius: var(--radius-pill);
-}
-
-.queueTabs::before {
-    position: absolute;
-    inset-block: var(--queue-tab-inset);
-    inset-inline-start: var(--queue-tab-inset);
-    width: calc(50% - var(--queue-tab-inset));
-    border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--ink) 17%, var(--surface-selection));
-    content: "";
-    pointer-events: none;
-}
-
-.queueTabs:has(> button:last-child[aria-selected="true"])::before {
-    transform: translateX(100%);
-}
-
-.queueTabs:dir(rtl):has(> button:last-child[aria-selected="true"])::before {
-    transform: translateX(-100%);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-    :root:not([data-reduce-motion], [data-graphics="low"]) .queueTabs[data-animate]::before {
-        transition: transform var(--motion-feedback);
-    }
-}
-
-.queueTabs button {
-    position: relative;
+.queueTitle {
+    margin: 0;
     min-height: var(--control-compact);
-    padding: 0 var(--space-3);
-    border: 0;
-    border-radius: var(--radius-pill);
-    background: transparent;
-    color: var(--ink-secondary);
+    display: flex;
+    align-items: center;
+    color: var(--ink);
     font: inherit;
     font-size: var(--text-control);
     font-weight: var(--weight-semibold);
-    white-space: nowrap;
-}
-
-@media (hover: hover) and (pointer: fine) {
-    .queueTabs button:hover {
-        color: var(--ink);
-    }
-}
-
-.queueTabs button[aria-selected="true"] {
-    color: var(--ink);
-}
-
-.queueTabs button:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: -2px;
 }
 
 .queueSummary {
@@ -207,6 +154,74 @@
     content: "";
     display: block;
     height: var(--space-6);
+}
+
+/* Played songs fold into one line above the queue, as in the sidebar. */
+.queueHistoryBar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 40px;
+    padding-inline: var(--queue-row-inset);
+}
+
+/* Open, it sticks to the top until the last play scrolls past, so the plays fold away from anywhere in them. */
+.queueHistoryBar:has(.queueHistoryToggle[aria-expanded="true"]) {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    border-bottom: 1px solid var(--queue-divider);
+}
+
+/* Glass on a layer, as the queue has no surface of its own to hide rows behind. */
+.queueHistoryBar:has(.queueHistoryToggle[aria-expanded="true"])::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--glass-control);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+}
+
+.queueHistoryToggle,
+.queueHistoryClear {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+}
+
+.queueHistoryClear {
+    margin-inline-start: auto;
+    color: var(--ink-muted);
+}
+
+.queueHistoryToggle:hover,
+.queueHistoryToggle:focus-visible,
+.queueHistoryClear:hover,
+.queueHistoryClear:focus-visible {
+    color: var(--ink);
+}
+
+.queueHistoryToggle .dropdownChevron {
+    color: currentColor;
+}
+
+.queueHistoryToggle[aria-expanded="true"] .dropdownChevron {
+    transform: rotate(0);
+}
+
+/* The queue picks up under the plays with a divider of its own. */
+#queueHistory {
+    margin-bottom: var(--space-4);
+    border-bottom: 1px solid var(--queue-divider);
 }
 
 .queueView .columnInfo {

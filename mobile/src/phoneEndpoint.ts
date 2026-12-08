@@ -5,7 +5,7 @@ import { configureAudioSession } from "./audioSession";
 import * as SecureStore from "expo-secure-store";
 import { type SessionView, Unpaired, clientId, command, offlineActive, currentTrack, endpointRequest, phoneMediaUrl, phonePlaybackSource, playingOutputs, prefetchMedia, refreshSession, sampleSyncClock, sessionView, setLocalControl, setLocalPlayback, subscribe, syncClockOffset } from "./client";
 import { PHONE_DEVICE_ID, PhonePlayback } from "./phonePlayback";
-import { flacOnServer, phonePlayableDownload, phoneUrlForSource } from "./downloads";
+import { flacOnServer, isPhoneDownloadUrl, phonePlayableDownload, phoneUrlForSource } from "./downloads";
 import { playerSync, setSystemVolume, subscribeSystemVolume, systemVolume } from "../modules/ambra-activity/src";
 
 export type PhoneEndpointInfo = { id: string; name: string; ready: boolean; error: string | null };
@@ -33,6 +33,18 @@ export function setPhoneLatencyMs(value: number) {
 let info: PhoneEndpointInfo | null = null;
 const listeners = new Set<() => void>();
 export const phoneEndpointInfo = () => info;
+/**
+ * This phone's one player, which plays downloads on by itself while the server is away
+ * (`offlineSession.ts`): starting another from the background, iOS would leave it silent.
+ */
+let engine: PhonePlayback | null = null;
+let engineWatcher: (() => void) | null = null;
+export const phoneEngine = () => engine;
+/** Hears every change in the phone's player, for the session running it while the server is away. */
+export function watchPhoneEngine(watcher: () => void) {
+  engineWatcher = watcher;
+  return () => { if (engineWatcher === watcher) engineWatcher = null; };
+}
 export function subscribePhoneEndpoint(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 function publish(next: PhoneEndpointInfo | null) { info = next; for (const listener of listeners) listener(); }
 type Job = { id: number; command: string; args: Record<string, unknown> };
@@ -95,7 +107,8 @@ export function followPhoneOutput() {
     };
     publish({ ...descriptor, ready: false, error: null });
     // One of the outputs the session plays on: leading it, or following in step (a synced group).
-    const ownsOutput = () => playingOutputs(sessionView()).some(output => output.endpointId === id);
+    // With the server away, this phone is the only output there is.
+    const ownsOutput = () => offlineActive() || playingOutputs(sessionView()).some(output => output.endpointId === id);
     const metadata = () => {
       const track = currentTrack(sessionView());
       return { title: track?.name ?? "Ambra", artist: track?.artist, albumTitle: track?.album, artworkUrl: track?.cover || undefined };
@@ -159,6 +172,7 @@ export function followPhoneOutput() {
       const next = JSON.stringify([status.currentSource, status.isPlaying, status.buffering, status.ended, status.error, status.control?.seq, status.syncReady ?? null, status.syncAnchor?.atServerMs ?? null]);
       if (next !== signature) { signature = next; void report(); }
       showLocal();
+      engineWatcher?.();
     };
     player = new PhonePlayback({
       create: source => {
@@ -169,12 +183,19 @@ export function followPhoneOutput() {
       },
       activate: () => configureAudioSession(true),
       exactStart: playerSync ?? undefined,
-      // A song downloaded to this phone plays from that copy, sparing the network.
+      // A song downloaded to this phone plays from that copy, sparing the network; while the
+      // server is away, songs are named by their download's own address.
       mediaUrl: source => {
-        const download = phoneUrlForSource(source);
+        const download = isPhoneDownloadUrl(source) ? source : phoneUrlForSource(source);
         return download ? phonePlayableDownload(download) : phoneMediaUrl(phonePlaybackSource(source, flacOnServer));
       },
-      prefetch: source => { if (!phoneUrlForSource(source)) prefetchMedia(phonePlaybackSource(source, flacOnServer)); },
+      prefetch: source => {
+        const download = isPhoneDownloadUrl(source) ? source : phoneUrlForSource(source);
+        if (!download) { prefetchMedia(phonePlaybackSource(source, flacOnServer)); return; }
+        // A FLAC download is cut into segments on first play; done now, the next song starts at once.
+        const playable = phonePlayableDownload(download);
+        if (playable !== download) void fetch(playable).catch(() => {});
+      },
       metadata,
       ownsOutput,
       changed,
@@ -188,6 +209,7 @@ export function followPhoneOutput() {
         if (ownsOutput() && !abort.signal.aborted) void command(action, details).catch(() => { if (!ownsOutput()) player?.release(); });
       },
     });
+    engine = player;
     // The phone's buttons move its level; clients see it from the next report, sent at once.
     const stopVolume = subscribeSystemVolume(() => { void report(); });
     abort.signal.addEventListener("abort", stopVolume, { once: true });
@@ -296,6 +318,11 @@ export function followPhoneOutput() {
           if (abort.signal.aborted) break;
           let result: { id: number; ok: boolean; value?: unknown; error?: string };
           try {
+            // Playing on by itself, this phone hands its own queue and position to the server
+            // first (`offlineSession.ts`); what the server asks meanwhile is from before.
+            if (offlineActive() && ["load_native_audio", "play_native_audio", "pause_native_audio", "seek_native_audio", "queue_native_audio", "sync_native_audio"].includes(job.command)) {
+              throw new Error("This phone is playing on its own until it catches the server up.");
+            }
             if (["select_native_audio_device", "load_native_audio", "play_native_audio"].includes(job.command)) {
               await refreshSession(abort.signal);
               if (!ownsOutput()) throw new Error("This phone is no longer the selected output.");
@@ -328,6 +355,7 @@ export function followPhoneOutput() {
     if (reportTimer) clearTimeout(reportTimer);
     setLocalControl(null);
     setLocalPlayback(null);
+    if (engine === player) engine = null;
     player?.release();
     publish(null);
     void configureAudioSession(false).catch(() => {});

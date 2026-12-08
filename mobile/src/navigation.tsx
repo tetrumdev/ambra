@@ -436,6 +436,8 @@ export function PageHeader({ title, subtitle, right, scroll, large = true }: {
 /** The compact bar's height below the status bar, and how far past it the fill fades into the page. */
 const COMPACT_ROW = 48;
 const COMPACT_FADE = 56;
+/** How far below the safe area a page's compact bar and its fade reach: anything floated over a page stays below it to be read. */
+export const TOP_BAR_CLEAR = COMPACT_ROW + COMPACT_FADE;
 const FADE_STEPS = Array.from({ length: 13 }, (_, i) => i / 12);
 type Stops = readonly [string, string, ...string[]];
 type Places = readonly [number, number, ...number[]];

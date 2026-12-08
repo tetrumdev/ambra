@@ -146,7 +146,7 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
       const { pointerId } = drag;
       drag = null;
       delete thumb.dataset.dragging;
-      if (rail.hasPointerCapture(pointerId)) rail.releasePointerCapture(pointerId);
+      if (thumb.hasPointerCapture(pointerId)) thumb.releasePointerCapture(pointerId);
       showActivity();
     };
     const onPointerDown = (event: PointerEvent) => {
@@ -154,14 +154,9 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
       event.preventDefault();
       stopMotion();
       showActivity();
-      if (event.target === thumb) {
-        drag = { pointerId: event.pointerId, y: event.clientY, scroll: scrollElement.scrollTop };
-        rail.setPointerCapture(event.pointerId);
-        thumb.dataset.dragging = "true";
-      } else if (thumbTravel > 0) {
-        const top = event.clientY - rail.getBoundingClientRect().top - rail.clientTop - thumbHeight / 2;
-        scrollTo((clamp(top, thumbTravel) / thumbTravel) * maximumScroll);
-      }
+      drag = { pointerId: event.pointerId, y: event.clientY, scroll: scrollElement.scrollTop };
+      thumb.setPointerCapture(event.pointerId);
+      thumb.dataset.dragging = "true";
     };
     const onPointerMove = (event: PointerEvent) => {
       if (!drag || drag.pointerId !== event.pointerId || thumbTravel <= 0) return;
@@ -170,7 +165,19 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
       showActivity();
     };
 
+    // The rail takes no pointer input, so its strip is found by position to bring the thumb up.
+    const onWindowPointerMove = (event: PointerEvent) => {
+      const rect = rail.getBoundingClientRect();
+      const near = event.clientX >= rect.left && event.clientX <= rect.right
+        && event.clientY >= rect.top && event.clientY <= rect.bottom;
+      if (near) rail.dataset.near = "true";
+      else delete rail.dataset.near;
+    };
+    const onWindowPointerLeave = () => delete rail.dataset.near;
+
     measure();
+    window.addEventListener("pointermove", onWindowPointerMove, { passive: true });
+    document.documentElement.addEventListener("pointerleave", onWindowPointerLeave);
     scrollElement.addEventListener("scroll", onScroll, { passive: true });
     scrollElement.addEventListener("wheel", onWheel, { passive: false });
     scrollElement.addEventListener("pointerdown", stopMotion, { passive: true });
@@ -181,7 +188,7 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
     rail.addEventListener("pointermove", onPointerMove);
     rail.addEventListener("pointerup", finishDrag);
     rail.addEventListener("pointercancel", finishDrag);
-    rail.addEventListener("lostpointercapture", finishDrag);
+    thumb.addEventListener("lostpointercapture", finishDrag);
     window.addEventListener("blur", finishDrag);
 
     const resizeObserver = new ResizeObserver(scheduleMeasure);
@@ -202,6 +209,9 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
       cancelAnimationFrame(measureFrame);
       clearTimeout(idleTimer);
       delete rail.dataset.active;
+      delete rail.dataset.near;
+      window.removeEventListener("pointermove", onWindowPointerMove);
+      document.documentElement.removeEventListener("pointerleave", onWindowPointerLeave);
       scrollElement.style.scrollBehavior = previousScrollBehavior;
       scrollElement.removeEventListener("scroll", onScroll);
       scrollElement.removeEventListener("wheel", onWheel);
@@ -213,7 +223,7 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
       rail.removeEventListener("pointermove", onPointerMove);
       rail.removeEventListener("pointerup", finishDrag);
       rail.removeEventListener("pointercancel", finishDrag);
-      rail.removeEventListener("lostpointercapture", finishDrag);
+      thumb.removeEventListener("lostpointercapture", finishDrag);
       window.removeEventListener("blur", finishDrag);
       resizeObserver.disconnect();
       mutationObserver.disconnect();

@@ -156,7 +156,11 @@ type RowStage = { animate: boolean; past: boolean };
 
 const LetterGlow = memo(function LetterGlow({ text, index, letters, font, stage }: { text: string; index: number; letters: SharedValue<NativeLetter[]>; font: TextStyle; stage: SharedValue<RowStage> }) {
   const glow = useAnimatedStyle(() => ({ opacity: stage.get().animate ? (letters.get()[index]?.glow.value ?? 0) * 0.5 : 0 }));
-  return <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, glow]}><Text accessible={false} maxFontSizeMultiplier={1.4} style={[font, styles.letter, { textShadowColor: "white", textShadowRadius: Number(font.fontSize) * 0.18, textShadowOffset: { width: 0, height: 0 } }]}>{text}</Text></Animated.View>;
+  const radius = Number(font.fontSize) * 0.18;
+  // A text shadow draws only inside its text's frame, so the glow's text gets room to spread on
+  // every side, offset back so its letter stays where the plain one is.
+  const room = Math.ceil(radius * 2);
+  return <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{ position: "absolute", top: -room, left: -room, right: -room, bottom: -room }, glow]}><Text accessible={false} maxFontSizeMultiplier={1.4} style={[font, styles.letter, { padding: room, textShadowColor: "white", textShadowRadius: radius, textShadowOffset: { width: 0, height: 0 } }]}>{text}</Text></Animated.View>;
 });
 
 const Letter = memo(function Letter({ text, index, letters, font, emphasis, stage, onLayout }: { text: string; index: number; letters: SharedValue<NativeLetter[]>; font: TextStyle; emphasis: boolean; stage: SharedValue<RowStage>; onLayout?: (event: LayoutChangeEvent) => void }) {

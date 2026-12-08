@@ -13,13 +13,14 @@ export type AlbumMenuProps = {
   onAddTracks: (tracks: Track[]) => void;
   playlistOptions?: PlaylistMenuOptions;
   xPos: number;
+  alignEnd?: boolean;
   yPos: number;
   flipY?: number;
   onClose: () => void;
 };
 
 /** An album's library menu: the same actions a song's has, for every song on it. */
-export function AlbumMenu({ title, tracks, savedTrackIds, onAction, onAddTracks, playlistOptions, xPos, yPos, flipY, onClose }: AlbumMenuProps) {
+export function AlbumMenu({ title, tracks, savedTrackIds, onAction, onAddTracks, playlistOptions, xPos, yPos, flipY, alignEnd, onClose }: AlbumMenuProps) {
   const songs = tracks ?? [];
   const unsaved = songs.filter(track => !savedTrackIds.has(track.globalId) && track.provider !== "local");
   const downloads = songs.map(track => track.globalId).filter(isDownloadable);
@@ -42,6 +43,7 @@ export function AlbumMenu({ title, tracks, savedTrackIds, onAction, onAddTracks,
       tracks={tracks}
       playlistOptions={playlistOptions}
       xPos={xPos}
+      alignEnd={alignEnd}
       yPos={yPos}
       flipY={flipY}
       onClose={onClose}

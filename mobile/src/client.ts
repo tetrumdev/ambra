@@ -670,6 +670,43 @@ export function setOfflineSession(next: Offline | null) {
   if (next) for (const waiter of offlineWaiters) waiter(next);
   show();
 }
+/** Ends `session`, unless another has taken its place meanwhile. */
+export function clearOfflineSession(session: Offline) {
+  if (offline === session) setOfflineSession(null);
+}
+
+/**
+ * Back in reach after this phone played on by itself: the server takes on the phone's queue, with
+ * this phone as its output, at the phone's song position and playing as it is. Not when another
+ * output is playing there now: someone is listening, and the server's session stands. Sent while
+ * the phone still plays by itself, so the server's first load finds the phone already on the song.
+ * True when the server took the phone's on.
+ */
+export async function handOverToServer(queue: QueueSnapshot, phone: Output, playback: () => { positionSeconds: number; playing: boolean }): Promise<boolean> {
+  accept(await request<ArrivingView>(inSession("/api/session"), { timeoutMs: 10_000 }));
+  if (view!.playing && playingOutputs(view).some(output => output.endpointId !== phone.endpointId)) return false;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      accept(await request<ArrivingView>(inSession("/api/session/queue"), {
+        method: "POST",
+        body: forSharing(JSON.stringify({ base: view!.queueRevision, queue })),
+        timeoutMs: 10_000,
+      }));
+      break;
+    } catch (error) {
+      const conflict = error as { status?: number; body?: { session?: ArrivingView } };
+      if (conflict.status !== 409 || attempt >= 2) throw error;
+      accept(conflict.body?.session ?? await request<ArrivingView>(inSession("/api/session")));
+    }
+  }
+  const send = async (body: Record<string, unknown>) => accept(await request<ArrivingView>(inSession("/api/session/command"), { method: "POST", body: JSON.stringify(body), timeoutMs: 10_000 }));
+  if (!playingOutputs(view).some(output => output.endpointId === phone.endpointId)) await send({ action: "output", output: phone });
+  // Read just before each is sent: the phone plays on meanwhile.
+  await send({ action: "seek", positionSeconds: playback().positionSeconds });
+  await send({ action: playback().playing ? "play" : "pause" });
+  show();
+  return true;
+}
 /** A play or skip found the server gone: downloads take over at once, not after the usual wait. */
 let offlineWanted = false;
 export const wantsOffline = () => offlineWanted;

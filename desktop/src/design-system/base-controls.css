@@ -57,14 +57,20 @@ textarea {
     text-align: center;
 }
 
-:where(.uiButton, .dropdownTrigger) {
+:where(.uiButton, .dropdownTrigger, .libraryPlayBtn, .libraryShuffleBtn, .downloadActivitySummary) {
     transition: background-color var(--motion-feedback), border-color var(--motion-feedback),
-        color var(--motion-feedback), filter var(--button-press-time, var(--motion-feedback));
+        color var(--motion-feedback), filter var(--button-press-time, var(--motion-feedback)),
+        scale var(--button-press-time, var(--motion-feedback));
 }
 
-:root:not([data-window-waking]) :where(.uiButton, .dropdownTrigger):enabled:active {
+/* Buttons with a label give a little as a whole; icon buttons shrink only their glyph (below). */
+:root:not([data-window-waking]) :where(.uiButton, .dropdownTrigger, .libraryPlayBtn, .libraryShuffleBtn, .downloadActivitySummary):enabled:active {
     --button-press-time: var(--motion-press-down);
     filter: brightness(86%);
+}
+
+:root:not([data-reduce-motion], [data-window-waking]) :where(.uiButton, .dropdownTrigger, .libraryPlayBtn, .libraryShuffleBtn, .downloadActivitySummary):enabled:active {
+    scale: 0.96;
 }
 
 .uiButton:hover:not(:disabled) {
@@ -118,7 +124,9 @@ textarea {
 :where(
     .uiIconButton, #queueBtn, .xContainer, .sidebarPlaylistActions,
     .searchResultMenuButton, .trackCollectionMenuTrigger, .trackPlayButton,
-    .songMenuButton, .columnPickerButton, .pageHistoryControls button, .searchExpandButton, .bigscreenViewButton
+    .songMenuButton, .columnPickerButton, .pageHistoryControls button, .searchExpandButton, .bigscreenViewButton,
+    .libraryCompactBtn, .libraryMoreBtn, .homeCardOptions, .audioStageAdd, .audioStageIconButton,
+    .playbackErrorCopy, .playbackErrorDismiss
 ) > :is(img, svg) {
     pointer-events: none;
     scale: var(--icon-press-scale, none);
@@ -127,8 +135,8 @@ textarea {
 }
 
 :root:not([data-reduce-motion], [data-window-waking]) :where(button):enabled:active {
-    --icon-press-scale: var(--icon-pressed-scale, 0.82);
-    --icon-press-filter: var(--icon-pressed-filter, brightness(86%));
+    --icon-press-scale: 0.82;
+    --icon-press-filter: brightness(86%);
     --icon-press-time: var(--motion-press-down);
 }
 

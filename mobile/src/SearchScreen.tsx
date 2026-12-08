@@ -17,9 +17,10 @@ import { Segmented } from "./shell/Segmented";
 import { Icon } from "./Icons";
 import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
 import { Touchable, type Frame } from "./Touchable";
-import { ReorderRow } from "./reorder";
+import { ROW_HEIGHT, ReorderRow, useReorder } from "./reorder";
 import { colors, fonts, haptic, radius, space, textSize } from "./theme";
 import { LinearGradient } from "expo-linear-gradient";
+import { GestureDetector } from "react-native-gesture-handler";
 
 /** Songs shown before the sections that follow them, when the query is after songs. */
 const LEADING_SONGS = 5;
@@ -59,6 +60,8 @@ export function SearchScreen() {
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const scroll = useAnimatedValue(0);
   const list = useRef<FlatList<Track>>(null);
+  /** How tall the sections after the first few songs stand. */
+  const belowHeight = useRef(0);
   const bar = useScrollFrame();
   const focus = useAnimatedValue(0);
   useEffect(() => { Animated.spring(focus, { toValue: focused ? 1 : 0, damping: 22, stiffness: 260, mass: 0.7, useNativeDriver: true }).start(); }, [focused, focus]);
@@ -91,31 +94,41 @@ export function SearchScreen() {
     const view = sessionView();
     const track = results[index];
     if (!track) return;
-    openSong(index, entries, results, { frame, node: <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} detail={musicProviderName(track.provider)} onPress={noop} onMenu={noop} /> });
+    openSong(index, entries, results, { frame, node: <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} detail={musicProviderName(track.provider)} lifted onPress={noop} onMenu={noop} /> });
   }, [openSong]);
+  // Results can't be reordered, but a held song lifts and sets back down as one in an album does.
+  const reorder = useReorder({
+    list: list as never, data: results, count: results.length, onMove: () => false,
+    // The sections after the first few songs push the songs below them down.
+    rowOffset: index => index * ROW_HEIGHT + (below.length && index > belowAt ? belowHeight.current : 0),
+    renderLifted: index => results[index] ? <TrackRow track={results[index]} index={index} active={nowId === results[index].globalId} playing={playing} detail={musicProviderName(results[index].provider)} lifted onPress={noop} onMenu={noop} /> : null,
+  });
+  const { from, to, controller, ripple, scrollsWith } = reorder;
+  const rowReorder = useMemo(() => ({ from, to, controller, ripple, scrollsWith }), [from, to, controller, ripple, scrollsWith]);
   // The sections in the order the query asks for them: those before the songs sit above the
   // list, those after follow its first few songs (or the header, when there are no songs).
   const sections = query.trim() ? snapshot.order : [];
-  const row = (section: string) => section === "artists" ? !!snapshot.artists.length && <View key="artists" style={styles.bleed}><CardRow title="Artists" size={112} cards={snapshot.artists.slice(0, 12).map(artist => artistCard(artist, push))} /></View>
-    : section === "albums" ? !!snapshot.albums.length && <View key="albums" style={styles.bleed}><CardRow title="Albums" cards={snapshot.albums.slice(0, 16).map(album => albumCard(album, push))} /></View> : null;
+  const row = (section: string) => section === "artists" ? !!snapshot.artists.length && <View key="artists" style={styles.bleed}><CardRow title="Artists" size={112} cards={snapshot.artists.slice(0, 12).map(artist => artistCard(artist, push, run))} /></View>
+    : section === "albums" ? !!snapshot.albums.length && <View key="albums" style={styles.bleed}><CardRow title="Albums" cards={snapshot.albums.slice(0, 16).map(album => albumCard(album, push, run))} /></View> : null;
   const songsAt = results.length ? sections.indexOf("tracks") : sections.length;
   const above = sections.slice(0, songsAt).map(row);
   const below = sections.slice(songsAt + 1).map(row).filter(Boolean);
   const belowAt = Math.min(results.length, LEADING_SONGS) - 1;
   const titleHeight = 58;
+  const listTop = insets.top + titleHeight + 136;
   const withSections = (index: number, song: React.ReactElement) => index !== belowAt || !below.length ? song
-    : <View>{song}{below}{results.length > LEADING_SONGS && <Text style={styles.songsHeading}>More songs</Text>}</View>;
-  return <View style={styles.screen}>
-    <FrontPageScroll as={AnimatedFlatList} list={list} data={results} keyExtractor={track => track.globalId} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+    : <View>{song}<View onLayout={event => { belowHeight.current = event.nativeEvent.layout.height; }}>{below}{results.length > LEADING_SONGS && <Text style={styles.songsHeading}>More songs</Text>}</View></View>;
+  return <GestureDetector gesture={reorder.scroller}><View style={styles.screen} {...reorder.containerProps}>
+    <FrontPageScroll as={AnimatedFlatList} list={list} scrollEnabled={reorder.listProps.scrollEnabled} data={results} keyExtractor={track => track.globalId} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange}
-      scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
-      contentContainerStyle={{ paddingTop: insets.top + titleHeight + 136, paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
+      scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true, listener: reorder.listProps.onScroll })}
+      contentContainerStyle={{ paddingTop: listTop, paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
       extraData={`${nowId}:${playing}`} initialNumToRender={12} maxToRenderPerBatch={8} windowSize={9}
-      renderItem={({ item, index }) => withSections(index, <ReorderRow index={index} onHold={menu}><TrackRow track={item} index={index} active={nowId === item.globalId} playing={nowId === item.globalId && playing} detail={musicProviderName(item.provider)}
+      renderItem={({ item, index }) => withSections(index, <ReorderRow index={index} reorder={rowReorder} drag={false} onHold={menu}><TrackRow track={item} index={index} active={nowId === item.globalId} playing={nowId === item.globalId && playing} detail={musicProviderName(item.provider)}
         onPress={play} onMenu={menu}
         swipes={() => swipes(index, latest.current.entries, latest.current.results)} /></ReorderRow>)}
       onEndReached={() => { if (snapshot.hasMore && !snapshot.isSearching) void session.current?.loadMore(); }} onEndReachedThreshold={0.5}
-      ListHeaderComponent={<View>
+      ListHeaderComponent={<View onLayout={event => reorder.onRowsLayout(listTop + event.nativeEvent.layout.height)}>
         {snapshot.error ? <View style={styles.notice}><Text accessibilityRole="alert" style={styles.error}>{snapshot.error}</Text>{snapshot.canRetry && <Touchable accessibilityRole="button" onPress={() => setAttempt(value => value + 1)} style={styles.retry}><Text style={styles.retryText}>Retry search</Text></Touchable>}</View> : null}
         {above}
         {results.length > 0 && <Text style={styles.songsHeading}>Songs</Text>}
@@ -123,6 +136,7 @@ export function SearchScreen() {
       ListEmptyComponent={!snapshot.isSearching && !snapshot.error ? <Text style={styles.empty}>{query.trim() ? "No results" : "Find songs, artists and albums across your library and services."}</Text> : undefined}
       ListFooterComponent={snapshot.isSearching ? <ActivityIndicator accessibilityLabel="Searching music services" color={colors.muted} style={styles.loading} /> : undefined} />
     <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + titleHeight + 124} bottom={bottomInset} />
+    {reorder.overlay}
     {/* The header floats over the results; scrolling slides the title up behind the field. */}
     <Animated.View style={[styles.header, { paddingTop: insets.top + 28, transform: [{ translateY: scroll.interpolate({ inputRange: [0, titleHeight], outputRange: [0, -titleHeight], extrapolate: "clamp" }) }] }]}>
       <Animated.Text accessibilityRole="header" style={[styles.title, { opacity: scroll.interpolate({ inputRange: [0, titleHeight * 0.7], outputRange: [1, 0], extrapolate: "clamp" }) }]}>Search</Animated.Text>
@@ -144,7 +158,7 @@ export function SearchScreen() {
       {/* Results slide under the header; a short fade softens the edge they meet. */}
       <LinearGradient pointerEvents="none" colors={[colors.base, "transparent"]} style={styles.headerFade} />
     </Animated.View>
-  </View>;
+  </View></GestureDetector>;
 }
 
 const styles = StyleSheet.create({

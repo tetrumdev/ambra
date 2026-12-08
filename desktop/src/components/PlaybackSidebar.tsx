@@ -9,7 +9,7 @@ import { albumForTrack, type BrowseEntity } from "../utils/browse";
 import { formatTotalDuration } from "../utils/totalDuration";
 import { showTrackCredits } from "../utils/trackCredits";
 import {
-  isEntityLink, isKeyboardMenuClick, MENU_WIDTH, SongContextMenu, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
+  isEntityLink, isKeyboardMenuClick, SongContextMenu, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
   pauseTrackAction, trackPlaybackActions,
 } from "../utils/trackMenu";
 import { ArtistLinks } from "./ArtistLinks";
@@ -97,8 +97,8 @@ const VIRTUALIZE_AFTER_ROWS = 120;
 
 type SidebarEntry = { id: string; track: Track; queueId?: QueueId; historyId?: string; current?: boolean };
 type SidebarMenu =
-  | { kind: "playback" | "collection" | "combined"; id: string; anchor: HTMLElement; x: number; y: number; flipY: number; keyboard: boolean; extendSelection?: boolean }
-  | { kind: "selection"; anchor: HTMLButtonElement; x: number; y: number; flipY: number };
+  | { kind: "playback" | "collection" | "combined"; id: string; anchor: HTMLElement; x: number; y: number; flipY: number; keyboard: boolean; extendSelection?: boolean; alignEnd?: boolean }
+  | { kind: "selection"; anchor: HTMLButtonElement; x: number; y: number; flipY: number; alignEnd: true };
 type RowAction = "play" | "start" | "playback" | "collection" | "combined" | "select";
 type EntryAction = (action: RowAction, event: MouseEvent<HTMLElement>, entry: SidebarEntry) => void;
 
@@ -265,7 +265,7 @@ function SidebarTracks({
     const rect = anchor.getBoundingClientRect();
     const keyboard = isKeyboardMenuClick(event);
     setMenu(action === "collection"
-      ? { kind: action, id: entry.id, anchor, x: rect.right - MENU_WIDTH - 4, y: rect.bottom + 4, flipY: rect.top - 4, keyboard }
+      ? { kind: action, id: entry.id, anchor, x: rect.right - 4, y: rect.bottom + 4, flipY: rect.top - 4, keyboard, alignEnd: true }
       : { kind: action, id: entry.id, anchor, x: keyboard ? rect.left : event.clientX,
         // Just below the pointer, so it doesn't open already hovering the first action.
         y: keyboard ? rect.bottom : event.clientY + 2,
@@ -285,11 +285,16 @@ function SidebarTracks({
       : null;
     setHistoryOpen(open);
   }
+  const historyWasOpen = useRef(historyOpen);
   useLayoutEffect(() => {
     const before = nowPlayingTopBeforeOpen.current;
     nowPlayingTopBeforeOpen.current = null;
+    const closed = historyWasOpen.current && !historyOpen;
+    historyWasOpen.current = historyOpen;
     const panel = scroller.current;
     const anchor = nowPlayingRef.current;
+    // Folding goes back to now playing, which then sits right under the folded bar.
+    if (closed && panel) panel.scrollTo({ top: 0, behavior: "instant" });
     if (before === null || !panel || !anchor) return;
     const grown = anchor.getBoundingClientRect().top - panel.getBoundingClientRect().top - before;
     const shift = Math.min(grown, Math.max(0, panel.clientHeight / 2 - before));
@@ -308,13 +313,13 @@ function SidebarTracks({
   return (
     <>
       {menu?.kind === "playback" && menuEntry && menuAvailable && (menuEntry.queueId !== undefined || menuEntry.historyId !== undefined
-        ? <TrackCollectionMenu trackId={menuEntry.track.globalId} xPos={menu.x} yPos={menu.y} flipY={menu.flipY} onClose={closeMenu}
-            fitContent downloads={false} actions={queueActions(menuEntry).filter(action => action.id !== "remove")} />
+        ? <TrackCollectionMenu trackId={menuEntry.track.globalId} xPos={menu.x} yPos={menu.y} flipY={menu.flipY} alignEnd={menu.alignEnd} onClose={closeMenu}
+            downloads={false} actions={queueActions(menuEntry).filter(action => action.id !== "remove")} />
         : <TrackPlaybackMenu trackId={menuEntry.track.globalId} xPos={menu.x} yPos={menu.y} onClose={() => setMenu(null)}
             openedWithKeyboard={menu.keyboard} playStandalone={() => recentAction("standalone")}
             playNext={() => recentAction("next")} addToQueue={() => recentAction("queue")} />)}
       {(menu?.kind === "collection" || menu?.kind === "combined") && menuEntry && menuCanOpen && <TrackCollectionMenu trackId={menuEntry.track.globalId}
-        xPos={menu.x} yPos={menu.y} flipY={menu.flipY} onClose={closeMenu}
+        xPos={menu.x} yPos={menu.y} flipY={menu.flipY} alignEnd={menu.alignEnd} onClose={closeMenu}
         playlistOptions={menuAvailable ? playlistOptions : undefined}
         actions={menuAvailable ? [
           ...(menu.kind === "combined" ? combinedPlaybackActions(menuEntry) : queueActions(menuEntry).filter(action => action.id === "remove")),
@@ -333,7 +338,7 @@ function SidebarTracks({
       />}
       {menu?.kind === "selection" && selected.length > 0 && <TrackCollectionMenu trackId="" actions={[]}
         tracks={[...new Map(selected.map(({ track }) => [track.globalId, track])).values()]}
-        startWithPlaylistPicker playlistOptions={playlistOptions} xPos={menu.x} yPos={menu.y} flipY={menu.flipY} onClose={closeMenu} />}
+        startWithPlaylistPicker playlistOptions={playlistOptions} xPos={menu.x} yPos={menu.y} flipY={menu.flipY} alignEnd={menu.alignEnd} onClose={closeMenu} />}
 
       {selection.isSelecting && <div className="selectionActionMenu playbackSidebarSelection uiMenu" role="group" aria-label="Selected songs">
         <button type="button" className="selectionRemoveAction" disabled={!selected.some(entry => entry.queueId !== undefined || entry.historyId !== undefined)}
@@ -341,13 +346,14 @@ function SidebarTracks({
         <button type="button" disabled={!selected.length} onClick={event => {
           const anchor = event.currentTarget;
           const rect = anchor.getBoundingClientRect();
-          setMenu({ kind: "selection", anchor, x: Math.max(8, rect.right - MENU_WIDTH - 4), y: rect.bottom + 4, flipY: rect.top - 4 });
+          setMenu({ kind: "selection", anchor, x: rect.right - 4, y: rect.bottom + 4, flipY: rect.top - 4, alignEnd: true });
         }}>Add to Playlist</button>
         <button type="button" onClick={selection.clear}>Cancel</button>
       </div>}
 
       <div className="playbackSidebarScroll" ref={scroller} data-selecting={selection.isSelecting || undefined}>
-        <>
+        {/* Bounds the played bar's stickiness: it scrolls away with now playing. */}
+        <div className="playbackSidebarPlayed">
           {history.length > 0 && <div className="playbackSidebarHeading playbackSidebarHistoryBar uiSectionLabel">
             <button type="button" className="playbackSidebarHistoryToggle" aria-expanded={historyOpen}
               aria-controls="playbackSidebarHistory" onClick={toggleHistory}>
@@ -369,22 +375,22 @@ function SidebarTracks({
                 </div>
               : <p className="playbackSidebarMessage uiMessage">Nothing is playing.</p>}
           </section>
+        </div>
 
-          <section className="playbackSidebarSection" aria-labelledby="playbackSidebarUpNext">
-            <div className="playbackSidebarHeading uiSectionLabel">
-              <h2 id="playbackSidebarUpNext">Up Next</h2>
-              {upcoming.length > 0 && <>
-                <span className="playbackSidebarMeta">
-                  {upcoming.length.toLocaleString()} {upcoming.length === 1 ? "song" : "songs"} · {formatTotalDuration(upcomingDuration)}
-                </span>
-                <button type="button" className="playbackSidebarTextButton" onClick={() => removeEntries(upcoming)}>Clear</button>
-              </>}
-            </div>
-            {upcoming.length > 0
-              ? <SidebarRows label="Upcoming songs" entries={upcoming} onPointerDown={onPointerDown} {...rowProps} />
-              : <p className="playbackSidebarMessage uiMessage">Nothing up next.</p>}
-          </section>
-        </>
+        <section className="playbackSidebarSection" aria-labelledby="playbackSidebarUpNext">
+          <div className="playbackSidebarHeading uiSectionLabel">
+            <h2 id="playbackSidebarUpNext">Up Next</h2>
+            {upcoming.length > 0 && <>
+              <span className="playbackSidebarMeta">
+                {upcoming.length.toLocaleString()} {upcoming.length === 1 ? "song" : "songs"} · {formatTotalDuration(upcomingDuration)}
+              </span>
+              <button type="button" className="playbackSidebarTextButton" onClick={() => removeEntries(upcoming)}>Clear</button>
+            </>}
+          </div>
+          {upcoming.length > 0
+            ? <SidebarRows label="Upcoming songs" entries={upcoming} onPointerDown={onPointerDown} {...rowProps} />
+            : <p className="playbackSidebarMessage uiMessage">Nothing up next.</p>}
+        </section>
       </div>
     </>
   );
