@@ -61,6 +61,7 @@ See them in full size later in the MD [here](#screenshots)
   - [x] Spotify
 - [ ] Visualizer
 - [ ] Classical Mode
+- [ ] Info about the music
 - [ ] Add additional streaming and downloading support
   - [ ] Youtube Music
   - [ ] Jellyfin
