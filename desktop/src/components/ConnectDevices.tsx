@@ -1,17 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   connectStatus, followConnectStatus, mergeConnectDevices, scanSpotifyReceivers, sendConnectCommand,
   type ConnectCommand, type ConnectProvider, type ConnectStatus, type LanReceiver, type RepeatMode,
 } from "../api/connect";
+import { IconButton } from "../design-system/IconButton";
 
 const REFRESH_MS = 1000;
+
+function formatPosition(milliseconds: number) {
+  const seconds = Math.floor(milliseconds / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
 
 export function ConnectDevices({ provider, connected, active = true }: {
   provider: ConnectProvider;
   connected: boolean;
   active?: boolean;
 }) {
-  if (!connected) return <p className="audioControlsNote">Connect to Ambra Server to use Spotify Connect.</p>;
+  if (!connected) return <p className="uiMessage connectMessage">Connect to Ambra Server to use Spotify Connect.</p>;
   return <DeviceControls key={provider} provider={provider} active={active} />;
 }
 
@@ -134,10 +140,10 @@ function DeviceControls({ provider, active }: { provider: ConnectProvider; activ
     send({ type: "seek", positionMs: Number(input.value) });
   };
 
-  if (statusError) return <p className="audioControlsError" role="alert">{statusError}</p>;
-  if (!status) return <p className="audioControlsNote" role="status">Loading Spotify Connect…</p>;
-  if (status.state === "signedOut") return <p className="audioControlsNote">Sign in to Spotify in Settings → Services.</p>;
-  if (status.state === "connecting") return <p className="audioControlsNote" role="status">{status.error ?? "Connecting to Spotify…"}</p>;
+  if (statusError) return <p className="uiMessage connectMessage" role="alert">{statusError}</p>;
+  if (!status) return <p className="uiMessage connectMessage" role="status">Loading Spotify Connect…</p>;
+  if (status.state === "signedOut") return <p className="uiMessage connectMessage">Sign in to Spotify in Settings → Services.</p>;
+  if (status.state === "connecting") return <p className="uiMessage connectMessage" role="status">{status.error ?? "Connecting to Spotify…"}</p>;
 
   const error = commandError ?? status.error;
   const playback = status.playback;
@@ -145,8 +151,13 @@ function DeviceControls({ provider, active }: { provider: ConnectProvider; activ
   const controls = status.controls;
   const blocked = (action: string) => !!pending || !!controls?.disallowed.includes(action);
   const progress = playback?.playing && !playback.buffering ? Math.max(0, clock - sampledAt.current) : 0;
+  const position = playback ? Math.min(playback.durationMs, seekPreview ?? playback.positionMs + progress) : 0;
+  const volume = controls?.supportsVolume && controls.volumePercent !== null ? volumePreview ?? controls.volumePercent : null;
+  const pause = playback?.playing || playback?.buffering;
   return <>
     <div className="audioDeviceList" role="group" aria-label="Spotify Connect devices">
+      <span className="uiSectionLabel connectHeading">Devices</span>
+      {devices.length === 0 && <p className="uiMessage connectMessage">No Spotify devices found.</p>}
       {devices.map(device => {
         const sharesName = device.local && devices.some(other =>
           other.id !== device.id && other.name.trim().toLowerCase() === device.name.trim().toLowerCase());
@@ -154,95 +165,104 @@ function DeviceControls({ provider, active }: { provider: ConnectProvider; activ
         return <button
           key={device.id}
           type="button"
-          className="uiMenuOption"
+          className="uiMenuOption connectDevice"
           aria-current={device.id === status.activeDeviceId ? "true" : undefined}
           disabled={!!pending || !device.canTransfer}
           onClick={() => send({ type: "transfer", deviceId: device.id })}
         >
-          <span className="uiMenuCheck" aria-hidden="true" />
           <span className="audioDeviceName"
             data-tooltip={device.restricted && !device.canTransfer ? "Spotify restricts control of this device" : label}
             data-tooltip-overflow={device.restricted && !device.canTransfer ? undefined : ""}>{label}</span>
+          <span className="uiMenuCheck" aria-hidden="true" />
         </button>;
       })}
     </div>
     {status.webAuthorizationRequired &&
-      <p className="audioControlsNote">To find more account devices, authorize Spotify Web API access on Ambra Server.</p>}
+      <p className="uiMessage connectMessage">To find more account devices, authorize Spotify Web API access on Ambra Server.</p>}
     {devices.some(device => device.requiresActivation && !device.canTransfer) &&
-      <p className="audioControlsNote">Start Spotify on an unavailable device to enable transfers.</p>}
-    {pending?.type === "transfer" && <p className="audioControlsNote" role="status">{
+      <p className="uiMessage connectMessage">Start Spotify on an unavailable device to enable transfers.</p>}
+    {pending?.type === "transfer" && <p className="uiMessage connectMessage" role="status">{
       devices.find(device => device.id === pending.deviceId)?.requiresActivation
         ? "Connecting to Spotify receiver…"
         : "Transferring playback…"
     }</p>}
-    {!playback && !pending && <p className="audioControlsNote">Start a Spotify track to transfer playback.</p>}
-    {(playback || status.activeDeviceId) && <div className="connectPlayback">
-      {playback && <span className="audioDeviceName" data-tooltip={playback.title} data-tooltip-overflow="">{playback.title}</span>}
-      {playback && playback.durationMs > 0 && <input
-        aria-label="Spotify playback position"
-        className="volumeSlider"
-        type="range"
-        min={0}
-        max={playback.durationMs}
-        step={1000}
-        value={Math.min(playback.durationMs, seekPreview ?? playback.positionMs + progress)}
-        disabled={blocked("seeking") || playback.buffering}
-        onChange={event => setSeekPreview(Number(event.currentTarget.value))}
-        onPointerUp={event => seek(event.currentTarget)}
-        onKeyUp={event => seek(event.currentTarget)}
-        onBlur={event => seek(event.currentTarget)}
-        onPointerCancel={() => setSeekPreview(undefined)}
-      />}
+    {!playback && !pending && <p className="uiMessage connectMessage">Start a Spotify track to transfer playback.</p>}
+    {error && <p className="uiMessage connectMessage" role="alert">{error}</p>}
+    {(playback || status.activeDeviceId) && <div className="connectPlayback" role="group" aria-label="Spotify playback">
+      {playback && <span className="audioDeviceName connectTrack" data-tooltip={playback.title} data-tooltip-overflow="">{playback.title}</span>}
+      {playback && playback.durationMs > 0 && <div>
+        <input
+          aria-label="Spotify playback position"
+          aria-valuetext={formatPosition(position)}
+          className="volumeSlider"
+          type="range"
+          min={0}
+          max={playback.durationMs}
+          step={1000}
+          value={position}
+          style={{ "--volume": `${position / playback.durationMs * 100}%` } as CSSProperties}
+          disabled={blocked("seeking") || playback.buffering}
+          onChange={event => setSeekPreview(Number(event.currentTarget.value))}
+          onPointerUp={event => seek(event.currentTarget)}
+          onKeyUp={event => seek(event.currentTarget)}
+          onBlur={event => seek(event.currentTarget)}
+          onPointerCancel={() => setSeekPreview(undefined)}
+        />
+        <div className="connectTimes" aria-hidden="true">
+          <span>{formatPosition(position)}</span>
+          <span>{formatPosition(playback.durationMs)}</span>
+        </div>
+      </div>}
       <div className="connectTransport">
-        <button type="button" className="audioStageIconButton" aria-label="Previous Spotify track" disabled={blocked("skipping_prev")} onClick={() => send({ type: "previous" })}>
-          <img src="/back.svg" alt="" />
-        </button>
-        <button type="button" className="audioStageIconButton" aria-label={playback?.playing || playback?.buffering ? "Pause Spotify" : "Play Spotify"} disabled={blocked(playback?.playing || playback?.buffering ? "pausing" : "resuming")}
-          onClick={() => send({ type: playback?.playing || playback?.buffering ? "pause" : "play" })}>
-          <img src={playback?.playing || playback?.buffering ? "/pause.svg" : "/play.svg"} alt="" />
-        </button>
-        <button type="button" className="audioStageIconButton" aria-label="Next Spotify track" disabled={blocked("skipping_next")} onClick={() => send({ type: "next" })}>
-          <img src="/skip.svg" alt="" />
-        </button>
+        <IconButton icon="/back.svg" label="Previous Spotify track"
+          disabled={blocked("skipping_prev")} onClick={() => send({ type: "previous" })} />
+        <IconButton icon={pause ? "/pause.svg" : "/play.svg"} label={pause ? "Pause Spotify" : "Play Spotify"}
+          className="connectPlayButton" disabled={blocked(pause ? "pausing" : "resuming")}
+          onClick={() => send({ type: pause ? "pause" : "play" })} />
+        <IconButton icon="/skip.svg" label="Next Spotify track"
+          disabled={blocked("skipping_next")} onClick={() => send({ type: "next" })} />
       </div>
-    </div>}
-    {status.activeDeviceId && controls && <div className="connectPlayback">
-      {controls.supportsVolume && controls.volumePercent !== null &&
-        <input aria-label="Spotify volume" className="volumeSlider" type="range" min={0} max={100}
-          value={volumePreview ?? controls.volumePercent} disabled={!!pending}
+      {status.activeDeviceId && volume !== null && <div className="connectVolume">
+        <img src={volume === 0 ? "/volume-muted.svg" : "/volume-high.svg"} alt="" />
+        <input aria-label="Spotify volume" aria-valuetext={`${volume}%`} className="volumeSlider"
+          type="range" min={0} max={100} value={volume} disabled={!!pending}
+          style={{ "--volume": `${volume}%` } as CSSProperties}
           onChange={event => setVolumePreview(Number(event.currentTarget.value))}
           onPointerUp={event => commitVolume(event.currentTarget)}
           onKeyUp={event => commitVolume(event.currentTarget)}
           onBlur={event => commitVolume(event.currentTarget)}
-          onPointerCancel={() => setVolumePreview(undefined)} />}
-      <div className="connectOptions">
-        {controls.shuffle !== null && <button type="button" className="uiMenuOption" aria-pressed={controls.shuffle}
+          onPointerCancel={() => setVolumePreview(undefined)} />
+        <span aria-hidden="true">{volume}%</span>
+      </div>}
+    </div>}
+    {status.activeDeviceId && controls && <div className="connectSettings">
+      {(controls.shuffle !== null || controls.repeat !== null) && <div className="connectOptions">
+        {controls.shuffle !== null && <button type="button" className="uiButton" aria-pressed={controls.shuffle}
           disabled={blocked("toggling_shuffle")} onClick={() => send({ type: "shuffle", enabled: !controls.shuffle })}>
           Shuffle
         </button>}
-        {controls.repeat !== null && <label>
-          Repeat{" "}
-          <select aria-label="Spotify repeat mode" value={controls.repeat} disabled={!!pending}
+        {controls.repeat !== null && <label className="connectRepeat">
+          Repeat
+          <select className="uiField" aria-label="Spotify repeat mode" value={controls.repeat} disabled={!!pending}
             onChange={event => send({ type: "repeat", mode: event.currentTarget.value as RepeatMode })}>
             <option value="off">Off</option>
             <option value="context" disabled={blocked("toggling_repeat_context")}>All</option>
             <option value="track" disabled={blocked("toggling_repeat_track")}>Track</option>
           </select>
         </label>}
-      </div>
+      </div>}
       <form className="connectQueue" onSubmit={event => {
         event.preventDefault();
         if (queueUri.trim()) send({ type: "queue", uri: queueUri.trim() });
       }}>
-        <input aria-label="Spotify track or episode URI" placeholder="Spotify track or episode URI"
+        <input className="uiField" aria-label="Spotify track or episode URI" placeholder="Spotify track or episode URI"
           value={queueUri} onChange={event => setQueueUri(event.currentTarget.value)} />
-        <div className="connectOptions">
-          <button type="submit" className="uiMenuOption" disabled={blocked("adding_to_queue") || !queueUri.trim()}>Add to queue</button>
-          <button type="button" className="uiMenuOption" disabled={!!pending || !queueUri.trim()}
+        <div className="connectQueueActions">
+          <button type="submit" className="uiButton" disabled={blocked("adding_to_queue") || !queueUri.trim()}>Add to queue</button>
+          <button type="button" className="uiButton" disabled={!!pending || !queueUri.trim()}
             onClick={() => send({ type: "start", uri: queueUri.trim() })}>Play on Spotify</button>
         </div>
       </form>
     </div>}
-    {error && <p className="audioControlsError" role="alert">{error}</p>}
   </>;
 }

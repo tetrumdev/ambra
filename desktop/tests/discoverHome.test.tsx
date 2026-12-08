@@ -226,6 +226,11 @@ test("Home song cards open the album and reveal the exact track, and each artist
     }
 
     await click(container.querySelector<HTMLButtonElement>('.sidebarPlaylistName[data-tooltip="Discovery playlist"]')!);
+    await click(container.querySelector<HTMLButtonElement>(".playlistView .albumName button")!);
+    expect(container.querySelector(".albumView h1")?.textContent).toBe(song.album!.title);
+    expect(container.querySelector(`.albumView [data-track-id="${song.id}"]`)).not.toBeNull();
+    expect(container.querySelector(".albumView [data-revealed]")).toBeNull();
+    await back();
     await click(container.querySelector<HTMLButtonElement>(".playlistView .trackTitleText button")!);
     expect(container.querySelector(".albumView [data-revealed='true']")?.getAttribute("data-track-id")).toBe(song.id);
     await click(container.querySelector<HTMLButtonElement>(`.albumView [data-track-id="${other.id}"] .trackTitleText button`)!);

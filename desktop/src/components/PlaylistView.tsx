@@ -115,6 +115,7 @@ export function PlaylistView({
       {...props}
       tracks={shownIds ? tracks.filter(track => shownIds.has(track.globalId)) : tracks}
       title={playlist.name}
+      linkTrackTitles
       showProviderIcon
       showRank
       removalLabel="Remove from Playlist"

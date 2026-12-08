@@ -812,7 +812,7 @@ export function ExtraCtrls({
                   active={audioPanel === "spotify"}
                 />
                 {connected && (!shared || coreSession() !== MAIN_SESSION) && (
-                  <p className="audioControlsNote">Ambra plays Spotify Connect through the main shared session.</p>
+                  <p className="uiMessage connectMessage">Ambra plays Spotify Connect through the main shared session.</p>
                 )}
               </>
             }

@@ -116,6 +116,7 @@ test("the volume menu restores the chosen tab after closing and after the player
     await clickVolume();
     await clickVolume();
     expect(selected()).toBe("Spotify Connect");
+    expect(document.activeElement?.textContent).toBe("Spotify Connect");
 
     await act(async () => root!.unmount());
     host.remove();

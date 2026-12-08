@@ -524,15 +524,15 @@
 }
 
 .audioPanelStack {
-    position: relative;
-    display: flex;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     min-height: 0;
     overflow: hidden;
 }
 
 .audioPanelContent {
+    grid-area: 1 / 1;
     display: flex;
-    flex: 1;
     flex-direction: column;
     gap: var(--space-1);
     min-width: 0;
@@ -550,12 +550,14 @@
 }
 
 .audioPanelSpotify {
-    /* Let the Ambra panel size the shell. Longer Spotify lists scroll inside it. */
-    position: absolute;
-    inset: 0;
+    gap: var(--space-2);
+    padding: var(--space-1);
+    scroll-padding-block: var(--space-2);
 }
 
 .audioPanelContent[inert] {
+    /* Keep both panels available for the transition, with only the visible panel sizing the menu. */
+    contain: size;
     opacity: 0;
     translate: -6px 0;
     visibility: hidden;
@@ -575,42 +577,163 @@
     }
 }
 
+.connectHeading {
+    padding-inline: var(--space-2);
+    margin-bottom: var(--space-1);
+}
+
+.connectDevice {
+    grid-template-columns: minmax(0, 1fr) var(--icon-sm);
+    min-height: var(--space-8);
+    height: auto;
+    padding-inline: var(--space-2);
+}
+
+.connectDevice[aria-current="true"] {
+    color: var(--ink);
+    background: var(--surface-selection);
+    font-weight: var(--weight-semibold);
+}
+
+.connectMessage {
+    margin: 0;
+    padding-inline: var(--space-2);
+    font-size: var(--text-caption);
+}
+
+.connectMessage[role="alert"] {
+    padding-block: var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--error-surface);
+}
+
 .connectPlayback {
     display: grid;
     gap: var(--space-1);
-    padding: var(--space-2) 8px 0;
-    border-top: 1px solid var(--border-subtle);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--surface-hover);
+}
+
+.connectTrack {
     font-size: var(--text-control);
+    font-weight: var(--weight-semibold);
 }
 
 .connectPlayback .volumeSlider {
-    width: 100%;
+    display: block;
+    margin: 0;
+    border-radius: var(--radius-sm);
+}
+
+.connectTimes,
+.connectVolume {
+    color: var(--ink-muted);
+    font-size: var(--text-caption);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.25;
+}
+
+.connectTimes {
+    display: flex;
+    justify-content: space-between;
 }
 
 .connectTransport {
     display: flex;
+    align-items: center;
     justify-content: center;
+    gap: var(--space-3);
+}
+
+.connectTransport .uiIconButton {
+    width: var(--space-8);
+    height: var(--space-8);
+}
+
+.connectTransport .uiIconButton:disabled {
+    opacity: var(--disabled-opacity);
+}
+
+.connectTransport .connectPlayButton {
+    background: var(--ink);
+    opacity: 1;
+}
+
+.connectPlayButton:hover:not(:disabled) {
+    background: var(--action-hover);
+}
+
+.connectPlayButton img {
+    filter: invert(calc(1 - var(--icon-invert))) var(--icon-press-filter, );
+}
+
+.connectPlayButton:focus {
+    outline-color: var(--focus-edge);
+    outline-offset: -4px;
+}
+
+.connectVolume {
+    display: grid;
+    grid-template-columns: var(--icon-sm) minmax(0, 1fr) 4ch;
+    align-items: center;
     gap: var(--space-2);
+    padding-top: var(--space-1);
+    border-top: var(--border-width) solid var(--border-subtle);
+}
+
+.connectVolume img {
+    width: 100%;
+    height: var(--icon-sm);
+    object-fit: contain;
+    object-position: left center;
+}
+
+.connectVolume span {
+    text-align: right;
+}
+
+.connectSettings {
+    display: grid;
+    gap: var(--space-3);
+    padding-top: var(--space-1);
 }
 
 .connectOptions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-1) var(--space-2);
+    justify-content: space-between;
+    gap: var(--space-2);
 }
 
-.connectOptions .uiMenuOption {
-    width: auto;
+.connectOptions .uiButton[aria-pressed="true"] {
+    border-color: var(--border-hover);
+    background: var(--surface-selection);
+}
+
+.connectRepeat {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-inline-start: auto;
+    color: var(--ink-secondary);
+    font-size: var(--text-control);
 }
 
 .connectQueue {
     display: grid;
-    gap: var(--space-1);
-    margin-bottom: var(--space-1);
+    gap: var(--space-2);
+    padding-top: var(--space-3);
+    border-top: var(--border-width) solid var(--border-subtle);
 }
 
-.connectQueue input {
-    min-width: 0;
-    width: 100%;
+.connectQueueActions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+}
+
+.connectQueueActions .uiButton {
+    padding: var(--space-1);
 }
