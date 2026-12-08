@@ -62,7 +62,7 @@ So the Spotify hypothesis holds: Spotify has no artist or album search here; its
 
 ### Fixtures
 
-Recorded from the signed-in development server (TIDAL, Qobuz, Spotify) on 2026-11-27, not synthesized. `bun run search:bench record` stored, per query, each service's first catalog page and first track page (cold, with the measured latency), then replayed both apps under every latency profile against the live server, recording each further request (spelling retries, completion lookups, album tracks, TIDAL playback lookups) once. Later changes that asked for something new were filled the same way (`--fill`); nothing already recorded was ever re-recorded, so every run reads the same answers. 214 gzipped JSON files, 6.5 MB, in `bench/fixtures/`.
+The published results used 214 gzipped JSON files recorded from the signed-in development server (TIDAL, Qobuz, Spotify) on 2026-11-27. Each query recorded the first catalog and track pages with cold latencies, then replayed both apps under every profile to record additional requests. Later requests were filled with `--fill`, preserving earlier answers. The recordings contain provider catalog responses and are kept in the ignored `bench/fixtures/` directory for local replay.
 
 Bodies are the server's own responses minus `copyright`; any `token`, `access_token`, signature or expiry parameter would be replaced by `REDACTED` (none occurred). A scan for tokens, bearer headers, user IDs and e-mail addresses found nothing. No account identifiers are stored.
 
@@ -538,7 +538,7 @@ bun run search:bench --split=dev --platforms=desktop --profiles=typical --compar
 bun run search:report
 # Three runs, written to bench/baseline.json:
 bun run search:bench --baseline
-# Record fixtures again, or fill requests nobody recorded, from a signed-in server:
+# Record locally or fill missing requests using catalog data you have permission to retain:
 AMBRA_BENCH_SERVER=http://127.0.0.1:38147 bun run search:bench record
 AMBRA_BENCH_SERVER=http://127.0.0.1:38147 bun run search:bench --fill
 # Live timings (20 queries, cold then warm):
