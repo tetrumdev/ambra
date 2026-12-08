@@ -7,7 +7,7 @@ import { useAudioSettings } from "../hooks/AudioSettingsContext";
 import { automaticUpdateChecks, checkForUpdate, installUpdate, setAutomaticUpdateChecks, updatesSupported, useAppUpdate } from "../hooks/useAppUpdate";
 import { enabledOutputsFirst, MAX_OUTPUT_LATENCY_MS, MAX_TARGET_LUFS, MIN_TARGET_LUFS, type AudioSettings, type DspPreset, type NormalizationMode, type OutputSettings } from "../utils/audioSettings";
 import { ANIMATION_FPS_OPTIONS } from "../utils/frameRate";
-import { MAX_LYRICS_OFFSET_MS, type AppPreferences, type Theme } from "../utils/preferences";
+import { MAX_LYRICS_OFFSET_MS, type AppPreferences, type ServerTab, type Theme } from "../utils/preferences";
 import { setVocalTiming, vocalTimingStatus, type StreamingProvider, type VocalTimingStatus } from "../api/server";
 import { musicProviderName } from "../utils/musicProviderName";
 import type { SettingsTab } from "./SettingsSidebar";
@@ -17,6 +17,7 @@ import { Dropdown } from "../design-system/Dropdown";
 import { LocalSettings } from "./settings/LocalSettings";
 import { Segmented, SettingRow, Toggle } from "./settings/SettingsControls";
 import "./SettingsView.css";
+import { LocalServerSettings, useLocalServer } from "./settings/LocalServerSettings";
 import { ServerSettings } from "./settings/ServerSettings";
 import { KeyboardSettings } from "./settings/KeyboardSettings";
 import { invokeOn, useEndpoints, type RemoteEndpoint } from "../utils/playbackTarget";
@@ -95,6 +96,8 @@ type SettingsPreferences = Pick<AppPreferences["ui"],
 type SettingsViewProps = {
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
+  serverTab: ServerTab;
+  onServerTabChange: (tab: ServerTab) => void;
   preferences: SettingsPreferences;
   onPreferencesChange: (patch: Partial<SettingsPreferences>) => void;
   onServicePlaylistVisibilityChange: (provider: StreamingProvider, visible: boolean) => void;
@@ -107,7 +110,7 @@ const DESKTOP_ONLY = "Desktop app only";
 const ANIMATION_LEVELS = ["Reduced", "Simplified", "Default"];
 
 export function SettingsView({
-  tab, onTabChange: setTab, preferences, onPreferencesChange, onServicePlaylistVisibilityChange,
+  tab, onTabChange: setTab, serverTab, onServerTabChange, preferences, onPreferencesChange, onServicePlaylistVisibilityChange,
   onRescanLocalMusic, onServiceConnected, registerScrollElement,
 }: SettingsViewProps) {
   const {
@@ -116,8 +119,12 @@ export function SettingsView({
   } = preferences;
   const animationLevel = reduceMotion ? 0 : simplifiedAnimations ? 1 : 2;
   const audio = useAudioSettings()!;
+  const { connected, sharedPlayback } = useClientConnection();
   // Following a server, the target loudness is the playing stage's.
-  const { activeStage, save: saveStages } = useStages(useClientConnection().sharedPlayback);
+  const { activeStage, save: saveStages } = useStages(sharedPlayback);
+  const visibleServerTab = connected ? serverTab : "connection";
+  const connectionActive = tab === "server" && visibleServerTab === "connection";
+  const localSetup = useLocalServer(connectionActive && !connected);
   const targetLufs = activeStage?.targetLufs ?? audio.settings.normalizationTargetLufs;
   const [presetId, setPresetId] = useState<string | null>(null);
   const setNormalization = (normalization: NormalizationMode) => void audio.update(current => ({ ...current, normalization }));
@@ -281,13 +288,22 @@ export function SettingsView({
       <DspPanel active={tab === "dsp"} presetId={presetId} onPresetChange={setPresetId} />
     </section>
 
-    <section id="settings-panel-services" role="region" aria-labelledby="settings-tab-services" hidden={tab !== "services"}>
-      <ServiceSettings active={tab === "services"} onServiceConnected={onServiceConnected} />
-      <PreferredServiceSetting />
-    </section>
-
     <section id="settings-panel-server" role="region" aria-labelledby="settings-tab-server" hidden={tab !== "server"}>
-      <ServerSettings active={tab === "server"} />
+      <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Server</h1></header>
+      <div className="settingsServerPanel" id="settings-server-panel-connection" role="region"
+        aria-label="Connection" hidden={visibleServerTab !== "connection"}>
+        <ServerSettings active={connectionActive} onManage={connected ? () => {
+          onServerTabChange("settings");
+          document.getElementById("settings-tab-server")?.focus();
+        } : undefined}>
+          {!connected && <LocalServerSettings active={connectionActive} local={localSetup} onConnected={onServiceConnected} connectionOnly />}
+        </ServerSettings>
+      </div>
+      {connected && <div className="settingsServerPanel" id="settings-server-panel-settings" role="region"
+        aria-label="Server settings" hidden={visibleServerTab !== "settings"}>
+        <ServiceSettings active={tab === "server" && visibleServerTab === "settings"} onServiceConnected={onServiceConnected} />
+        <PreferredServiceSetting />
+      </div>}
     </section>
 
     <section id="settings-panel-local" role="region" aria-labelledby="settings-tab-local" hidden={tab !== "local"}>

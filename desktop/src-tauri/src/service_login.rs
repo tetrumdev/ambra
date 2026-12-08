@@ -246,7 +246,7 @@ pub async fn open_service_login(
     result
 }
 
-/// Tidal's registered HTTPS callback belongs to Tidal, so it cannot reach a loopback listener.
+/// Accept a pasted callback if the browser could not complete the active sign-in.
 #[tauri::command]
 pub async fn submit_service_login(
     window: WebviewWindow,
@@ -263,7 +263,7 @@ pub async fn submit_service_login(
     let attempt = attempts
         .get(&key)
         .ok_or("This sign-in is no longer active")?;
-    if attempt.redirect.scheme() != "https" || !callback_matches(&attempt.redirect, &callback) {
+    if !callback_matches(&attempt.redirect, &callback) {
         return Err("This URL is not the expected service callback".into());
     }
     let attempt = attempts.remove(&key).unwrap();

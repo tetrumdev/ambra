@@ -558,16 +558,20 @@ fn config_view(network: &Network) -> ConfigView {
         .read()
         .map(|config| config.clone())
         .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
+    let listening = network
+        .listening
+        .read()
+        .ok()
+        .and_then(|address| *address);
+    view_config(config, listening)
+}
+
+fn view_config(config: ServerConfig, listening: Option<SocketAddr>) -> ConfigView {
     ConfigView {
         id: config.id,
         name: config.name,
         bind: config.bind,
-        listening: network
-            .listening
-            .read()
-            .ok()
-            .and_then(|address| *address)
-            .map(|address| address.to_string()),
+        listening: listening.map(|address| address.to_string()),
         discovery: config.discovery,
         p2p: config.p2p,
         pwnat: config.pwnat,
@@ -579,13 +583,25 @@ fn config_view(network: &Network) -> ConfigView {
     }
 }
 
+pub(crate) fn offline_config(change: Option<ConfigChange>) -> Result<String, String> {
+    // A stopped server can be configured before the first start. Holding the same
+    // lock as the server prevents this write from racing with startup or shutdown.
+    let _lock = crate::server_process::lock().map_err(|error| error.to_string())?;
+    let mut config = ServerConfig::load_for_management()?;
+    if let Some(change) = change {
+        change.apply(&mut config)?;
+        config.save()?;
+    }
+    serde_json::to_string(&view_config(config, None)).map_err(|error| error.to_string())
+}
+
 async fn show_config(State(network): State<SharedNetwork>) -> Json<ConfigView> {
     Json(config_view(&network))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ConfigChange {
+pub(crate) struct ConfigChange {
     name: Option<String>,
     bind: Option<String>,
     discovery: Option<bool>,
@@ -607,11 +623,9 @@ fn endpoint_change<'de, D: serde::Deserializer<'de>>(
     Option::<SocketAddr>::deserialize(deserializer).map(Some)
 }
 
-async fn change_config(
-    State(network): State<SharedNetwork>,
-    Json(change): Json<ConfigChange>,
-) -> Response {
-    let result = network.update(|config| {
+impl ConfigChange {
+    fn apply(self, config: &mut ServerConfig) -> Result<(), String> {
+        let change = self;
         if let Some(name) = &change.name {
             crate::server_config::validate_name(name)?;
             config.name = name.trim().to_owned();
@@ -638,7 +652,14 @@ async fn change_config(
             config.discovery = discovery;
         }
         Ok(())
-    });
+    }
+}
+
+async fn change_config(
+    State(network): State<SharedNetwork>,
+    Json(change): Json<ConfigChange>,
+) -> Response {
+    let result = network.update(|config| change.apply(config));
     match result {
         Ok(_) => Json(config_view(&network)).into_response(),
         Err(message) => error(StatusCode::BAD_REQUEST, message),

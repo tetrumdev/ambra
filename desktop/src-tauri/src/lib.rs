@@ -44,7 +44,9 @@ mod playlist_export;
 mod remote_endpoint;
 mod server_install;
 mod server_link;
-mod server_pairing;
+mod server_admin;
+#[path = "../../../shared/server_paths.rs"]
+mod server_paths;
 mod service_login;
 mod spotify_discovery;
 mod window_drag;
@@ -1127,7 +1129,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             spotify_discovery::scan_spotify_receivers,
-            server_pairing::local_pairing,
+            server_admin::local_server_overview,
+            server_admin::local_server_action,
             load_persistent_state,
             save_persistent_state,
             startup_elapsed_ms,

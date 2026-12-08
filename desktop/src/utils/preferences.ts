@@ -14,6 +14,7 @@ export type PlayerView = Extract<AppScreen, "bigscreen" | "lyrics">;
 export type PlaybackBarStyle = "default" | "simple";
 export type LibrarySidebarStyle = "default" | "spotify";
 export type Theme = "dark" | "ambra" | "light";
+export type ServerTab = "connection" | "settings";
 
 export function isPlayerScreen(screen: AppScreen): screen is PlayerView {
   return screen === "bigscreen" || screen === "lyrics";
@@ -29,6 +30,7 @@ type NavigationPreferences = {
   playlistId: string | null;
   section: LibrarySection;
   settingsTab: SettingsTab;
+  serverTab: ServerTab;
   /** The playback sidebar, open or not, separately beside the library and over the player. */
   sidebar: { library: PlaybackSidebarView | null; player: PlaybackSidebarView | null; width: number | null };
   /** The library sidebar's width, once the listener has dragged it. */
@@ -179,8 +181,10 @@ function readNavigation(value: unknown): NavigationPreferences | undefined {
     entity,
     playlistId: typeof value.playlistId === "string" ? value.playlistId : null,
     section: ["artists", "albums", "tracks", "downloaded", "stats"].includes(value.section as string) ? value.section as LibrarySection : "tracks",
-    settingsTab: ["appearance", "lyrics", "outputs", "dsp", "services", "server", "local", "keyboard", "about"].includes(value.settingsTab as string)
-      ? value.settingsTab as SettingsTab : "general",
+    settingsTab: value.settingsTab === "services" ? "server"
+      : ["appearance", "lyrics", "outputs", "dsp", "server", "local", "keyboard", "about"].includes(value.settingsTab as string)
+        ? value.settingsTab as SettingsTab : "general",
+    serverTab: value.serverTab === "settings" || value.settingsTab === "services" ? "settings" : "connection",
     sidebar: {
       library: isRecord(value.sidebar) && isSidebarView(value.sidebar.library) ? value.sidebar.library : null,
       player: isRecord(value.sidebar) && isSidebarView(value.sidebar.player) ? value.sidebar.player : null,
