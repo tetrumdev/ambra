@@ -11,7 +11,7 @@ import type { SearchSnapshot } from "../desktop/src/utils/searchSession";
 
 export type Section = "tracks" | "albums" | "artists";
 /** What a screen shows at one moment. */
-export type View = { at: number; tracks: Track[]; artists: CatalogArtist[]; albums: CatalogAlbum[]; order: Section[]; searching: boolean; error: string | null; candidates: Track[]; allTracks: Track[] };
+export type View = { at: number; tracks: Track[]; artists: CatalogArtist[]; albums: CatalogAlbum[]; order: Section[]; searching: boolean; error: string | null; candidates: Track[] };
 export type Run = { views: View[]; cpu: number[]; requests: Network["log"]; final: View };
 
 const store = new Map<string, string>([["ambra.token", "bench-token"], ["ambra.pairingPayload.v1", "bench-pairing"]]);
@@ -72,7 +72,7 @@ export async function runDesktop(apps: Apps, clock: VirtualClock, network: Netwo
     const order = ordered ?? (apps.ranking.categoryOrder as unknown as (...args: unknown[]) => Section[])(query, snapshot.results, snapshot.artists, snapshot.albums, snapshot.candidates);
     viewCpu.push(realNow() - started);
     views.push({ at: clock.now - start, tracks: snapshot.results, artists: snapshot.artists, albums: snapshot.albums, order, searching: snapshot.isSearching,
-      error: snapshot.error, candidates: snapshot.candidates, allTracks: snapshot.allResults });
+      error: snapshot.error, candidates: snapshot.candidates });
   }, () => {});
   await clock.run(LIMIT_MS);
   stop();
@@ -96,7 +96,7 @@ export async function runMobile(apps: Apps, clock: VirtualClock, network: Networ
     const artists = ordered ? tracks!.artists : catalog?.artists ?? [], albums = ordered ? tracks!.albums : catalog?.albums ?? [];
     const order: Section[] = ordered ?? [...artists.length ? ["artists" as const] : [], ...albums.length ? ["albums" as const] : [], "tracks", ...!artists.length ? ["artists" as const] : [], ...!albums.length ? ["albums" as const] : []];
     views.push({ at: clock.now - start, tracks: tracks?.results ?? [], artists, albums, order, searching: tracks ? tracks.isSearching : true,
-      error: tracks?.error ?? error, candidates: tracks?.candidates ?? [], allTracks: tracks?.allResults ?? [] });
+      error: tracks?.error ?? error, candidates: tracks?.candidates ?? [] });
   };
   const stop = apps.mobile.startSearch(query.trim(), { tidal: true, qobuz: true, spotify: true }, "all", abort.signal, {
     tracks: (next: SearchSnapshot) => { tracks = next; push(); },
@@ -112,5 +112,5 @@ export async function runMobile(apps: Apps, clock: VirtualClock, network: Networ
 }
 
 function emptyView(): View {
-  return { at: 0, tracks: [], artists: [], albums: [], order: ["tracks", "artists", "albums"], searching: false, error: null, candidates: [], allTracks: [] };
+  return { at: 0, tracks: [], artists: [], albums: [], order: ["tracks", "artists", "albums"], searching: false, error: null, candidates: [] };
 }

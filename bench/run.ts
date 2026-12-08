@@ -188,9 +188,14 @@ function summarize(results: QueryResult[]) {
 }
 
 async function bench() {
+  const store = new FixtureStore();
+  if (!flag("fill") && !store.hasRecordings()) {
+    console.error("Search replay requires local recordings in bench/fixtures/. See docs/development/search-pass.md.");
+    process.exitCode = 1;
+    return;
+  }
   const clock = new VirtualClock();
   clock.install();
-  const store = new FixtureStore();
   const network = installNetwork(clock, store, flag("fill") ? server : null);
   const apps = await loadApps();
   const { playableTrack } = await import("../desktop/src/api/server");
