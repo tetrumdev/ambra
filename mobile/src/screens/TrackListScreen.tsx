@@ -21,6 +21,7 @@ import { useSettled } from "../shell/chrome";
 import { CardArt } from "./Cards";
 import { FilterField } from "../shell/FilterField";
 import { filterTerms, trackMatches } from "../../../desktop/src/utils/trackFilter";
+import { movePackaged, packageDrop } from "../../../desktop/src/utils/playlistPackages";
 
 const AnimatedFlatList = Animated.createAnimatedComponent(FlatList<Track>);
 
@@ -43,6 +44,22 @@ export function CollectionArt({ tracks, image, round = false, size = 200 }: { tr
  */
 const noop = () => {};
 const trackId = (track: Track) => track.globalId;
+
+/**
+ * A drop by desktop's binding rules (TrackList's reorderRules): a binding's first song carries the
+ * whole binding, which lands before or after another rather than inside it; any other bound song
+ * moves only within its own. Null when nothing moves.
+ */
+function boundMove(ids: string[], packages: string[][] | undefined, from: number, to: number): string[] | null {
+  if (from === to) return null;
+  const shown = new Set(ids);
+  const packs = (packages ?? []).map(pack => pack.filter(id => shown.has(id))).filter(pack => pack.length >= 2);
+  if (!packs.length) return moved(ids, from, to);
+  const target = packageDrop(packs, ids[from], { trackId: ids[to], position: to > from ? "after" : "before" });
+  if (!target) return null;
+  const next = movePackaged(ids, packs, ids[from], target);
+  return next.every((id, at) => id === ids[at]) ? null : next;
+}
 
 export function TrackListScreen({ title, subtitle, art, tracks, source, packages, loading = false, error, onRefresh, remove, collectionActions, empty, header, onReorder }: {
   title: string;
@@ -101,7 +118,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     list: list as never,
     count: shown.length,
     onMove: (from, to) => {
-      const ids = moved(shown.map(track => track.globalId), from, to);
+      const ids = boundMove(shown.map(track => track.globalId), packages, from, to);
+      if (!ids) return false;
       setDropped(ids);
       run(() => onReorder!(ids).catch(error => { setDropped(current => current === ids ? null : current); throw error; }), undefined, false);
     },

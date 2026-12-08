@@ -14,9 +14,18 @@ const tabs: Array<{ id: SettingsTab; name: string }> = [
   { id: "about", name: "About" },
 ];
 
-export function SettingsSidebar({ tab, onSelect }: { tab: SettingsTab; onSelect: (tab: SettingsTab) => void }) {
+export function SettingsSidebar({ tab, onSelect, onClose }: {
+  tab: SettingsTab;
+  onSelect: (tab: SettingsTab) => void;
+  onClose: () => void;
+}) {
   return <aside className="settingsSidebar" aria-label="Settings navigation">
-    <h2 className="uiSectionLabel">Settings</h2>
+    <div className="settingsSidebarHeader">
+      <h2 className="uiSectionLabel">Settings</h2>
+      <button type="button" className="uiIconButton uiIconButtonQuiet" aria-label="Close settings" title="Close settings" onClick={onClose}>
+        <img src="/x.svg" alt="" />
+      </button>
+    </div>
     <nav>{tabs.map(item =>
       <button type="button" key={item.id} id={`settings-tab-${item.id}`} className="sidebarBtn sidebarLibraryButton"
         aria-current={tab === item.id ? "page" : undefined} onClick={() => onSelect(item.id)}>{item.name}</button>)}</nav>

@@ -4,7 +4,7 @@ import type { AlbumInfo, CatalogAlbum, CatalogArtist } from "../../../desktop/sr
 import type { Track } from "../../../desktop/src/types/music";
 import { musicProviderName } from "../../../desktop/src/utils/musicProviderName";
 import { sortAlbumTracks, tracksForEntity } from "../../../desktop/src/utils/browse";
-import { changeQueue, currentTrack, directMode, offlineActive, playlistArtwork, sessionView, thumbnailArtwork } from "../client";
+import { changeQueue, currentTrack, directMode, offlineActive, playlistArtwork, sessionView, thumbnailArtwork, type QueueItem, type QueueSnapshot } from "../client";
 import { pickCover, type PickedCover } from "../coverPicker";
 import { phoneTrack, removePhoneDownloads, useDownloads, type DownloadedCollection } from "../downloads";
 import { Icon, type IconName } from "../Icons";
@@ -15,7 +15,7 @@ import {
   type ArtistProfile, type Discover, type ProviderRecommendations, type RecommendationMix, type ServicePlaylistContents,
 } from "../library";
 import { CompactBar, PageHeader, reason, showToast, FrontPageScroll, useNavigation, useRun, type Route } from "../navigation";
-import { playEntries } from "../queueModel";
+import { enqueueEntries, playEntries, shuffledEntries } from "../queueModel";
 import { services, type Service } from "../servicePreferences";
 import { openMenu, type Lifted, type MenuAction } from "../shell/ContextMenu";
 import { Segmented } from "../shell/Segmented";
@@ -34,15 +34,59 @@ import { exportPlaylist, importMusic, improvePlaylist } from "../playlistTools";
 
 const noop = () => {};
 
-const albumCard = (album: CatalogAlbum, push: (route: Route) => void): Card => ({
-  key: album.id, title: album.title, subtitle: [album.artist, album.releaseDate?.slice(0, 4)].filter(Boolean).join(" · "), image: album.imageUrl,
-  onPress: () => push({ kind: "album", album }),
-});
-const artistCard = (artist: CatalogArtist & { trackCount?: number }, push: (route: Route) => void): Card => ({
-  key: artist.id, title: artist.name, subtitle: artist.trackCount ? `${artist.trackCount} ${artist.trackCount === 1 ? "song" : "songs"}` : undefined,
-  image: artist.imageUrl, round: true, onPress: () => push({ kind: "artist", artist }),
-});
 const songs = (count: number) => `${count} ${count === 1 ? "song" : "songs"}`;
+type Run = ReturnType<typeof useRun>;
+
+/**
+ * A held album, artist or mix card's menu, as a held playlist's: the card turns into its row, and
+ * its songs load only when an action needs them. None offline, where the catalog can't answer.
+ */
+function collectionHold(run: Run, title: string, source: string, load: () => Promise<Track[]>, row: React.ReactNode, collection?: Parameters<typeof openDownloadSheet>[2]) {
+  if (offlineActive()) return undefined;
+  return (lift: Lifted) => {
+    const loaded = () => load().then(tracks => {
+      if (!tracks.length) throw new Error(`No songs in ${title}.`);
+      return { tracks, entries: tracks.map((track, index): QueueItem => ({ globalTrackId: track.globalId, source: { kind: "search", id: source, entryId: index + 1 } })) };
+    });
+    // Like desktop, adding to an empty queue starts it.
+    const empty = !sessionView()?.queue.current;
+    const queue = (change: (queue: QueueSnapshot, entries: QueueItem[], tracks: Track[]) => QueueSnapshot, play: boolean, done?: string) =>
+      run(() => loaded().then(({ entries, tracks }) => changeQueue(current => change(current, entries, tracks), play)), done);
+    openMenu({ lifted: { ...lift, row }, title, actions: [
+      { label: "Play Next", icon: "playNext", run: () => queue((current, entries, tracks) => enqueueEntries(current, entries, tracks, true), empty, "Playing next") },
+      { label: "Add to Queue", icon: "addToQueue", run: () => queue((current, entries, tracks) => enqueueEntries(current, entries, tracks), empty, "Added to queue") },
+      { label: "Play", icon: "play", primary: true, run: () => queue((current, entries, tracks) => playEntries(current, entries, tracks), true) },
+      { label: "Shuffle", icon: "shuffle", run: () => queue((current, entries, tracks) => playEntries(current, shuffledEntries(entries), tracks), true) },
+      { label: "Download", icon: "download", section: true, run: () => void loaded().then(({ tracks }) => openDownloadSheet(tracks, title, collection)).catch(failure => showToast(reason(failure, "Couldn't load these songs."), true)) },
+    ] });
+  };
+}
+/** The album's songs from its service, or from the library for albums no catalog knows (as AlbumScreen). */
+const albumSongs = (album: CatalogAlbum) => albumTracks(album).then(sortAlbumTracks).catch(failure => {
+  const known = tracksForEntity({ kind: "album", album }, librarySnapshot().tracks);
+  if (known.length) return known;
+  throw failure;
+});
+const albumCard = (album: CatalogAlbum, push: (route: Route) => void, run: Run): Card => {
+  const subtitle = [album.artist, album.releaseDate?.slice(0, 4)].filter(Boolean).join(" · ");
+  return {
+    key: album.id, title: album.title, subtitle, image: album.imageUrl,
+    onPress: () => push({ kind: "album", album }),
+    onLongPress: collectionHold(run, album.title, `album:${album.id}`, () => albumSongs(album),
+      <PlaylistLine entry={{ key: album.id, id: album.id, name: album.title, detail: subtitle, editable: false, art: <CardArt image={album.imageUrl} size={48} /> }} />, { id: album.id, kind: "album" }),
+  };
+};
+const artistCard = (artist: CatalogArtist & { trackCount?: number }, push: (route: Route) => void, run: Run): Card => {
+  const subtitle = artist.trackCount ? songs(artist.trackCount) : undefined;
+  return {
+    key: artist.id, title: artist.name, subtitle, image: artist.imageUrl, round: true,
+    onPress: () => push({ kind: "artist", artist }),
+    // Their popular songs, as their page plays; the library's, for artists no catalog knows.
+    onLongPress: collectionHold(run, artist.name, `artist:${artist.id}`, () => artistProfile(artist).then(profile => profile.popularTracks)
+      .catch(failure => { const known = tracksForEntity({ kind: "artist", artist }, librarySnapshot().tracks); if (known.length) return known; throw failure; }),
+      <PlaylistLine entry={{ key: artist.id, id: artist.id, name: artist.name, detail: subtitle ?? musicProviderName(artist.provider === "local" ? "tidal" : artist.provider), editable: false, art: <CardArt image={artist.imageUrl} size={48} round label={artist.name} /> }} />),
+  };
+};
 
 type Prompt = { title: string; message?: string; initial?: string; confirmLabel: string; destructive?: boolean; onSubmit(value: string): Promise<unknown> };
 
@@ -213,6 +257,7 @@ export function AlbumScreen({ album }: { album: CatalogAlbum }) {
 /** An artist's popular songs, then their albums, as desktop's artist page. */
 export function ArtistScreen({ artist }: { artist: CatalogArtist }) {
   const { push } = useNavigation();
+  const run = useRun();
   const [profile, setProfile] = useState<ArtistProfile | null>(null);
   const [albums, setAlbums] = useState<CatalogAlbum[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -237,7 +282,7 @@ export function ArtistScreen({ artist }: { artist: CatalogArtist }) {
       {profile?.biography && <Touchable accessibilityRole="button" accessibilityLabel={expanded ? "Show less" : "Read more"} haptic="tick" scale={0.98} onPress={() => setExpanded(value => !value)}>
         <Text style={styles.biography} numberOfLines={expanded ? undefined : 4}>{profile.biography}</Text>
       </Touchable>}
-      {albums.length > 0 && <View style={styles.bleed}><CardRow title="Albums" cards={albums.map(album => albumCard(album, push))} /></View>}
+      {albums.length > 0 && <View style={styles.bleed}><CardRow title="Albums" cards={albums.map(album => albumCard(album, push, run))} /></View>}
       {popular.length > 0 && <Text style={styles.listHeading}>Popular</Text>}
     </>}
   />;
@@ -247,6 +292,7 @@ export function ArtistScreen({ artist }: { artist: CatalogArtist }) {
 export function SectionScreen({ section }: { section: "artists" | "albums" | "tracks" }) {
   const library = useLibrary();
   const { push, bottomInset } = useNavigation();
+  const run = useRun();
   const scroll = useAnimatedValue(0);
   if (section === "tracks") {
     return <TrackListScreen
@@ -263,8 +309,8 @@ export function SectionScreen({ section }: { section: "artists" | "albums" | "tr
     />;
   }
   const cards = section === "artists"
-    ? libraryArtists(library.tracks).map(artist => artistCard(artist, push))
-    : libraryAlbums(library.tracks).map(album => albumCard(album, push));
+    ? libraryArtists(library.tracks).map(artist => artistCard(artist, push, run))
+    : libraryAlbums(library.tracks).map(album => albumCard(album, push, run));
   const title = section === "artists" ? "Artists" : "Albums";
   return <View style={styles.screen}>
     <CardGrid cards={cards} bottomInset={bottomInset} scroll={scroll}
@@ -522,6 +568,7 @@ export function LibraryScreen() {
 /** A service's own home: its mixes in their sections, and the albums it suggests. */
 const ProviderHome = memo(function ProviderHome({ provider }: { provider: Service }) {
   const { push } = useNavigation();
+  const run = useRun();
   const [value, setValue] = useState<ProviderRecommendations | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [art, setArt] = useState<Record<string, { imageUrl: string | null; albumImageUrls?: string[] }>>({});
@@ -545,9 +592,12 @@ const ProviderHome = memo(function ProviderHome({ provider }: { provider: Servic
     {!sections.size && <CardRow title={fallback} cards={[]} empty={error ?? (value ? undefined : "Loading recommendations…")} />}
     {[...sections].map(([title, mixes]) => <CardRow key={title} title={title} cards={mixes.map(mix => {
       const imageUrl = mix.imageUrl ?? art[mix.id]?.imageUrl ?? null;
-      return { key: mix.id, title: mix.title, image: imageUrl, images: art[mix.id]?.albumImageUrls, onPress: () => push({ kind: "mix", provider, mix: { ...mix, imageUrl } }) };
+      const images = art[mix.id]?.albumImageUrls;
+      return { key: mix.id, title: mix.title, image: imageUrl, images, onPress: () => push({ kind: "mix", provider, mix: { ...mix, imageUrl } }),
+        onLongPress: collectionHold(run, mix.title, `mix:${provider}:${mix.id}`, () => recommendationMix(provider, mix.id),
+          <PlaylistLine entry={{ key: `mix:${provider}:${mix.id}`, id: mix.id, name: mix.title, detail: `${musicProviderName(provider)} mix`, editable: false, art: <CardArt image={imageUrl} images={images} size={48} /> }} />, { id: `${provider}:${mix.id}`, kind: "mix" }) };
     })} />)}
-    {albums.length > 0 && <CardRow title={provider === "qobuz" ? "Release Watch" : "Recommended albums"} cards={albums.map(album => albumCard(album, push))} />}
+    {albums.length > 0 && <CardRow title={provider === "qobuz" ? "Release Watch" : "Recommended albums"} cards={albums.map(album => albumCard(album, push, run))} />}
   </>;
 });
 

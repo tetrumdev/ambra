@@ -73,6 +73,9 @@
 .uiMenuPopup {
     position: fixed;
     z-index: 20;
+    border-color: var(--menu-edge);
+    background: var(--glass-popup);
+    box-shadow: var(--menu-shadow);
 }
 
 .uiFeedbackPill {

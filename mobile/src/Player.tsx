@@ -695,7 +695,19 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     () => (Date.now() - skip.current.at < 3000 ? skip.current.direction : 1),
     [],
   );
-  const view = useSyncExternalStore(subscribe, sessionView);
+  // `released`: the player's own cover has been hidden to take the new song.
+  const [frozen, setFrozen] = useState<(SkipStrip & { released: boolean }) | null>(null);
+  const frozenRef = useRef(frozen);
+  // While a swipe holds the strip (from the touch until it lands), the session's changes wait for
+  // it: the skip's own guess, the server's answer and the playing hold each re-rendered the whole
+  // player under the moving covers, and on the phone each of those commits dropped frames.
+  // They're taken in the landing's own render instead (see `holdStrip`).
+  const [view, setView] = useState(sessionView);
+  useEffect(() => {
+    const changed = () => { if (!frozenRef.current || frozenRef.current.released) setView(sessionView()); };
+    changed();
+    return subscribe(changed);
+  }, []);
   const track = currentTrack(view);
   // The last song there was, kept through a moment without one (a session refreshing as the app
   // comes back), so the lyrics aren't torn down and rebuilt for the same song.
@@ -712,25 +724,35 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   // song loads, which isn't a pause the listener asked for. It ends once the new song plays,
   // the listener pauses, or after a few seconds.
   const [skipHold, setSkipHold] = useState<{ from: string | null } | null>(null);
-  const holding = !!skipHold && !(track?.globalId !== skipHold.from && view?.playing && !view.buffering);
+  // A swipe's hold waits for the swipe to land, with the session's changes.
+  const swipeHold = useRef<{ from: string | null } | null>(null);
+  // Once the new song plays the hold is done, so a later pause shows at once. Ended in this render,
+  // not one more after it.
+  const holdDone = !!skipHold && track?.globalId !== skipHold.from && !!view?.playing && !view.buffering;
+  if (holdDone) setSkipHold(null);
+  const holding = !!skipHold && !holdDone;
   useEffect(() => {
     if (!skipHold) return;
-    // Once the new song plays the hold is done, so a later pause shows at once.
-    const timer = setTimeout(() => setSkipHold(null), holding ? 4000 : 0);
+    const timer = setTimeout(() => setSkipHold(null), 4000);
     return () => clearTimeout(timer);
-  }, [skipHold, holding]);
+  }, [skipHold]);
   const playing = holding ? true : wanted ?? (view?.playing ?? false);
   const duration = view?.duration || track?.durationSeconds || 0;
   const disabled = !track || !view?.output;
   const send = (action: string, details?: Record<string, unknown>) => {
     if (action === "previous" || action === "next") {
       skip.current = { direction: action === "previous" ? -1 : 1, at: Date.now() };
-      if (playing) setSkipHold({ from: track?.globalId ?? null });
+      if (playing) {
+        const hold = { from: track?.globalId ?? null };
+        if (frozenRef.current && !frozenRef.current.released) swipeHold.current = hold;
+        else setSkipHold(hold);
+      }
     }
-    if (action === "pause" || action === "play") setSkipHold(null);
+    if (action === "pause" || action === "play") { swipeHold.current = null; setSkipHold(null); }
     setError(null);
     void command(action, details).catch(failure => {
       setWanted(null);
+      swipeHold.current = null;
       setSkipHold(null);
       haptic.error();
       setError(failure instanceof Error ? failure.message : "Couldn't update playback. Please try again.");
@@ -801,9 +823,6 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   // Far enough that a neighbour's near edge starts past the screen's, so at rest none shows
   // (a short cover on a tall-enough phone left them peeking in, then cut out as the swipe ended).
   const carouselStep = Math.max(layout.coverSize + CAROUSEL_GAP, width - layout.coverLeft + 2);
-  // `released`: the player's own cover has been hidden to take the new song.
-  const [frozen, setFrozen] = useState<(SkipStrip & { released: boolean }) | null>(null);
-  const frozenRef = useRef(frozen);
   const landedRef = useRef<number | null>(null);
   const landedAt = useRef(0);
   const recoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -833,6 +852,9 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const coverReady = useRef<string | null>(null);
   const holdStrip = (next: (SkipStrip & { released: boolean }) | null) => {
     frozenRef.current = next;
+    // Landed or let go: the session's changes held back for the swipe show in this same render.
+    setView(sessionView());
+    if (swipeHold.current) { setSkipHold(swipeHold.current); swipeHold.current = null; }
     setFrozen(next);
   };
   const releaseStrip = () => {
@@ -940,8 +962,8 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     if (!frozenRef.current) frozenRef.current = { ...liveRef.current.strip, released: false };
   };
   const skipSend = (step: number, armed: boolean) => {
-    // From here the session moves on: the strip has to stay as it was, so it is shown (in the skip's own render).
-    setFrozen(frozenRef.current);
+    // From here the session moves on; the player keeps the strip as it was without a render, as
+    // it holds the session's changes until the swipe lands.
     if (!armed) haptic.firm();
     // The latest `send`: the swipe's settings, and this with them, are kept from an earlier render.
     sendLatest.current(step > 0 ? "next" : "previous");

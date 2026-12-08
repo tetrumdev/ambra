@@ -173,13 +173,14 @@ export function useVirtualWindow(options: Options): WindowRange {
     };
   }, [enabled, measure, probeIsContainer, probeRef, recompute]);
 
-  // Re-measure once real rows exist and whenever the rendered window or the data
-  // changes; then settle the range against the measured geometry before paint.
+  // Re-measure on every render, then settle the range against the measured geometry before paint.
+  // Content opening above the list (a fold expanding) moves it without resizing it, which no
+  // observer sees; a stale offset would window rows for the wrong place in the scroller.
   useLayoutEffect(() => {
     if (!enabled) return;
     measure();
     recompute(false);
-  }, [enabled, count, pinnedIndex, pinnedRange, range.startRow, range.endRow, measure, recompute]);
+  });
 
   return useMemo(() => (enabled ? range : everything(count)), [enabled, range, count]);
 }

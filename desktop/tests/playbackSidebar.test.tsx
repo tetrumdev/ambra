@@ -235,7 +235,7 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
   }
 });
 
-test("the big-screen queue switches between upcoming and played songs", async () => {
+test("the big-screen queue folds played songs above what's next", async () => {
   const { BigscreenQueue } = await import("../src/components/Queue");
   const viewport = document.createElement("div");
   document.body.append(viewport);
@@ -254,32 +254,22 @@ test("the big-screen queue switches between upcoming and played songs", async ()
 
   try {
     await act(async () => render());
-    const upNextTab = viewport.querySelector<HTMLButtonElement>("#bigscreenQueueTab-upcoming")!;
-    const playedTab = viewport.querySelector<HTMLButtonElement>("#bigscreenQueueTab-played")!;
-    const panel = viewport.querySelector('[role="tabpanel"]')!;
+    const toggle = viewport.querySelector<HTMLButtonElement>(".queueHistoryToggle")!;
     expect(viewport.querySelector("h1, [aria-label='Now playing']")).toBeNull();
-    expect(upNextTab.getAttribute("aria-selected")).toBe("true");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("Played (2)");
     expect(tracks("Upcoming queue")).toEqual(["Play Next song"]);
     expect(tracks("Played songs")).toEqual([]);
 
-    upNextTab.focus();
-    await act(async () => {
-      upNextTab.dispatchEvent(new dom.KeyboardEvent("keydown", {
-        key: "ArrowRight", bubbles: true, cancelable: true,
-      }) as unknown as KeyboardEvent);
-    });
-    expect(document.activeElement).toBe(playedTab);
-    expect(playedTab.getAttribute("aria-selected")).toBe("true");
-    expect(panel.getAttribute("aria-labelledby")).toBe(playedTab.id);
-    expect(tracks("Upcoming queue")).toEqual([]);
-    expect(tracks("Played songs")).toEqual(["Play Latest song", "Play Older song"]);
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(tracks("Played songs")).toEqual(["Play Older song", "Play Latest song"]);
+    expect(tracks("Upcoming queue")).toEqual(["Play Next song"]);
     await act(async () => viewport.querySelector<HTMLButtonElement>('[aria-label="Play Latest song"]')!.click());
     expect(replayed).toEqual(["1"]);
     await act(async () => viewport.querySelector<HTMLButtonElement>('[aria-label="Clear played songs"]')!.click());
-    expect(cleared).toEqual(["1", "0"]);
-    expect(panel.textContent).toContain("No songs played yet.");
-
-    await act(async () => upNextTab.click());
+    expect(cleared).toEqual(["0", "1"]);
+    expect(viewport.querySelector(".queueHistoryToggle")).toBeNull();
     expect(tracks("Upcoming queue")).toEqual(["Play Next song"]);
   } finally {
     await act(async () => root.unmount());

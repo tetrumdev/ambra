@@ -16,8 +16,15 @@
     background: var(--surface-raised);
 }
 
+.settingsSidebarHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: var(--space-1) 0 var(--space-3) var(--space-2);
+}
+
 .settingsSidebar h2 {
-    margin: var(--space-1) var(--space-2) var(--space-3);
+    margin: 0;
 }
 
 .settingsSidebar nav {

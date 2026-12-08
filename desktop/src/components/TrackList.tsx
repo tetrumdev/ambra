@@ -11,7 +11,7 @@ import { movePackaged, packageDrop, packageIndex } from "../utils/playlistPackag
 import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
 import {
-  MENU_WIDTH, SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
+  SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
   pauseTrackAction, trackPlaybackActions,
 } from "../utils/trackMenu";
 import { showTrackCredits } from "../utils/trackCredits";
@@ -48,6 +48,7 @@ type OpenMenu =
       flipY: number;
       returnFocusTo?: HTMLElement;
       extendSelection?: boolean;
+      alignEnd?: boolean;
     }
   /** The song menu for every selected song at once. */
   | { kind: "selection"; x: number; y: number; flipY: number };
@@ -156,6 +157,7 @@ export function TrackList({
     resolve: (sourceId, target) => packageDrop(shownPackages, sourceId, target),
     move: (ids, sourceId, target) => movePackaged(ids, shownPackages, sourceId, target),
     group: sourceId => packed.get(sourceId)?.[0] === sourceId ? packed.get(sourceId)! : [sourceId],
+    within: sourceId => packed.get(sourceId)?.[0] !== sourceId ? packed.get(sourceId) : undefined,
   } : undefined, [shownPackages, packed]);
   const firstTrack = tracks[0];
   const outputId = useSyncExternalStore(subscribeCore, () => coreView()?.output?.endpointId);
@@ -180,6 +182,8 @@ export function TrackList({
   const draggedPackage = draggedTrackId !== null && packed.get(draggedTrackId)?.[0] === draggedTrackId
     ? packed.get(draggedTrackId)!
     : null;
+  // Any other bound song moves only within its binding, which stands out from the rest of the list.
+  const movingWithin = draggedTrackId !== null && !draggedPackage ? packed.get(draggedTrackId) : undefined;
 
   const columnHeaderRef = useRef<HTMLDivElement>(null);
   const draggedIndex = useMemo(
@@ -311,14 +315,14 @@ export function TrackList({
     }
 
     const triggerRect = event.currentTarget.getBoundingClientRect();
-    const menuWidth = MENU_WIDTH;
     const gap = 4;
 
     setOpenMenu({
       kind: "collection",
       trackId,
       // As far in from the trigger's edge as it sits below it, clear of the column border.
-      x: triggerRect.right - menuWidth - gap,
+      x: triggerRect.right - gap,
+      alignEnd: true,
       y: triggerRect.bottom + gap,
       flipY: triggerRect.top - gap,
     });
@@ -415,6 +419,7 @@ export function TrackList({
           xPos={openMenu.x}
           yPos={openMenu.y}
           flipY={openMenu.flipY}
+          alignEnd={openMenu.alignEnd}
           returnFocusTo={openMenu.returnFocusTo}
           actions={[
             ...(openMenu.kind === "combined" && menuTrack && isTrackAvailable(menuTrack, connected) ? [
@@ -474,6 +479,8 @@ export function TrackList({
             dragging={draggedTrackId === track.globalId || Boolean(draggedPackage?.includes(track.globalId))}
             packagePosition={packagePosition}
             packageCarried={collapsedGroupIds.includes(track.globalId)}
+            bindStep={pack?.indexOf(track.globalId)}
+            withinDrag={movingWithin ? (movingWithin.includes(track.globalId) ? "inside" : "outside") : undefined}
             revealed={reveal.highlighted && reveal.target === track.globalId}
             nowPlaying={nowPlayingState(nowPlaying, track.globalId)}
             onAction={onRowAction}
@@ -487,8 +494,19 @@ export function TrackList({
   );
 }
 
+/**
+ * A bound song's own pace (see .libraryItem[data-package]): each further song unfolds a little
+ * quicker than the one before, so the binding moves as one body.
+ */
+function bindTiming(step: number) {
+  return {
+    "--bind-step": step,
+    "--bind-speed": `${Math.round(Math.max(150, 300 * 0.85 ** (step - 1)))}ms`,
+  } as React.CSSProperties;
+}
+
 type RowAction = "select" | "playback" | "context" | "collection" | "combined" | "play" | "start" | "warm" | "cancelWarm";
-const TrackRow = memo(function TrackRow({ track, index, position, available, removable, onOpenEntity, saved, showTrackNumbers, showRank, showDiscNumbers, showArtwork, selected, selecting, combinedMenu, menuOpen, collectionMenuOpen, showProviderIcon, reorderable, dragging, packagePosition, packageCarried, revealed, nowPlaying, onAction, onPointerDown }: {
+const TrackRow = memo(function TrackRow({ track, index, position, available, removable, onOpenEntity, saved, showTrackNumbers, showRank, showDiscNumbers, showArtwork, selected, selecting, combinedMenu, menuOpen, collectionMenuOpen, showProviderIcon, reorderable, dragging, packagePosition, packageCarried, bindStep, withinDrag, revealed, nowPlaying, onAction, onPointerDown }: {
   track: Track;
   available: boolean;
   removable: boolean;
@@ -511,6 +529,10 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
   dragging: boolean;
   packagePosition?: "first" | "middle" | "last";
   packageCarried: boolean;
+  /** Where the song sits in its binding, which sets how soon it's drawn up into the first song. */
+  bindStep?: number;
+  /** While a bound song moves within its binding: whether this song is in that binding. */
+  withinDrag?: "inside" | "outside";
   /** Highlighted until the listener interacts with the page. */
   revealed: boolean;
   nowPlaying: NowPlayingState;
@@ -532,6 +554,8 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
       data-dragging={dragging ? "true" : undefined}
       data-package={packagePosition}
       data-package-carried={packageCarried ? "true" : undefined}
+      data-within-drag={withinDrag}
+      style={bindStep ? bindTiming(bindStep) : undefined}
       data-revealed={revealed ? "true" : undefined}
       data-now-playing={nowPlaying}
       aria-current={nowPlaying ? "true" : undefined}

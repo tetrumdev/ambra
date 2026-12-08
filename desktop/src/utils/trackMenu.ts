@@ -3,9 +3,6 @@ import type { GlobalTrackId } from "../types/music";
 
 export const SongContextMenu = createContext(false);
 
-/** Every track menu's width, wide enough that no action wraps. Keep TrackMenus.css in step. */
-export const MENU_WIDTH = 220;
-
 /**
  * The area a menu stays inside: the sidebar or screen it opened in, a pixel in from that
  * view's border, else the window. The player bar always bounds it from below.

@@ -19,11 +19,54 @@
 
 #trackPlaybackMenu,
 #trackCollectionMenu {
-    /* MENU_WIDTH in utils/trackMenu.ts. */
-    width: 220px;
+    /* As wide as the longest action, with no slack after it. */
+    width: max-content;
     display: flex;
     flex-direction: column;
     overflow: hidden;
+}
+
+/* Action lists sit inset with rounded highlights; the playlist chooser keeps its full-bleed rows. */
+#trackPlaybackMenu,
+#trackCollectionMenu:not(:has(.menuBack)) {
+    padding: 6px;
+}
+:is(#trackPlaybackMenu, #trackCollectionMenu:not(:has(.menuBack))) > .menuItem {
+    grid-template-columns: 20px 1fr;
+    height: 34px;
+    min-height: 34px;
+    padding: 0 14px 0 10px;
+    border-radius: calc(var(--radius-md) - 6px);
+    font-size: 14px;
+    font-weight: 450;
+    gap: 12px;
+}
+:is(#trackPlaybackMenu, #trackCollectionMenu) .menuIcon {
+    /* Each icon's size below is tuned against the others; this keeps them in step with the text. */
+    scale: 1.1;
+    opacity: 0.62;
+    transition: opacity var(--motion-feedback);
+}
+:is(#trackPlaybackMenu, #trackCollectionMenu) .menuItem:is(:hover, :focus-visible, :focus) .menuIcon {
+    opacity: 1;
+}
+
+/* Playing actions and queueing actions read as separate groups. */
+:is(#playNext, [data-action="playNext"]),
+:is(#addToQueue, [data-action="addToQueue"]) + .menuItem {
+    position: relative;
+    margin-top: 11px;
+}
+:is(#playNext, [data-action="playNext"])::before,
+:is(#addToQueue, [data-action="addToQueue"]) + .menuItem::before {
+    content: "";
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    top: -6px;
+    height: 1px;
+    background: var(--menu-separator);
+    pointer-events: none;
 }
 
 .menuItem {
@@ -53,7 +96,7 @@
 }
 
 .menuItem:has(> .menuIcon) {
-    grid-template-columns: 20px 1fr;
+    grid-template-columns: 18px 1fr;
 }
 
 .menuItemLabel {
@@ -65,7 +108,7 @@
 
 .menuItem:hover:not(:disabled),
 .menuItem:focus-visible {
-    background-color: var(--surface-hover);
+    background-color: rgb(var(--ink-rgb) / 0.085);
     cursor: default;
 }
 
@@ -78,7 +121,7 @@
 /* The playback menu tracks arrow-key navigation independently of pointer hover. */
 #trackPlaybackMenu[data-navigation="pointer"] .menuItem:hover,
 #trackPlaybackMenu[data-navigation="keyboard"] .menuItem:focus {
-    background-color: var(--surface-hover);
+    background-color: rgb(var(--ink-rgb) / 0.085);
 }
 
 .menuIcon {
@@ -104,20 +147,20 @@
     translate: 1px 0;
 }
 .menuIcon[src="/play-next.svg"] {
-    width: 18px;
-    height: 11px;
+    width: 16px;
+    height: 10px;
 }
 .menuIcon[src="/add-to-queue.svg"] {
-    width: 17px;
+    width: 16px;
     height: 11px;
 }
 .menuIcon[src="/add.svg"] {
-    width: 15px;
-    height: 15px;
+    width: 17px;
+    height: 17px;
 }
 .menuIcon[src="/delete.svg"] {
-    width: 15px;
-    height: 15px;
+    width: 12px;
+    height: 12px;
 }
 .menuIcon[src="/credits.svg"] {
     width: 14px;
@@ -128,12 +171,12 @@
     height: 10px;
 }
 .menuIcon[src="/album.svg"] {
-    width: 14px;
-    height: 14px;
+    width: 13px;
+    height: 13px;
 }
 .menuIcon[src="/edit.svg"] {
-    width: 15px;
-    height: 15px;
+    width: 17px;
+    height: 17px;
     translate: 0 -1px;
 }
 .menuIcon[src="/duplicate.svg"] {
@@ -141,8 +184,17 @@
     height: 15px;
 }
 .menuIcon[src="/sparkle.svg"] {
-    width: 22px;
-    height: 22px;
+    width: 27px;
+    height: 27px;
+}
+.menuIcon[src="/pause.svg"],
+.menuIcon[src="/select.svg"] {
+    width: 13px;
+    height: 13px;
+}
+.menuIcon[src="/bind.svg"],
+.menuIcon[src="/unbind.svg"] {
+    width: 18px;
 }
 
 #trackCollectionMenu {

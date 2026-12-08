@@ -105,10 +105,15 @@
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding-block: var(--space-3) var(--space-6);
+    /* No top padding: a sticky bar sticks inside it, and rows would show through the gap above. */
+    padding-block: 0 var(--space-6);
 }
 
-.playbackSidebarSection + .playbackSidebarSection {
+.playbackSidebarPlayed > :first-child:not(.playbackSidebarHistoryBar) {
+    margin-top: var(--space-3);
+}
+
+.playbackSidebarPlayed + .playbackSidebarSection {
     margin-top: var(--space-5);
 }
 
@@ -166,7 +171,7 @@
 
 /* Played songs fold into the section title above now playing. */
 .playbackSidebarHistoryBar {
-    padding-top: var(--space-1);
+    padding-top: calc(var(--space-3) + var(--space-1));
 }
 
 /* Folded, it is one quiet line with no divider of its own. */

@@ -8,6 +8,8 @@
     width: 14px;
     z-index: 9;
     touch-action: none;
+    /* Only the thumb takes the pointer; the rest of the rail lets clicks reach the page beneath. */
+    pointer-events: none;
 }
 
 .appScrollbar:has(> .appScrollbarThumb[hidden]) {
@@ -21,6 +23,7 @@
     width: 100%; /* Full 14px hitbox */
     cursor: default;
     touch-action: none;
+    pointer-events: auto;
 }
 
 .appScrollbarThumb::before {
@@ -35,13 +38,13 @@
     transition: opacity var(--motion-panel);
 }
 
-.appScrollbar:is([data-active], :hover) .appScrollbarThumb::before,
+.appScrollbar:is([data-active], [data-near]) .appScrollbarThumb::before,
 .appScrollbarThumb[data-dragging="true"]::before {
     opacity: 1;
     transition: opacity var(--motion-hover);
 }
 
-.appScrollbar:hover .appScrollbarThumb::before,
+.appScrollbar[data-near] .appScrollbarThumb::before,
 .appScrollbarThumb:hover::before,
 .appScrollbarThumb[data-dragging="true"]::before {
     background: rgb(var(--ink-rgb) / 65%);
