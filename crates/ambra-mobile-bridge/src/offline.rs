@@ -115,7 +115,11 @@ impl Offline {
 
     pub fn remove(&self, ids: &[String]) -> Result<()> {
         for id in ids {
+            let file = self.store.get(id).map(|entry| entry.file);
             self.store.remove(id).map_err(|error| error.to_string())?;
+            if let Some(file) = file {
+                forget_plan(&self.store, &file);
+            }
         }
         Ok(())
     }
@@ -183,7 +187,7 @@ fn header_text(headers: &hyper::HeaderMap, name: &str) -> Option<String> {
     headers.get(name)?.to_str().ok().map(str::to_owned)
 }
 
-async fn download(manager: &ConnectionManager, store: &Store, provider: &str, track_id: &str, quality: Quality) -> Result<()> {
+async fn download(manager: &ConnectionManager, store: &Arc<Store>, provider: &str, track_id: &str, quality: Quality) -> Result<()> {
     let id = format!("{provider}:{track_id}");
     if store.get(&id).is_some_and(|entry| entry.requested_quality == quality) {
         return Ok(());
@@ -218,6 +222,12 @@ async fn download(manager: &ConnectionManager, store: &Store, provider: &str, tr
         return Err("The download was cut short".into());
     }
     let size = store.finish(pending).map_err(|error| error.to_string())?;
+    // A FLAC one is cut into segments now, once, so it starts at once whenever it's played.
+    if container == "flac" {
+        forget_plan(store, &file);
+        let (store, planned) = (store.clone(), file.clone());
+        let _ = tokio::task::spawn_blocking(move || hls_plan(&store, &planned)).await;
+    }
 
     // The cover comes through the server's small thumbnail, so no other host is contacted.
     let cover_file = match metadata["album"]["coverUrl"].as_str() {
@@ -361,33 +371,77 @@ fn read_range(store: &Store, file: &str, start: u64, length: u64) -> std::io::Re
     Ok(out)
 }
 
-/// Reads the header, and the seek table or else the frames (the file is on this phone, so
-/// reading it through takes a moment), to cut the file into segments.
+/// Where a file's segments are kept once found, beside it, so it is read through only once.
+fn plan_file(file: &str) -> String {
+    format!("{file}.plan")
+}
+
+/// Drops a file's segments, kept and in memory: it was removed, or is replaced by a new download.
+fn forget_plan(store: &Store, file: &str) {
+    let _ = std::fs::remove_file(store.path(&plan_file(file)));
+    if let Ok(mut plans) = HLS_PLANS.lock() && let Some(plans) = plans.as_mut() {
+        plans.remove(file);
+    }
+}
+
+/// The segments found before, as four numbers each, for a file of `length` bytes.
+fn saved_segments(store: &Store, file: &str, length: u64) -> Option<Vec<ambra_net::flac_hls::Segment>> {
+    let bytes = store.read_small(&plan_file(file)).ok()?;
+    let numbers: Vec<u64> = bytes.chunks_exact(8).map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap_or_default())).collect();
+    let (&saved_length, rest) = numbers.split_first()?;
+    if saved_length != length || rest.is_empty() || rest.len() % 4 != 0 {
+        return None;
+    }
+    Some(rest.chunks_exact(4).map(|item| ambra_net::flac_hls::Segment { start: item[0], end: item[1], first_sample: item[2], samples: item[3] }).collect())
+}
+
+fn save_segments(store: &Store, file: &str, length: u64, segments: &[ambra_net::flac_hls::Segment]) {
+    let mut bytes = Vec::with_capacity(8 + segments.len() * 32);
+    bytes.extend_from_slice(&length.to_le_bytes());
+    for segment in segments {
+        for number in [segment.start, segment.end, segment.first_sample, segment.samples] {
+            bytes.extend_from_slice(&number.to_le_bytes());
+        }
+    }
+    let _ = store.write_small(&plan_file(file), &bytes);
+}
+
+/// Reads the header, and the seek table or else the frames, to cut the file into segments.
+/// Reading the frames means reading the whole file through, so what's found is kept beside it.
 fn hls_plan(store: &Store, file: &str) -> Option<HlsPlan> {
     use ambra_net::flac_hls::{MAX_FRAME, Scan, parse_header};
     if let Some(plan) = HLS_PLANS.lock().ok().and_then(|plans| plans.as_ref()?.get(file).cloned()) {
         return Some(plan);
     }
-    let length = store.open_file(file).ok()?.len();
-    let mut head = read_range(store, file, 0, 64 * 1024).ok()?;
+    let mut reader = store.open_file(file).ok()?;
+    let length = reader.len();
+    let mut read = |start: u64, length: u64| -> Option<Vec<u8>> {
+        reader.seek(SeekFrom::Start(start)).ok()?;
+        let mut out = Vec::with_capacity(length as usize);
+        (&mut reader).take(length).read_to_end(&mut out).ok()?;
+        Some(out)
+    };
+    let mut head = read(0, 64 * 1024)?;
     let header = loop {
         match parse_header(&head) {
             Ok(header) => break header,
-            Err(Some(needed)) if needed as u64 <= length && needed > head.len() => head = read_range(store, file, 0, needed as u64).ok()?,
+            Err(Some(needed)) if needed as u64 <= length && needed > head.len() => head = read(0, needed as u64)?,
             Err(_) => return None,
         }
     };
-    let segments = match header.segments(length) {
+    let segments = match header.segments(length).or_else(|| saved_segments(store, file, length)) {
         Some(segments) => segments,
         None => {
             let mut scan = Scan::new(&header, length);
             while !scan.done() {
-                let bytes = read_range(store, file, scan.wanted(), 4 * MAX_FRAME as u64).ok()?;
+                let bytes = read(scan.wanted(), 4 * MAX_FRAME as u64)?;
                 if !scan.feed(&bytes) {
                     return None;
                 }
             }
-            scan.segments()?
+            let segments = scan.segments()?;
+            save_segments(store, file, length, &segments);
+            segments
         }
     };
     let plan = HlsPlan { header, segments: Arc::new(segments) };

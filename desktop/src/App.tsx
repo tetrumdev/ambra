@@ -1177,7 +1177,7 @@ function App({
                 onResize={setLibrarySidebarWidth}
               />
               {isSettingsView ? (
-                <SettingsSidebar tab={settingsTab} onSelect={setSettingsTab} />
+                <SettingsSidebar tab={settingsTab} onSelect={setSettingsTab} onClose={closeCurrentScreen} />
               ) : (
                 <Sidebar
                   isHomeActive={isHomeView}

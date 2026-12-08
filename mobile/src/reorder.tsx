@@ -108,15 +108,18 @@ export type Reorder = {
  * hold, the others slide out of its way, and the list scrolls when it nears an edge. A hold
  * let go without moving opens the song's menu, as before.
  */
-export function useReorder({ list, data, count, onMove, renderLifted, scrolls = true }: {
+export function useReorder({ list, data, count, onMove, renderLifted, scrolls = true, rowOffset = index => index * ROW_HEIGHT }: {
   list: RefObject<FlatList<never> | FlatList<unknown> | null>;
   /** The rows' data: a dropped row holds its new place until this changes to match. */
   data: unknown;
   count: number;
-  onMove(from: number, to: number): void;
+  /** false turns the drop down: the row goes back to its place. */
+  onMove(from: number, to: number): boolean | void;
   renderLifted(index: number): ReactNode;
   /** The list scrolls itself when a held row nears its edge; a short group inside a page that scrolls doesn't. */
   scrolls?: boolean;
+  /** Where a row sits below the rows' top, for a fixed list with something between its rows (Search's sections). Dragging assumes even rows. */
+  rowOffset?(index: number): number;
 }): Reorder {
   const from = useSharedValue(-1);
   const to = useSharedValue(-1);
@@ -168,8 +171,8 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const scrollArmed = useRef(false);
   const heldAt = useRef(0);
-  const latest = useRef({ count, onMove });
-  useEffect(() => { latest.current = { count, onMove }; });
+  const latest = useRef({ count, onMove, rowOffset });
+  useEffect(() => { latest.current = { count, onMove, rowOffset }; });
 
   const target = useCallback((absoluteY: number) => {
     const inContent = absoluteY - frame.current.top + scroll.current - rowsTop.current;
@@ -254,7 +257,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         // Where the list is on screen, from the held row: touches report where views really are, but
         // measureInWindow reads the shadow tree, which misses the transforms Reanimated sets straight
         // on views (the app receding behind a sheet), and the card would land off its slot.
-        frame.current.top = row.y - (rowsTop.current + index * ROW_HEIGHT - scroll.current);
+        frame.current.top = row.y - (rowsTop.current + latest.current.rowOffset(index) - scroll.current);
         touch.current = { grab: Math.max(0, Math.min(ROW_HEIGHT, rowTop)), y: absoluteY, index };
         // The row's side within the list, both measured in the shadow tree so what it misses cancels out.
         let left = 0;
@@ -314,23 +317,21 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
       },
       end(moved) {
         const start = from.get();
-        const end = moved ? to.get() : start;
         stopScrolling();
         touch.current.index = -1;
         if (start < 0) { finish(); return; }
-        if (!moved) to.set(start);
+        // A list can turn a drop down (a bound song outside its binding): the card flies home instead.
+        const end = moved && to.get() !== start && latest.current.onMove(start, to.get()) !== false ? to.get() : start;
+        if (end === start) to.set(start);
         // The row flies into its slot and settles there, rather than vanishing where it was let go.
-        const slot = rowsTop.current + Math.max(0, end) * ROW_HEIGHT - scroll.current;
+        const slot = rowsTop.current + latest.current.rowOffset(Math.max(0, end)) - scroll.current;
         // The move goes to the list at once, so the drop registers instantly; the card shrinks back
         // into its slot over the top, and the row takes its place when it's down.
         // Felt as the card bottoms out in its slot, where the ripple starts.
         setTimeout(haptic.settle, LAND_MS);
         flying.current = true;
         landingAt.current = end;
-        if (start !== end) {
-          dropped.current = setTimeout(finish, DROP_TIMEOUT_MS);
-          latest.current.onMove(start, end);
-        }
+        if (start !== end) dropped.current = setTimeout(finish, DROP_TIMEOUT_MS);
         // The ripple starts as the card is set down, not after: it sinks into its slot with the drop.
         rippleAt.set(end);
         rippleClock.set(0);

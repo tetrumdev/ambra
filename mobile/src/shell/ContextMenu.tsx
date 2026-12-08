@@ -1,6 +1,6 @@
 import { cloneElement, createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactElement, type ReactNode } from "react";
 import { BlurView } from "expo-blur";
-import { Platform, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { Easing, FadeInDown, makeMutable, type SharedValue, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
@@ -14,7 +14,7 @@ import { colors, fill, fonts, radius, space, springs, textSize } from "../theme"
 import { Touchable, type Anchor, type Frame, type RowLeave } from "../Touchable";
 import { morphY, squash, squish, useFluid } from "./fluid";
 import { ROW_HEIGHT } from "../TrackRow";
-import { UnderTopBar } from "../navigation";
+import { TOP_BAR_CLEAR, UnderTopBar } from "../navigation";
 
 export type MenuAction = {
   label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => unknown; section?: boolean;
@@ -170,7 +170,8 @@ function MenuSheet({ request, under, onClosed }: { request: MenuRequest; under: 
         {/* Under the page's top bar, as the item was: near the top it stays faded behind it rather than popping in front. */}
         <UnderTopBar><LiftedRow frame={lifted.frame} art={lifted.art} row={lifted.row} shaded={lifted.shaded} motion={motion}>{lifted.node}</LiftedRow></UnderTopBar>
       </View> : undefined}
-      reserve={lifted ? (lifted.row ? ROW_HEIGHT : lifted.frame.height) + space.lg + space.sm : 0}
+      // Room for the held item below the page's top bar, where it can be read, not under the bar's fade.
+      reserve={lifted ? (lifted.row ? ROW_HEIGHT : lifted.frame.height) + space.lg + space.sm + TOP_BAR_CLEAR : 0}
       grip={!lifted && title ? <View style={styles.heading}>
         {track ? <Artwork track={track} size={56} /> : null}
         <View style={styles.headingText}>
@@ -245,15 +246,16 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
       // Its box's top: the sticker's around the card at first, the row's above the menu at the end.
       const start = slot - STICKER_PAD;
       if (h >= screen) return start;
-      const clear = Math.max(insets.top + space.sm, screen - h - ROW_HEIGHT - space.lg);
+      const clear = Math.max(insets.top + TOP_BAR_CLEAR, screen - h - ROW_HEIGHT - space.lg);
       return start + (clear - start) * shape.get();
     }
     // Until the sheet has measured itself, stay put rather than aim for the wrong place.
     if (h >= screen) return slot;
     // A card's sticker reaches past it, so it keeps that much more room above the menu.
     const above = screen - h - frame.height - space.lg - (art ? STICKER_PAD : 0);
-    // Wherever it was held, it floats just above the menu, rising or coming down to meet it.
-    const clear = Math.max(insets.top + space.sm, above);
+    // Wherever it was held, it floats just above the menu, rising or coming down to meet it, and
+    // never up under the page's top bar.
+    const clear = Math.max(insets.top + TOP_BAR_CLEAR, above);
     // Back on its row by the time the row shows again (`covering`), so the frames where both show
     // have them in the same place rather than the copy still a few points above.
     return slot + (clear - slot) * travel.get();
@@ -413,12 +415,13 @@ const keeping: IconName[] = ["add", "playlistAdd", "duplicate"];
 /** Options that come after the rest, in a block of their own (below Go to Album and the like). */
 const trailing: IconName[] = ["download"];
 
-type Block = { kind: "hero" | "tiles" | "card"; actions: MenuAction[] };
+type Block = { kind: "hero" | "tiles" | "card" | "footer"; actions: MenuAction[]; removes?: MenuAction[] };
 
 /**
  * The menu in blocks: its main action as a full-width button, then its first group (playing) as
- * a row of tiles, then the ways to keep it as tiles, then the rest in a rounded card, downloads
- * below that, and anything destructive last.
+ * a row of tiles, then the ways to keep it as tiles, then the rest in a rounded card, and last
+ * downloads beside a small Remove pill holding anything destructive (in a popup of its own), so a
+ * long menu still fits a short phone with its song in view above it.
  */
 function blocks(actions: MenuAction[]): Block[] {
   const hero = actions.filter(action => action.primary);
@@ -439,9 +442,9 @@ function blocks(actions: MenuAction[]): Block[] {
   const middle = other.filter(action => !trailing.includes(action.icon));
   const after = other.filter(action => trailing.includes(action.icon));
   if (middle.length) out.push({ kind: "card", actions: middle });
-  if (after.length) out.push({ kind: "card", actions: after });
   const destructive = later.filter(action => action.destructive);
-  if (destructive.length) out.push({ kind: "card", actions: destructive });
+  if (destructive.length) out.push({ kind: "footer", actions: after, removes: destructive });
+  else if (after.length) out.push({ kind: "card", actions: after });
   return out;
 }
 
@@ -456,27 +459,75 @@ function MenuOptions({ actions, close, onRemove }: { actions: MenuAction[]; clos
     close();
     setTimeout(action.run, 90);
   };
+  // A short phone gets slimmer options, so more of the menu (and the song above it) fits.
+  const compact = useWindowDimensions().height < COMPACT_BELOW;
+  const [removing, setRemoving] = useState(false);
   return (
-    <SheetScrollView style={styles.options} contentContainerStyle={styles.blocks} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
+    <SheetScrollView style={styles.options} contentContainerStyle={[styles.blocks, compact && styles.blocksCompact]} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
       {/* Each block follows the sheet up a beat behind the last, so the menu settles rather than appears. */}
-      {blocks(actions).map((block, index) => <Trailing key={index} index={index}><Animated.View entering={appear(index)} style={block.kind === "card" ? styles.card : styles.tiles}>
+      {blocks(actions).map((block, index) => <Trailing key={index} index={index} raised={block.kind === "footer"}><Animated.View entering={appear(index)} style={block.kind === "card" ? styles.card : block.kind === "footer" ? styles.footer : styles.tiles}>
         {block.kind === "hero"
-          ? <MenuHero action={block.actions[0]} onPress={() => choose(block.actions[0])} />
+          ? <MenuHero action={block.actions[0]} compact={compact} onPress={() => choose(block.actions[0])} />
           : block.kind === "tiles"
-          ? block.actions.map((action, at) => <MenuTile key={action.label} action={action} wide={at === block.actions.length - 1 && block.actions.length % 2 === 1} onPress={() => choose(action)} />)
-          : block.actions.map((action, at) => <MenuItem key={action.label} action={action} rule={at > 0} onPress={() => choose(action)} />)}
+          ? block.actions.map((action, at) => <MenuTile key={action.label} action={action} compact={compact} wide={at === block.actions.length - 1 && block.actions.length % 2 === 1} onPress={() => choose(action)} />)
+          : block.kind === "footer"
+          ? <>
+            {block.actions.length > 0 && <View style={[styles.card, styles.footerCard]}>
+              {block.actions.map((action, at) => <MenuItem key={action.label} action={action} compact={compact} rule={at > 0} onPress={() => choose(action)} />)}
+            </View>}
+            <RemovePill actions={block.removes ?? []} open={removing} compact={compact} onToggle={() => setRemoving(open => !open)} onChoose={action => { setRemoving(false); choose(action); }} />
+          </>
+          : block.actions.map((action, at) => <MenuItem key={action.label} action={action} compact={compact} rule={at > 0} onPress={() => choose(action)} />)}
       </Animated.View></Trailing>)}
+      {/* A tap anywhere else in the menu puts the remove options away, rather than choosing what's under it. */}
+      {removing && <Pressable accessibilityLabel="Close remove options" onPress={() => setRemoving(false)} style={[StyleSheet.absoluteFill, styles.dismiss]} />}
     </SheetScrollView>
   );
 }
 
-/** A block of the menu, trailing the sheet's edge a little more than the one above it. */
-function Trailing({ index, children }: { index: number; children: ReactNode }) {
-  return <Animated.View style={useTrail(0.5 * (index + 1))}>{children}</Animated.View>;
+/** A block of the menu, trailing the sheet's edge a little more than the one above it. `raised`: drawn over the rest (its popup). */
+function Trailing({ index, raised, children }: { index: number; raised?: boolean; children: ReactNode }) {
+  return <Animated.View style={[useTrail(0.5 * (index + 1)), raised && styles.raised]}>{children}</Animated.View>;
+}
+
+/**
+ * The menu's destructive options behind one small pill at its bottom right, like desktop's
+ * playback menu: they open in a popup of their own, growing out of the pill, so they take one
+ * slim row and are never chosen by a stray tap.
+ */
+function RemovePill({ actions, open, compact, onToggle, onChoose }: { actions: MenuAction[]; open: boolean; compact: boolean; onToggle: () => void; onChoose: (action: MenuAction) => void }) {
+  const shown = useSharedValue(0);
+  useEffect(() => { shown.set(withSpring(open ? 1 : 0, springs.settle)); }, [open, shown]);
+  const popup = useAnimatedStyle(() => {
+    const at = shown.get();
+    return { opacity: Math.min(1, at * 1.6), transform: [{ translateY: 8 * (1 - at) }, { scale: 0.88 + 0.12 * at }] };
+  });
+  return (
+    <View style={styles.removeAnchor}>
+      <Animated.View pointerEvents={open ? "auto" : "none"} accessibilityElementsHidden={!open} importantForAccessibility={open ? "auto" : "no-hide-descendants"} style={[styles.popup, popup]}>
+        <View style={[styles.card, styles.popupCard]}>
+          {actions.map((action, at) => <MenuItem key={action.label} action={action} compact={compact} rule={at > 0} onPress={() => onChoose(action)} />)}
+        </View>
+      </Animated.View>
+      <Touchable
+        accessibilityRole="button"
+        accessibilityLabel="Remove"
+        accessibilityHint="Shows the ways to remove this"
+        accessibilityState={{ expanded: open }}
+        haptic="select"
+        scale={0.94}
+        onPress={onToggle}
+        style={[styles.pill, compact && styles.pillCompact, open && styles.pillOpen]}
+      >
+        <Icon name="remove" size={18} color={colors.error} optical />
+        <Text style={styles.pillLabel} numberOfLines={1}>Remove</Text>
+      </Touchable>
+    </View>
+  );
 }
 
 /** The menu's main action, as the page's own Play button: a full-width pill in ink. */
-function MenuHero({ action, onPress }: { action: MenuAction; onPress: () => void }) {
+function MenuHero({ action, compact, onPress }: { action: MenuAction; compact: boolean; onPress: () => void }) {
   return (
     <Touchable
       accessibilityRole="menuitem"
@@ -486,7 +537,7 @@ function MenuHero({ action, onPress }: { action: MenuAction; onPress: () => void
       haptic="firm"
       scale={0.96}
       onPress={onPress}
-      style={styles.hero}
+      style={[styles.hero, compact && styles.heroCompact]}
     >
       <Icon name={action.icon} size={16} color={colors.base} optical />
       <Text style={styles.heroLabel} numberOfLines={1}>{action.label}</Text>
@@ -495,7 +546,7 @@ function MenuHero({ action, onPress }: { action: MenuAction; onPress: () => void
 }
 
 /** A block in a two-column grid: its icon, then its name, for the choices people reach for most. */
-function MenuTile({ action, wide, onPress }: { action: MenuAction; wide: boolean; onPress: () => void }) {
+function MenuTile({ action, wide, compact, onPress }: { action: MenuAction; wide: boolean; compact: boolean; onPress: () => void }) {
   return (
     <Touchable
       accessibilityRole="menuitem"
@@ -505,7 +556,7 @@ function MenuTile({ action, wide, onPress }: { action: MenuAction; wide: boolean
       haptic="select"
       scale={0.95}
       onPress={onPress}
-      style={[styles.tile, wide && styles.tileWide]}
+      style={[styles.tile, wide && styles.tileWide, compact && styles.tileCompact]}
     >
       <Icon name={action.icon} size={MENU_ICON} color={colors.text} optical />
       <Text style={styles.tileLabel} numberOfLines={1}>{action.label}</Text>
@@ -514,7 +565,7 @@ function MenuTile({ action, wide, onPress }: { action: MenuAction; wide: boolean
 }
 
 /** A row in a card: its icon, then its name, a centred hairline from the one above. */
-function MenuItem({ action, rule, onPress }: { action: MenuAction; rule: boolean; onPress: () => void }) {
+function MenuItem({ action, rule, compact, onPress }: { action: MenuAction; rule: boolean; compact: boolean; onPress: () => void }) {
   const tint = action.destructive ? colors.error : colors.text;
   return (
     <Touchable
@@ -527,7 +578,7 @@ function MenuItem({ action, rule, onPress }: { action: MenuAction; rule: boolean
       // Not shrunk, so its light on press runs to the card's edges.
       scale={1}
       onPress={onPress}
-      style={styles.item}
+      style={[styles.item, compact && styles.itemCompact]}
     >
       {rule && <View style={styles.rule} />}
       <Icon name={action.icon} size={MENU_ICON} color={tint} optical />
@@ -540,6 +591,8 @@ function MenuItem({ action, rule, onPress }: { action: MenuAction; rule: boolean
 const MENU_ICON = 22;
 /** Room either side of an option's content. */
 const INSET = 18;
+/** Screens shorter than this (every iPhone but the tallest) get the slimmer menu. */
+const COMPACT_BELOW = 860;
 
 const appear = (index: number) => FadeInDown.delay(40 + index * 45).springify().damping(springs.settle.damping).stiffness(springs.settle.stiffness).mass(springs.settle.mass);
 
@@ -550,18 +603,36 @@ const styles = StyleSheet.create({
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail },
   options: { flexShrink: 1 },
   blocks: { gap: space.md, paddingBottom: space.xs },
+  blocksCompact: { gap: space.sm },
+  raised: { zIndex: 2 },
+  dismiss: { zIndex: 1 },
+  // Downloads, then the Remove pill at the bottom right.
+  footer: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.sm },
+  footerCard: { flex: 1 },
+  removeAnchor: { alignSelf: "stretch", justifyContent: "center" },
+  pill: { flexDirection: "row", alignItems: "center", gap: 8, height: 56, paddingHorizontal: INSET, borderRadius: radius.pill, backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
+  pillCompact: { height: 48 },
+  pillOpen: { backgroundColor: fill.faint },
+  pillLabel: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "500" },
+  // Grows up out of the pill, its right edge on the pill's.
+  popup: { position: "absolute", right: 0, bottom: "100%", marginBottom: space.sm, minWidth: 260, borderRadius: radius.lg + 2, transformOrigin: "bottom right", shadowColor: colors.pure, shadowOpacity: 0.6, shadowRadius: 24, shadowOffset: { width: 0, height: 10 }, elevation: 16 },
+  // Solid, a shade up from the sheet: it sits over the options above it.
+  popupCard: { backgroundColor: colors.selected },
   tiles: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
   // Two to a row; an odd last one takes the whole row.
+  heroCompact: { height: 48 },
   hero: { flexBasis: "100%", flexGrow: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, height: 56, borderRadius: radius.pill, backgroundColor: colors.text },
   heroLabel: { color: colors.base, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "600" },
   // Raised a tone above the sheet, with a hairline edge catching the light along the top: surfaces
   // that sit on the sheet rather than shapes printed on it.
   tile: { flexBasis: "47%", flexGrow: 1, minHeight: 60, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: INSET, borderRadius: radius.lg + 2, borderCurve: "continuous", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
   tileWide: { flexBasis: "100%" },
+  tileCompact: { minHeight: 50 },
   tileLabel: { flex: 1, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "500" },
   card: { borderRadius: radius.lg + 2, borderCurve: "continuous", overflow: "hidden", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
   // Icon and name sit where the tiles' do, so every block lines up down the sheet.
   item: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 56, paddingHorizontal: INSET },
+  itemCompact: { minHeight: 48 },
   // Inset the same from both sides, so it sits centred in the card.
   rule: { position: "absolute", top: 0, left: INSET, right: INSET, height: StyleSheet.hairlineWidth, backgroundColor: fill.hairline },
   label: { flex: 1, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "500" },

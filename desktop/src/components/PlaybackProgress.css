@@ -83,7 +83,7 @@
 #progressBar::-webkit-slider-runnable-track {
     height: 6px;
     border-radius: var(--radius-pill);
-    transition: scale var(--motion-feedback);
+    transition: height var(--motion-feedback);
     /* The new song's bar over the last one's, which wipes off as a new song starts, its
        trailing edge fading rather than cut off. */
     background:
@@ -101,10 +101,11 @@
         rgb(var(--slider-rail-rgb) / 0.45);
 }
 
-/* Pressed or dragged, the bar swells under the pointer. */
+/* Pressed or dragged, the bar swells under the pointer. It grows rather than scales, so its
+   ends stay round and its edge stays one pixel soft. */
 #progressBar:enabled:active::-webkit-slider-runnable-track {
-    scale: 1 calc(10 / 6);
-    transition: scale var(--motion-press-down);
+    height: 10px;
+    transition: height var(--motion-press-down);
 }
 
 :root[data-reduce-motion] #progressBar::-webkit-slider-runnable-track {

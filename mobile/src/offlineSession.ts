@@ -2,8 +2,9 @@ import { createAudioPlayer } from "expo-audio";
 import { useEffect } from "react";
 import type { Track } from "../../desktop/src/types/music";
 import { configureAudioSession } from "./audioSession";
-import { lastServerQueue, notifySession, setOfflineSession, type QueueSnapshot, type SessionView } from "./client";
+import { clearOfflineSession, handOverToServer, lastServerQueue, notifySession, setOfflineSession, type QueueItem, type QueueSnapshot, type SessionView } from "./client";
 import { downloadsSnapshot, phoneDownloadUrl, phonePlayableDownload } from "./downloads";
+import { phoneEndpointInfo, phoneEngine, watchPhoneEngine } from "./phoneEndpoint";
 import { PHONE_DEVICE_ID, PhonePlayback } from "./phonePlayback";
 import { setSystemVolume, systemVolume } from "../modules/ambra-activity/src";
 
@@ -11,20 +12,31 @@ import { setSystemVolume, systemVolume } from "../modules/ambra-activity/src";
  * Playback with no server: songs downloaded to this phone, played from its encrypted copies
  * through the native loopback player. It presents the same session shape as the server's
  * core (`client.ts`), so the player, queue and menus work unchanged while offline.
+ *
+ * It runs the phone's own player (`phoneEndpoint.ts`), so a song the phone was playing for the
+ * server plays on untouched, and the next one starts in the same player: iOS won't start a new
+ * one from the background, so with the screen off a new player stayed silent. Back in reach,
+ * the server takes on where the phone got to (`handBack`).
  */
 export class OfflineSession {
   private queue: QueueSnapshot = { version: 1, current: null, upcoming: [], history: [], tracks: [] };
   private revision = 0;
   private queueRevision = 0;
   private engine: PhonePlayback;
-  private loadedId: string | null = null;
+  /** Whether this session made the player, rather than running the phone's own. */
+  private owns: boolean;
+  /** The download addresses of the song loaded and the one queued to follow it in the player. */
+  private loadedUrl: string | null = null;
+  private queuedUrl: string | null = null;
   private endedSource: string | null = null;
   private sampledAt = Date.now();
   private released = false;
   private current: SessionView;
+  private stopWatching = () => {};
 
-  constructor(private urlFor: (id: string) => string | null, private changed: () => void, queue: QueueSnapshot | null = null) {
-    this.engine = new PhonePlayback({
+  constructor(private urlFor: (id: string) => string | null, private changed: () => void, queue: QueueSnapshot | null = null, shared: PhonePlayback | null = null) {
+    this.owns = !shared;
+    this.engine = shared ?? new PhonePlayback({
       create: source => createAudioPlayer(source, { updateInterval: 500, keepAudioSessionActive: true, allowsExternalPlayback: false }),
       activate: () => configureAudioSession(true),
       mediaUrl: phonePlayableDownload,
@@ -39,9 +51,29 @@ export class OfflineSession {
       systemVolume,
       setSystemVolume,
     });
-    // Carries on from the server's queue, with the songs that are downloaded here.
+    // Carries on from the server's queue.
     if (queue) this.adopt(queue);
+    this.attach();
+    if (shared) this.stopWatching = watchPhoneEngine(() => this.update());
     this.current = this.build();
+  }
+
+  /** The song the phone is already playing plays on: the queue moves to it, rather than loading another. */
+  private attach() {
+    const source = this.engine.status().currentSource;
+    if (!source) return;
+    const holds = (item: QueueItem | null) => {
+      const url = item && this.urlFor(item.globalTrackId);
+      return !!url && this.engine.holds(url);
+    };
+    if (!holds(this.queue.current)) {
+      // This phone skipped ahead before the server heard: on to that song.
+      const ahead = this.queue.upcoming.findIndex(holds);
+      if (ahead < 0) return;
+      this.step(ahead);
+    }
+    this.loadedUrl = source;
+    this.queueNext();
   }
 
   private track(): Track | undefined {
@@ -59,7 +91,8 @@ export class OfflineSession {
       duration: status.duration || this.track()?.durationSeconds || 0,
       buffering: status.buffering,
       error: status.error,
-      output: { endpointId: "offline", deviceId: PHONE_DEVICE_ID, endpointName: "This phone", deviceName: "This phone (offline)" },
+      // Looks as it does with the server: playing on this phone.
+      output: { endpointId: "offline", deviceId: PHONE_DEVICE_ID, endpointName: "This phone", deviceName: "This phone" },
       outputOnline: true,
       loadedSource: status.currentSource,
       queueRevision: this.queueRevision,
@@ -70,6 +103,15 @@ export class OfflineSession {
   private update() {
     if (this.released) return;
     const status = this.engine.status();
+    // The player went on to the queued song by itself, without a gap: the queue follows.
+    if (this.queuedUrl && status.currentSource === this.queuedUrl && status.currentSource !== this.loadedUrl) {
+      const next = this.nextPlayable();
+      if (next >= 0) this.step(next);
+      this.loadedUrl = status.currentSource;
+      this.queuedUrl = null;
+      this.queueRevision++;
+      this.queueNext();
+    }
     this.revision++;
     this.sampledAt = Date.now();
     this.current = this.build();
@@ -84,33 +126,59 @@ export class OfflineSession {
   /** Seconds since the shown position was true. */
   age = () => (Date.now() - this.sampledAt) / 1000;
 
-  private async load(autoplay: boolean, position = 0) {
-    const track = this.track();
-    if (!track) { this.engine.release(); this.loadedId = null; this.update(); return; }
-    const url = this.urlFor(track.globalId);
-    if (!url) throw new Error(`${track.name} isn't downloaded to this phone.`);
-    this.loadedId = track.globalId;
-    this.endedSource = null;
-    await this.engine.execute("load_native_audio", { source: url, positionSeconds: position, autoplay });
+  /** Upcoming songs that aren't downloaded here stay queued for the server, and are passed over here. */
+  private nextPlayable() {
+    return this.queue.upcoming.findIndex(item => !!this.urlFor(item.globalTrackId));
   }
 
-  /** Plays songs that aren't downloaded here are left out, since nothing could play them. */
+  /** Makes the upcoming song at `index` current, the current one played. */
+  private step(index: number) {
+    const { current, upcoming, history = [] } = this.queue;
+    const played = current ? [...history, { ...current, historyId: `${Date.now()}`, playedAt: new Date().toISOString() }] : history;
+    this.queue = { ...this.queue, history: played.slice(-200), current: upcoming[index], upcoming: upcoming.filter((_, at) => at !== index) };
+  }
+
+  /** Queues the next downloaded song in the player itself, so it follows without a gap or a wait on the app. */
+  private queueNext() {
+    const next = this.nextPlayable();
+    this.queuedUrl = next >= 0 ? this.urlFor(this.queue.upcoming[next].globalTrackId) : null;
+    this.engine.queueAfter(this.queuedUrl);
+  }
+
+  private async load(autoplay: boolean, position = 0) {
+    const track = this.track();
+    if (!track) {
+      if (this.owns) this.engine.release();
+      else await this.engine.execute("pause_native_audio", {});
+      this.loadedUrl = null;
+      this.update();
+      return;
+    }
+    const url = this.urlFor(track.globalId);
+    if (!url) throw new Error(`${track.name} isn't downloaded to this phone.`);
+    this.loadedUrl = url;
+    this.queuedUrl = null;
+    this.endedSource = null;
+    await this.engine.execute("load_native_audio", { source: url, positionSeconds: position, autoplay });
+    this.queueNext();
+  }
+
+  /** Songs that aren't downloaded here can't play here: the current one moves on to one that is. */
   async change(change: (queue: QueueSnapshot, revision: number) => QueueSnapshot, play: boolean) {
     this.adopt(change(this.queue, this.queueRevision));
-    if (play || this.queue.current?.globalTrackId !== this.loadedId) await this.load(play);
+    const url = this.queue.current ? this.urlFor(this.queue.current.globalTrackId) : null;
+    if (play || url !== this.loadedUrl) await this.load(play);
+    else this.queueNext();
     this.update();
   }
 
   private adopt(next: QueueSnapshot) {
-    const playable = (item: { globalTrackId: string }) => !!this.urlFor(item.globalTrackId);
-    this.queue = {
-      ...next,
-      current: next.current && playable(next.current) ? next.current : next.upcoming.find(playable) ?? null,
-      upcoming: next.upcoming.filter(playable),
-    };
-    if (this.queue.current && next.current?.globalTrackId !== this.queue.current.globalTrackId) {
-      const current = this.queue.current;
-      this.queue = { ...this.queue, upcoming: this.queue.upcoming.filter(item => item !== current) };
+    this.queue = next;
+    if (next.current && !this.urlFor(next.current.globalTrackId)) {
+      const playable = next.upcoming.findIndex(item => !!this.urlFor(item.globalTrackId));
+      this.queue = playable >= 0
+        ? { ...next, current: next.upcoming[playable], upcoming: next.upcoming.filter((_, at) => at !== playable) }
+        : { ...next, current: null };
     }
     this.queueRevision++;
   }
@@ -130,9 +198,9 @@ export class OfflineSession {
         return;
       }
       if (action === "next") {
-        if (!upcoming.length) { await this.engine.execute("pause_native_audio", {}); return; }
-        const played = current ? [...history, { ...current, historyId: `${Date.now()}`, playedAt: new Date().toISOString() }] : history;
-        this.queue = { ...this.queue, history: played.slice(-200), current: upcoming[0], upcoming: upcoming.slice(1) };
+        const next = this.nextPlayable();
+        if (next < 0) { await this.engine.execute("pause_native_audio", {}); return; }
+        this.step(next);
       } else {
         const last = history.at(-1);
         if (!last) { await this.engine.execute("seek_native_audio", { positionSeconds: 0 }); return; }
@@ -147,25 +215,42 @@ export class OfflineSession {
     this.update();
   }
 
+  /**
+   * The server is back. Unless something else is playing there, it takes on this phone's queue,
+   * with the phone as its output, at the phone's position: what was heard here carries on, not
+   * what the server last had. The phone's player plays on throughout.
+   */
+  async handBack() {
+    const phone = phoneEndpointInfo();
+    if (this.owns || !phone?.id || !this.engine.status().currentSource) return;
+    await handOverToServer(this.queue, { endpointId: phone.id, deviceId: PHONE_DEVICE_ID, endpointName: phone.name, deviceName: phone.name }, () => {
+      const status = this.engine.status();
+      return { positionSeconds: status.currentTime, playing: status.isPlaying || (status.buffering && this.engine.wantsToPlay()) };
+    });
+  }
+
   release() {
     this.released = true;
-    this.engine.release();
+    this.stopWatching();
+    if (this.owns) this.engine.release();
   }
 }
 
 
 /**
- * While the server is out of reach, songs downloaded here play from this phone alone; the
- * session goes back to the server's as soon as it's reachable again.
+ * While the server is out of reach, songs downloaded here play from this phone alone; back in
+ * reach, the server catches up to the phone before the session goes back to it.
  */
 export function useOfflineSession(active: boolean) {
   useEffect(() => {
     if (!active || downloadsSnapshot().phone.size === 0) return;
-    const session = new OfflineSession(phoneDownloadUrl, notifySession, lastServerQueue());
+    const session = new OfflineSession(phoneDownloadUrl, notifySession, lastServerQueue(), phoneEngine());
     setOfflineSession(session);
     return () => {
-      setOfflineSession(null);
-      session.release();
+      void session.handBack().catch(() => {}).finally(() => {
+        clearOfflineSession(session);
+        session.release();
+      });
     };
   }, [active]);
 }

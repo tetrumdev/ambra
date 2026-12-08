@@ -1,7 +1,5 @@
-import { LinearGradient } from "expo-linear-gradient";
-import MaskedView from "@react-native-masked-view/masked-view";
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ComponentType, type ReactElement } from "react";
-import { ActivityIndicator, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from "react-native";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
+import { ActivityIndicator, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Artwork } from "./Artwork";
 import type { Track } from "./client";
 import { useDownloadMark } from "./downloads";
@@ -14,23 +12,22 @@ import { colors, fill, fonts, space, textSize } from "./theme";
 import { Touchable, type Frame, type RowLeave } from "./Touchable";
 
 export const ROW_HEIGHT = 64;
+/** Desktop's --accent-warm, the binding connector's colour. */
+const BINDING = colors.accent;
 /** The rows of a list mounted now, by index, for taking many of them away at once. */
 export const LeavingRows = createContext<Map<number, RowLeave> | null>(null);
 /** Tells a held row's list that the touch has shown as a press (see ReorderRow): the hold's highlight starts then, not at touch-down. */
 export const PressShown = createContext<(() => void) | null>(null);
 
-// MaskedView 0.3.2's constructor intersection loses React component props with TypeScript 6.
-const FadeMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
 
 /**
  * Which binding is stepping back, and how far (0 to 1): while one of its songs is swiped or held,
- * the wash leaves every song in it. `owner` is the wash driving it. One gesture at a time, app-wide,
+ * the line leaves every song in it. `owner` is the line driving it. One gesture at a time, app-wide,
  * since a held song's lifted copy is drawn outside its list.
  */
 const bindFade = makeMutable({ bind: "", level: 0, owner: 0 });
-let washes = 0;
+let lines = 0;
 
-/** The amber wash across bound songs, fading in down the first and out down the last (desktop's .libraryItem[data-package]). */
 /** How far a full-bleed layer's sides are from the phone's, so it runs edge to edge past the list's margins. */
 function useBleed() {
   const ref = useRef<ComponentRef<typeof View>>(null);
@@ -49,12 +46,14 @@ function NowPlayingShade() {
   return <View ref={ref} collapsable={false} pointerEvents="none" onLayout={measure} style={[styles.wash, styles.nowPlaying, { left: -sides.left, right: -sides.right }]} />;
 }
 
-function BoundWash({ bound, bind, lifted }: { bound: Bound; bind: string; lifted: boolean }) {
-  const [me] = useState(() => ++washes);
-  const { ref, sides, measure } = useBleed();
-  // The swiped row goes plain black while it's aside, the wash coming back as it settles.
+/**
+ * Desktop's binding connector (.trackBinding): a warm line down the bound songs at the row's end,
+ * ringed at the first and the last. It steps back with the binding while one of its songs is swiped or held.
+ */
+function BoundLine({ bound, bind, lifted }: { bound: Bound; bind: string; lifted: boolean }) {
+  const [me] = useState(() => ++lines);
   const offset = useContext(SwipeOffset);
-  // A held row's lifted copy goes black as it rises; the row it lands back as brings the wash back.
+  // A held row's lifted copy loses its line as it rises; the row it lands back as brings it back.
   const settle = useContext(SettleWash);
   const rise = useSharedValue(1);
   useEffect(() => { if (lifted) rise.set(withTiming(0, { duration: 150 })); }, [lifted, rise]);
@@ -67,18 +66,11 @@ function BoundWash({ bound, bind, lifted }: { bound: Bound; bind: string; lifted
   useEffect(() => () => { if (bindFade.get().owner === me) bindFade.set({ bind: "", level: 0, owner: 0 }); }, [me]);
   const fade = useAnimatedStyle(() => {
     const group = bindFade.get();
-    return {
-      opacity: Math.min(own.get(), group.bind === bind ? 1 - group.level : 1),
-      // Held where it is while the row slides aside, rather than carried off with it.
-      transform: [{ translateX: offset ? -offset.get() : 0 }],
-    };
+    return { opacity: Math.min(own.get(), group.bind === bind ? 1 - group.level : 1) };
   });
-  const wash = <LinearGradient pointerEvents="none" colors={["rgba(92, 56, 0, 0.6)", "transparent"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />;
-  return <Animated.View ref={ref} collapsable={false} pointerEvents="none" onLayout={measure} style={[styles.wash, { left: -sides.left, right: -sides.right }, fade]}>
-    {bound === "middle" ? wash : <FadeMask pointerEvents="none" style={StyleSheet.absoluteFill}
-      maskElement={<LinearGradient colors={bound === "first" ? ["transparent", "#000"] : ["#000", "transparent"]} style={StyleSheet.absoluteFill} />}>
-      {wash}
-    </FadeMask>}
+  return <Animated.View pointerEvents="none" style={[styles.binding, fade]}>
+    <View style={[styles.bindingLine, bound === "first" && styles.bindingFrom, bound === "last" && styles.bindingTo]} />
+    {bound !== "middle" && <View style={styles.bindingRing} />}
   </Animated.View>;
 }
 export type Bound = "first" | "middle" | "last";
@@ -103,11 +95,11 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
   index: number;
   active: boolean;
   playing: boolean;
-  /** Bound songs read as one block, in a faint wash of desktop's amber (.libraryItem[data-package]). */
+  /** Bound songs read as one block, joined by desktop's warm connector (.trackBinding). */
   bound?: Bound;
   /** Which binding the song is in, so the whole binding steps back together. */
   bind?: string;
-  /** A held row's lifted copy, whose wash goes as it rises. */
+  /** A held row's lifted copy, whose binding line goes as it rises. */
   lifted?: boolean;
   /** A small note under the artist, like the song's service in search. */
   detail?: string;
@@ -164,7 +156,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
         style={styles.row}
       >
         {active && shade && <NowPlayingShade />}
-        {bound && <BoundWash bound={bound} bind={bind} lifted={lifted} />}
+        {bound && <BoundLine bound={bound} bind={bind} lifted={lifted} />}
         <Artwork track={track} />
         <View style={styles.text}>
           <Text numberOfLines={1} style={[styles.name, active && styles.activeName]}>{track.name.replace(/\s+/g, " ")}</Text>
@@ -193,5 +185,12 @@ const styles = StyleSheet.create({
   mark: { width: 13, height: 13, borderRadius: 6.5, backgroundColor: colors.text, alignItems: "center", justifyContent: "center" },
   hiRes: { backgroundColor: "#dcc07f" },
   downloading: { width: 13, height: 13, transform: [{ scale: 0.6 }] },
+  // In the row's end margin, past the duration, as desktop draws it before the menu column.
+  binding: { position: "absolute", top: 0, bottom: 0, right: 4, width: 8, alignItems: "center", justifyContent: "center" },
+  // Reaches a little into the next row, so the rows' ripple can't open a gap in the line.
+  bindingLine: { position: "absolute", top: -2, bottom: -2, width: 2, backgroundColor: BINDING },
+  bindingFrom: { top: ROW_HEIGHT / 2 + 3 },
+  bindingTo: { bottom: ROW_HEIGHT / 2 + 3 },
+  bindingRing: { width: 8, height: 8, borderRadius: 4, borderWidth: 2, borderColor: BINDING },
   duration: { color: colors.faint, fontFamily: fonts.sans, fontSize: textSize.caption, fontVariant: ["tabular-nums"] },
 });

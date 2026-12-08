@@ -24,7 +24,15 @@ type DropTarget = { trackId: string; position: DropPosition };
 
 /** If the list never takes a drop's order (it failed), the row goes back after this. */
 const DROP_TIMEOUT_MS = 4000;
+/** The gap before a bound song's first follower unfolds; each later gap is shorter, so the rest pour out faster. */
 const PACKAGE_STAGGER_MS = 70;
+const PACKAGE_STAGGER_DECAY = 0.72;
+/** How far (px) the carried card's lower edge draws in as a bound song merges into it; the last, more. */
+const GULP_PX = 3;
+const LAST_GULP_PX = 8;
+/** How long each bound song takes to be drawn into the carried card, and the gap before the next one goes. */
+const DRAW_IN_MS = 230;
+const DRAW_IN_STAGGER_MS = 35;
 /** How far out (in rows) a drop's ripple reaches, as on mobile. */
 const RIPPLE_ROWS = 6;
 
@@ -39,7 +47,10 @@ function ripple(row: HTMLElement) {
     return;
   const rows = Array.from(row.parentElement?.children ?? []).filter(
     (element): element is HTMLElement =>
-      element instanceof HTMLElement && "trackId" in element.dataset,
+      element instanceof HTMLElement &&
+      "trackId" in element.dataset &&
+      // Bound songs still drawn into the carried card unfold on their own.
+      !element.dataset.packageCarried,
   );
   const origin = rows.indexOf(row);
   // Mobile's ripple (ripple.ts) on rows a phone wide: wider rows give no more across than those do,
@@ -57,23 +68,119 @@ function ripple(row: HTMLElement) {
     const rebound = 220 + distance * 15;
     const settle = 260 + distance * 25;
     const total = sink + rebound + settle;
-    element.animate(
-      [
-        {
-          transform: "scale(1)",
-          easing: distance === 0 ? "cubic-bezier(0.33, 1, 0.68, 1)" : smooth,
-        },
-        { transform: scale(-size), offset: sink / total, easing: smooth },
-        {
-          transform: scale(size * 0.35),
-          offset: (sink + rebound) / total,
-          easing: smooth,
-        },
-        { transform: "scale(1)" },
-      ],
-      { duration: total, delay: LAND_MS + distance * 45 - sink },
+    const timing = { duration: total, delay: LAND_MS + distance * 45 - sink };
+    const keyframes = (at: (by: number) => string) => [
+      {
+        transform: at(0),
+        easing: distance === 0 ? "cubic-bezier(0.33, 1, 0.68, 1)" : smooth,
+      },
+      { transform: at(-size), offset: sink / total, easing: smooth },
+      {
+        transform: at(size * 0.35),
+        offset: (sink + rebound) / total,
+        easing: smooth,
+      },
+      { transform: at(0) },
+    ];
+    element.animate(keyframes(scale), timing);
+    // A bound song's line holds its place across, so it stays one line down the binding as the rows warp.
+    const binding = element.querySelector<HTMLElement>(".trackBinding");
+    if (!binding) return;
+    const fromOrigin =
+      binding.offsetLeft +
+      binding.offsetWidth / 2 -
+      parseFloat(getComputedStyle(element).transformOrigin);
+    binding.animate(
+      keyframes(by => `translateX(${(-by * across * fromOrigin) / (1 + by * across)}px)`),
+      timing,
     );
   });
+  waveBindings(rows, row);
+}
+
+/** Stops a binding's running wave, so a new drop's wave takes over from it. */
+const bindingWaves = new WeakMap<HTMLElement, () => void>();
+
+/**
+ * A drop sends a sideways wave down any bound songs' line, out from where it landed at the rows'
+ * own pace. Every row draws its piece from the same wave, so the pieces still meet as one line.
+ */
+function waveBindings(rows: HTMLElement[], origin: HTMLElement) {
+  const rowHeight = origin.offsetHeight || 1;
+  const center = origin.offsetTop + rowHeight / 2;
+  // The rows' ripple steps one row out every 45ms.
+  const speed = rowHeight / 45;
+  const amplitude = 3;
+  const period = 320;
+  const damping = 220;
+  const pieces = rows.flatMap(row => {
+    const binding = row.querySelector<HTMLElement>(".trackBinding");
+    if (!binding) return [];
+    bindingWaves.get(binding)?.();
+    const height = binding.offsetHeight;
+    const position = row.dataset.package;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "2");
+    svg.append(path);
+    binding.append(svg);
+    binding.dataset.waving = "";
+    return [{
+      binding,
+      svg,
+      path,
+      // Line ends meet the end circles' rims, as the straight line's do; joins reach a little into
+      // the next row, so the rows' ripple can't open a gap between pieces.
+      from: position === "first" ? height / 2 + 3 : -2,
+      to: position === "last" ? height / 2 - 3 : height + 2,
+      top: row.offsetTop + binding.offsetTop - center,
+      height,
+      width: binding.offsetWidth,
+    }];
+  });
+  if (!pieces.length) return;
+  const reach = Math.max(...pieces.map(piece => Math.abs(piece.top) + piece.height));
+  const end = LAND_MS + reach / speed + damping * 5;
+  const start = performance.now();
+  // Across at `y` (from where the drop landed) `elapsed` ms in: a damped swing, setting off later further out.
+  const across = (y: number, elapsed: number) => {
+    const since = elapsed - LAND_MS - Math.abs(y) / speed;
+    if (since <= 0) return 0;
+    return amplitude * Math.exp(-Math.abs(y) / (rowHeight * 2.5))
+      * Math.sin((2 * Math.PI * since) / period) * Math.exp(-since / damping);
+  };
+  let frame = 0;
+  const stop = () => {
+    cancelAnimationFrame(frame);
+    for (const piece of pieces) {
+      piece.svg.remove();
+      delete piece.binding.dataset.waving;
+      piece.binding.style.removeProperty("--wave-x");
+      bindingWaves.delete(piece.binding);
+    }
+  };
+  const draw = (now: number) => {
+    const elapsed = now - start;
+    if (elapsed >= end) return stop();
+    for (const piece of pieces) {
+      const middle = piece.width / 2;
+      let d = "";
+      for (let y = piece.from; ; y = Math.min(piece.to, y + 4)) {
+        d += `${d ? "L" : "M"}${(middle + across(piece.top + y, elapsed)).toFixed(2)},${y.toFixed(2)}`;
+        if (y >= piece.to) break;
+      }
+      piece.path.setAttribute("d", d);
+      piece.binding.style.setProperty(
+        "--wave-x",
+        `${across(piece.top + piece.height / 2, elapsed).toFixed(2)}px`,
+      );
+    }
+    frame = requestAnimationFrame(draw);
+  };
+  for (const piece of pieces) bindingWaves.set(piece.binding, stop);
+  draw(start);
 }
 
 /** How the other rows part to make room for the carried one, and close up again. */
@@ -85,6 +192,47 @@ const shiftTransition = () =>
       : `transform ${motion.panel.duration}ms ${motion.panel.easing}`;
 /** How long an edit is shown before its list confirms it; past this the list's own order shows again. */
 const OPTIMISTIC_MS = 10000;
+
+/** Lets go of a bound song's draw-in (see drawIn), so its slot can unfold. */
+function showRow(scope: Element, id: string) {
+  const row = scope.querySelector<HTMLElement>(`[data-track-id="${CSS.escape(id)}"]`);
+  for (const animation of row?.getAnimations() ?? [])
+    if (animation.id === "bind-draw-in") animation.cancel();
+}
+
+/**
+ * The songs bound under a lifted one shrink and slide up under its card at (x, y), nearest first,
+ * gathering speed as they go; their slots close together after (.libraryItem[data-package-carried]).
+ * Only transform and opacity move, so it stays smooth however many there are. Returns when (ms) each
+ * one disappears into the card.
+ */
+function drawIn(rows: HTMLElement[], x: number, y: number) {
+  if (reducedMotion() || lowGraphics()) return [];
+  return rows.map((row, index) => {
+    const delay = (DRAW_IN_STAGGER_MS * (1 - 0.7 ** index)) / 0.3;
+    const rect = row.getBoundingClientRect();
+    const dx = x - (rect.left + rect.width / 2);
+    // Toward the card's lower edge, gone before reaching it: the frosted card is see-through, so a
+    // song still showing under it reads as passing over the held one.
+    const dy = y + rect.height * 0.3 - (rect.top + rect.height / 2);
+    const animation = row.animate(
+      [
+        { transform: "none", opacity: 1 },
+        { opacity: 1, offset: 0.15 },
+        { opacity: 0, offset: 0.7 },
+        { transform: `translate(${dx}px, ${dy}px) scale(0.35)`, opacity: 0 },
+      ],
+      {
+        duration: DRAW_IN_MS,
+        delay,
+        easing: "cubic-bezier(0.55, 0, 0.75, 0.45)",
+        fill: "both",
+      },
+    );
+    animation.id = "bind-draw-in";
+    return delay + DRAW_IN_MS * 0.7;
+  });
+}
 
 /** Keeps a row hidden while its carried copy sets down over it, then shows it again. */
 function setDown(
@@ -100,6 +248,7 @@ function setDown(
       // Shown in the same frame the copy goes: the row's hover fade (interaction.css) mustn't fade it in.
       row.style.transition = "none";
       delete row.dataset.carried;
+      delete row.dataset.landing;
       void row.offsetHeight;
       row.style.transition = "";
     }
@@ -110,6 +259,8 @@ function setDown(
     return;
   }
   row.dataset.carried = "true";
+  // A bound song's line stays in its slot while the copy sets down, so the binding's line holds together.
+  row.dataset.landing = "";
   settleHaptic(reducedMotion() || lowGraphics() ? 0 : LAND_MS);
   ghost.land(row.getBoundingClientRect(), done);
   ripple(row);
@@ -161,6 +312,8 @@ export type ReorderRules = {
   move: (trackIds: string[], sourceId: string, target: DropTarget) => string[];
   /** Songs carried as one row during a drag; the source must be first. */
   group?: (sourceId: string) => string[];
+  /** Songs a drag stays among (a bound song moving within its binding): drops past them land at their ends. */
+  within?: (sourceId: string) => string[] | undefined;
 };
 
 // Pointer gestures bypass the native file-drop handler in desktop webviews.
@@ -237,6 +390,7 @@ export function useTrackReorder(
       `[data-track-id="${CSS.escape(pending.groupIds[0])}"]`,
     );
     if (head) delete head.dataset.carried;
+    for (const id of pending.groupIds.slice(1)) showRow(pending.scope, id);
     pending.ghost.remove();
     flying.current.delete(pending.ghost);
     if (carried.current === pending.ghost) carried.current = null;
@@ -255,7 +409,13 @@ export function useTrackReorder(
     ) => {
       cancelExpansion();
       const extras = groupIds.slice(1);
-      const stagger = reducedMotion() || lowGraphics() ? 0 : PACKAGE_STAGGER_MS;
+      const still = reducedMotion() || lowGraphics();
+      const stagger = still ? 0 : PACKAGE_STAGGER_MS;
+      // The first song sets down, then each of the rest unfolds under the one before it, gathering pace.
+      const lead = still ? 0 : LAND_MS * 0.5;
+      const at = extras.map((_, index) =>
+        lead + (stagger * (1 - PACKAGE_STAGGER_DECAY ** index)) / (1 - PACKAGE_STAGGER_DECAY),
+      );
       if (!extras.length) {
         setCollapsedGroupIds([]);
         setDown(ghost, row, flying.current, () => setDraggedGroupIds([]));
@@ -286,17 +446,14 @@ export function useTrackReorder(
         finish();
       });
       extras.forEach((id, index) =>
-        schedule((index + 1) * stagger, () => {
+        schedule(at[index], () => {
+          showRow(scope, id);
           setCollapsedGroupIds((current) =>
             current.filter((collapsedId) => collapsedId !== id),
           );
-          const expandingRow = scope.querySelector<HTMLElement>(
-            `[data-track-id="${CSS.escape(id)}"]`,
-          );
-          if (expandingRow) ripple(expandingRow);
         }),
       );
-      schedule(extras.length * stagger, () => {
+      schedule(at[at.length - 1], () => {
         revealed = true;
         finish();
       });
@@ -371,6 +528,12 @@ export function useTrackReorder(
       )
         groupIds = [sourceId];
       const group = new Set(groupIds);
+      const within =
+        groupIds.length === 1
+          ? latest.current.rules
+              ?.within?.(sourceId)
+              ?.filter((id) => latest.current.trackIds.includes(id))
+          : undefined;
       const compact = (ids: string[]) =>
         ids.filter((id) => id === sourceId || !group.has(id));
       const scroller = latest.current.scrollRef?.current ?? container;
@@ -385,6 +548,7 @@ export function useTrackReorder(
       let destination: DropTarget | null = null;
       let frame = 0;
       let ghost: Ghost | null = null;
+      const gulps: number[] = [];
       const previousScrollBehavior = scroller.style.scrollBehavior;
 
       function scrollViewport() {
@@ -501,10 +665,13 @@ export function useTrackReorder(
           const visibleIds = compact(latest.current.trackIds);
           const from = visibleIds.indexOf(sourceId);
           const own = row.getBoundingClientRect();
+          const ends = within?.length
+            ? within.map((id) => visibleIds.indexOf(id)).filter((at) => at >= 0)
+            : [0, visibleIds.length - 1];
           const to = Math.max(
-            0,
+            Math.min(...ends),
             Math.min(
-              visibleIds.length - 1,
+              Math.max(...ends),
               from + Math.floor((pointY - own.top) / Math.max(1, own.height)),
             ),
           );
@@ -536,6 +703,15 @@ export function useTrackReorder(
         const speed =
           Math.sign(into) * Math.min(80, (12 * Math.abs(into)) / edge);
         if (!speed) return;
+        // Moving within a binding, the list only scrolls toward the binding's own songs out of view.
+        if (within?.length) {
+          const end = container!.querySelector<HTMLElement>(
+            `[data-track-id="${CSS.escape(speed < 0 ? within[0] : within[within.length - 1])}"]`,
+          );
+          const rect = end?.getBoundingClientRect();
+          if (rect && (speed < 0 ? rect.top >= bounds.top : rect.bottom <= bounds.bottom))
+            return;
+        }
         const top = scroller.scrollTop;
         scroller.scrollTop += speed;
         if (scroller.scrollTop === top) return;
@@ -570,6 +746,27 @@ export function useTrackReorder(
           );
           row.dataset.carried = "true";
           haptic("generic");
+          const merges = drawIn(
+            groupIds
+              .slice(1)
+              .flatMap(
+                (id) =>
+                  container!.querySelector<HTMLElement>(
+                    `[data-track-id="${CSS.escape(id)}"]`,
+                  ) ?? [],
+              ),
+            x,
+            y,
+          );
+          // The card takes in each song as it disappears under it, the last with a bigger swallow.
+          merges.forEach((at, index) =>
+            gulps.push(
+              window.setTimeout(
+                () => ghost?.gulp(index === merges.length - 1 ? LAST_GULP_PX : GULP_PX),
+                at,
+              ),
+            ),
+          );
         }
         ghost?.follow(x, y);
         updateDestination();
@@ -578,6 +775,7 @@ export function useTrackReorder(
 
       function dispose() {
         cancelAnimationFrame(frame);
+        for (const gulp of gulps) window.clearTimeout(gulp);
         window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", cancel);

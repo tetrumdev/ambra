@@ -335,6 +335,19 @@ export class PhonePlayback {
   /** Whether this phone means to be playing, as opposed to loading or skipping while paused. */
   wantsToPlay() { return this.intendedPlaying; }
 
+  /** The same song by either name: the server's source for a download, or the download's own address. */
+  private same(loaded: string | null, source: string) {
+    if (!loaded) return false;
+    if (loaded === source) return true;
+    try { return this.host.mediaUrl(loaded) === this.host.mediaUrl(source); } catch { return false; }
+  }
+
+  /** Whether `source` (by either name) is the song this phone holds. */
+  holds(source: string) { return !!this.player && this.same(this.source, source); }
+
+  /** Sets the song to follow this one, for a session that runs this phone by itself. */
+  queueAfter(source: string | null) { this.setNext(source); }
+
   /** Whether `source` is loaded here and ready to be played, paused or sought by this phone. */
   controls(source: string | null | undefined) {
     return !!source && source === this.source && !!this.player && !this.loading && !this.error && !this.native?.error;
@@ -599,10 +612,14 @@ export class PhonePlayback {
         const player = this.player;
         // Already on this song (this phone skipped to it before the core caught up): play on
         // from where it is instead of loading it again from the start.
-        if (!holding && args.source === this.source && player && !this.loading && !this.error && !this.native?.error) {
+        // By either name: carrying on from downloads played while the server was away, the core
+        // names the song by its own source.
+        if (!holding && this.same(this.source, args.source) && player && !this.loading && !this.error && !this.native?.error) {
           this.skipping = false;
           this.ended = false;
-          if (Math.abs(player.currentTime - position) > 2) await player.seekTo(position, 0, 0);
+          this.source = args.source;
+          // This phone's own position stands when its own control is newer than the core's.
+          if (!this.overruled(args) && Math.abs(player.currentTime - position) > 2) await player.seekTo(position, 0, 0);
           this.intendedPlaying = autoplay;
           if (autoplay) player.play(); else player.pause();
           this.setNext(next);
