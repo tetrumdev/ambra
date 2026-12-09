@@ -15,13 +15,13 @@ import { ListScrollbar } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { boundRows } from "../TrackBrowser";
 import { useTrackMenus, type RemoveAction } from "../TrackMenus";
-import { ReorderRow, moved, rowKeys, useOptimisticOrder, useReorder, type RowReorder } from "../reorder";
+import { ReorderRow, movedMany, rowKeys, useOptimisticOrder, useReorder, type RowReorder } from "../reorder";
 import type { Swipes } from "../shell/SwipeRow";
 import { useSettled } from "../shell/chrome";
 import { CardArt } from "./Cards";
 import { FilterField } from "../shell/FilterField";
 import { filterTerms, trackMatches } from "../../../desktop/src/utils/trackFilter";
-import { movePackaged, packageDrop } from "../../../desktop/src/utils/playlistPackages";
+import { packageIndex } from "../../../desktop/src/utils/playlistPackages";
 
 const AnimatedFlatList = Animated.createAnimatedComponent(FlatList<Track>);
 
@@ -44,22 +44,6 @@ export function CollectionArt({ tracks, image, round = false, size = 200 }: { tr
  */
 const noop = () => {};
 const trackId = (track: Track) => track.globalId;
-
-/**
- * A drop by desktop's binding rules (TrackList's reorderRules): a binding's first song carries the
- * whole binding, which lands before or after another rather than inside it; any other bound song
- * moves only within its own. Null when nothing moves.
- */
-function boundMove(ids: string[], packages: string[][] | undefined, from: number, to: number): string[] | null {
-  if (from === to) return null;
-  const shown = new Set(ids);
-  const packs = (packages ?? []).map(pack => pack.filter(id => shown.has(id))).filter(pack => pack.length >= 2);
-  if (!packs.length) return moved(ids, from, to);
-  const target = packageDrop(packs, ids[from], { trackId: ids[to], position: to > from ? "after" : "before" });
-  if (!target) return null;
-  const next = movePackaged(ids, packs, ids[from], target);
-  return next.every((id, at) => id === ids[at]) ? null : next;
-}
 
 export function TrackListScreen({ title, subtitle, art, tracks, source, packages, loading = false, error, onRefresh, remove, collectionActions, empty, header, onReorder }: {
   title: string;
@@ -99,6 +83,19 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     : shown.map((track, index) => ({ globalTrackId: track.globalId, source: { kind: source.kind, id: source.id, entryId: index + 1 } })),
   [shown, packages, source.kind, source.id, title]);
   const bound = useMemo(() => boundRows(packages ? { playlist: { id: source.id, name: title, trackIds: shown.map(track => track.globalId), packages }, tracks: shown } : null), [packages, shown, source.id, title]);
+  // The bindings this list shows; a song missing from it can't hold one open.
+  const packs = useMemo(() => {
+    const ids = new Set(shown.map(trackId));
+    return (packages ?? []).map(pack => pack.filter(id => ids.has(id))).filter(pack => pack.length >= 2);
+  }, [packages, shown]);
+  const packed = useMemo(() => packageIndex(packs), [packs]);
+  /** The first and last row a bound song (not its binding's first) may move among. */
+  const boundWithin = (index: number): [number, number] | undefined => {
+    const pack = packed.get(shown[index]?.globalId ?? "");
+    if (!pack || pack[0] === shown[index].globalId) return undefined;
+    const first = index - pack.indexOf(shown[index].globalId);
+    return [first, first + pack.length - 1];
+  };
   const { openSong, swipes: songSwipes } = useTrackMenus(remove);
   const list = useRef<FlatList<Track>>(null);
   // Rows are one height, so the list's whole length is known before they're drawn.
@@ -117,9 +114,37 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     data: shown,
     list: list as never,
     count: shown.length,
-    onMove: (from, to) => {
-      const ids = boundMove(shown.map(track => track.globalId), packages, from, to);
-      if (!ids) return false;
+    // Desktop's binding rules (TrackList's reorderRules): a binding's first song carries the binding,
+    // which lands before or after another rather than inside it; any other bound song moves only
+    // within its own, alone.
+    span: index => {
+      const pack = packed.get(shown[index]?.globalId ?? "");
+      return pack?.[0] === shown[index].globalId && pack.every((id, at) => shown[index + at]?.globalId === id) ? pack.length : 1;
+    },
+    within: boundWithin,
+    // A tapped song comes with its whole binding.
+    pickable: (carried, index) => {
+      if (boundWithin(carried)) return [];
+      const pack = packed.get(shown[index]?.globalId ?? "");
+      if (!pack) return [index];
+      const first = index - pack.indexOf(shown[index].globalId);
+      return pack.every((id, at) => shown[first + at]?.globalId === id) ? pack.map((_, at) => first + at) : [];
+    },
+    resolve: (from, to, picked) => {
+      if (!packs.length || boundWithin(from)) return to;
+      const taken = new Set([from, ...picked]);
+      const id = shown.filter((_, index) => !taken.has(index))[to]?.globalId;
+      const pack = id ? packed.get(id) : undefined;
+      if (!pack || pack[0] === id) return to;
+      // Inside another binding: its nearer end.
+      const along = pack.indexOf(id);
+      return along <= pack.length / 2 ? to - along : to - along + pack.length;
+    },
+    chrome: { top: insets.top + 48, bottom: bottomInset },
+    onMove: (from, to, picked) => {
+      const before = shown.map(trackId);
+      const ids = movedMany(before, from, picked, to);
+      if (ids.every((id, at) => id === before[at])) return false;
       setDropped(ids);
       run(() => onReorder!(ids).catch(error => { setDropped(current => current === ids ? null : current); throw error; }), undefined, false);
     },
@@ -127,8 +152,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   });
 
   // What a row needs of the reorder never changes, so rows can skip redrawing.
-  const { from, to, controller, ripple, scrollsWith } = reorder;
-  const rowReorder = useMemo(() => ({ from, to, controller, ripple, scrollsWith }), [from, to, controller, ripple, scrollsWith]);
+  const { from, to, controller, ripple, carry, scrollsWith } = reorder;
+  const rowReorder = useMemo(() => ({ from, to, controller, ripple, carry, scrollsWith }), [from, to, controller, ripple, carry, scrollsWith]);
   // Rows keep stable handlers, so a session update only redraws the rows whose state changed.
   // Every list lifts and sets rows down the same way; only a reorderable one lets them be dragged.
   const reorderable = !!onReorder && !terms.length;
