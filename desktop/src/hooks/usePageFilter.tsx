@@ -73,6 +73,25 @@ function usePageReveal(target: GlobalTrackId | null, key: RevealKey | null): Pag
   return { target, key, highlighted };
 }
 
+/**
+ * Filters a list of entries as a page filters its songs: a single match shows in place among
+ * the rest, highlighted, rather than alone. `count` is the matches, for the filter bar.
+ */
+export function useEntryFilter<E extends { id: string; track: Track }>(entries: E[], query: string) {
+  const terms = useMemo(() => query.trim() ? filterTerms(query) : null, [query]);
+  const matched = useMemo(() => terms ? new Set(entries.filter(entry => trackMatches(entry.track, terms)).map(entry => entry.id)) : null, [entries, terms]);
+  const target = matched?.size === 1 ? [...matched][0] : null;
+  const reveal = usePageReveal(target, target ? `${query}\n${target}` : null);
+  return {
+    /** Ids to show, or null to show everything. */
+    shown: target ? null : matched,
+    count: matched?.size ?? 0,
+    revealedId: reveal.highlighted ? target : null,
+    // Always the query and match (a string) here; only navigation reveals by song.
+    revealKey: reveal.key as string | null,
+  };
+}
+
 /** Keep a song among its neighbors when navigation or a single filter match reveals it. */
 export function usePageFilteredTracks<T extends Track>(tracks: T[], revealTrack?: TrackReveal) {
   const { terms, matches, query } = usePageFilter();

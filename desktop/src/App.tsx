@@ -46,6 +46,7 @@ import { useTrackSearch } from "./hooks/useTrackSearch";
 import { useQueue } from "./hooks/useQueue";
 import { useQueueStep } from "./hooks/useQueueStep";
 import { NowPlayingProvider } from "./hooks/useNowPlaying";
+import { useClientConnection } from "./hooks/ClientConnectionContext";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   useCallback,
@@ -427,6 +428,14 @@ function App({
         !awaitingSharedPlayback,
       );
   /* eslint-enable react-hooks/rules-of-hooks */
+  // Errors raised while the app is just opening (the server or output device not ready yet)
+  // are never shown; one raised again once playback has recovered is.
+  const { starting } = useClientConnection();
+  const [startupError, setStartupError] = useState<string | null>(null);
+  useEffect(() => {
+    if (starting || !player.playbackError) setStartupError(player.playbackError);
+  }, [starting, player.playbackError]);
+  const playbackError = starting || player.playbackError === startupError ? null : player.playbackError;
   useStaleTrackRefresh(
     playlistStore.tracks,
     library.isServerReachable,
@@ -525,6 +534,7 @@ function App({
     selectPlaylist,
     openSettings,
     toggleQueue,
+    openQueue,
     openPlayer,
     playerOpenedByKeyRef,
     hasSearchPage,
@@ -736,8 +746,8 @@ function App({
           : selectedPlaylist || playlistPending
             ? `playlist:${selectedPlaylistId}`
             : `library:${librarySection}`;
-  const { mainRef, activeScrollElement, registerScrollElement, pageFilter } =
-    usePageLayout(viewKey, isPlayerView);
+  const { mainRef, activeScrollElement, registerScrollElement, pageFilter, queueFilter } =
+    usePageLayout(viewKey, isPlayerView, openQueue, sidebarView === "queue");
   const openEntity = useStableCallback((entity: BrowseEntity) => {
     if (entity.kind === "album" && entity.revealTrack) pageFilter?.onClose();
     openBrowseEntity(entity);
@@ -1501,42 +1511,6 @@ function App({
         {!isPlayerView && <UpdateNotice />}
         <DownloadDialog />
         <DownloadActivity tracks={availableTracks} hidden={isPlayerView} />
-        {!isPlayerView &&
-          !isSettingsView &&
-          servicePlaylistError &&
-          !playlistErrorDismissed && (
-            <div
-              className="playlistSyncError"
-              role="alert"
-              data-playback-error={!!player.playbackError}
-            >
-              <span
-                data-tooltip={servicePlaylistError}
-                data-tooltip-overflow=""
-              >
-                {servicePlaylistError}
-              </span>
-              <button
-                type="button"
-                aria-label="Dismiss playlist error"
-                data-tooltip="Dismiss"
-                onClick={() => setPlaylistErrorDismissed(true)}
-              >
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 12 12"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="m3 3 6 6m0-6-6 6" />
-                </svg>
-              </button>
-            </div>
-          )}
 
         <TrackCreditsDialog
           onOpenArtist={(artist) => openEntity({ kind: "artist", artist })}
@@ -1555,7 +1529,7 @@ function App({
           isPlaying={player.isPlaying}
           previousActivation={player.previousActivation}
           nextActivation={player.nextActivation}
-          playbackError={player.playbackError}
+          playbackError={playbackError}
           audioDecks={player.audioDecks}
           onPrevious={player.previous}
           onTogglePlayback={player.togglePlayback}
@@ -1568,6 +1542,46 @@ function App({
           onToggleQueue={toggleQueue}
           queueSidebarOpen={sidebarView !== null}
           direction={skipDirection}
+          toasts={
+            <>
+              <ShortcutToast />
+            {!isPlayerView &&
+              !isSettingsView &&
+              servicePlaylistError &&
+              !playlistErrorDismissed && (
+                <div
+                  className="playlistSyncError"
+                  role="alert"
+                >
+                  <span
+                    data-tooltip={servicePlaylistError}
+                    data-tooltip-overflow=""
+                  >
+                    {servicePlaylistError}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Dismiss playlist error"
+                    data-tooltip="Dismiss"
+                    onClick={() => setPlaylistErrorDismissed(true)}
+                  >
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 12 12"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      aria-hidden="true"
+                    >
+                      <path d="m3 3 6 6m0-6-6 6" />
+                    </svg>
+                  </button>
+                </div>
+              )}
+            </>
+          }
         />
 
         {/* The player keeps its own queue open beside the cover. */}
@@ -1585,6 +1599,7 @@ function App({
             savedTrackIds={libraryTrackIds}
             addToLibrary={addEntityTrack}
             onOpenEntity={openEntity}
+            filter={queueFilter}
           />
         )}
 
@@ -1611,6 +1626,7 @@ function App({
               )
             }
             onOpenEntity={openEntity}
+            filter={queueFilter}
             lyrics={
               <LyricsView
                 key={player.currentTrack?.globalId}
@@ -1640,7 +1656,6 @@ function App({
           hidden={isPlayerView}
         />
         <ScrollbarOverlay exclude={activeScrollElement} />
-        <ShortcutToast />
         <MusicDropZone onImport={library.importFiles} />
         <NavigationSwipe
           canNavigate={canNavigate}

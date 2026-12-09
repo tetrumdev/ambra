@@ -60,8 +60,10 @@ import { SongText } from "./SongText";
 import { Swirl, holdSwirl } from "./Swirl";
 import { Icon } from "./Icons";
 import { QueueSheet } from "./TrackBrowser";
+import { DownloadButton } from "./DownloadButton";
 import { TabPager, ToastHost, headTo, reason, showToast, tabs, type Navigator, type Route, type Tab } from "./navigation";
 import { AudioScreen } from "./AudioScreen";
+import { DownloadProgressScreen } from "./screens/DownloadProgress";
 import { AlbumScreen, ArtistScreen, DownloadsScreen, HomeScreen, LibraryScreen, MixScreen, PlaylistScreen, SectionScreen } from "./screens/Pages";
 import { SheetHosts } from "./Sheets";
 import { OutputPicker } from "./OutputPicker";
@@ -71,7 +73,7 @@ import { PHONE_DEVICE_ID } from "./phonePlayback";
 import { hideSystemVolumeOverlay } from "../modules/ambra-activity/src";
 import { colors, fonts, haptic, radius, rubberBand, space, springs, textSize, fill, glass } from "./theme";
 import { HOLD_MS, Touchable } from "./Touchable";
-import { MINI_ART_SIZE, MINI_HEIGHT, playerFrame, playerLayout, screenCorner } from "./playerGeometry";
+import { MINI_ART_SIZE, MINI_HEIGHT, playerFrame, playerLayout, screenCorner, TITLE_GAP } from "./playerGeometry";
 import { SearchScreen } from "./SearchScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { loadServicePreferences } from "./servicePreferences";
@@ -108,6 +110,8 @@ const sheetSpring = springs.player;
 /** How long a song stays before the hidden lyrics are built for it. */
 const HIDDEN_LYRICS_SETTLE_MS = 2500;
 const TEXT_MODES = ["mini", "expanded", "header"] as const;
+/** The open player's title and artist lines, stacked (styles.title and styles.artist). */
+const TEXT_HEIGHT = 24 + 6 + 20;
 type TextMode = typeof TEXT_MODES[number];
 /**
  * Android before 12 has no live blur, so the mini-player and dock would show the page through a
@@ -115,8 +119,15 @@ type TextMode = typeof TEXT_MODES[number];
  */
 const NO_BLUR = Platform.OS === "android" && Number(Platform.Version) < 31;
 const MINI_ALPHA = NO_BLUR ? 0.9 : 0.4;
+/** The open player's footer row (output, lyrics, queue): how far above the safe area it sits, and how tall it is. */
+const FOOTER_BOTTOM = 8;
+const FOOTER_ROW = 44;
+/** The queue pill a pull up shows, centred on that row. */
+const PULL_HINT_HEIGHT = 36;
 /** Pulling the open player up this far, then letting go, opens the queue. */
 const PULL_FOR_QUEUE = 72;
+/** A flick up this fast opens the queue too, once it has stretched the player this far. */
+const FLICK_FOR_QUEUE = { velocity: 600, pulled: 16 };
 /** The time, read outside the component: the compiler takes a clock read in it for one during render. */
 const clock = () => Date.now();
 // MaskedView 0.3.2's constructor intersection loses React component props with TypeScript 6.
@@ -472,9 +483,9 @@ function TextStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripTex
  * The queue sheet, opened without re-rendering the player: the whole player re-rendering held the
  * sheet's rise up by half a second. The player hears it is covered once the sheet is up.
  */
-function QueueHost({ view, openerRef, onCovered, push }: { view: SessionView | null; openerRef: RefObject<(() => void) | null>; onCovered: (covered: boolean) => void; push: (route: Route) => void }) {
-  const [open, setOpen] = useState(false);
-  useLayoutEffect(() => { openerRef.current = () => setOpen(true); }, [openerRef]);
+function QueueHost({ view, openerRef, onCovered, push }: { view: SessionView | null; openerRef: RefObject<((origin: QueueOrigin) => void) | null>; onCovered: (covered: boolean) => void; push: (route: Route) => void }) {
+  const [open, setOpen] = useState<QueueOrigin | false>(false);
+  useLayoutEffect(() => { openerRef.current = origin => setOpen(origin); }, [openerRef]);
   useEffect(() => {
     if (!open) { onCovered(false); return; }
     const timer = setTimeout(() => onCovered(true), 600);
@@ -483,8 +494,11 @@ function QueueHost({ view, openerRef, onCovered, push }: { view: SessionView | n
   const close = useCallback(() => setOpen(false), []);
   // A page opened from a song's menu takes the queue down with it.
   const openPage = useCallback((route: Route) => { close(); push(route); }, [close, push]);
-  return open ? <QueueSheet view={view} onClose={close} push={openPage} /> : null;
+  return open ? <QueueSheet view={view} onClose={close} push={openPage} origin={open} /> : null;
 }
+
+/** Where on screen the queue ripples out from: the pull's pill, or the queue button. */
+type QueueOrigin = { x: number; y: number };
 
 /** One group of the open player's controls arriving: where it is between `from` and `to` of the way open, and how far below its place it still sits. */
 function rising(open: number, pulled: number, trailing: number, from: number, to: number, rise: number) {
@@ -552,7 +566,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   }, [lyricsOpen, lyricsBuilt, lyricsReady, lyricsMode]);
   /** The queue sheet covers the player: known a moment after it opens (see QueueHost). */
   const [queueOpen, setQueueOpen] = useState(false);
-  const queueOpener = useRef<(() => void) | null>(null);
+  const queueOpener = useRef<((origin: QueueOrigin) => void) | null>(null);
   const [outputOpen, setOutputOpen] = useState(false);
   const libraryBackdrop = useRef<ComponentRef<typeof View>>(null);
   const [error, setError] = useState<string | null>(null);
@@ -605,7 +619,10 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   }, [expansion, expandedUI, commitExpanded]);
   const openPlayer = useCallback(() => settle(true), [settle]);
   const closePlayer = useCallback(() => settle(false), [settle]);
-  const openQueue = useCallback(() => queueOpener.current?.(), []);
+  // Both sit on the footer's row (see `styles.footer`), centred on it.
+  const footerMiddle = height - insets.bottom - FOOTER_BOTTOM - FOOTER_ROW / 2;
+  const openQueue = useCallback(() => queueOpener.current?.({ x: width - 16 - FOOTER_ROW / 2, y: footerMiddle }), [width, footerMiddle]);
+  const pullQueue = useCallback(() => queueOpener.current?.({ x: width / 2, y: footerMiddle }), [width, footerMiddle]);
   const closeOutput = useCallback(() => setOutputOpen(false), []);
   useEffect(() => () => cancelAnimation(expansion), [expansion]);
   useEffect(() => {
@@ -615,10 +632,16 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   }, [expanded, closePlayer]);
   /** Opens a page from the player: it closes, revealing the page as it goes. */
   const pushFromPlayer = useCallback((route: Route) => { closePlayer(); navigator.current?.push(route); }, [closePlayer]);
+  /** The room the tab bar gives up for the download button beside it. */
+  const downloadRoom = useSharedValue(0);
+  const openDownloadProgress = useCallback(() => navigator.current?.push({ kind: "downloadProgress" }), []);
 
   // The drag runs on the UI thread, so it never waits behind React or the swirl on the JS
   // thread; only haptics and the resulting state go back to React.
   const pull = useSharedValue(0);
+  /** Where the output button's right end is, and how wide the queue pill is: the pill shows on the output's row. */
+  const outputRight = useSharedValue(0);
+  const pullHintWidth = useSharedValue(0);
   const dragStart = useSharedValue(startExpanded ? 1 : 0);
   const dragPassed = useSharedValue(false);
   const dragPulling = useSharedValue(false);
@@ -650,7 +673,8 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const onExpandDeactivate = (event: { translationY: number; velocityY: number; canceled: boolean }) => {
     "worklet";
     pull.set(withSpring(0, springs.release));
-    if (dragPulling.get() && !event.canceled) { dragPulling.set(false); scheduleOnRN(openQueue); return; }
+    const flicked = dragStart.get() > 0.99 && event.velocityY < -FLICK_FOR_QUEUE.velocity && pull.get() > FLICK_FOR_QUEUE.pulled;
+    if ((dragPulling.get() || flicked) && !event.canceled) { dragPulling.set(false); scheduleOnRN(pullQueue); return; }
     const wasOpen = expandedUI.get();
     const projected = expansion.get() - event.velocityY / travel * 0.18;
     const moved = Math.abs(event.translationY) > threshold;
@@ -674,7 +698,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const panConfig = useMemo<PanGestureConfig>(() => ({
     enabled: !(lyricsOpen && expanded),
     activeOffsetY: [-10, 10],
-    failOffsetX: [-20, 20],
+    failOffsetX: [-24, 24],
     onActivate: onExpandActivate,
     onUpdate: onExpandUpdate,
     onDeactivate: onExpandDeactivate,
@@ -683,7 +707,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const headerPanConfig = useMemo<PanGestureConfig>(() => ({
     enabled: lyricsOpen && expanded,
     activeOffsetY: [-10, 10],
-    failOffsetX: [-20, 20],
+    failOffsetX: [-24, 24],
     onActivate: onExpandActivate,
     onUpdate: onExpandUpdate,
     onDeactivate: onExpandDeactivate,
@@ -1065,6 +1089,9 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   });
   // Safe-area geometry gives a device-scaled estimate; RN exposes no physical screen radius.
   const screenCornerRadius = screenCorner(insets.top);
+  // Square at rest open, filling the screen as its own corners do, so screenshots show none; round
+  // whenever an edge can show: moving, or stepped back under a sheet.
+  const squared = useDerivedValue(() => frame.get().expansion > 0.999 && sheetDepth.get() < 0.001);
   // Opening or closing, the player is soft: its top edge leads, rounder as it rises, and what's on
   // it follows a beat behind, the furthest from the edge the most, then jiggles into place.
   const surfaceTop = useDerivedValue(() => frame.get().top);
@@ -1084,7 +1111,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     const f = frame.get();
     return {
       // The bottom corners as round as the top ones (bgCardStyle) all the way, never squaring off as it grows.
-      borderRadius: (18 + (screenCornerRadius - 18) * f.expansion) * morphSheet(lift.get(), 1).corner,
+      borderRadius: squared.get() ? 0 : (18 + (screenCornerRadius - 18) * f.expansion) * morphSheet(lift.get(), 1).corner,
       transform: [
         { translateY: f.top + f.height - height },
         { scaleX: (f.width / Math.max(1, width)) * morphSheet(lift.get(), 1).scaleX },
@@ -1094,7 +1121,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const bgCardStyle = useAnimatedStyle(() => {
     const f = frame.get();
     const p = f.expansion;
-    const corner = (18 + (screenCornerRadius - 18) * p) * morphSheet(lift.get(), 1).corner;
+    const corner = squared.get() ? 0 : (18 + (screenCornerRadius - 18) * p) * morphSheet(lift.get(), 1).corner;
     // A frosted lift off the page in the mini-player, its hairline giving it an edge; opaque
     // black soon after it starts to open, under the swirl.
     // Rounded: a spring creeping toward 1 makes numbers like 1.2e-8, which aren't valid in a
@@ -1222,10 +1249,16 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     const { opacity, y } = footerMotion.get();
     return opacity > 0 ? { opacity, transform: [{ translateY: y }] } : { opacity: 0 };
   });
+  // On the footer's row, rising with it, so it reads level with the output.
   const pullHintStyle = useAnimatedStyle(() => ({
     opacity: interpolate(pull.get(), [12, PULL_FOR_QUEUE], [0, 1], "clamp"),
-    transform: [{ translateY: -pull.get() * 0.5 }, { scale: interpolate(pull.get(), [PULL_FOR_QUEUE - 8, PULL_FOR_QUEUE + 8], [1, 1.08], "clamp") }],
+    transform: [{ translateY: footerMotion.get().y }, { scale: interpolate(pull.get(), [PULL_FOR_QUEUE - 8, PULL_FOR_QUEUE + 8], [1, 1.08], "clamp") }],
   }));
+  // The output it lines up with makes room for it where a long name would run under it.
+  const outputStyle = useAnimatedStyle(() => {
+    const crowded = outputRight.get() > (width - pullHintWidth.get()) / 2 - space.sm;
+    return { opacity: crowded ? 1 - interpolate(pull.get(), [12, PULL_FOR_QUEUE], [0, 1], "clamp") : 1 };
+  });
   const lyricsStyle = useAnimatedStyle(() => ({
     opacity: interpolate(expansion.get(), [0.7, 1], [0, 1], "clamp") * interpolate(lyricsMode.get(), [0.35, 1], [0, 1], "clamp"),
     transform: [{ translateY: -pull.get() * 0.35 }],
@@ -1261,7 +1294,10 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   // Eased in from a little earlier, so it comes up with the surface's last stretch instead of popping on at its end.
   const swirlStyle = useAnimatedStyle(() => {
     const t = interpolate(frame.get().expansion, [0.85, 1], [0, 1], "clamp");
-    return { opacity: t * t * (3 - 2 * t) };
+    const corner = squared.get() ? 0 : screenCornerRadius;
+    // Phones with a home button have square screen corners at the bottom.
+    const corners = insets.bottom > 0 ? { borderRadius: corner } : { borderTopLeftRadius: corner, borderTopRightRadius: corner };
+    return { opacity: t * t * (3 - 2 * t), ...corners };
   });
   // Sheets push everything back a step, as a card behind them.
   const recedeStyle = useAnimatedStyle(() => {
@@ -1279,6 +1315,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     ? (view && !view.output ? "Choose an output below" : " ")
     : outputName ?? "Choose an output"));
   const dockHeight = layout.miniBottom + MINI_HEIGHT + 8;
+  const miniBlur = <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={55} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" />;
   const coverMenu = (anchor?: { x: number; y: number }) => {
     if (!track) return;
     const run = (work: () => Promise<unknown>, done?: string) => work().then(() => { if (done) { haptic.success(); showToast(done); } return true; },
@@ -1305,6 +1342,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
       case "album": return <AlbumScreen album={route.album} />;
       case "artist": return <ArtistScreen artist={route.artist} />;
       case "downloads": return <DownloadsScreen collection={route.collection} />;
+      case "downloadProgress": return <DownloadProgressScreen />;
       case "audio": return <AudioScreen />;
     }
   }, []);
@@ -1326,7 +1364,8 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
             <View style={[StyleSheet.absoluteFill, styles.dockTint]} />
           </DockMask>
           <Animated.View style={[styles.navigation, { height: layout.navigationHeight, paddingBottom: layout.navigationMargin, paddingHorizontal: layout.navigationMargin }, tabsStyle]}>
-            <TabBar labels={tabs} index={tabs.indexOf(tab)} page={page} heading={heading} onSelect={followPager} onReselect={() => setPopToRoot(value => value + 1)} />
+            <TabBar labels={tabs} index={tabs.indexOf(tab)} page={page} heading={heading} reserve={downloadRoom} onSelect={followPager} onReselect={() => setPopToRoot(value => value + 1)} />
+            <DownloadButton reserve={downloadRoom} edge={layout.navigationMargin} onOpen={openDownloadProgress} />
           </Animated.View>
           {/* Darkened with the app, buttons and all (solid, never see-through), inside the dock's own fade so its edge isn't darkened twice. */}
           <DockMask pointerEvents="none" style={StyleSheet.absoluteFill} maskElement={
@@ -1340,10 +1379,13 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
         </Animated.View>
         {/* Frosted like the dock under it while small; fixed at mini height and faded out by 0.16. */}
         <Animated.View pointerEvents="none" style={[styles.miniGlass, { width: width - 16 }, miniGlassStyle]}>
-          <WhileNotRestingOpen expansion={expansion}><BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={55} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" /></WhileNotRestingOpen>
+          {/* Kept on iOS, where its faded-out glass isn't drawn at all: mounted again as the player
+              closed, it waited on React and came up blank until a busy JS thread got to it. Android's
+              blur works from its target whether shown or not, so there it's let go while open. */}
+          {Platform.OS === "ios" ? miniBlur : <WhileNotRestingOpen expansion={expansion}>{miniBlur}</WhileNotRestingOpen>}
           <MiniProgress view={view} duration={duration} shown={!expanded} width={width - 16} pos={skipPos} />
         </Animated.View>
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, insets.bottom > 0 ? { borderRadius: screenCornerRadius, borderCurve: "continuous", overflow: "hidden" } : { borderTopLeftRadius: screenCornerRadius, borderTopRightRadius: screenCornerRadius, overflow: "hidden" }, swirlStyle]}>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.swirlClip, swirlStyle]}>
           {/* Darkened like the desktop lyrics view, and more behind the white controls. */}
           <PlayerSwirl track={swirlTrack} playing={playing && !covered} expansion={expansion} />
         </Animated.View>
@@ -1381,7 +1423,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
               {lyricsOpen && <View style={[styles.underLyrics, { top: layout.lyricsTop + layout.lyricsHeight }]} />}
               {/* The cover itself: swipe to skip, hold for the song's menu. */}
               {!lyricsOpen && <GestureDetector gesture={coverGestures}>
-                <View collapsable={false} accessible accessibilityLabel="Album cover" accessibilityHint="Swipe left or right to skip. Hold for options." style={[styles.coverTouch, { left: layout.coverLeft, top: layout.coverTop, width: layout.coverSize, height: layout.coverSize }]} />
+                <View collapsable={false} accessible accessibilityLabel="Album cover" accessibilityHint="Swipe left or right to skip. Hold for options." style={[styles.coverTouch, { left: layout.coverLeft, top: layout.coverTop, width: layout.coverSize, height: layout.coverSize + TITLE_GAP + TEXT_HEIGHT }]} />
               </GestureDetector>}
               <Animated.View style={[styles.settingsButton, { top: insets.top }, detailItemStyle]}>
                 <Touchable accessibilityRole="button" accessibilityLabel="Open settings" scale={0.85} onPress={() => pushFromPlayer({ kind: "settings" })} style={styles.footerButton}><Icon name="settings" size={20} color={colors.secondary} /></Touchable>
@@ -1399,20 +1441,21 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
               <Animated.View style={[styles.volume, { top: layout.volumeTop, left: 50, width: width - 100 }, volumeStyle]}>
                 <PlayerVolume view={view} active={expanded && !covered} />
               </Animated.View>
-              <Animated.View style={[styles.footer, { bottom: insets.bottom + 8 }, footerStyle]}>
-                <View style={styles.footerText}>
-                  <Touchable accessibilityRole="button" accessibilityLabel={`Change audio output, currently ${outputName ?? "none selected"}`} scale={0.92} onPress={() => setOutputOpen(true)} style={styles.outputButton}>
+              <Animated.View style={[styles.footer, { bottom: insets.bottom + FOOTER_BOTTOM }, footerStyle]}>
+                <Animated.View style={[styles.footerText, outputStyle]}>
+                  <Touchable accessibilityRole="button" accessibilityLabel={`Change audio output, currently ${outputName ?? "none selected"}`} scale={0.92} onPress={() => setOutputOpen(true)} style={styles.outputButton}
+                    onLayout={event => outputRight.set(20 + event.nativeEvent.layout.x + event.nativeEvent.layout.width)}>
                     <Icon name="output" size={14} color={view?.output ? colors.text : colors.muted} />
                     <Text style={[styles.output, !view?.output && { color: colors.muted }]} numberOfLines={1}>{outputName ?? "Choose an output"}</Text>
                   </Touchable>
                   {shownError && <Text accessibilityRole="alert" numberOfLines={2} style={styles.error}>{shownError}</Text>}
-                </View>
+                </Animated.View>
                 <Touchable accessibilityRole="button" accessibilityLabel={lyricsOpen ? "Show artwork" : "Show lyrics"} accessibilityState={{ selected: lyricsOpen }} disabled={!track} scale={0.85} onPress={() => setLyricsOpen(value => !value)} style={[styles.footerButton, lyricsOpen && styles.lyricsSelected]}><Icon name="lyrics" size={22} /></Touchable>
                 <Touchable accessibilityRole="button" accessibilityLabel="Open queue" accessibilityHint="Or pull the player up" scale={0.85} onPress={openQueue} style={styles.footerButton}><Icon name="queue" size={22} /></Touchable>
               </Animated.View>
             </View>
             </GestureDetector>
-            <Animated.View pointerEvents="none" style={[styles.pullHint, { bottom: insets.bottom + 70 }, pullHintStyle]}>
+            <Animated.View pointerEvents="none" onLayout={event => pullHintWidth.set(event.nativeEvent.layout.width)} style={[styles.pullHint, { bottom: insets.bottom + FOOTER_BOTTOM + (FOOTER_ROW - PULL_HINT_HEIGHT) / 2 }, pullHintStyle]}>
               {Platform.OS === "ios" && <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={45} />}
               <Icon name="queue" size={14} />
               <Text style={styles.pullHintText}>Queue</Text>
@@ -1452,6 +1495,7 @@ const styles = StyleSheet.create({
   navigation: { position: "absolute", left: 0, right: 0, bottom: 0, justifyContent: "flex-end" },
   settingsButton: { position: "absolute", right: 14, width: 44, height: 44, alignItems: "center", justifyContent: "center", zIndex: 3 },
   shade: { backgroundColor: colors.base },
+  swirlClip: { overflow: "hidden", borderCurve: "continuous" },
   surface: { position: "absolute", left: 0, top: 0, overflow: "hidden", borderCurve: "continuous" },
   surfaceBackground: { borderWidth: StyleSheet.hairlineWidth },
   surfaceClip: { position: "absolute", left: 0, top: 0, overflow: "hidden" },
@@ -1472,7 +1516,7 @@ const styles = StyleSheet.create({
   footerButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   output: { flexShrink: 1, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600" },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 18, marginTop: 4, paddingHorizontal: 4 },
-  pullHint: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 8, maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 9, borderRadius: radius.pill, backgroundColor: glass.panel, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge, overflow: "hidden" },
+  pullHint: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 8, maxWidth: "80%", height: PULL_HINT_HEIGHT, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: glass.panel, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge, overflow: "hidden" },
   pullHintText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", flexShrink: 1 },
   mini: { position: "absolute", left: 0, top: 0, height: MINI_HEIGHT, flexDirection: "row", alignItems: "center", paddingRight: 4 },
   miniTrack: { flex: 1, height: MINI_HEIGHT },

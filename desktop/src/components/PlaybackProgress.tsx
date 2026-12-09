@@ -41,7 +41,11 @@ const glideEase = cubicBezier(motion.smooth.easing.match(/[\d.]+/g)!.map(Number)
 const backEase = cubicBezier([0.45, 0, 0.15, 1]);
 const exitEase = (t: number) => 1 - backEase(1 - t);
 const WIPE_FADE = 0.25;
-const WIPE_STOPS = ["--wipe-held", "--wipe-clear", "--wipe-solid", "--wipe-end", "--wipe-fade-out"];
+/** Wipes run at once, so quick skips send one after another rather than restarting one (PlaybackProgress.css has a layer each). */
+const WIPES = 4;
+const WIPE_STOPS = ["clear", "solid", "end", "fade-out"];
+const wipeStops = Array.from({ length: WIPES }, (_, slot) => WIPE_STOPS.map(stop => `--wipe${slot}-${stop}`));
+type Wipe = { from: number; start: number; back: boolean; duration: number };
 
 function progressAt(time: number, duration: number) {
   return duration > 0 ? Math.min(1, Math.max(0, time / duration)) : 0;
@@ -82,7 +86,7 @@ export function PlaybackProgress({
   const input = useRef<HTMLInputElement>(null);
   const lastProgress = useRef<number | undefined>(undefined);
   const lastSong = useRef(songKey);
-  const wipe = useRef<{ from: number; start: number; back: boolean; duration: number } | null>(null);
+  const wipes = useRef<Wipe[]>([]);
   const glide = useRef<{ from: number; start: number } | null>(null);
   const paintedWipe = useRef(false);
   const reduced = reducedMotion();
@@ -98,14 +102,14 @@ export function PlaybackProgress({
     const followClock = isPlaying && !disabled && duration > 0 && !held && scrub === null;
     const now = performance.now();
     if (songKey && lastSong.current !== songKey) {
-      wipe.current = lastSong.current && lastProgress.current !== undefined && step && canWipe()
-        ? { from: lastProgress.current, start: now, back: step < 0, duration: expressive ? EXPRESSIVE_WIPE_MS : motion.enter.duration }
-        : null;
+      if (lastSong.current && lastProgress.current !== undefined && step && canWipe()) {
+        wipes.current = [...wipes.current, { from: lastProgress.current, start: now, back: step < 0, duration: expressive ? EXPRESSIVE_WIPE_MS : motion.enter.duration }].slice(-WIPES);
+      } else wipes.current = [];
       lastSong.current = songKey;
     }
     // The expressive style eases a seek from the currently drawn bar. Clock
     // samples and an ongoing drag retarget it without restarting its timer.
-    if (expressive && !glide.current && !wipe.current && !disabled && !held && duration > 0
+    if (expressive && !glide.current && !wipes.current.length && !disabled && !held && duration > 0
       && Math.abs(shownTime - lastTime.current) > 1.5 && lastProgress.current !== undefined) {
       glide.current = { from: lastProgress.current, start: now };
     }
@@ -118,45 +122,47 @@ export function PlaybackProgress({
       let progress = target;
       if (seeking) {
         const elapsed = (now - seeking.start) / motion.smooth.duration;
-        if (!expressiveMotion() || document.hidden || elapsed >= 1 || wipe.current || held) glide.current = null;
+        if (!expressiveMotion() || document.hidden || elapsed >= 1 || wipes.current.length || held) glide.current = null;
         else progress = seeking.from + (target - seeking.from) * glideEase(Math.max(0, elapsed));
       }
       if (lastProgress.current !== progress) {
         lastProgress.current = progress;
         style.setProperty("--progress", `${progress * 100}%`);
       }
-      const active = wipe.current;
-      if (active && canWipe() && now - active.start < active.duration) {
-        const elapsed = Math.max(0, now - active.start) / active.duration;
-        const { from, back } = active;
+      wipes.current = canWipe() ? wipes.current.filter(active => now - active.start < active.duration) : [];
+      // Going back, the old song's bar stays until the bar sweeping in covers it.
+      let heldTo = 0;
+      wipes.current.forEach(({ from, start: started, back, duration }, slot) => {
+        const elapsed = Math.max(0, now - started) / duration;
         let stops: number[];
         if (back) {
           const moved = (2 - progress) * backEase(elapsed);
           const start = Math.max(0, 1 - moved);
           const end = Math.min(1, 2 - moved);
-          stops = [moved < 1 ? from : 0, start, start, end,
-            end + WIPE_FADE * Math.max(0, end - progress) / Math.max(1 - progress, 0.01)];
+          if (moved < 1) heldTo = Math.max(heldTo, from);
+          stops = [start, start, end, end + WIPE_FADE * Math.max(0, end - progress) / Math.max(1 - progress, 0.01)];
         } else {
           const moved = (2 - from) * exitEase(elapsed);
           const start = Math.max(0, moved - (1 - from));
           const end = Math.min(1, from + moved);
-          stops = [0, start, start + WIPE_FADE * Math.min(1, start), end, end];
+          stops = [start, start + WIPE_FADE * Math.min(1, start), end, end];
         }
-        WIPE_STOPS.forEach((stop, index) => style.setProperty(stop, `${stops[index] * 100}%`));
-        paintedWipe.current = true;
-      } else if (active || paintedWipe.current) {
-        wipe.current = null;
-        if (paintedWipe.current) for (const stop of WIPE_STOPS) style.removeProperty(stop);
-        paintedWipe.current = false;
+        wipeStops[slot].forEach((stop, index) => style.setProperty(stop, `${stops[index] * 100}%`));
+      });
+      if (wipes.current.length || paintedWipe.current) {
+        style.setProperty("--wipe-held", `${heldTo * 100}%`);
+        for (const stops of wipeStops.slice(wipes.current.length)) for (const stop of stops) style.removeProperty(stop);
+        if (!wipes.current.length) style.removeProperty("--wipe-held");
+        paintedWipe.current = wipes.current.length > 0;
       }
-      if (!document.hidden && (followClock || wipe.current || glide.current)) scheduler.request(paint);
+      if (!document.hidden && (followClock || wipes.current.length || glide.current)) scheduler.request(paint);
     };
     const updateVisibility = () => {
       scheduler.cancel();
       paint(performance.now());
     };
     paint(now);
-    if (followClock || wipe.current || glide.current) document.addEventListener("visibilitychange", updateVisibility);
+    if (followClock || wipes.current.length || glide.current) document.addEventListener("visibilitychange", updateVisibility);
     return () => {
       scheduler.cancel();
       document.removeEventListener("visibilitychange", updateVisibility);

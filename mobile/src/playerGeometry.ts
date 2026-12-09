@@ -4,6 +4,8 @@ export const TAB_BAR_HEIGHT = 58;
 /** The phone's screen corner radius, as far as the safe area tells (React Native exposes no real one). */
 export const screenCorner = (topInset: number) => Math.min(56, Math.max(24, topInset));
 export const MINI_ART_SIZE = 44;
+/** The song's title sits this far under the open cover: nearer it than the progress bar below. */
+export const TITLE_GAP = 24;
 
 /** The controls' top that puts their centre midway between the progress bar's and the volume bar's centres. */
 function centredControls(progressTop: number, volumeTop: number) {
@@ -21,8 +23,8 @@ export function playerLayout(width: number, height: number, topInset: number, bo
   const coverSize = Math.max(1, Math.min(width - 60, height - topInset - bottomInset - 380));
   const coverTop = topInset + 44;
   const coverLeft = (width - coverSize) / 2;
-  const infoTop = coverTop + coverSize + 40;
-  const progressTop = infoTop + 78;
+  const infoTop = coverTop + coverSize + TITLE_GAP;
+  const progressTop = coverTop + coverSize + 118;
   const footerTop = height - bottomInset - 52;
   // The volume bar sits under the controls; what room is left spreads around them.
   const volumeTop = progressTop + 112 + Math.max(0, (footerTop - progressTop - 160) * 0.5);
@@ -69,7 +71,7 @@ export function playerFrame(layout: PlayerLayout, expansion: number, pausedScale
   const textExpanded = p >= 0.35;
   const textHeader = textExpanded && l >= 0.5;
   const textLeft = textExpanded ? (textHeader ? 100 : 30) : 66;
-  const textTop = textExpanded ? (textHeader ? layout.coverTop + 7 : slotBottom + 40 * p) : 14;
+  const textTop = textExpanded ? (textHeader ? layout.coverTop + 7 : slotBottom + TITLE_GAP * p) : 14;
   const modeOpacity = l < 0.5 ? 1 - smooth(l / 0.4) : smooth((l - 0.6) / 0.4);
   const textOpacity = textExpanded ? smooth((p - 0.35) / 0.35) * modeOpacity : 1 - smooth(p / 0.33);
   return {
