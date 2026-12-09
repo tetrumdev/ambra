@@ -60,10 +60,16 @@ type Downloads = {
   serverFlac: ReadonlySet<string>;
   jobs: DownloadJob[];
   /** What this phone is downloading right now. */
-  active: { done: number; total: number; current: string | null } | null;
+  active: ActiveDownload | null;
   /** Playlists, albums and mixes downloaded here, so Downloads lists each as one, as Qobuz does. */
   collections: DownloadedCollection[];
 };
+
+/**
+ * This phone's download run: `progress` is how much of the current song has arrived (0 to 1),
+ * `upcoming` the songs still to come after it, this job's and those queued behind it.
+ */
+export type ActiveDownload = { done: number; total: number; current: string | null; progress: number; upcoming: string[] };
 
 /** A playlist, album or mix sent to this phone, its songs in order. */
 export type DownloadedCollection = { id: string; kind: "playlist" | "album" | "mix"; title: string; trackIds: string[] };
@@ -189,13 +195,15 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
 const QUALITY_RANK: Record<DownloadQuality, number> = { lossy: 0, cd: 1, hiRes: 2, max: 3 };
 
 /** Downloads one song in the native bridge and waits until it's saved or has failed. */
-async function downloadOne(track: ClientJob["tracks"][number], quality: DownloadQuality, signal: AbortSignal) {
+async function downloadOne(track: ClientJob["tracks"][number], quality: DownloadQuality, signal: AbortSignal, onProgress: (fraction: number) => void) {
   const { id } = await networkCall<{ id: string }>("offline_download", { provider: track.provider, providerTrackId: track.providerTrackId, quality });
   while (!signal.aborted) {
-    await pause(1000, signal);
-    const job = (await networkCall<Record<string, { state: string; error: string | null }>>("offline_jobs"))[id];
+    await pause(500, signal);
+    const job = (await networkCall<Record<string, { state: string; error: string | null; received?: number; expected?: number | null }>>("offline_jobs"))[id];
     if (!job || job.state === "done") return;
     if (job.state === "failed") throw new Error(job.error ?? "The download failed");
+    // An older bridge reports no bytes: the song then simply fills when it's saved.
+    if (job.expected) onProgress(Math.min(1, (job.received ?? 0) / job.expected));
   }
 }
 
@@ -218,8 +226,10 @@ export function followPhoneDownloads(): () => void {
       while (queue.length && !abort.signal.aborted) {
         const job = queue.shift()!;
         let done = 0, failed = 0, error: string | null = null;
+        const ids = job.tracks.map(track => `${track.provider}:${track.providerTrackId}`);
+        const upcoming = (current: string) => [...ids.slice(ids.indexOf(current) + 1), ...queue.flatMap(next => next.tracks.map(track => `${track.provider}:${track.providerTrackId}`))];
         const report = (current: string | null, finished: boolean) => {
-          publish({ active: finished ? null : { done: done + failed, total: job.tracks.length, current } });
+          publish({ active: finished || !current ? null : { done: done + failed, total: job.tracks.length, current, progress: 0, upcoming: upcoming(current) } });
           // The Dynamic Island follows it; it ends once nothing is left to download.
           if (!finished) { shown = job.tracks.length; void showDownloadActivity(done + failed, job.tracks.length, null); }
           void request(`/api/downloads/clients/${id}/progress`, {
@@ -233,7 +243,8 @@ export function followPhoneDownloads(): () => void {
           const saved = state.phone.get(id);
           if (saved && QUALITY_RANK[saved.requestedQuality] >= QUALITY_RANK[job.quality]) { done++; continue; }
           report(id, false);
-          try { await downloadOne(track, job.quality, abort.signal); done++; }
+          const progress = (fraction: number) => { if (state.active?.current === id) publish({ active: { ...state.active, progress: fraction } }); };
+          try { await downloadOne(track, job.quality, abort.signal, progress); done++; }
           catch (reason) { failed++; error = reason instanceof Error ? reason.message : String(reason); }
           await refreshPhoneDownloads();
         }

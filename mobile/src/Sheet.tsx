@@ -2,13 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useRef, useMemo, use
 import { BlurView } from "expo-blur";
 import { BackHandler, Platform, Pressable, StyleSheet, View, useAnimatedValue, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { FlatList, GestureDetector, ScrollView, usePanGesture, type PanGesture } from "react-native-gesture-handler";
-import Animated, { cancelAnimation, useAnimatedKeyboard, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
+import Animated, { Easing, cancelAnimation, interpolate, useAnimatedKeyboard, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { morphSheet, useFluid, useLag } from "./shell/fluid";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { ListScrollbar, ScrollbarBlocks, useScrollFrame } from "./ListScrollbar";
 import { coverWithSheet, previewUncover as previewAppUncover, SettledContext } from "./shell/chrome";
-import { fill, glass, haptic, motion, radius, rubberBand, space, springs } from "./theme";
+import { colors, fill, glass, haptic, motion, radius, rubberBand, space, springs } from "./theme";
 
 /**
  * iOS frosts the sheet over the receding app. Android's blur needs a separate target view and
@@ -17,6 +18,31 @@ import { fill, glass, haptic, motion, radius, rubberBand, space, springs } from 
 const FROSTED = Platform.OS === "ios";
 /** Material below the sheet, so pulling it up past its height never shows a gap. */
 const OVERDRAW = 240;
+/**
+ * Opened from a point (`origin`), the sheet ripples out of it instead of rising: a circle grows
+ * from there to the screen's far corner, a soft rim of light on its edge, and the sheet grows into
+ * place inside it. Eased out hard, so it pours out fast and settles slowly.
+ */
+const REVEAL = { duration: 640, easing: Easing.bezier(0.2, 0.9, 0.25, 1) };
+/** How small the sheet starts inside the circle, growing to its size as the circle opens. */
+const REVEAL_GROWTH = 0.9;
+/** The circle the ripple starts as: about the size of the pill it comes out of. */
+const REVEAL_START = 22;
+/** The rim is drawn on a circle this much wider than the opening, so its glow falls both sides of the edge. */
+const RIM_SPREAD = 1.08;
+const RIM_EDGE = 1 / RIM_SPREAD;
+/** The rim is drawn this small and scaled up: it is only soft light, and drawn screen-sized it would be a huge bitmap. */
+const RIM_SIZE = 160;
+/** The rim's light across its width: eased in from inside, brightest on the edge, gone just past it. */
+const RIM_STOPS = [
+  { offset: RIM_EDGE - 0.16, opacity: 0 },
+  { offset: RIM_EDGE - 0.08, opacity: 0.05 },
+  { offset: RIM_EDGE - 0.025, opacity: 0.16 },
+  { offset: RIM_EDGE, opacity: 0.3 },
+  { offset: RIM_EDGE + 0.025, opacity: 0.12 },
+  { offset: 1, opacity: 0 },
+];
+
 /** A plain JS function, so the UI-thread drag can hand it back to JavaScript. */
 const tickHaptic = () => haptic.tick();
 
@@ -104,7 +130,7 @@ export function SheetFlatList<T>(props: ComponentProps<typeof FlatList<T>>) {
  * it can scroll back up (see useSheetScroll). Children get `close` so a choice can dismiss it in the
  * same motion.
  */
-export function Sheet({ label, onClose, grip, children, tall = false, behind, reserve = 0, recede = true }: {
+export function Sheet({ label, onClose, grip, children, tall = false, behind, reserve = 0, recede = true, origin: from }: {
   label: string;
   onClose: () => void;
   /** Header content beside the handle, also a place to drag the sheet from. */
@@ -118,11 +144,17 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
   reserve?: number;
   /** Push the app back a step while open. Off where something floats in place over the app. */
   recede?: boolean;
+  /** Where on screen the sheet ripples out from as it opens, instead of rising from the bottom. */
+  origin?: { x: number; y: number };
   /** Accepted for older callers; every sheet now looks the same. */
   variant?: "sheet" | "menu";
 }) {
   const insets = useSafeAreaInsets();
-  const { height: screenHeight } = useWindowDimensions();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  // With Reduce Motion it simply rises, as every other sheet does.
+  const origin = useReducedMotion() ? undefined : from;
+  /** The ripple's opening, 0 to 1; always 1 for a sheet that rises. */
+  const reveal = useSharedValue(origin ? 0 : 1);
   const height = useSharedValue(screenHeight);
   const shown = useSharedValue(0);
   const drag = useSharedValue(0);
@@ -156,12 +188,18 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
     // Closed before it ever measured: it stays down.
     if (risen.current || closing.get()) return;
     risen.current = true;
+    if (origin) {
+      // Already in place: the ripple's opening is what shows it.
+      shown.set(1);
+      reveal.set(withTiming(1, REVEAL, done => { if (done) scheduleOnRN(setSettled, true); }));
+      return;
+    }
     shown.set(withSpring(1, motion.sheetIn, done => { if (done) scheduleOnRN(setSettled, true); }));
   };
   useEffect(() => {
     uncover.current = recede ? coverWithSheet() : () => {};
-    return () => { uncover.current(); cancelAnimation(shown); cancelAnimation(drag); };
-  }, [shown, drag, recede]);
+    return () => { uncover.current(); cancelAnimation(shown); cancelAnimation(drag); cancelAnimation(reveal); };
+  }, [shown, drag, reveal, recede]);
   const finish = useCallback(() => { uncover.current(); onClose(); }, [onClose]);
   /**
    * Falls away on a spring that keeps a flick's speed; `chosen` closes for a choice, which can't be
@@ -186,7 +224,8 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
 
   const threshold = () => { "worklet"; return Math.min(140, height.get() * 0.3); };
   const pan = usePanGesture({
-    activeOffsetY: [-6, 6],
+    // No sooner than a row's sideways swipe (SwipeRow), or a slightly slanted swipe on one drags the sheet.
+    activeOffsetY: [-10, 10],
     failOffsetX: [-24, 24],
     onBegin: event => { "worklet"; fromGrip.set(event.y <= gripHeight.get()); },
     onActivate: () => {
@@ -278,8 +317,29 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
     return { borderTopLeftRadius: corner, borderTopRightRadius: corner };
   });
   const backdropStyle = useAnimatedStyle(() => ({
-    opacity: shown.get() * (1 - Math.min(1, Math.max(0, drag.get()) / Math.max(1, height.get()))),
+    opacity: shown.get() * Math.min(1, reveal.get() * 1.6) * (1 - Math.min(1, Math.max(0, drag.get()) / Math.max(1, height.get()))),
   }));
+
+  // The ripple: a circle centred on the origin, reaching the screen's farthest corner when open.
+  const reach = origin ? Math.hypot(Math.max(origin.x, screenWidth - origin.x), Math.max(origin.y, screenHeight - origin.y)) + 2 : 1;
+  const opening = (value: number) => {
+    "worklet";
+    const start = REVEAL_START / reach;
+    return start + (1 - start) * value;
+  };
+  const clipStyle = useAnimatedStyle(() => {
+    const value = reveal.get();
+    // Fully open, it stops masking to a circle: the square it is then shows the same, for less work.
+    return { borderRadius: value < 1 ? reach : 0, transform: [{ scale: opening(value) }] };
+  });
+  const growStyle = useAnimatedStyle(() => {
+    const value = reveal.get();
+    return { transform: [{ scale: (REVEAL_GROWTH + (1 - REVEAL_GROWTH) * value) / opening(value) }] };
+  });
+  const rimStyle = useAnimatedStyle(() => {
+    const value = reveal.get();
+    return { opacity: interpolate(value, [0, 0.12, 0.55, 1], [0, 1, 0.75, 0], "clamp"), transform: [{ scale: opening(value) * reach * 2 * RIM_SPREAD / RIM_SIZE }] };
+  });
 
   // `close` only runs from events; the compiler can't tell that a render-prop won't call it now.
   // Memoized so the sheet's own state (settling, falling) never rebuilds a long list inside it.
@@ -293,6 +353,28 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
         <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel={`Close ${label}`} onPress={dismiss} />
       </Animated.View>
       {behind?.(sheetMotion)}
+      {origin ? <>
+        <Animated.View pointerEvents="box-none" style={[styles.clip, { left: origin.x - reach, top: origin.y - reach, width: reach * 2, height: reach * 2 }, clipStyle]}>
+          <Animated.View pointerEvents="box-none" style={[styles.clip, { left: reach - origin.x, top: reach - origin.y, width: screenWidth, height: screenHeight, transformOrigin: [origin.x, origin.y, 0] }, growStyle]}>
+            {sheet()}
+          </Animated.View>
+        </Animated.View>
+        <Animated.View pointerEvents="none" style={[styles.rim, { left: origin.x - RIM_SIZE / 2, top: origin.y - RIM_SIZE / 2 }, rimStyle]}>
+          <Svg width={RIM_SIZE} height={RIM_SIZE}>
+            <Defs>
+              <RadialGradient id="rim" cx="50%" cy="50%" r="50%">
+                {RIM_STOPS.map(stop => <Stop key={stop.offset} offset={stop.offset} stopColor={colors.text} stopOpacity={stop.opacity} />)}
+              </RadialGradient>
+            </Defs>
+            <Circle cx="50%" cy="50%" r="50%" fill="url(#rim)" />
+          </Svg>
+        </Animated.View>
+      </> : sheet()}
+    </View>
+  );
+
+  function sheet() {
+    return (
       <Animated.View
         accessibilityViewIsModal
         accessibilityLabel={label}
@@ -305,8 +387,8 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
           <GestureDetector gesture={pan}><Animated.View collapsable={false} style={[styles.body, bodyStyle]}><View style={styles.grip} onLayout={event => { gripHeight.set(event.nativeEvent.layout.height); }}><View style={styles.handle} />{grip}</View>{content}</Animated.View></GestureDetector>
         </SheetSpeed.Provider></ScrollbarBlocks.Provider></SheetScroll.Provider></SettledContext.Provider>
       </Animated.View>
-    </View>
-  );
+    );
+  }
 }
 
 const styles = StyleSheet.create({
@@ -328,6 +410,8 @@ const styles = StyleSheet.create({
     // Android draws a soft shadow from elevation where iOS lets the dimmed app show the edge.
     elevation: 24,
   },
+  clip: { position: "absolute", overflow: "hidden" },
+  rim: { position: "absolute", width: RIM_SIZE, height: RIM_SIZE },
   material: { borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, overflow: "hidden" },
   // Sizes as the ScrollView alone would: grows into room it's given, shrinks under a capped sheet.
   scrollArea: { flexGrow: 1, flexShrink: 1 },

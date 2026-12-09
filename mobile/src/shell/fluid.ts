@@ -4,6 +4,8 @@ import { useAnimatedReaction, useDerivedValue, useReducedMotion, useSharedValue,
 const JELLY = { damping: 11, stiffness: 240, mass: 0.6 };
 /** Speeds (points a second) are read through this, so a shape only gives at a real fling. */
 const FULL_SPEED = 2600;
+/** A change of position bigger than this between two readings (points) is a jump, not motion. */
+const JUMP = 160;
 
 /**
  * How fast `position` is moving (points a second, signed), followed with a little lag and
@@ -14,17 +16,27 @@ const FULL_SPEED = 2600;
 export function useFluid(position: SharedValue<number>, scale = 1) {
   const reduced = useReducedMotion();
   const speed = useSharedValue(0);
-  const last = useSharedValue({ at: 0, value: 0 });
+  // `speed` here is the reading itself, smoothed; the returned value also springs back to 0 from it.
+  const last = useSharedValue({ at: 0, value: 0, speed: 0 });
   useAnimatedReaction(() => position.get(), value => {
     if (reduced) return;
     const now = Date.now();
     const before = last.get();
-    last.set({ at: now, value });
     const elapsed = now - before.at;
     // The first reading after a pause has nothing to compare against.
-    if (!before.at || elapsed <= 0 || elapsed > 120) return;
+    if (!before.at || elapsed <= 0 || elapsed > 120) { last.set({ at: now, value, speed: 0 }); return; }
     const next = (value - before.value) / elapsed * 1000 * scale;
-    speed.set(withSequence(withTiming(next, { duration: 40 }), withSpring(0, JELLY)));
+    // Further in one reading than anything moves between frames, even a slow one: the position was
+    // set somewhere else outright (a strip re-based under the same picture), which isn't motion.
+    if (Math.abs(value - before.value) * scale > JUMP) { last.set({ at: now, value, speed: before.speed }); return; }
+    // Smoothed over about 40 ms, as frames don't arrive evenly.
+    const smoothed = before.speed + (next - before.speed) * (1 - Math.exp(-elapsed / 40));
+    last.set({ at: now, value, speed: smoothed });
+    // Followed at once while it moves, then jiggles back to 0 once it stops. An animation toward
+    // the reading, restarted on every frame it moved, never got past its first frame: the shape
+    // stayed still while moving and only wobbled after it had stopped.
+    speed.set(smoothed);
+    speed.set(withSpring(0, JELLY));
   }, [reduced, scale]);
   return speed;
 }

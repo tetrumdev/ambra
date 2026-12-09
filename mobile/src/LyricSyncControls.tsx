@@ -5,10 +5,11 @@ import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming, type En
 import type { LyricSync } from "./lyricSync";
 import { lyricsSources, type LyricsSource } from "../../desktop/src/utils/lyricsWire";
 
-const sourceNames: Record<LyricsSource, string> = { amll: "AMLL TTML DB", "lrc.red": "lrc.red", lrclib: "LRCLIB" };
 import { Touchable } from "./Touchable";
 import { Icon } from "./Icons";
 import { colors, fonts, radius, space, textSize } from "./theme";
+
+const sourceNames: Record<LyricsSource, string> = { amll: "AMLL TTML DB", "lrc.red": "lrc.red", lrclib: "LRCLIB" };
 
 /** Desktop's lyricsControlsFade and lyricsResumeAppear: a 250 ms fade, rising `rise` points as it comes. */
 const controlsAppear = (rise: number) => (_values: EntryAnimationsValues) => {
