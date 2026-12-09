@@ -298,7 +298,7 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
         accessibilityLabel={label}
         onAccessibilityEscape={dismiss}
         onLayout={event => { height.set(event.nativeEvent.layout.height - OVERDRAW); rise(); }}
-        style={[styles.sheet, tall ? { height: maxHeight + OVERDRAW } : { maxHeight: maxHeight + OVERDRAW }, { paddingBottom: insets.bottom + space.md + OVERDRAW, marginBottom: -OVERDRAW }, sheetStyle]}
+        style={[styles.sheet, tall ? { height: maxHeight + OVERDRAW } : { maxHeight: maxHeight + OVERDRAW }, { paddingBottom: Math.max(insets.bottom, space.md) + OVERDRAW, marginBottom: -OVERDRAW }, sheetStyle]}
       >
         {FROSTED && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.material, materialStyle]}><BlurView tint="dark" intensity={60} style={StyleSheet.absoluteFill} /></Animated.View>}
         <SettledContext.Provider value={settled}><SheetScroll.Provider value={scrollContext}><ScrollbarBlocks.Provider value={pan}><SheetSpeed.Provider value={lag}>

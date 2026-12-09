@@ -10,6 +10,7 @@ import { SwipeOffset, SwipeRow, type Swipes } from "./shell/SwipeRow";
 import { LiftMark, RowRemoval } from "./shell/ContextMenu";
 import { colors, fill, fonts, space, textSize } from "./theme";
 import { Touchable, type Frame, type RowLeave } from "./Touchable";
+import { rowCarried } from "./shell/touches";
 
 export const ROW_HEIGHT = 64;
 /** Desktop's --accent-warm, the binding connector's colour. */
@@ -152,7 +153,8 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
         scale={1}
         haptic="select"
         onPressIn={() => pressShown?.()}
-        onPress={() => onPress(index)}
+        // Tapped while another song is carried, it's picked up with it (useReorder), not played.
+        onPress={() => { if (!rowCarried()) onPress(index); }}
         style={styles.row}
       >
         {active && shade && <NowPlayingShade />}
@@ -186,7 +188,8 @@ const styles = StyleSheet.create({
   hiRes: { backgroundColor: "#dcc07f" },
   downloading: { width: 13, height: 13, transform: [{ scale: 0.6 }] },
   // In the row's end margin, past the duration, as desktop draws it before the menu column.
-  binding: { position: "absolute", top: 0, bottom: 0, right: 4, width: 8, alignItems: "center", justifyContent: "center" },
+  // Flush with the row's end, clear of the duration.
+  binding: { position: "absolute", top: 0, bottom: 0, right: 0, width: 8, alignItems: "center", justifyContent: "center" },
   // Reaches a little into the next row, so the rows' ripple can't open a gap in the line.
   bindingLine: { position: "absolute", top: -2, bottom: -2, width: 2, backgroundColor: BINDING },
   bindingFrom: { top: ROW_HEIGHT / 2 + 3 },
