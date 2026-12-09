@@ -1,11 +1,11 @@
-/* Above the player bar, centred, in the search bar's glass (SearchBar.css). */
+/* In the player bar's notice stack (NowPlayingBar.css), in the search bar's glass (SearchBar.css).
+   No box of its own, so an empty one leaves no gap in the stack. */
 .shortcutToast {
-    position: fixed;
-    left: 50%;
-    bottom: calc(var(--player-height, 90px) + 16px);
-    z-index: 60;
+    display: contents;
+}
+
+.playerToasts .shortcutToastBody {
     pointer-events: none;
-    translate: -50% 0;
 }
 
 .shortcutToastBody {

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { BrowseEntity } from "../utils/browse";
 import type { AudioDeckController } from "../hooks/useAudioPlayer";
 import type { AudioQuality, Track } from "../types/music";
@@ -19,6 +19,9 @@ import { reducedMotion } from "../utils/reducedMotion";
 
 type PlayerBarVariant = "expanded" | "compact";
 
+/** An output dropping off the network is news rather than a fault (server: "… is offline"). */
+const OFFLINE = /\bis offline$/;
+
 function PlaybackErrorPill({ error }: { error: string }) {
   const [dismissed, setDismissed] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
@@ -33,28 +36,29 @@ function PlaybackErrorPill({ error }: { error: string }) {
   };
 
   if (dismissed) return null;
+  const notice = OFFLINE.test(error);
 
   return (
-    <div className="playbackError" role="alert">
-      <button
+    <div className={notice ? "playbackError playbackNotice uiFeedbackPill" : "playbackError"} role={notice ? "status" : "alert"}>
+      {notice ? <span className="playbackNoticeText" title={error}>{error}</span> : <button
         type="button"
         className="playbackErrorCopy"
         onClick={copyError}
-        aria-label="Copy playback error details"
+        aria-label={`Copy playback error: ${error}`}
         title={`${error}\nClick to copy full error details`}
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
           <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
           <path d="M10.5 3.5v-1a1 1 0 0 0-1-1h-7a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h1" />
         </svg>
-        <span>{copyStatus === "copied" ? "Error copied" : copyStatus === "failed" ? "Copy failed · Retry" : "Playback error"}</span>
-      </button>
+        <span>{copyStatus === "copied" ? "Error copied" : copyStatus === "failed" ? "Copy failed · Retry" : error}</span>
+      </button>}
       <button
         type="button"
         className="playbackErrorDismiss"
         onClick={() => setDismissed(true)}
-        aria-label="Dismiss playback error"
-        title="Dismiss error"
+        aria-label={notice ? "Dismiss" : "Dismiss playback error"}
+        title="Dismiss"
       >
         <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
           <path d="m3 3 6 6m0-6-6 6" />
@@ -78,6 +82,8 @@ type NowPlayingBarProps = {
   previousActivation: number;
   nextActivation: number;
   playbackError?: string | null;
+  /** Other notices, stacked above the playback error in its place over the bar. */
+  toasts?: ReactNode;
   audioDecks: AudioDeckController;
   onPrevious: () => void;
   onTogglePlayback: () => void | Promise<void>;
@@ -109,6 +115,7 @@ export function NowPlayingBar({
   previousActivation,
   nextActivation,
   playbackError,
+  toasts,
   audioDecks,
   onPrevious,
   onTogglePlayback,
@@ -160,9 +167,12 @@ export function NowPlayingBar({
     <div id="bottomInfoBar" ref={bar} data-variant={variant} data-compact-style={variant === "compact" ? compactStyle : undefined}>
       <div className="bottomInfoBarSurface" aria-hidden="true" />
       <AudioDecks controller={audioDecks} />
-      {track && playbackError && (
-        <PlaybackErrorPill key={JSON.stringify([track.globalId, playbackError])} error={playbackError} />
-      )}
+      <div className="playerToasts">
+        {toasts}
+        {track && playbackError && (
+          <PlaybackErrorPill key={JSON.stringify([track.globalId, playbackError])} error={playbackError} />
+        )}
+      </div>
       {/* Kept while the player is open, so its image is already decoded when the bar returns to compact. */}
       <button
         id="compactArtwork"

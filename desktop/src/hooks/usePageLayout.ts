@@ -6,7 +6,7 @@ import { enterView } from "../utils/viewMotion";
 import { useStableCallback } from "./useStableCallback";
 
 /** Restores scroll and owns the interactions shared by the mounted workspace pages. */
-export function usePageLayout(viewKey: string, isPlayerView: boolean) {
+export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue: () => void, queueShown: boolean) {
   const mainRef = useRef<HTMLElement>(null);
   const [activeScrollElement, setActiveScrollElement] =
     useState<HTMLDivElement | null>(null);
@@ -143,11 +143,28 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean) {
   const [pageFilter, setPageFilter] = useState<{ view: string; query: string; focus: number } | null>(null);
   useEffect(() => setPageFilter(current => current && current.view !== viewKey ? null : current), [viewKey]);
   const activePageFilter = pageFilter?.view === viewKey && !isPlayerView ? pageFilter : null;
+  // Pressed twice, it filters the queue instead, opening it if need be.
+  const [queueFilter, setQueueFilter] = useState<{ query: string; focus: number } | null>(null);
+  useEffect(() => { if (!queueShown) setQueueFilter(null); }, [queueShown]);
+  const filterQueue = useStableCallback(() => {
+    setPageFilter(null);
+    openQueue();
+    setQueueFilter(current => ({ query: current?.query ?? "", focus: (current?.focus ?? 0) + 1 }));
+  });
+  const lastSlash = useRef(0);
   const handlePageFilterShortcut = useStableCallback((event: KeyboardEvent) => {
-    if (!matchesShortcut(event, "filterPage") || isPlayerView || ["search", "home", "settings"].includes(viewKey)) return;
-    if (!acceptsPlaybackShortcut(event) || !mainRef.current?.querySelector(".columnInfo")) return;
+    if (!matchesShortcut(event, "filterPage") || !acceptsPlaybackShortcut(event) || event.repeat) return;
+    const now = performance.now();
+    const again = now - lastSlash.current < 500;
+    lastSlash.current = again ? 0 : now;
+    if (again) {
+      event.preventDefault();
+      filterQueue();
+      return;
+    }
+    if (isPlayerView || ["search", "home", "settings"].includes(viewKey)) return;
+    if (!mainRef.current?.querySelector(".columnInfo")) return;
     event.preventDefault();
-    if (event.repeat) return;
     setPageFilter(current => ({
       view: viewKey,
       query: current?.view === viewKey ? current.query : "",
@@ -168,6 +185,14 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean) {
       focusRequest: activePageFilter.focus,
       onQueryChange: (query: string) => setPageFilter(current => current && { ...current, query }),
       onClose: () => setPageFilter(null),
+      // The shortcut again, with nothing typed yet, moves the filter to the queue.
+      onShortcutAgain: filterQueue,
     },
+    queueFilter: queueFilter && queueShown ? {
+      query: queueFilter.query,
+      focusRequest: queueFilter.focus,
+      onQueryChange: (query: string) => setQueueFilter(current => current && { ...current, query }),
+      onClose: () => setQueueFilter(null),
+    } : null,
   };
 }

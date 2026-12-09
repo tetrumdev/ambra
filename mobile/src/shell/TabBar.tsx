@@ -32,17 +32,23 @@ const LET_GO = { damping: 16, stiffness: 260, mass: 0.6 };
  * Drag along the bar to scrub through tabs (a tick at each); tap one to jump; tap the chosen
  * one again to go back to its first page.
  */
-export function TabBar({ labels, index, page, heading, onSelect, onReselect }: {
+export function TabBar({ labels, index, page, heading, reserve, onSelect, onReselect }: {
   labels: string[];
   index: number;
   page: SharedValue<number>;
   /** The tab the pages are heading to: the tab bar's own taps set it, and so does anything else that moves the pages. */
   heading: SharedValue<number>;
+  /** Room given up at the bar's left (points), for a button beside it; the bar narrows on the UI thread as it changes. */
+  reserve?: SharedValue<number>;
   onSelect(index: number): void;
   onReselect(): void;
 }) {
-  const [width, setWidth] = useState(1);
-  const segment = width / labels.length;
+  /** The room the bar has to fill, before any `reserve`. */
+  const [room, setRoom] = useState(1);
+  const count = labels.length;
+  const width = useDerivedValue(() => Math.max(1, room - (reserve ? reserve.get() : 0)));
+  /** At rest, for what only reads it from JavaScript. */
+  const segment = room / count;
   const pressed = useSharedValue(0);
   /** Where the finger is along the bar, so the bar and its lens lean toward it. */
   const touchX = useSharedValue(0);
@@ -51,7 +57,8 @@ export function TabBar({ labels, index, page, heading, onSelect, onReselect }: {
 
   // Taps and the scrub run on the UI thread, so the lens and pages answer at once even while JavaScript is busy.
   const where = useSharedValue({ index, segment, slot: index });
-  useLayoutEffect(() => { where.set({ ...where.get(), index, segment }); }, [where, index, segment]);
+  useLayoutEffect(() => { where.set({ ...where.get(), index }); }, [where, index]);
+  useAnimatedReaction(() => width.get() / count, size => { where.set({ ...where.get(), segment: size }); });
   /** How far the lens is pushed into a wall at either end, in tabs (signed); the pages follow only a share of it. */
   const pushed = useSharedValue(0);
   /** Where the pages were when the scrub took hold, and how far they've glided from there to the finger (0 to 1). */
@@ -64,7 +71,6 @@ export function TabBar({ labels, index, page, heading, onSelect, onReselect }: {
   });
   const select = (slot: number) => latest.current.onSelect(slot);
   const reselect = () => latest.current.onReselect();
-  const count = labels.length;
   const tap = useTapGesture({
     maxDuration: 400,
     onBegin: event => { "worklet"; touchX.set(event.x); pressed.set(withSpring(1, PRESS)); },
@@ -133,6 +139,7 @@ export function TabBar({ labels, index, page, heading, onSelect, onReselect }: {
   const speed = useFluid(page, segment);
   // Where the lens is, shared by the lens itself and the bar, which gives way to it.
   const geometry = useDerivedValue(() => {
+    const segment = width.get() / count;
     // The lens takes the rest of what the pages don't follow of a push into a wall.
     const value = page.get() + pushed.get() * (1 - PAGE_SHARE);
     const nearest = Math.round(value);
@@ -159,7 +166,7 @@ export function TabBar({ labels, index, page, heading, onSelect, onReselect }: {
   // The bar's body grows toward whichever side the lens is pushing, so the gap round the lens never closes.
   const bodyStyle = useAnimatedStyle(() => {
     const { width: lensWidth, left } = geometry.get();
-    const whole = Math.max(1, width);
+    const whole = width.get();
     const before = Math.max(0, INSET - left);
     const after = Math.max(0, left + lensWidth - (whole - INSET));
     return { transform: [{ translateX: (after - before) / 2 }, { scaleX: (whole + before + after) / whole }] };
@@ -167,13 +174,15 @@ export function TabBar({ labels, index, page, heading, onSelect, onReselect }: {
   // The whole bar squashes under a touch and leans toward it, then wobbles back as it lets go.
   const barStyle = useAnimatedStyle(() => {
     const touched = pressed.get();
-    const lean = Math.max(-1, Math.min(1, (touchX.get() - width / 2) / (width / 2)));
-    return { transform: [{ translateX: touched * lean * 3 }, { scaleX: 1 + touched * 0.02 }, { scaleY: 1 - touched * 0.04 }] };
+    const half = width.get() / 2;
+    const lean = Math.max(-1, Math.min(1, (touchX.get() - half) / half));
+    return { marginLeft: reserve ? reserve.get() : 0, transform: [{ translateX: touched * lean * 3 }, { scaleX: 1 + touched * 0.02 }, { scaleY: 1 - touched * 0.04 }] };
   });
 
   return (
+    <View onLayout={event => setRoom(event.nativeEvent.layout.width)} style={styles.room}>
     <GestureDetector gesture={gesture}>
-      <Animated.View collapsable={false} accessibilityRole="tablist" onLayout={event => setWidth(event.nativeEvent.layout.width)} style={[styles.bar, barStyle]}>
+      <Animated.View collapsable={false} accessibilityRole="tablist" style={[styles.bar, barStyle]}>
         <Animated.View pointerEvents="none" style={[styles.body, bodyStyle]}>
           {Platform.OS === "ios" && <BlurView pointerEvents="none" tint="dark" intensity={40} style={StyleSheet.absoluteFill} />}
         </Animated.View>
@@ -181,6 +190,7 @@ export function TabBar({ labels, index, page, heading, onSelect, onReselect }: {
         {labels.map((label, at) => <Label key={label} label={label} at={at} page={page} selected={at === index} />)}
       </Animated.View>
     </GestureDetector>
+    </View>
   );
 }
 
@@ -198,6 +208,7 @@ function Label({ label, at, page, selected }: { label: string; at: number; page:
 }
 
 const styles = StyleSheet.create({
+  room: { height: HEIGHT },
   bar: { height: HEIGHT, flexDirection: "row" },
   body: { ...StyleSheet.absoluteFill, borderRadius: HEIGHT / 2, borderCurve: "continuous", backgroundColor: glass.dock, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border, overflow: "hidden" },
   lens: { position: "absolute", left: 0, top: INSET, borderRadius: HEIGHT, borderCurve: "continuous", backgroundColor: glass.lens },

@@ -1,12 +1,19 @@
+/* Beside the library sidebar rather than over its Settings button; at the window's edge once the sidebar folds away. */
 .downloadActivity {
     position: fixed;
-    left: 20px;
+    left: calc(var(--library-sidebar-width, 230px) + var(--space-4));
     bottom: calc(var(--player-height, 90px) + 18px);
     z-index: 12;
     max-width: calc(100vw - 40px);
     color: var(--ink);
     font: 13px/1.4 var(--font-sans);
     text-align: left;
+}
+
+@media screen and (width <= 799px) {
+    .downloadActivity {
+        left: 20px;
+    }
 }
 
 body:has(.updateNotice) .downloadActivity {
@@ -21,16 +28,16 @@ body:has(.updateNotice) .downloadActivity {
     gap: var(--space-2);
     max-width: 100%;
     min-height: var(--control-regular);
-    padding: var(--space-2) var(--space-4);
+    padding: 4px var(--space-3) 4px 5px;
     border: 1px solid var(--border-control);
     border-radius: var(--radius-pill);
     background: var(--glass-menu);
     backdrop-filter: var(--glass-blur);
     -webkit-backdrop-filter: var(--glass-blur);
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
-    overflow: hidden;
     color: inherit;
     font: inherit;
+    transition: border-color var(--motion-feedback);
 }
 
 .downloadActivitySummary:hover,
@@ -38,10 +45,42 @@ body:has(.updateNotice) .downloadActivity {
     border-color: var(--ink-subtle);
 }
 
-.downloadActivitySummary > img {
+/* The download icon inside a ring that fills as songs arrive, as on the phone. */
+.downloadActivityRing {
+    position: relative;
+    display: grid;
     flex: none;
-    width: 16px;
-    height: 16px;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+}
+
+.downloadActivityRing > svg {
+    position: absolute;
+    inset: 0;
+    transform: rotate(-90deg);
+    fill: none;
+    stroke-width: 2;
+}
+
+.downloadActivityRing circle:first-child {
+    stroke: var(--surface-selected);
+}
+
+.downloadActivityRing circle:last-child {
+    stroke: var(--ink);
+    stroke-linecap: round;
+    stroke-dasharray: 1;
+    stroke-dashoffset: calc(1 - var(--download-progress, 0));
+}
+
+:root:not([data-reduce-motion], [data-graphics="low"]) .downloadActivityRing circle:last-child {
+    transition: stroke-dashoffset var(--motion-panel);
+}
+
+.downloadActivityRing > img {
+    width: 13px;
+    height: 13px;
 }
 
 .downloadActivityCount {
@@ -52,6 +91,7 @@ body:has(.updateNotice) .downloadActivity {
 
 .downloadActivitySummary .dropdownChevron {
     transform: rotate(180deg);
+    transition: transform var(--motion-feedback);
 }
 
 .downloadActivitySummary[aria-expanded="true"] .dropdownChevron {
@@ -84,11 +124,28 @@ body:has(.updateNotice) .downloadActivity {
     border-radius: var(--radius-pill);
 }
 
-.downloadActivitySummary > progress {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    height: 2px;
+/* Unfolds up out of the pill it belongs to. */
+:root:not([data-reduce-motion], [data-graphics="low"]) .downloadActivityPanel:not([hidden]) {
+    transform-origin: bottom left;
+    animation: downloadActivityUnfold var(--motion-panel);
+}
+
+@keyframes downloadActivityUnfold {
+    from {
+        opacity: 0;
+        transform: translateY(6px) scale(0.97);
+    }
+}
+
+:root:not([data-reduce-motion], [data-graphics="low"]) .downloadActivity {
+    animation: downloadActivityArrive var(--motion-panel);
+}
+
+@keyframes downloadActivityArrive {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
 }
 
 .downloadActivityPanel {

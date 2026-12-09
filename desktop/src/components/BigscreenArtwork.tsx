@@ -140,12 +140,15 @@ export function AlbumArtwork({ track, active, layout = "center", resting = false
   const before = useRef<{ bounds: DOMRect; layout: CoverLayout } | null>(null);
   const glide = useRef<Animation | null>(null);
   const reduced = reducedMotion();
+  const wasActive = useRef(active);
   if (laidOutAs.current !== layout) {
     // Mid-glide, this is wherever the cover is on screen, so turning back is seamless.
-    const bounds = cover.current?.getBoundingClientRect();
+    // A cover that was hidden starts in its new place rather than gliding from where it last sat.
+    const bounds = wasActive.current ? cover.current?.getBoundingClientRect() : undefined;
     before.current = bounds ? { bounds, layout: laidOutAs.current } : null;
     laidOutAs.current = layout;
   }
+  wasActive.current = active;
   useLayoutEffect(() => {
     const element = cover.current;
     const previous = before.current;

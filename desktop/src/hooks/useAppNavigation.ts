@@ -214,6 +214,10 @@ export function useAppNavigation({
     if (sidebarView === "queue" && !resting) closePlaybackSidebar();
     else setPlaybackSidebarView("queue");
   });
+  const openQueue = useStableCallback(() => {
+    if (isPlayerView && document.documentElement.dataset.bigscreenIdle === "true") window.dispatchEvent(new Event(WAKE_PLAYER_EVENT));
+    setPlaybackSidebarView("queue");
+  });
   const changePlayerView = (view: PlayerView) => {
     if (sidebarView) closePlaybackSidebar();
     changeScreen(view);
@@ -419,7 +423,7 @@ export function useAppNavigation({
     sessionPreferences, canNavigate, navigate, closeCurrentScreen, selectPlayerView, lyricsOpenedFor,
     canGoBack: isSettingsView || isPlayerView || backAvailable,
     canGoForward: !isPlayerView && forwardAvailable,
-    openEntity, openHome, openLibrarySection, selectPlaylist, openSettings, toggleQueue,
+    openEntity, openHome, openLibrarySection, selectPlaylist, openSettings, toggleQueue, openQueue,
     openPlayer, playerOpenedByKeyRef, hasSearchPage, searchSummon, searchFocus, changeSearchQuery,
     confirmSearch, dismissSearch,
   };

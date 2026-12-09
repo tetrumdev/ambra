@@ -29,7 +29,8 @@ export type Route =
   | { kind: "mix"; provider: Service; mix: RecommendationMix }
   | { kind: "album"; album: CatalogAlbum }
   | { kind: "artist"; artist: CatalogArtist }
-  | { kind: "downloads"; collection?: string };
+  | { kind: "downloads"; collection?: string }
+  | { kind: "downloadProgress" };
 
 /** What a page shows, so the same one is never open twice: opening it again goes to the copy already open. */
 function routeKey(route: Route) {
@@ -316,7 +317,7 @@ export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRo
     enabled: backable,
     activeOffsetX: 12,
     failOffsetX: -12,
-    failOffsetY: [-12, 12],
+    failOffsetY: [-16, 16],
     onActivate: () => { "worklet"; begin(); },
     onUpdate: (event: { translationX: number }) => { "worklet"; move(event.translationX); },
     onDeactivate: (event: { velocityX: number; canceled: boolean }) => { "worklet"; end(event.velocityX, event.canceled); },

@@ -72,7 +72,9 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
   const hide = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shown = useRef(false);
   const offset = useRef(0);
-  const drag = useRef<{ from: number; held: boolean; at: number; velocity: number } | null>(null);
+  /** While the thumb is held; the hide timer waits for it. */
+  const drag = useRef(false);
+  const caught = useRef(false);
   /**
    * A launch glides on the UI thread, so it stays smooth while JavaScript builds the rows it
    * passes (driven from JavaScript, it stuttered whenever they took a frame).
@@ -87,6 +89,12 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
     flingOn.set(false);
     setFlinging(false);
   };
+  /** The scroll offset and the scrub, kept on the UI thread so dragging the thumb never waits on JavaScript. */
+  const offsetY = useSharedValue(0);
+  const dragFrom = useSharedValue(0);
+  const dragAt = useSharedValue(0);
+  const dragVelocity = useSharedValue(0);
+  const held = useSharedValue(false);
   const launch = (from: number, velocity: number, range: number) => {
     const target = list?.current;
     if (!target) return;
@@ -128,6 +136,7 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
     const listener = scroll.addListener(({ value }) => {
       noteScroll(value - offset.current);
       offset.current = value;
+      offsetY.set(value);
       // Every scroll event re-arming the hide timer cost two timer calls a frame; a few a second is enough.
       const now = Date.now();
       if (shown.current && now - showAt.current < 150) return;
@@ -135,73 +144,78 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
       show();
     });
     return () => { scroll.removeListener(listener); if (hide.current) clearTimeout(hide.current); cancelAnimation(flingY); flingOn.set(false); };
-  }, [scroll, opacity, flingY, flingOn]);
+  }, [scroll, opacity, flingY, flingOn, offsetY]);
 
-  const seek = (to: number) => {
-    const target = list?.current;
-    if (!target) return;
-    if ("scrollToOffset" in target) target.scrollToOffset({ offset: to, animated: false });
-    else target.scrollTo({ y: to, animated: false });
-  };
-  // A scrub moves the list once a frame at most: a jump per touch event (up to 120 a second) left
-  // the list no time to draw the rows it landed on, so it showed blank until the finger stopped.
-  const scrubTo = useRef<number | null>(null);
-  const scrub = (to: number) => {
-    if (scrubTo.current === null) requestAnimationFrame(() => { const at = scrubTo.current; scrubTo.current = null; if (at !== null) seek(at); });
-    scrubTo.current = to;
-  };
   // Width can't run on the native driver, so the grip is the one JS-driven value, on its own view.
   const widen = (to: number) => Animated.spring(grip, { toValue: to, ...springs.release, useNativeDriver: false }).start();
   const blocks = useContext(ScrollbarBlocks);
   const grab = () => {
     if (holdTimer.current) clearTimeout(holdTimer.current);
-    if (!drag.current || drag.current.held) return;
-    drag.current.held = true;
+    if (!drag.current || caught.current) return;
+    caught.current = true;
+    held.set(true);
     widen(1);
     haptic.hold();
   };
+  const begin = () => {
+    // The touch already stopped any fling on the UI thread.
+    setFlinging(false);
+    drag.current = true;
+    caught.current = false;
+    // Swells under the finger, then catches with a thump, as a held song lifts.
+    Animated.timing(grip, { toValue: 0.35, duration: HOLD_MS, easing: Easing.in(Easing.quad), useNativeDriver: false }).start();
+    holdTimer.current = setTimeout(grab, HOLD_MS);
+  };
+  const end = (at: number, velocity: number, wasHeld: boolean) => {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    if (!drag.current) return;
+    drag.current = false;
+    // Let go still moving, it's launched; a thumb set down still stays put.
+    if (wasHeld && geometry && Math.abs(velocity) > 120 * geometry.range / Math.max(1, geometry.travel)) launch(at, velocity, geometry.range);
+    widen(0);
+    // Lingers a moment after letting go.
+    wake.current();
+  };
+  // The scrub binds the list for scrollTo once it can be grabbed, since its ref fills after mount.
+  useEffect(() => { if (grabbable && list?.current) nativeList(list.current as never); }, [grabbable, list, nativeList]);
+  const range = geometry?.range ?? 0;
+  const scale = geometry && geometry.travel > 0 ? geometry.range / geometry.travel : 0;
   const pan = usePanGesture({
-    runOnJS: true,
     enabled: !!list && grabbable,
     // Takes the thumb the moment a finger lands, as iOS does, even mid-fling.
     minDistance: 0,
     block: blocks ?? undefined,
     onBegin: () => {
-      stopFling();
-      const from = Math.min(geometry?.range ?? 0, Math.max(0, offset.current));
-      drag.current = { from, held: false, at: from, velocity: 0 };
+      "worklet";
       // Stops a fling where it is.
-      seek(from);
-      // Swells under the finger, then catches with a thump, as a held song lifts.
-      Animated.timing(grip, { toValue: 0.35, duration: HOLD_MS, easing: Easing.in(Easing.quad), useNativeDriver: false }).start();
-      holdTimer.current = setTimeout(grab, HOLD_MS);
+      cancelAnimation(flingY);
+      flingOn.set(false);
+      const from = Math.min(range, Math.max(0, offsetY.get()));
+      dragFrom.set(from);
+      dragAt.set(from);
+      dragVelocity.set(0);
+      held.set(false);
+      scrollTo(nativeList, 0, from, false);
+      scheduleOnRN(begin);
     },
     onUpdate: event => {
-      if (!drag.current || !geometry || geometry.travel <= 0) return;
+      "worklet";
+      if (scale <= 0) return;
       // Dragged before the hold caught it: it catches now.
-      if (!drag.current.held && Math.abs(event.translationY) > 2) grab();
-      const scale = geometry.range / geometry.travel;
-      drag.current.at = Math.min(geometry.range, Math.max(0, drag.current.from + event.translationY * scale));
-      drag.current.velocity = event.velocityY * scale;
-      scrub(drag.current.at);
+      if (!held.get() && Math.abs(event.translationY) > 2) { held.set(true); scheduleOnRN(grab); }
+      const at = Math.min(range, Math.max(0, dragFrom.get() + event.translationY * scale));
+      dragAt.set(at);
+      dragVelocity.set(event.velocityY * scale);
+      scrollTo(nativeList, 0, at, false);
     },
     onFinalize: () => {
-      if (holdTimer.current) clearTimeout(holdTimer.current);
-      if (!drag.current) return;
-      const { at, velocity, held } = drag.current;
-      drag.current = null;
-      scrubTo.current = null;
-      seek(at);
-      // Let go still moving, it's launched; a thumb set down still stays put.
-      if (held && geometry && Math.abs(velocity) > 120 * geometry.range / Math.max(1, geometry.travel)) launch(at, velocity, geometry.range);
-      widen(0);
-      // Lingers a moment after letting go.
-      wake.current();
+      "worklet";
+      scheduleOnRN(end, dragAt.get(), dragVelocity.get(), held.get());
     },
   });
 
   if (!geometry) return null;
-  const { thumb, travel, range } = geometry;
+  const { thumb, travel } = geometry;
   // Past either end the thumb shortens by as much as the list is pulled, pinned to that end.
   const give = thumb - SQUISHED;
   const inputRange = [-give, 0, range, range + give];

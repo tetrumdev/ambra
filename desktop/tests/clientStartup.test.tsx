@@ -72,13 +72,16 @@ for (const configured of [false, true]) test(`normal UI opens with ${configured 
       const notice = container.querySelector<HTMLButtonElement>('[aria-label="Connection and sync notices"]');
       expect(notice).not.toBeNull();
       await act(async () => notice!.click());
+      // Just opened, an unreachable server isn't called out yet.
+      expect(container.textContent).not.toContain("Can't reach Home.");
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 8_050)); });
       expect(container.textContent).toContain("Can't reach Home.");
     }
     expect(calls.some(command => command.includes("start_local") || command === "import_local_music" || command === "set_shared_output")).toBe(false);
   } finally {
     await act(async () => root.unmount());
   }
-});
+}, 15_000);
 test("Server settings opens optional setup, discovers external servers and accepts pairing links without hosting controls", async () => {
   paired = false;
   const { connectToServer } = await import("../src/api/serverConnection"); await connectToServer();

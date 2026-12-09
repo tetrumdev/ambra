@@ -84,18 +84,39 @@
     height: 6px;
     border-radius: var(--radius-pill);
     transition: height var(--motion-feedback);
-    /* The new song's bar over the last one's, which wipes off as a new song starts, its
-       trailing edge fading rather than cut off. */
+    /* The new song's bar over the last ones', which wipe off as a new song starts (one layer
+       per wipe in flight, PlaybackProgress.tsx), their trailing edges fading rather than cut off. */
     background:
         /* A one-pixel soft edge: a hard stop lands on whole pixels, so a slowly playing bar
            stepped a pixel at a time; this shades the edge pixel by how far into it the bar is. */
         linear-gradient(to right, var(--ink) calc(var(--progress, 0%) - 0.5px), transparent calc(var(--progress, 0%) + 0.5px)),
         linear-gradient(
             to right,
-            transparent var(--wipe-clear, 100%),
-            var(--ink) var(--wipe-solid, 100%),
-            var(--ink) var(--wipe-end, 100%),
-            transparent var(--wipe-fade-out, 100%)
+            transparent var(--wipe0-clear, 100%),
+            var(--ink) var(--wipe0-solid, 100%),
+            var(--ink) var(--wipe0-end, 100%),
+            transparent var(--wipe0-fade-out, 100%)
+        ),
+        linear-gradient(
+            to right,
+            transparent var(--wipe1-clear, 100%),
+            var(--ink) var(--wipe1-solid, 100%),
+            var(--ink) var(--wipe1-end, 100%),
+            transparent var(--wipe1-fade-out, 100%)
+        ),
+        linear-gradient(
+            to right,
+            transparent var(--wipe2-clear, 100%),
+            var(--ink) var(--wipe2-solid, 100%),
+            var(--ink) var(--wipe2-end, 100%),
+            transparent var(--wipe2-fade-out, 100%)
+        ),
+        linear-gradient(
+            to right,
+            transparent var(--wipe3-clear, 100%),
+            var(--ink) var(--wipe3-solid, 100%),
+            var(--ink) var(--wipe3-end, 100%),
+            transparent var(--wipe3-fade-out, 100%)
         ),
         linear-gradient(to right, var(--ink) var(--wipe-held, 0%), transparent var(--wipe-held, 0%)),
         rgb(var(--slider-rail-rgb) / 0.45);

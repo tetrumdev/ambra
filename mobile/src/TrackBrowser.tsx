@@ -48,7 +48,7 @@ export function boundRows(contents: Pick<PlaylistContents, "playlist" | "tracks"
 const EMPTY: never[] = [];
 type PlayedEntry = { key: string; track: Track; historyId?: string };
 
-export function QueueSheet({ view, onClose, push }: { view: SessionView | null; onClose: () => void; /** Opens a page from a song's menu (Go to Album…). */ push: (route: Route) => void }) {
+export function QueueSheet({ view, onClose, push, origin }: { view: SessionView | null; onClose: () => void; /** Opens a page from a song's menu (Go to Album…). */ push: (route: Route) => void; /** Where it ripples out from (see Sheet). */ origin?: { x: number; y: number } }) {
   const run = useRun();
   const [error, setError] = useState<string | null>(null);
   const now = currentTrack(view);
@@ -263,7 +263,7 @@ export function QueueSheet({ view, onClose, push }: { view: SessionView | null; 
   // Stable, so a session update (a position report, many a second) redraws no rows at all.
   const renderItem = useCallback(({ item, index }: { item: QueueItem; index: number }) =>
     <LeavingRows.Provider value={rows}><QueueRow track={byId.get(item.globalTrackId)} index={index} reorder={rowReorder} onPress={onPress} onMenu={onMore} swipes={swipes} enter={arrivedNow(keys[index] ?? "")} /></LeavingRows.Provider>,
-  [byId, rowReorder, onPress, onMore, swipes, keys]);
+  [rows, byId, rowReorder, onPress, onMore, swipes, keys]);
 
   const scroll = useAnimatedValue(0);
   const [viewport, setViewport] = useState(0);
@@ -282,6 +282,7 @@ export function QueueSheet({ view, onClose, push }: { view: SessionView | null; 
     <Sheet
       label="Queue"
       tall
+      origin={origin}
       onClose={onClose}
       grip={<View style={styles.heading}>
         <View style={styles.headingText}>

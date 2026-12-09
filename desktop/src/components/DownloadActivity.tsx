@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Track } from "../types/music";
 import { downloadQualities, useDownloadJobs, type DownloadJob } from "../utils/offlineDownloads";
 import { DropdownChevron } from "../design-system/DropdownChevron";
@@ -74,11 +74,18 @@ export function DownloadActivity({ tracks = [], hidden = false }: { tracks?: Pic
     </section>
     <button ref={trigger} type="button" className="downloadActivitySummary" aria-expanded={expanded} aria-controls={id}
       onClick={() => setExpanded(value => !value)}>
-      <img src="/download.svg" alt="" aria-hidden="true" />
+      <span className="downloadActivityRing" role="progressbar" aria-label="Overall download progress"
+        aria-valuemin={0} aria-valuemax={Math.max(1, total)} aria-valuenow={done}
+        style={{ "--download-progress": done / Math.max(1, total) } as CSSProperties}>
+        <svg viewBox="0 0 28 28" aria-hidden="true">
+          <circle cx="14" cy="14" r="12.5" />
+          <circle cx="14" cy="14" r="12.5" pathLength={1} />
+        </svg>
+        <img src="/download.svg" alt="" aria-hidden="true" />
+      </span>
       <span aria-live="polite" aria-atomic="true">{summary}</span>
       <span className="downloadActivityCount">{done} / {total}</span>
       <DropdownChevron />
-      <progress max={Math.max(1, total)} value={done} aria-label="Overall download progress" />
     </button>
   </aside>;
 }

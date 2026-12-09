@@ -44,6 +44,9 @@ pub struct Job {
     /// `running`, `done` or `failed`.
     state: &'static str,
     error: Option<String>,
+    /// Bytes of the song's audio saved so far, and how many it will be when the server says.
+    received: u64,
+    expected: Option<u64>,
 }
 
 static OFFLINE: Mutex<Option<Arc<Offline>>> = Mutex::new(None);
@@ -142,16 +145,24 @@ impl Offline {
             if jobs.get(&id).is_some_and(|job| job.state == "running") {
                 return Ok(id);
             }
-            jobs.insert(id.clone(), Job { state: "running", error: None });
+            jobs.insert(id.clone(), Job { state: "running", error: None, received: 0, expected: None });
         }
         let offline = self.clone();
         let key = id.clone();
         tokio::spawn(async move {
-            let result = download(&manager, &offline.store, &provider, &track_id, quality).await;
+            let progress = |received: u64, expected: Option<u64>| {
+                if let Ok(mut jobs) = offline.jobs.lock()
+                    && let Some(job) = jobs.get_mut(&key)
+                {
+                    job.received = received;
+                    job.expected = expected;
+                }
+            };
+            let result = download(&manager, &offline.store, &provider, &track_id, quality, &progress).await;
             if let Ok(mut jobs) = offline.jobs.lock() {
                 jobs.insert(key, match result {
-                    Ok(()) => Job { state: "done", error: None },
-                    Err(error) => Job { state: "failed", error: Some(error) },
+                    Ok(()) => Job { state: "done", error: None, received: 0, expected: None },
+                    Err(error) => Job { state: "failed", error: Some(error), received: 0, expected: None },
                 });
             }
         });
@@ -187,7 +198,14 @@ fn header_text(headers: &hyper::HeaderMap, name: &str) -> Option<String> {
     headers.get(name)?.to_str().ok().map(str::to_owned)
 }
 
-async fn download(manager: &ConnectionManager, store: &Arc<Store>, provider: &str, track_id: &str, quality: Quality) -> Result<()> {
+async fn download(
+    manager: &ConnectionManager,
+    store: &Arc<Store>,
+    provider: &str,
+    track_id: &str,
+    quality: Quality,
+    progress: &(dyn Fn(u64, Option<u64>) + Sync),
+) -> Result<()> {
     let id = format!("{provider}:{track_id}");
     if store.get(&id).is_some_and(|entry| entry.requested_quality == quality) {
         return Ok(());
@@ -212,10 +230,17 @@ async fn download(manager: &ConnectionManager, store: &Arc<Store>, provider: &st
     let file = format!("{stem}.{container}");
     let mut pending = store.begin(&file).map_err(|error| error.to_string())?;
     let mut body = response.into_body();
+    // Reported every 64 KiB rather than every frame, so the jobs lock is rarely taken.
+    let mut reported = 0;
     while let Some(frame) = body.frame().await {
         let frame = frame.map_err(|error| error.to_string())?;
         if let Ok(data) = frame.into_data() {
             pending.writer().write_all(&data).map_err(|error| error.to_string())?;
+            let received = pending.writer().len();
+            if received - reported >= 64 * 1024 {
+                reported = received;
+                progress(received, expected);
+            }
         }
     }
     if expected.is_some_and(|expected| expected != pending.writer().len()) {

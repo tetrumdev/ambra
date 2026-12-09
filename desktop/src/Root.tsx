@@ -13,6 +13,8 @@ import { refreshServiceAvailability } from "./hooks/useServiceAvailability";
 const sharedPlaybackKey = "ambra.shared-playback.v1";
 /** How long a connection attempt may take before the server is shown as disconnected. */
 const SETTLE_MS = 20_000;
+/** Just opened, the app gets this long before anything says the connection or playback is down. */
+const STARTUP_GRACE_MS = 8_000;
 
 /**
  * The connection is read every few seconds and nearly always reads the same. Keeping the
@@ -43,6 +45,11 @@ export function Root() {
   // The server that last failed to connect, or took too long to. A server on its way isn't
   // called disconnected: like any app's own server, it's just connecting.
   const [failedServer, setFailedServer] = useState<string | null>(null);
+  const [starting, setStarting] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setStarting(false), STARTUP_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const settling = !!connection?.server && !connected && failedServer !== connection.baseUrl;
   useEffect(() => {
     if (!settling || !connection) return;
@@ -167,8 +174,8 @@ export function Root() {
   }, [ready, connected, recoveringSharedPlayback, preferSharedPlayback, applySharedPlayback]);
 
   const saveState = useSyncExternalStore(subscribeServerState, serverStateStatus);
-  const client = useMemo(() => ({ connected, network, sharedPlayback, setSharedPlayback, reconnect }),
-    [connected, network, sharedPlayback, setSharedPlayback, reconnect]);
+  const client = useMemo(() => ({ connected, starting, network, sharedPlayback, setSharedPlayback, reconnect }),
+    [connected, starting, network, sharedPlayback, setSharedPlayback, reconnect]);
 
   if (!ready) return <main className="stateStartup" aria-busy="true"><div data-window-drag-region className="stateTitlebar" /><h1>Loading local music…</h1></main>;
   return <ClientConnectionContext.Provider value={client}>
@@ -177,7 +184,7 @@ export function Root() {
         awaitingSharedPlayback={!sharedPlayback && reachable && preferSharedPlayback && !modeError} onPlaybackRelease={registerPlaybackRelease} />
     </AudioSettingsProvider></div>
     <StatusNotice notices={[
-      ...(serverConnection?.server && !connected && !settling
+      ...(serverConnection?.server && !connected && !settling && !starting
         ? [{ text: `Can't reach ${serverConnection.server.name}. Music on this computer still plays.`, action: { label: "Reconnect", run: reconnect } }] : []),
       ...(modeError ? [{ text: modeError }] : []),
       ...(saveState.error ? [{ text: saveState.error, action: saveState.conflict

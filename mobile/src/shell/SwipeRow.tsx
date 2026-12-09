@@ -266,8 +266,9 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
 
   const pan = usePanGesture({
     enabled: enabled && !!swipes && !folding,
-    activeOffsetX: [-14, 14],
-    failOffsetY: [-10, 10],
+    // Taken before the sheet's or the list's vertical drag (10) for any swipe nearer level than steep.
+    activeOffsetX: [-10, 10],
+    failOffsetY: [-14, 14],
     block: page ?? undefined,
     onBegin: event => {
       "worklet";

@@ -1,7 +1,8 @@
 /* Sits above the player on the left, clear of the page filter on the right. */
+/* Beside the library sidebar, not over its Settings button (as DownloadActivity.css). */
 .updateNotice {
     position: fixed;
-    left: 20px;
+    left: calc(var(--library-sidebar-width, 230px) + var(--space-4));
     bottom: calc(var(--player-height) + 18px);
     z-index: 12;
     display: flex;
@@ -16,6 +17,12 @@
     font-family: var(--font-sans);
     font-size: var(--text-control);
     white-space: nowrap;
+}
+
+@media screen and (width <= 799px) {
+    .updateNotice {
+        left: 20px;
+    }
 }
 
 .updateNotice:not(:has(button)) {

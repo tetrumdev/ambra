@@ -165,18 +165,14 @@
     font-size: var(--text-caption);
 }
 
+/* In the player bar's notice stack (NowPlayingBar.css). */
 .playlistSyncError {
-    position: fixed;
-    bottom: calc(var(--player-height) + 12px);
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 12;
     display: flex;
     align-items: center;
     gap: var(--space-2);
     box-sizing: border-box;
     width: max-content;
-    max-width: min(480px, calc(100% - 32px));
+    max-width: min(480px, 100%);
     padding: 4px 4px 4px 16px;
     border: 1px solid var(--error-border);
     border-radius: var(--radius-pill);
@@ -184,10 +180,6 @@
     box-shadow: 0 4px 18px #0006;
     color: var(--error-text);
     font: 13px/1.5 var(--font-sans);
-}
-
-.playlistSyncError[data-playback-error="true"] {
-    bottom: calc(var(--player-height) + 60px);
 }
 
 .playlistSyncError > span {
@@ -353,6 +345,26 @@
 
 .sidebarFilterInput::-webkit-search-cancel-button {
     display: none;
+}
+
+/* Selected, the whole row shades, so its dots sit inside the highlight rather than beside it.
+   The gap kept from the edge moves outside the row, so the shade stops just after the dots. */
+.sidebarPlaylistItems .sidebarPlaylistRow {
+    margin-right: 12px;
+    padding-right: var(--space-1);
+    border-radius: var(--radius-sm);
+}
+
+.sidebarPlaylistGroup .sidebarPlaylistItems .sidebarPlaylistRow {
+    margin-right: 0;
+}
+
+.sidebarPlaylistItems .sidebarPlaylistRow:has(> [aria-current="page"]) {
+    background: var(--surface-selection);
+}
+
+.sidebarPlaylistItems .sidebarPlaylistRow > [aria-current="page"] {
+    background: transparent;
 }
 
 .sidebarPlaylistRow[data-dragging="true"] {

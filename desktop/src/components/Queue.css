@@ -30,7 +30,7 @@
 }
 
 @starting-style {
-    .bigscreenQueue[data-open] {
+    .bigscreenQueue[data-open]:not([data-open-on-arrival]) {
         opacity: 0;
         transform: translateX(var(--space-5));
     }
@@ -156,32 +156,53 @@
     height: var(--space-6);
 }
 
-/* Played songs fold into one line above the queue, as in the sidebar. */
+.queueScrollArea {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+/* Rows below the played bar (or the column header) fade in from where the rows under it are
+   masked away, on smoothstep stops; the fade grows in over the first scroll, so nothing at rest is dimmed. */
+.queueScroll {
+    --queue-mask: linear-gradient(
+        to bottom,
+        transparent var(--queue-cut, 0px),
+        rgb(0 0 0 / 0.043) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.125),
+        rgb(0 0 0 / 0.156) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.25),
+        rgb(0 0 0 / 0.316) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.375),
+        rgb(0 0 0 / 0.5) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.5),
+        rgb(0 0 0 / 0.684) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.625),
+        rgb(0 0 0 / 0.844) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.75),
+        rgb(0 0 0 / 0.957) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.875),
+        #000 calc(var(--queue-cut, 0px) + var(--queue-fade, 0px))
+    );
+    -webkit-mask-image: var(--queue-mask);
+    mask-image: var(--queue-mask);
+}
+
+/* Played songs fold into one line above the queue, as in the sidebar. It rides over the list
+   at the top of the plays (placeHistoryBar), with the rows under it masked away. */
 .queueHistoryBar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 2;
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    min-height: 40px;
+    height: 40px;
     padding-inline: var(--queue-row-inset);
+    transform: translateY(var(--queue-bar-top, 0px));
 }
 
-/* Open, it sticks to the top until the last play scrolls past, so the plays fold away from anywhere in them. */
-.queueHistoryBar:has(.queueHistoryToggle[aria-expanded="true"]) {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    border-bottom: 1px solid var(--queue-divider);
-}
-
-/* Glass on a layer, as the queue has no surface of its own to hide rows behind. */
-.queueHistoryBar:has(.queueHistoryToggle[aria-expanded="true"])::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background: var(--glass-control);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
+/* Its place in the list. */
+.queueHistorySpace {
+    height: 40px;
 }
 
 .queueHistoryToggle,
@@ -258,6 +279,11 @@
     --queue-row-shade: var(--surface-hover);
 }
 
+/* The filter's single match, shown in place until the listener moves on (usePageFilter). */
+.bigscreenQueue .queueItem[data-revealed="true"] {
+    --queue-row-shade: rgb(var(--ink-rgb) / 0.14);
+}
+
 .bigscreenQueue .queueItem[data-selected="true"] {
     --queue-row-shade: var(--surface-selection);
 }
@@ -324,4 +350,11 @@
     left: 0;
     right: 0;
     pointer-events: none;
+}
+
+/* The queue's filter sits in the queue's own corner rather than the page's. */
+.pageFilter.queueFilter {
+    position: absolute;
+    right: var(--workspace-gutter);
+    bottom: var(--space-2);
 }

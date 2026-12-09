@@ -106,14 +106,29 @@
     margin-top: 0;
 }
 
-.playbackError {
+/* Notices over the bar, centred; several at once stack upward, the playback error nearest the bar. */
+.playerToasts {
     position: absolute;
     bottom: calc(100% + 12px);
     left: 50%;
     transform: translateX(-50%);
     display: flex;
+    flex-direction: column;
     align-items: center;
+    gap: var(--space-2);
+    width: max-content;
     max-width: calc(100% - 32px);
+    pointer-events: none;
+}
+
+.playerToasts > * {
+    pointer-events: auto;
+}
+
+.playbackError {
+    display: flex;
+    align-items: center;
+    max-width: min(560px, 100%);
     box-sizing: border-box;
     padding: 2px;
     border: 1px solid var(--error-border);
@@ -155,6 +170,22 @@
 
 .playbackError svg {
     flex-shrink: 0;
+}
+
+/* Not a fault: the quiet glass of the shortcut notices, not the error's red. */
+.playbackError.playbackNotice {
+    border-color: var(--border-control);
+    background: var(--glass-feedback);
+    color: var(--ink);
+    box-shadow: none;
+}
+
+.playbackNoticeText {
+    min-width: 0;
+    padding: 0 var(--space-1) 0 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .playbackErrorDismiss {

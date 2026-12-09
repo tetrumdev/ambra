@@ -109,6 +109,42 @@
     padding-block: 0 var(--space-6);
 }
 
+/* Rows fade out under the edge (and under the open played bar) rather than cut off there,
+   on smoothstep stops into the sidebar's own surface. */
+.playbackSidebar {
+    --sidebar-fade: linear-gradient(
+        to bottom,
+        color-mix(in srgb, var(--sidebar-surface) 100%, transparent) 0%,
+        color-mix(in srgb, var(--sidebar-surface) 95.7%, transparent) 12.5%,
+        color-mix(in srgb, var(--sidebar-surface) 84.4%, transparent) 25.0%,
+        color-mix(in srgb, var(--sidebar-surface) 68.4%, transparent) 37.5%,
+        color-mix(in srgb, var(--sidebar-surface) 50.0%, transparent) 50.0%,
+        color-mix(in srgb, var(--sidebar-surface) 31.6%, transparent) 62.5%,
+        color-mix(in srgb, var(--sidebar-surface) 15.6%, transparent) 75.0%,
+        color-mix(in srgb, var(--sidebar-surface) 4.3%, transparent) 87.5%,
+        color-mix(in srgb, var(--sidebar-surface) 0%, transparent) 100%
+    );
+}
+
+/* Sticks over the rows for the whole list; shown only once something has scrolled under it. */
+.playbackSidebarScroll::before {
+    content: "";
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: block;
+    height: 32px;
+    margin-bottom: -32px;
+    background: var(--sidebar-fade);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-feedback);
+}
+
+.playbackSidebarScroll[data-scrolled]::before {
+    opacity: 1;
+}
+
 .playbackSidebarPlayed > :first-child:not(.playbackSidebarHistoryBar) {
     margin-top: var(--space-3);
 }
@@ -189,6 +225,18 @@
     background: var(--sidebar-surface);
 }
 
+.playbackSidebarScroll[data-scrolled] .playbackSidebarHistoryBar:has(.playbackSidebarHistoryToggle[aria-expanded="true"])::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    height: 32px;
+    margin-top: 1px;
+    background: var(--sidebar-fade);
+    pointer-events: none;
+}
+
 .playbackSidebarHistoryToggle {
     display: flex;
     align-items: center;
@@ -231,6 +279,11 @@
 
 .playbackSidebar .playbackSidebarRow:is(:hover, [data-menu-open="true"], [data-now-playing]) {
     background-color: var(--surface-hover);
+}
+
+/* The filter's single match, shown in place until the listener moves on (usePageFilter). */
+.playbackSidebar .playbackSidebarRow[data-revealed="true"] {
+    background-color: rgb(var(--ink-rgb) / 0.12);
 }
 
 .playbackSidebar .playbackSidebarRow[data-selected="true"] {
@@ -281,4 +334,10 @@
 /* Already played: still there to replay, but set back from what's coming. */
 .playbackSidebarRow[data-played]:not(:hover, [data-menu-open="true"], [data-selected="true"]) :is(.coverImgContainer, .trackName) {
     opacity: 0.55;
+}
+
+.playbackSidebar .pageFilter.queueFilter {
+    right: var(--space-3);
+    bottom: var(--space-3);
+    max-width: calc(100% - 2 * var(--space-3));
 }

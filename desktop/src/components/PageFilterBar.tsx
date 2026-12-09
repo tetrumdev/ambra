@@ -1,34 +1,47 @@
 import { useEffect, useRef } from "react";
 import { IconButton } from "../design-system/IconButton";
 import { isUnmodifiedKey } from "../utils/keyboard";
+import { matchesShortcut } from "../utils/shortcuts";
 import { usePageFilter } from "../hooks/usePageFilter";
 import "./PageFilterBar.css";
 
-type Props = {
+export type PageFilterBarProps = {
   query: string;
   onQueryChange: (query: string) => void;
   onClose: () => void;
   /** Changes whenever / is pressed again, to bring focus back. */
   focusRequest: number;
+  /** The filter shortcut pressed in the bar with nothing typed. */
+  onShortcutAgain?: () => void;
+  /** Songs shown, for a list that counts its own rather than reporting to the page. */
+  matches?: number;
+  label?: string;
+  className?: string;
 };
 
 /** Narrows the songs on the current page; the app-wide search stays separate. */
-export function PageFilterBar({ query, onQueryChange, onClose, focusRequest }: Props) {
+export function PageFilterBar({
+  query, onQueryChange, onClose, focusRequest, onShortcutAgain, label = "Filter songs on this page", className = "", ...props
+}: PageFilterBarProps) {
   const input = useRef<HTMLInputElement>(null);
-  const { matches } = usePageFilter();
+  const page = usePageFilter();
+  const matches = props.matches ?? page.matches;
 
   useEffect(() => {
     input.current?.focus();
     input.current?.select();
   }, [focusRequest]);
 
-  return <div className="pageFilter uiSearch" role="search" aria-label="Filter songs on this page">
+  return <div className={`pageFilter uiSearch ${className}`} role="search" aria-label={label}>
     <input ref={input} className="pageFilterInput" value={query} placeholder="Filter"
-      aria-label="Filter songs on this page" spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
+      aria-label={label} spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
       onChange={event => onQueryChange(event.target.value)}
       onBlur={() => { if (!query.trim()) onClose(); }}
       onKeyDown={event => {
-        if (isUnmodifiedKey(event.nativeEvent, "Escape")) {
+        if (onShortcutAgain && !query && matchesShortcut(event.nativeEvent, "filterPage")) {
+          event.preventDefault();
+          onShortcutAgain();
+        } else if (isUnmodifiedKey(event.nativeEvent, "Escape")) {
           event.preventDefault();
           event.stopPropagation();
           onClose();
