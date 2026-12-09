@@ -90,3 +90,13 @@ if (__DEV__) {
     fingers = [];
   }
 }
+
+/** Lists with a row being carried, each asked whether it still is. */
+const carriers = new Set<() => boolean>();
+/** Registers a list's `carrying`; returns its removal. */
+export function addCarrier(carrying: () => boolean) {
+  carriers.add(carrying);
+  return () => { carriers.delete(carrying); };
+}
+/** A row is carried somewhere: another finger's tap picks a song up rather than pressing it. */
+export const rowCarried = () => [...carriers].some(carrying => carrying());

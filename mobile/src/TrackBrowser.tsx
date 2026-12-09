@@ -17,7 +17,7 @@ import { Sheet, SheetFlatList } from "./Sheet";
 import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
 import { Touchable, type Frame, type RowLeave } from "./Touchable";
 import { LeavingRows, TrackRow, ROW_HEIGHT, type Bound } from "./TrackRow";
-import { ReorderRow, arrivedNow, followKeys, moved, rowKeys, useReorder, type RowReorder } from "./reorder";
+import { ReorderRow, arrivedNow, followKeys, movedMany, rowKeys, useReorder, type RowReorder } from "./reorder";
 import type { Swipes } from "./shell/SwipeRow";
 
 /** For the lifted copies of rows: they look like the rows, ⋯ included, but do nothing. */
@@ -235,11 +235,13 @@ export function QueueSheet({ view, onClose, push }: { view: SessionView | null; 
     data: upcoming,
     list,
     count: upcoming.length,
-    onMove: (from, to) => {
+    // A second finger's tap picks up more songs, which land after the carried one.
+    pickable: (_, index) => [index],
+    onMove: (from, to, picked) => {
       const expected = latest.current?.queueRevision ?? 0;
       perform(() => changeQueue((queue, revision) => {
         if (revision !== expected) throw new Error("The queue changed on another device. Please try again.");
-        return { ...queue, upcoming: moved(queue.upcoming, from, to) };
+        return { ...queue, upcoming: movedMany(queue.upcoming, from, picked, to) };
       }));
     },
     renderLifted: index => {
@@ -249,8 +251,8 @@ export function QueueSheet({ view, onClose, push }: { view: SessionView | null; 
   });
 
   // What a row needs of the reorder never changes, so rows can skip redrawing.
-  const { from, to, controller, ripple, scrollsWith } = reorder;
-  const rowReorder = useMemo(() => ({ from, to, controller, ripple, settle, shift, scrollsWith }), [from, to, controller, ripple, settle, shift, scrollsWith]);
+  const { from, to, controller, ripple, carry, scrollsWith } = reorder;
+  const rowReorder = useMemo(() => ({ from, to, controller, ripple, carry, settle, shift, scrollsWith }), [from, to, controller, ripple, carry, settle, shift, scrollsWith]);
   // Played songs can't be reordered, but a held one lifts and sets back down as one in Up Next does.
   const playedReorder = useReorder({
     list, data: played, count: played.length, onMove: () => false,

@@ -12,7 +12,7 @@ import { LAND_MS, RIPPLE_MS, rippleScale, SettleWash, WASH_RETURN_MS } from "./r
 import { closeMenu, floatingToken, LiftMark, liftedTop, RowRemoval, useLiftSource } from "./shell/ContextMenu";
 import { PressShown, ROW_HEIGHT } from "./TrackRow";
 import { swipeWarmup } from "./shell/SwipeRow";
-import { claimTouch, noClaim, type TouchClaim } from "./shell/touches";
+import { addCarrier, claimTouch, noClaim, type TouchClaim } from "./shell/touches";
 
 /** Rows are this tall (TrackRow), so a finger's position names the row under it. */
 export { ROW_HEIGHT };
@@ -47,6 +47,37 @@ const SOLID_MS = 70;
 const settleCharge = () => withTiming(1, { duration: SOLID_MS, easing: Easing.out(Easing.quad) });
 /** How far past a held row (above and below) its highlight starts, before it draws in to the row. */
 const REACH = 26;
+/** A binding's other songs drawing in under its carried first one (desktop's drawIn): each one's length, and the stagger between them. */
+const DRAW_IN_MS = 230;
+const DRAW_IN_STAGGER_MS = 35;
+/** Once drawn in, their slots close together: after this long, over this long. */
+const CLOSE_DELAY_MS = 170;
+const CLOSE_MS = 320;
+/** How long a drag's clock runs (the moments songs are picked up are read off it): longer than any drag. */
+const GATHER_MS = 600_000;
+/** Set down, each of a binding's songs unfolds under the one before it, gathering pace (desktop's expandGroup). */
+const UNFOLD_STAGGER_MS = 70;
+const UNFOLD_DECAY = 0.72;
+const UNFOLD_MS = 300;
+/** How far past a binding's ends (in rows) a list scrolls while one of its songs moves within it. */
+const PAST_ENDS = 1.5;
+const drawEase = Easing.bezierFn(0.55, 0, 0.75, 0.45);
+const closeEase = Easing.bezierFn(0.45, 0, 0.2, 1);
+const unfoldEase = Easing.out(Easing.cubic);
+/** When (ms into the drag) the `k`th song (from 0) under the carried one starts drawing in: nearest first, gathering speed. */
+function drawInAt(k: number) {
+  "worklet";
+  return DRAW_IN_STAGGER_MS * (1 - 0.7 ** k) / 0.3;
+}
+/** When (ms after the drop) the `k`th song (from 0) under a set-down binding's first starts unfolding. */
+function unfoldAt(k: number) {
+  "worklet";
+  return LAND_MS * 0.5 + UNFOLD_STAGGER_MS * (1 - UNFOLD_DECAY ** k) / (1 - UNFOLD_DECAY);
+}
+const progress = (value: number) => {
+  "worklet";
+  return Math.min(1, Math.max(0, value));
+};
 
 
 type Controller = {
@@ -66,16 +97,43 @@ type Controller = {
   carrying(): boolean;
   /** A second finger scrolls the list under the carried row: content follows it by `dy`. */
   scrollBy(dy: number): void;
+  /** A second finger tapped the list at `absoluteY` while a row is carried: the song there is picked up too. */
+  pick(absoluteY: number): void;
 };
 
 /** What a row needs of its list's reorder; all of it stays the same for the list's life. */
 export type RowReorder = Pick<Reorder, "from" | "to" | "controller" | "ripple"> & {
+  /** What the drag carries beyond its own row, for lists with bindings (`Reorder.carry`). */
+  carry?: Carry;
   /** The list's second-finger scroll (`Reorder.scrollsWith`), which a carried row lets run alongside it. */
   scrollsWith?: PanGesture;
   /** How far the rows sit below their places, easing to 0: a song leaving the top lets them rise. */
   settle?: SharedValue<number>;
   /** A song just moved from `from` to `to` outside a drag (Play Next): `left` eases 1 to 0 as rows glide there. */
   shift?: { moved: SharedValue<{ from: number; to: number }>; left: SharedValue<number> };
+};
+
+/** A row drawn in under the carried card: which, when (ms on the drag's clock), how far it had to go to reach the card, and how far aside it stood for the card as it went. */
+type Picked = { index: number; at: number; toward: number; aside: number };
+
+/**
+ * What a drag carries beyond its own row: the songs picked up with it, drawn in under its card
+ * (a binding's first song brings its binding, and a second finger tapping a song adds it, as on the
+ * home screen), or the rows a lifted song is kept among (any other bound song, within its binding).
+ */
+export type Carry = {
+  /** The rows drawn in under the card, in the order they were picked up. */
+  picks: SharedValue<Picked[]>;
+  /** How long since the first song was picked up (ms), or −1: songs are only drawn in once a row is dragged, never for a hold. */
+  gather: SharedValue<number>;
+  /** The card's stack of songs behind it, 0 to 1. */
+  stacked: SharedValue<number>;
+  /** The rows a lifted song may move among (−1 when any), and how far the rest have stepped back (0 to 1). */
+  within: SharedValue<{ first: number; last: number }>;
+  dim: SharedValue<number>;
+  /** Rows unfolding back out after a drop, in the order they come out, `clock` ms in. */
+  unfold: SharedValue<number[]>;
+  clock: SharedValue<number>;
 };
 
 export type Reorder = {
@@ -86,6 +144,7 @@ export type Reorder = {
   to: SharedValue<number>;
   /** Where the last drop set down (a row index, or −1), and how far its ripple has run, in ms. */
   ripple: { at: SharedValue<number>; clock: SharedValue<number>; landing: SharedValue<number> };
+  carry: Carry;
   /** Props for the FlatList whose rows move. */
   listProps: {
     onScroll(event: NativeSyntheticEvent<NativeScrollEvent>): void;
@@ -108,18 +167,35 @@ export type Reorder = {
  * hold, the others slide out of its way, and the list scrolls when it nears an edge. A hold
  * let go without moving opens the song's menu, as before.
  */
-export function useReorder({ list, data, count, onMove, renderLifted, scrolls = true, rowOffset = index => index * ROW_HEIGHT }: {
+export function useReorder({ list, data, count, onMove, renderLifted, scrolls = true, rowOffset = index => index * ROW_HEIGHT, span, pickable, within, resolve, chrome }: {
   list: RefObject<FlatList<never> | FlatList<unknown> | null>;
   /** The rows' data: a dropped row holds its new place until this changes to match. */
   data: unknown;
   count: number;
   /** false turns the drop down: the row goes back to its place. */
-  onMove(from: number, to: number): boolean | void;
   renderLifted(index: number): ReactNode;
   /** The list scrolls itself when a held row nears its edge; a short group inside a page that scrolls doesn't. */
   scrolls?: boolean;
   /** Where a row sits below the rows' top, for a fixed list with something between its rows (Search's sections). Dragging assumes even rows. */
   rowOffset?(index: number): number;
+  /** `onMove` gets, after the carried row, the rows picked up with it (in the order they were), which land right after it, in that order. */
+  onMove(from: number, to: number, picked: number[]): boolean | void;
+  /** How many rows the one at `index` carries, counting itself (a binding's first song carries its binding, which follows it down). Dragging only. */
+  span?(index: number): number;
+  /**
+   * The rows a second finger tapping the row at `index` picks up while `carried` is dragged (a bound
+   * song brings its binding), or none. Leave out for a list whose rows can't be picked up together.
+   */
+  pickable?(carried: number, index: number): number[];
+  /** The first and last row the one at `index` may move among (a bound song within its binding); the rest of the list steps back. */
+  within?(index: number): readonly [number, number] | undefined;
+  /**
+   * Where a row carried from `from` toward `to` really lands (a song can't split a binding). `to`
+   * counts rows with the ones picked up with it (`picked`) left out, as the list shows them meanwhile.
+   */
+  resolve?(from: number, to: number, picked: number[]): number;
+  /** How much of the list's top and bottom its bars cover, so a scroll kept to a binding still shows past its ends. */
+  chrome?: { top: number; bottom: number };
 }): Reorder {
   const from = useSharedValue(-1);
   const to = useSharedValue(-1);
@@ -142,6 +218,25 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   /** A drop is setting down: the card sinks with the ripple it starts. */
   const settling = useSharedValue(0);
   const ripple = useMemo(() => ({ at: rippleAt, clock: rippleClock, landing }), [rippleAt, rippleClock, landing]);
+  const picks = useSharedValue<Picked[]>([]);
+  const gather = useSharedValue(-1);
+  const stacked = useSharedValue(0);
+  const withinRows = useSharedValue({ first: -1, last: -1 });
+  const dim = useSharedValue(0);
+  const unfold = useSharedValue<number[]>([]);
+  const unfoldClock = useSharedValue(0);
+  const carry = useMemo<Carry>(() => ({ picks, gather, stacked, within: withinRows, dim, unfold, clock: unfoldClock }),
+    [picks, gather, stacked, withinRows, dim, unfold, unfoldClock]);
+  /** The rows picked up with the carried one (as `picks`), whether it has moved yet, and when the first was picked up. */
+  const picked = useRef<Picked[]>([]);
+  const moving = useRef(false);
+  const movedAt = useRef(0);
+  /** The swallows the card gives as each picked-up song disappears under it. */
+  const gulps = useRef<ReturnType<typeof setTimeout>[]>([]);
+  /** How far the list may scroll while a song moves within its binding, or null. */
+  const scrollRange = useRef<{ min: number; max: number } | null>(null);
+  /** The last row the finger was over, before `resolve`. */
+  const over = useRef(-1);
   /** The card is still flying into its slot; `landingAt` is the slot. */
   const flying = useRef(false);
   const landingAt = useRef(-1);
@@ -171,22 +266,31 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const scrollArmed = useRef(false);
   const heldAt = useRef(0);
-  const latest = useRef({ count, onMove, rowOffset });
-  useEffect(() => { latest.current = { count, onMove, rowOffset }; });
+  const latest = useRef({ count, onMove, rowOffset, span, pickable, within, resolve, chrome });
+  useEffect(() => { latest.current = { count, onMove, rowOffset, span, pickable, within, resolve, chrome }; });
+  const pickedRows = () => picked.current.map(pick => pick.index);
+  /** Where the carried row's own slot is, counted with the picked-up rows' slots closed. */
+  const carriedAt = (start: number) => start - picked.current.filter(pick => pick.index < start).length;
 
-  const target = useCallback((absoluteY: number) => {
-    const inContent = absoluteY - frame.current.top + scroll.current - rowsTop.current;
-    return Math.max(0, Math.min(latest.current.count - 1, Math.floor(inContent / ROW_HEIGHT)));
-  }, []);
   const place = useCallback(() => {
     liftedY.set(touch.current.y - frame.current.top - touch.current.grab);
-    const next = target(touch.current.y);
+    // Rows counted with the carried ones closed up, kept to the binding a song moves within.
+    const inContent = touch.current.y - frame.current.top + scroll.current - rowsTop.current;
+    const { first, last } = withinRows.get();
+    const lowest = first >= 0 ? first : 0;
+    const highest = first >= 0 ? last : latest.current.count - 1 - picked.current.length;
+    const at = Math.max(lowest, Math.min(highest, Math.floor(inContent / ROW_HEIGHT)));
+    if (at === over.current) return;
+    over.current = at;
+    const start = touch.current.index;
+    const next = latest.current.resolve && start >= 0 ? latest.current.resolve(start, at, pickedRows()) : at;
     if (next !== to.get()) { to.set(next); haptic.tick(); }
-  }, [liftedY, target, to]);
+  }, [liftedY, to, withinRows]);
   /** Scrolls the list to `offset` (not past its ends, once a scroll has told how far they are) and moves the carried row's place with it. */
   const scrollTo = useCallback((offset: number) => {
     const end = scrollEnd.current > 0 ? Math.max(scroll.current, scrollEnd.current) : Infinity;
-    const next = Math.max(0, Math.min(end, offset));
+    const range = scrollRange.current;
+    const next = Math.max(0, Math.min(end, range ? Math.max(range.min, Math.min(range.max, offset)) : offset));
     if (next === scroll.current) return;
     scroll.current = next;
     list.current?.scrollToOffset({ offset: next, animated: false });
@@ -196,8 +300,66 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     if (timer.current) clearInterval(timer.current);
     timer.current = null;
   }, []);
+  /** The picked-up songs come back out at `rows` (in the order they were picked up), as the card sets down. */
+  const unfoldRows = useCallback((rows: number[]) => {
+    picked.current = [];
+    picks.set([]);
+    cancelAnimation(gather);
+    gather.set(-1);
+    if (!rows.length) return;
+    unfold.set(rows);
+    const total = unfoldAt(rows.length - 1) + UNFOLD_MS;
+    unfoldClock.set(0);
+    unfoldClock.set(withTiming(total, { duration: total, easing: Easing.linear }, done => { if (done) unfold.set([]); }));
+  }, [gather, picks, unfold, unfoldClock]);
+  /** Draws `rows` in under the card, one after another, nearest first; the card swallows each, the last with a bigger gulp. */
+  const pickUp = useCallback((rows: number[]) => {
+    // The drag's clock runs only once something is picked up, so a plain drag redraws no more rows than it moves.
+    if (gather.get() < 0) {
+      movedAt.current = Date.now();
+      gather.set(0);
+      gather.set(withTiming(GATHER_MS, { duration: GATHER_MS, easing: Easing.linear }));
+    }
+    const now = Date.now() - movedAt.current;
+    const start = touch.current.index;
+    const card = liftedY.get() + catchUp.get();
+    const startC = carriedAt(start);
+    const end = to.get();
+    const before = picked.current;
+    const added = rows.map((index, k) => {
+      // Where the row shows now: its slot, less the picked-up rows' slots closed above it, and stood aside for the card.
+      const closedAbove = before.reduce((sum, pick) => pick.index < index ? sum + closeEase(progress((now - pick.at - CLOSE_DELAY_MS) / CLOSE_MS)) : sum, 0);
+      const at = index - before.filter(pick => pick.index < index).length;
+      const aside = startC < end && at > startC && at <= end ? -ROW_HEIGHT : startC > end && at >= end && at < startC ? ROW_HEIGHT : 0;
+      const shown = rowsTop.current + latest.current.rowOffset(index) - scroll.current - closedAbove * ROW_HEIGHT + aside;
+      return { index, at: now + drawInAt(k), aside, toward: card - shown + 0.3 * ROW_HEIGHT };
+    });
+    picked.current = [...before, ...added];
+    picks.set(picked.current);
+    stacked.set(withTiming(1, { duration: 160 }));
+    added.forEach((pick, k) => {
+      const size = k === added.length - 1 ? 0.8 : 0.3;
+      gulps.current.push(setTimeout(() => give.set(withSequence(withTiming(size, { duration: 60 }), withSpring(0, springs.lift))), drawInAt(k) + DRAW_IN_MS * 0.7));
+    });
+    // The rows close up around the card: where the finger is counts again.
+    over.current = -1;
+    place();
+  }, [catchUp, gather, give, liftedY, picks, place, stacked, to]);
+  /** Lets go of what the drag carried: the list scrolls freely, and the rest of it comes back. */
+  const letGo = useCallback(() => {
+    for (const gulp of gulps.current) clearTimeout(gulp);
+    gulps.current = [];
+    scrollRange.current = null;
+    moving.current = false;
+    if (dim.get() > 0) dim.set(withTiming(0, { duration: 180 }));
+  }, [dim]);
   const finish = useCallback(() => {
     stopScrolling();
+    letGo();
+    // Never set down (its list never took the drop): the picked-up songs unfold where they were.
+    unfoldRows(from.get() >= 0 ? pickedRows() : []);
+    stacked.set(0);
+    withinRows.set({ first: -1, last: -1 });
     if (dropped.current) clearTimeout(dropped.current);
     dropped.current = null;
     cancelAnimation(liftedY);
@@ -213,7 +375,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     to.set(-1);
     touch.current.index = -1;
     setDragging(null);
-  }, [from, lift, liftedY, catchUp, stopScrolling, to, landing, settling, carding, solid]);
+  }, [from, lift, liftedY, catchUp, stopScrolling, to, landing, settling, carding, solid, letGo, unfoldRows, stacked, withinRows]);
   // Once the menu's copy floats where the lifted row is, the row is the menu's to put back.
   useAnimatedReaction(() => handedTo.get() > 0 && floatingToken.get() === handedTo.get(), (taken, before) => { if (taken && !before) scheduleOnRN(finish); });
   useLayoutEffect(() => { if (dragging !== null && !flying.current) from.set(dragging); }, [dragging, from]);
@@ -223,13 +385,15 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     if (!dropped.current) return;
     clearTimeout(dropped.current);
     dropped.current = null;
+    // The picked-up songs unfold under the carried one, at its new place, as the list takes it.
+    unfoldRows(picked.current.map((_, k) => landingAt.current + 1 + k));
     if (!flying.current) { finish(); return; }
     landing.set(landingAt.current);
     from.set(-1);
     to.set(-1);
     // The card shows the same song at its place in the new order.
     setDragging(landingAt.current);
-  }, [data, finish, from, to, landing]);
+  }, [data, finish, from, to, landing, unfoldRows]);
   /** The card is down: the row takes its place (once the list has the new order). */
   const landed = useCallback(() => {
     flying.current = false;
@@ -245,6 +409,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     cancel: () => {},
     carrying: () => false,
     scrollBy: () => {},
+    pick: () => {},
   });
   useLayoutEffect(() => {
     controller.current = {
@@ -252,6 +417,10 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
       begin(index, absoluteY, rowTop, row, view, continued = false) {
         // A drop still landing is done at once: a new hold starts from the list as it now is.
         if (dropped.current || flying.current) finish();
+        letGo();
+        // A binding still unfolding from the last drop is open at once.
+        cancelAnimation(unfoldClock);
+        unfold.set([]);
         handedTo.set(0);
         following.current = !continued;
         // Where the list is on screen, from the held row: touches report where views really are, but
@@ -267,6 +436,19 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         rowWidth.set(row.width);
         // The row steps out once its lifted card is drawn (below), so there's never a frame of neither.
         to.set(index);
+        over.current = index;
+        picked.current = [];
+        picks.set([]);
+        const range = latest.current.within?.(index);
+        withinRows.set(range ? { first: range[0], last: range[1] } : { first: -1, last: -1 });
+        if (range) {
+          // The list scrolls only toward the binding's songs out of sight, and only a little past its ends.
+          const { rowOffset, chrome } = latest.current;
+          const past = PAST_ENDS * ROW_HEIGHT;
+          const top = rowsTop.current + rowOffset(range[0]) - (chrome?.top ?? 0) - past;
+          const bottom = rowsTop.current + rowOffset(range[1]) + ROW_HEIGHT - frame.current.height + (chrome?.bottom ?? 0) + past;
+          scrollRange.current = { min: Math.min(scroll.current, top), max: Math.max(scroll.current, bottom) };
+        }
         const y = absoluteY - frame.current.top - touch.current.grab;
         cancelAnimation(liftedY);
         cancelAnimation(lift);
@@ -303,7 +485,16 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         if (Math.abs(absoluteY - heldAt.current) > MOVED) scrollArmed.current = true;
         touch.current.y = absoluteY;
         const before = liftedY.get() + catchUp.get();
-        place();
+        // Dragged, not just held: the rest of the list steps back from a song moving within its
+        // binding, and a binding's songs are drawn in under its first, their slots closing after.
+        if (!moving.current) {
+          moving.current = true;
+          if (withinRows.get().first >= 0) dim.set(withTiming(1, { duration: 180 }));
+          place();
+          const start = touch.current.index;
+          const span = latest.current.span?.(start) ?? 1;
+          if (span > 1) pickUp(Array.from({ length: span - 1 }, (_, k) => start + 1 + k));
+        } else place();
         if (!following.current) return;
         // Lifted in place, it glides the few points to under the finger rather than snapping there.
         following.current = false;
@@ -319,10 +510,17 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         const start = from.get();
         stopScrolling();
         touch.current.index = -1;
+        letGo();
         if (start < 0) { finish(); return; }
+        const rows = pickedRows();
+        const startC = carriedAt(start);
+        // Songs picked up from elsewhere gather after the carried one even where it started.
+        const gathers = rows.some((index, k) => index !== start + 1 + k);
         // A list can turn a drop down (a bound song outside its binding): the card flies home instead.
-        const end = moved && to.get() !== start && latest.current.onMove(start, to.get()) !== false ? to.get() : start;
-        if (end === start) to.set(start);
+        const taken = moved && (to.get() !== startC || gathers) && latest.current.onMove(start, to.get(), rows) !== false;
+        // Taken, the carried row lands at `to` in the new order; turned down, back at its own row.
+        const end = taken ? to.get() : start;
+        if (!taken) to.set(startC);
         // The row flies into its slot and settles there, rather than vanishing where it was let go.
         const slot = rowsTop.current + latest.current.rowOffset(Math.max(0, end)) - scroll.current;
         // The move goes to the list at once, so the drop registers instantly; the card shrinks back
@@ -331,7 +529,14 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         setTimeout(haptic.settle, LAND_MS);
         flying.current = true;
         landingAt.current = end;
-        if (start !== end) dropped.current = setTimeout(finish, DROP_TIMEOUT_MS);
+        if (taken) dropped.current = setTimeout(finish, DROP_TIMEOUT_MS);
+        else if (rows.length) {
+          // Nothing for the list to redraw: the picked-up songs unfold back where they were as the card sets down over its slot.
+          landing.set(start);
+          from.set(-1);
+          to.set(-1);
+          unfoldRows(rows);
+        }
         // The ripple starts as the card is set down, not after: it sinks into its slot with the drop.
         rippleAt.set(end);
         rippleClock.set(0);
@@ -347,14 +552,40 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
       cancel() { controller.current.end(false); },
       carrying: () => touch.current.index >= 0,
       scrollBy(dy) { if (scrolls && touch.current.index >= 0) scrollTo(scroll.current - dy); },
+      pick(absoluteY) {
+        const start = touch.current.index;
+        const { pickable, count } = latest.current;
+        if (start < 0 || !moving.current || !pickable) return;
+        // The row shown under the finger: counted with the picked-up rows' slots closed, and the rows
+        // between the carried row's slot and where it would land standing aside for it.
+        const shown = Math.floor((absoluteY - frame.current.top + scroll.current - rowsTop.current) / ROW_HEIGHT);
+        const startC = carriedAt(start);
+        const end = to.get();
+        if (shown === end) return;
+        const at = startC < end && shown >= startC && shown < end ? shown + 1 : startC > end && shown > end && shown <= startC ? shown - 1 : shown;
+        const taken = new Set(pickedRows());
+        let index = -1;
+        for (let row = 0, place = 0; row < count && index < 0; row++) {
+          if (taken.has(row)) continue;
+          if (place === at) index = row;
+          place++;
+        }
+        if (index < 0 || index === start) return;
+        const rows = pickable(start, index);
+        if (!rows.length || rows.some(row => row === start || taken.has(row))) return;
+        haptic.drag();
+        pickUp(rows);
+      },
     };
   });
   useEffect(() => () => { stopScrolling(); if (dropped.current) clearTimeout(dropped.current); }, [stopScrolling]);
+  useEffect(() => addCarrier(() => controller.current.carrying()), []);
 
   // A second finger anywhere on the list scrolls it under the carried row. One gesture on the list's
   // container sees both fingers; it must run alongside the carried row's own (see ReorderRow's
   // `simultaneousWith`), or the gesture system won't let it start while the row's is active.
-  const second = useRef<{ id: number; y: number } | null>(null);
+  // A tap with it instead picks up the song tapped, as tapping other apps does on the home screen.
+  const second = useRef<{ id: number; y: number; from: number; scrolling: boolean } | null>(null);
   const scroller = usePanGesture({
     runOnJS: true,
     enabled: scrolls,
@@ -363,17 +594,28 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     onTouchesDown: event => {
       const point = event.changedTouches[0];
       if (second.current || !point || event.numberOfTouches < 2 || !controller.current.carrying()) return;
-      second.current = { id: point.id, y: point.absoluteY };
+      second.current = { id: point.id, y: point.absoluteY, from: point.absoluteY, scrolling: false };
       GestureStateManager.activate(event.handlerTag);
     },
     onTouchesMove: event => {
       const held = second.current;
       const point = held && event.allTouches.find(other => other.id === held.id);
       if (!held || !point) return;
+      if (!held.scrolling) {
+        if (Math.abs(point.absoluteY - held.from) <= STILL) return;
+        held.scrolling = true;
+        held.y = point.absoluteY;
+      }
       controller.current.scrollBy(point.absoluteY - held.y);
       held.y = point.absoluteY;
     },
-    onTouchesUp: event => { if (event.changedTouches.some(point => point.id === second.current?.id)) second.current = null; },
+    onTouchesUp: event => {
+      const held = second.current;
+      const point = held && event.changedTouches.find(other => other.id === held.id);
+      if (!held || !point) return;
+      second.current = null;
+      if (!held.scrolling) controller.current.pick(point.absoluteY);
+    },
     onTouchesCancel: event => { if (event.changedTouches.some(point => point.id === second.current?.id)) second.current = null; },
     onFinalize: () => { second.current = null; },
   });
@@ -406,6 +648,8 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     return { borderRadius: radius.md * l, borderColor: `rgba(255, 255, 255, ${Math.round(140 * l) / 1000})` };
   });
   const washStyle = useAnimatedStyle(() => ({ opacity: Math.max(solid.get(), Math.min(1, Math.max(0, lift.get()))) }));
+  // A carried binding's songs stack up behind its card (desktop's stacked ghost), and settle with it.
+  const stackStyle = useAnimatedStyle(() => ({ opacity: stacked.get() * progress(lift.get()) }));
   const listProps = useMemo(() => ({
     onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -422,6 +666,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     from,
     to,
     ripple,
+    carry,
     listProps,
     containerProps: {
       ref: container,
@@ -431,7 +676,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     onRowsLayout: top => { rowsTop.current = top; },
     scroller,
     scrollsWith: scrolls ? scrollsWith : undefined,
-    overlay: (dragging ?? armed) !== null ? <Animated.View pointerEvents="none" style={[styles.lifted, liftedStyle]}><Animated.View style={[styles.card, cardStyle]}>{renderLifted((dragging ?? armed)!)}<Animated.View style={[StyleSheet.absoluteFill, styles.wash, washStyle]} /></Animated.View></Animated.View> : null,
+    overlay: (dragging ?? armed) !== null ? <Animated.View pointerEvents="none" style={[styles.lifted, liftedStyle]}><Animated.View style={[styles.stack, stackStyle]} /><Animated.View style={[styles.card, cardStyle]}>{renderLifted((dragging ?? armed)!)}<Animated.View style={[StyleSheet.absoluteFill, styles.wash, washStyle]} /></Animated.View></Animated.View> : null,
   };
 }
 
@@ -463,6 +708,15 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
   const shiftLeft = reorder?.shift?.left ?? resting;
   const rippleClock = reorder?.ripple.clock ?? unused;
   const landing = reorder?.ripple.landing ?? unused;
+  const nothing = useSharedValue<Picked[]>([]);
+  const none = useSharedValue({ first: -1, last: -1 });
+  const closed = useSharedValue<number[]>([]);
+  const picks = reorder?.carry?.picks ?? nothing;
+  const gather = reorder?.carry?.gather ?? unused;
+  const within = reorder?.carry?.within ?? none;
+  const dim = reorder?.carry?.dim ?? resting;
+  const unfold = reorder?.carry?.unfold ?? closed;
+  const unfoldClock = reorder?.carry?.clock ?? resting;
   const size = useRef({ width: 0, height: ROW_HEIGHT });
   const touch = useRef({ x: 0, y: 0, grab: 0, frame: { x: 0, y: 0, width: 0, height: ROW_HEIGHT } as Frame, held: false, dragging: false, waiting: false });
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -628,14 +882,59 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
     // Never fully transparent: iOS drops a fully hidden image's drawing, and it comes back black
     // for a frame when the row shows again. At 2% it's invisible against the page.
     const hidden = lifting.hidden.get() * 0.98;
-    if (start < 0) return { opacity: index === landing.get() ? 0 : 1 - hidden, transform: [{ translateY: withTiming(settle.get() + glide(index, shiftMoved.get(), shiftLeft.get()), { duration: 0 }) }, { scale: rippleScale(index, rippleAt.get(), rippleClock.get()) }] };
+    // Outside the binding a song moves within, the row steps back.
+    const { first, last } = within.get();
+    const shown = (first >= 0 && (index < first || index > last) ? 1 - 0.7 * dim.get() : 1) * (1 - hidden);
+    if (start < 0) {
+      // Set down, the picked-up songs unfold one after another, and the rows below make room as they do.
+      const rows = unfold.get();
+      let open = 0;
+      let reveal = 1;
+      if (rows.length) {
+        const clock = unfoldClock.get();
+        for (let k = 0; k < rows.length; k++) {
+          const out = unfoldEase(progress((clock - unfoldAt(k)) / UNFOLD_MS));
+          if (rows[k] < index) open -= (1 - out) * ROW_HEIGHT;
+          else if (rows[k] === index) { reveal = out; open -= (1 - out) * ROW_HEIGHT / 2; }
+        }
+      }
+      return {
+        opacity: index === landing.get() ? 0 : shown * reveal,
+        transform: [{ translateY: withTiming(settle.get() + glide(index, shiftMoved.get(), shiftLeft.get()), { duration: 0 }) }, { translateY: open }, { scale: rippleScale(index, rippleAt.get(), rippleClock.get()) }, { scaleY: 0.4 + 0.6 * reveal }],
+      };
+    }
+    // The picked-up rows' slots close behind the card; the rest count places without them.
+    const clock = gather.get();
+    let closedAbove = 0;
+    let above = 0;
+    let carriedAbove = 0;
+    let mine: Picked | null = null;
+    for (const pick of picks.get()) {
+      if (pick.index === index) mine = pick;
+      else if (pick.index < index) {
+        closedAbove += closeEase(progress((clock - pick.at - CLOSE_DELAY_MS) / CLOSE_MS));
+        above++;
+      }
+      if (pick.index < start) carriedAbove++;
+    }
+    if (mine) {
+      // Picked up: drawn in under the card, from where it stood.
+      const t = progress((clock - mine.at) / DRAW_IN_MS);
+      const drawn = drawEase(t);
+      return {
+        opacity: interpolate(t, [0.15, 0.7], [1, 0], "clamp") * (1 - hidden),
+        transform: [{ translateY: mine.aside }, { translateY: -closedAbove * ROW_HEIGHT + mine.toward * drawn }, { scale: 1 - 0.65 * drawn }, { scaleY: 1 }],
+      };
+    }
+    const at = index - above;
+    const startAt = start - carriedAbove;
     const shift = index === start ? 0
-      : start < end && index > start && index <= end ? -ROW_HEIGHT
-      : start > end && index >= end && index < start ? ROW_HEIGHT : 0;
+      : startAt < end && at > startAt && at <= end ? -ROW_HEIGHT
+      : startAt > end && at >= end && at < startAt ? ROW_HEIGHT : 0;
     // A drop's ripple goes by where rows stand now, before the list has taken the new order.
-    const swell = rippleScale(index === start ? end : index + shift / ROW_HEIGHT, rippleAt.get(), rippleClock.get());
+    const swell = rippleScale(index === start ? end : at + shift / ROW_HEIGHT, rippleAt.get(), rippleClock.get());
     // Rows part like water around the carried one: a spring, so a quick sweep never queues up steps.
-    return { opacity: index === start ? 0 : 1 - hidden, transform: [{ translateY: withSpring(shift, springs.snappy) }, { scale: swell }] };
+    return { opacity: index === start ? 0 : shown, transform: [{ translateY: withSpring(shift, springs.snappy) }, { translateY: -closedAbove * ROW_HEIGHT }, { scale: swell }, { scaleY: 1 }] };
   });
   return (
     <GestureDetector gesture={pan}>
@@ -895,6 +1194,16 @@ export const arrivedNow = (key: string) => {
   return at > 0 && key.includes("~") && Date.now() - Number(key.slice(at + 1)) < 700;
 };
 
+/**
+ * `ids` with the item at `from` moved to `to`, and the items at `picked` (picked up with it, in that
+ * order) right after it. `to` counts places with the picked items left out.
+ */
+export function movedMany<T>(ids: T[], from: number, picked: number[], to: number): T[] {
+  const taken = new Set([from, ...picked]);
+  const rest = ids.filter((_, index) => !taken.has(index));
+  return [...rest.slice(0, to), ...[from, ...picked].map(index => ids[index]), ...rest.slice(to)];
+}
+
 /** `ids` with the item at `from` moved to `to`. */
 export function moved<T>(ids: T[], from: number, to: number): T[] {
   const next = [...ids];
@@ -914,6 +1223,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 18 },
   },
   wash: { backgroundColor: fill.faint },
+  stack: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, borderRadius: radius.md, borderCurve: "continuous", backgroundColor: "#0e0e0e", borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge, transform: [{ translateY: 9 }, { scale: 0.95 }] },
   // Behind the row, reaching past its sides to the screen's edges at first.
   // Drawn, so Skia does the work, but too faint and small to see.
   warmup: { position: "absolute", top: 0, left: 0, width: 16, height: 16, opacity: 0.01 },

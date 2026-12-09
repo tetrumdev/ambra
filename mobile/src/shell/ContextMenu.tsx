@@ -22,6 +22,8 @@ export type MenuAction = {
   removes?: boolean;
   /** The main thing to do: a full-width button above everything else. */
   primary?: boolean;
+  /** A shorter name for a half-width tile, where the full one would be cut off. */
+  short?: string;
 };
 /** An item picked up out of its list: where it sits, a copy of it to float, and for a card its art (the part that casts the shadow). */
 /** How far a held card's sticker (its lifted box, and the highlight that becomes it) reaches past the card. */
@@ -420,7 +422,7 @@ type Block = { kind: "hero" | "tiles" | "card" | "footer"; actions: MenuAction[]
 /**
  * The menu in blocks: its main action as a full-width button, then its first group (playing) as
  * a row of tiles, then the ways to keep it as tiles, then the rest in a rounded card, and last
- * downloads beside a small Remove pill holding anything destructive (in a popup of its own), so a
+ * downloads beside a Remove tile holding anything destructive (in a popup of its own), so a
  * long menu still fits a short phone with its song in view above it.
  */
 function blocks(actions: MenuAction[]): Block[] {
@@ -491,8 +493,8 @@ function Trailing({ index, raised, children }: { index: number; raised?: boolean
 }
 
 /**
- * The menu's destructive options behind one small pill at its bottom right, like desktop's
- * playback menu: they open in a popup of their own, growing out of the pill, so they take one
+ * The menu's destructive options behind one Remove tile at its bottom right, like desktop's
+ * playback menu: they open in a popup of their own, growing out of the tile, so they take one
  * slim row and are never chosen by a stray tap.
  */
 function RemovePill({ actions, open, compact, onToggle, onChoose }: { actions: MenuAction[]; open: boolean; compact: boolean; onToggle: () => void; onChoose: (action: MenuAction) => void }) {
@@ -519,7 +521,7 @@ function RemovePill({ actions, open, compact, onToggle, onChoose }: { actions: M
         onPress={onToggle}
         style={[styles.pill, compact && styles.pillCompact, open && styles.pillOpen]}
       >
-        <Icon name="remove" size={18} color={colors.error} optical />
+        <Icon name="remove" size={MENU_ICON} color={colors.error} optical />
         <Text style={styles.pillLabel} numberOfLines={1}>Remove</Text>
       </Touchable>
     </View>
@@ -559,7 +561,7 @@ function MenuTile({ action, wide, compact, onPress }: { action: MenuAction; wide
       style={[styles.tile, wide && styles.tileWide, compact && styles.tileCompact]}
     >
       <Icon name={action.icon} size={MENU_ICON} color={colors.text} optical />
-      <Text style={styles.tileLabel} numberOfLines={1}>{action.label}</Text>
+      <Text style={styles.tileLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{action.short ?? action.label}</Text>
     </Touchable>
   );
 }
@@ -602,15 +604,15 @@ const styles = StyleSheet.create({
   title: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.title, fontWeight: "600" },
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail },
   options: { flexShrink: 1 },
-  blocks: { gap: space.md, paddingBottom: space.xs },
+  blocks: { gap: space.md },
   blocksCompact: { gap: space.sm },
   raised: { zIndex: 2 },
   dismiss: { zIndex: 1 },
-  // Downloads, then the Remove pill at the bottom right.
+  // Downloads beside Remove, half and half: one more row of the tile grid above.
   footer: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.sm },
   footerCard: { flex: 1 },
-  removeAnchor: { alignSelf: "stretch", justifyContent: "center" },
-  pill: { flexDirection: "row", alignItems: "center", gap: 8, height: 56, paddingHorizontal: INSET, borderRadius: radius.pill, backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
+  removeAnchor: { flex: 1, alignSelf: "stretch", justifyContent: "center" },
+  pill: { flexDirection: "row", alignItems: "center", gap: 14, height: 56, paddingHorizontal: INSET, borderRadius: radius.lg + 2, borderCurve: "continuous", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
   pillCompact: { height: 48 },
   pillOpen: { backgroundColor: fill.faint },
   pillLabel: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "500" },
