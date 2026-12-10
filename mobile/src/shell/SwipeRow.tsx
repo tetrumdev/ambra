@@ -4,7 +4,7 @@ import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { BlendColor, Blur, Canvas, ColorMatrix, Group, ImageSVG, LinearGradient, Paint, Path, RoundedRect, Skia, rect, rrect, useSVG, vec } from "@shopify/react-native-skia";
 import Animated, { Easing, interpolate, interpolateColor, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
-import { iconAsset, type IconName } from "../Icons";
+import { iconAsset, PACK_SCALE, type IconName } from "../Icons";
 import { colors, fonts, haptic, rubberBand, springs, textSize } from "../theme";
 import type { RowLeave } from "../Touchable";
 import { LOOSE_GEL, squish, useFluid } from "./fluid";
@@ -27,7 +27,8 @@ const tones = {
 
 const BUTTON = 44;
 const GAP = 10;
-const ICON = 18;
+/** The pack's square, so its glyph draws 18pt. */
+const ICON = 18 * PACK_SCALE;
 /** The first stretch of a swipe: the phone's edge swells, as it does by a pressed side button. */
 /** How far the edge swells around the first button as it's drawn out, and over how much it eases back into the edge. */
 const PIXEL = PixelRatio.get();

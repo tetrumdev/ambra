@@ -18,8 +18,8 @@ type AppChromeProps = {
 };
 
 const playerViews = [
-  { screen: "bigscreen", label: "Album art", icon: "/album.svg" },
-  { screen: "lyrics", label: "Lyrics", icon: "/lyrics.svg" },
+  { screen: "bigscreen", label: "Album art", icon: "/album-fill.svg" },
+  { screen: "lyrics", label: "Lyrics", icon: "/lyrics-fill.svg" },
 ] as const;
 const directions = [
   { direction: "back", label: "Back" },

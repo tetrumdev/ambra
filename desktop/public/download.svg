@@ -1,21 +1,14 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg width="100%" height="100%" viewBox="0 0 101 110" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve" xmlns:affinity="https://www.affinity.studio/" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linejoin:round;stroke-miterlimit:2;">
-    <g transform="matrix(1,0,0,1,-203.173275,-3140.415838)">
-        <g transform="matrix(0.840786,0,0,0.840786,33.142764,1771.107798)">
-            <g transform="matrix(0.800097,0,0,0.67339,54.394173,472.143978)">
-                <rect x="245.418" y="1717.374" width="28.111" height="194.19" style="fill:#ebebeb;"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 137.859 137.859" version="1.1" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:round;stroke-miterlimit:1.5;">
+<g transform="translate(68.9297,68.9297) scale(1.2142) translate(-68.9297,-68.9297)"><g transform="translate(-322.673437,-277.363000)"><g transform="matrix(0.603283,0,0,0.603283,233.544611,-684.86234)">
+            <g transform="matrix(1.815689,0,0,1.611112,-444.257644,1151.102925)">
+                <path d="M388.974,305.526L388.974,377.545" style="fill:none;stroke:#ebebeb;stroke-width:5.072px;" />
+            </g>
+            <g transform="matrix(1.283886,1.283886,-0.641943,0.641943,4.962552,1017.610152)">
+                <path d="M388.974,305.526L388.974,377.545" style="fill:none;stroke:#ebebeb;stroke-width:5.109px;" />
+            </g>
+            <g transform="matrix(1.283886,-1.283886,0.641943,0.641943,-479.762893,2016.406389)">
+                <path d="M388.974,305.526L388.974,377.545" style="fill:none;stroke:#ebebeb;stroke-width:5.109px;" />
             </g>
         </g>
-        <g transform="matrix(0.840786,0,0,0.840786,33.142764,1771.107798)">
-            <g transform="matrix(0.565754,-0.565754,0.249879,0.249879,-365.75441,1420.556576)">
-                <rect x="245.418" y="1717.374" width="28.111" height="194.19" style="fill:#ebebeb;"/>
-            </g>
-        </g>
-        <g transform="matrix(0.840786,0,0,0.840786,33.142764,1771.107798)">
-            <g transform="matrix(0.565754,0.565754,-0.249879,0.249879,596.154232,1126.960503)">
-                <rect x="245.418" y="1717.374" width="28.111" height="194.19" style="fill:#ebebeb;"/>
-            </g>
-        </g>
-    </g>
+        </g></g>
 </svg>

@@ -146,10 +146,10 @@ textarea {
 
 /* These bundled monochrome glyphs have a light fill in the SVG. */
 :where(:root[data-theme="light"]) img:where(
-    [src="/add-to-queue.svg"], [src="/add.svg"], [src="/album.svg"], [src="/artist.svg"],
+    [src="/add-to-queue.svg"], [src="/add.svg"], [src="/album.svg"], [src="/album-fill.svg"], [src="/artist.svg"],
     [src="/ambraIcon.svg"], [src="/back.svg"], [src="/bind.svg"], [src="/check.svg"], [src="/credits.svg"],
     [src="/delete.svg"], [src="/download.svg"], [src="/duplicate.svg"], [src="/edit.svg"],
-    [src="/lyrics.svg"], [src="/menu.svg"], [src="/no-select.svg"], [src="/pause.svg"],
+    [src="/lyrics.svg"], [src="/lyrics-fill.svg"], [src="/menu.svg"], [src="/no-select.svg"], [src="/pause.svg"],
     [src="/play-next.svg"], [src="/play.svg"], [src="/playlist-add.svg"], [src="/qobuz.svg"], [src="/queue.svg"],
     [src="/routed-search.svg"], [src="/search.svg"], [src="/select.svg"], [src="/settings.svg"],
     [src="/shuffle.svg"], [src="/skip.svg"], [src="/sparkle.svg"], [src="/spotify.svg"], [src="/tidal.svg"], [src="/unbind.svg"],
