@@ -402,6 +402,26 @@
     margin: var(--space-8) 0 var(--space-6);
 }
 
+.libraryTitleWithProvider {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-3);
+    max-width: 100%;
+    vertical-align: top;
+}
+
+.libraryTitleLabel {
+    min-width: 0;
+    overflow-x: clip;
+    text-overflow: ellipsis;
+}
+
+.libraryTitle .libraryTitleProvider {
+    font-size: max(1.2rem, 0.4em);
+    opacity: 0.8;
+    filter: invert(var(--icon-invert));
+}
+
 .librarySections {
     display: flex;
     gap: var(--space-6);

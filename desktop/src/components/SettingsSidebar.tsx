@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { DropdownChevron } from "../design-system/DropdownChevron";
 import { useClientConnection } from "../hooks/ClientConnectionContext";
+import { setDetailsOpen } from "../utils/detailsMotion";
 import type { ServerTab } from "../utils/preferences";
 import "./SettingsView.css";
 export type SettingsTab = "general" | "appearance" | "lyrics" | "outputs" | "dsp" | "server" | "local" | "keyboard" | "about";
@@ -25,10 +26,15 @@ export function SettingsSidebar({ tab, onSelect, serverTab, onSelectServerTab, o
   onClose: () => void;
 }) {
   const { connected } = useClientConnection();
+  const serverGroup = useRef<HTMLDetailsElement>(null);
   const [serverCollapsed, setServerCollapsed] = useState(false);
   const serverActive = tab === "server";
   const serverExpanded = serverActive && !serverCollapsed;
   const visibleServerTab = connected ? serverTab : "connection";
+
+  useLayoutEffect(() => {
+    if (serverGroup.current) setDetailsOpen(serverGroup.current, serverExpanded);
+  }, [serverExpanded]);
 
   return <aside className="settingsSidebar" aria-label="Settings navigation">
     <div className="settingsSidebarHeader">
@@ -38,20 +44,25 @@ export function SettingsSidebar({ tab, onSelect, serverTab, onSelectServerTab, o
       </button>
     </div>
     <nav>{tabs.map(item => item.id === "server" ?
-      <div className="settingsServerNavigation" key={item.id}>
-        <button type="button" id="settings-tab-server" className="sidebarBtn sidebarLibraryButton settingsServerToggle"
+      <details ref={serverGroup} className="settingsServerNavigation playlistDropdown" key={item.id}>
+        <summary id="settings-tab-server" className="sidebarBtn sidebarLibraryButton settingsServerToggle"
           aria-current={serverActive && !serverExpanded ? "page" : undefined}
-          aria-expanded={serverExpanded} aria-controls="settings-server-pages" onClick={() => {
+          aria-expanded={serverExpanded} aria-controls="settings-server-pages" onClickCapture={event => {
+            event.preventDefault();
+            if (serverGroup.current) setDetailsOpen(serverGroup.current, !serverExpanded, event.detail);
             if (serverActive) setServerCollapsed(serverExpanded);
             else { setServerCollapsed(false); onSelect("server"); }
-          }}>Server<DropdownChevron /></button>
-        <div className="sidebarLibrarySections" id="settings-server-pages" hidden={!serverExpanded}>
+          }}>Server<DropdownChevron /></summary>
+        <div className="sidebarLibrarySections" id="settings-server-pages" inert={!serverExpanded}>
           <button type="button" className="sidebarBtn sidebarLibraryButton" aria-controls="settings-server-panel-connection"
             aria-current={visibleServerTab === "connection" ? "page" : undefined} onClick={() => onSelectServerTab("connection")}>Connection</button>
           {connected && <button type="button" className="sidebarBtn sidebarLibraryButton" aria-controls="settings-server-panel-settings"
             aria-current={visibleServerTab === "settings" ? "page" : undefined} onClick={() => onSelectServerTab("settings")}>Settings</button>}
         </div>
-      </div> : <button type="button" key={item.id} id={`settings-tab-${item.id}`} className="sidebarBtn sidebarLibraryButton"
-        aria-current={tab === item.id ? "page" : undefined} onClick={() => onSelect(item.id)}>{item.name}</button>)}</nav>
+      </details> : <button type="button" key={item.id} id={`settings-tab-${item.id}`} className="sidebarBtn sidebarLibraryButton"
+        aria-current={tab === item.id ? "page" : undefined} onClick={event => {
+          if (serverGroup.current) setDetailsOpen(serverGroup.current, false, event.detail);
+          onSelect(item.id);
+        }}>{item.name}</button>)}</nav>
   </aside>;
 }

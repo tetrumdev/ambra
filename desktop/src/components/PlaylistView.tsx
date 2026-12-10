@@ -12,7 +12,7 @@ import { PlaylistCover } from "./PlaylistCover";
 
 type PlaylistViewProps = Omit<
   TrackCollectionViewProps,
-  "title" | "removalLabel" | "collapsibleHeader" | "playbackActions" | "compactActions"
+  "title" | "titleProvider" | "showProviderIcon" | "removalLabel" | "collapsibleHeader" | "playbackActions" | "compactActions"
 > & {
   playlist: Playlist;
   artworkTracks: Track[];
@@ -115,8 +115,9 @@ export function PlaylistView({
       {...props}
       tracks={shownIds ? tracks.filter(track => shownIds.has(track.globalId)) : tracks}
       title={playlist.name}
+      titleProvider={playlist.provider}
       linkTrackTitles
-      showProviderIcon
+      showProviderIcon={!playlist.provider}
       showRank
       removalLabel="Remove from Playlist"
       collapsibleHeader
