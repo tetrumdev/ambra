@@ -13,24 +13,32 @@ const running = new WeakMap<HTMLDetailsElement, Animation>();
 export function slideDetails(event: MouseEvent<HTMLElement>) {
   const details = event.currentTarget.parentElement;
   if (!(details instanceof HTMLDetailsElement)) return;
+  event.preventDefault();
+  setDetailsOpen(details, !detailsWillBeOpen(details), event.detail);
+}
+
+function detailsWillBeOpen(details: HTMLDetailsElement) {
+  return details.open && details.dataset.closing === undefined;
+}
+
+export function setDetailsOpen(details: HTMLDetailsElement, open: boolean, clickDetail?: number) {
+  if (open === detailsWillBeOpen(details)) return;
   const body = details.querySelector<HTMLElement>(":scope > :not(summary)");
-  if (!body) return;
   const previous = running.get(details);
-  if ((event.detail === 0 && !expressiveMotion()) || reducedMotion() || lowGraphics()) {
-    if (!previous) return;
-    event.preventDefault();
-    cancelMotion(previous);
-    running.delete(details);
-    body.style.overflow = "";
-    details.open = "closing" in details.dataset;
+  if (!body || clickDetail === undefined || (clickDetail === 0 && !expressiveMotion()) || reducedMotion() || lowGraphics()) {
+    if (previous) {
+      cancelMotion(previous);
+      running.delete(details);
+      if (body) body.style.overflow = "";
+    }
     delete details.dataset.closing;
+    details.open = open;
     return;
   }
-  event.preventDefault();
   // Turning back mid-slide picks up from the height on screen.
   const from = previous ? body.getBoundingClientRect().height : null;
   if (previous) cancelMotion(previous);
-  const closing = details.open && details.dataset.closing === undefined;
+  const closing = !open;
   if (closing) details.dataset.closing = "";
   else {
     delete details.dataset.closing;
@@ -55,6 +63,7 @@ export function slideDetails(event: MouseEvent<HTMLElement>) {
   );
   running.set(details, slide);
   slide.onfinish = () => {
+    if (running.get(details) !== slide) return;
     running.delete(details);
     body.style.overflow = "";
     if (!closing) return;

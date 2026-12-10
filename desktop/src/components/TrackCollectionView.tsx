@@ -10,6 +10,8 @@ import {
   type ReactNode,
 } from "react";
 import { TrackList, type TrackListProps } from "./TrackList";
+import { ProviderIcon } from "./ProviderIcon";
+import type { MusicProvider } from "../types/music";
 import { secureRandomInt } from "../utils/queueModel";
 import { formatTotalDuration } from "../utils/totalDuration";
 import { useTrackColumns } from "../hooks/useTrackColumns";
@@ -72,6 +74,7 @@ type HeaderGeometry = {
 
 export type TrackCollectionViewProps = TrackListProps & {
   title: string;
+  titleProvider?: MusicProvider;
   className?: string;
   playbackActions?: ReactNode;
   /** Icon-only versions of playbackActions, beside the title once the header collapses. */
@@ -100,6 +103,7 @@ export type TrackCollectionViewProps = TrackListProps & {
 
 export function TrackCollectionView({
   title,
+  titleProvider,
   className = "",
   playbackActions,
   compactActions,
@@ -233,9 +237,14 @@ export function TrackCollectionView({
     const actions = body.querySelector<HTMLElement>(".libraryPlayActions");
     const compactActions = body.querySelector<HTMLElement>(".libraryCompactActions");
     const titleText = titleElement.querySelector<HTMLElement>(".libraryTitleText");
+    const titleLabel = titleText?.querySelector<HTMLElement>(".libraryTitleLabel");
     const details = body.querySelector<HTMLElement>(".libraryInfo");
     const extra = body.querySelector<HTMLElement>(".libraryHeaderExtra");
     let measureFrame: number | null = null;
+
+    // The logo keeps its width when the label is clipped, so add back the hidden title text.
+    const titleWidth = () => (titleText?.offsetWidth ?? 0) +
+      (titleLabel ? titleLabel.scrollWidth - titleLabel.clientWidth : 0);
 
     const measure = () => {
       measureFrame = null;
@@ -243,7 +252,7 @@ export function TrackCollectionView({
       // narrows as the compact buttons come in beside it (and the search bar, over the stuck header).
       titleElement.style.fontSize = "";
       const fullSize = parseFloat(getComputedStyle(titleElement).fontSize);
-      const natural = titleText?.offsetWidth ?? 0;
+      const natural = titleWidth();
       const shiftNow = parseFloat(element.style.getPropertyValue("--playlist-title-shift")) || 0;
       const bodyRight = body.getBoundingClientRect().left + shiftNow + body.clientWidth;
       const search = document.getElementById("searchBar");
@@ -273,7 +282,7 @@ export function TrackCollectionView({
       };
       element.style.setProperty("--playlist-expanded-header-height", `${expandedHeight}px`);
       // Untransformed, so the compact buttons can follow the title's end as it shrinks.
-      if (titleText) element.style.setProperty("--playlist-title-text-width", `${titleText.offsetWidth}px`);
+      if (titleText) element.style.setProperty("--playlist-title-text-width", `${titleWidth()}px`);
       // The title gives way to the compact row, counts included, once it has room to show.
       if (compactActions) element.style.setProperty("--playlist-compact-reserve", `${reserve}px`);
       updateCollapsibleHeader(element);
@@ -315,7 +324,7 @@ export function TrackCollectionView({
       if (actions) actions.inert = false;
       if (compactActions) compactActions.inert = false;
     };
-  }, [collapsibleHeader, updateCollapsibleHeader, title, showPlaybackActions, summary === null]);
+  }, [collapsibleHeader, updateCollapsibleHeader, title, titleProvider, showPlaybackActions, summary === null]);
 
   function handlePlay() {
     if (firstTrack) playTrack(firstTrack.globalId);
@@ -383,7 +392,12 @@ export function TrackCollectionView({
         )}
         <div className={headerArtwork || collapsibleHeader ? "libraryHeaderBody" : undefined}>
           <h1 className="libraryTitle uiPageTitle">
-            {collapsibleHeader ? <span className="libraryTitleText">{title}</span> : title}
+            {titleProvider ? (
+              <span className="libraryTitleText libraryTitleWithProvider">
+                <span className="libraryTitleLabel">{title}</span>
+                <ProviderIcon provider={titleProvider} className="libraryTitleProvider" />
+              </span>
+            ) : collapsibleHeader ? <span className="libraryTitleText">{title}</span> : title}
           </h1>
           {collapsibleHeader && showPlaybackActions && (
             <div className="libraryCompactActions">

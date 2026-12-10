@@ -34,7 +34,7 @@
     gap: var(--space-1);
 }
 
-.settingsSidebar nav button {
+.settingsSidebar nav :is(button, summary) {
     min-height: var(--space-8);
 }
 
@@ -43,14 +43,8 @@
 }
 
 .settingsSidebar .settingsServerToggle {
-    display: flex;
-    align-items: center;
+    box-sizing: border-box;
     justify-content: space-between;
-    gap: var(--space-2);
-}
-
-.settingsServerToggle[aria-expanded="true"] .dropdownChevron {
-    transform: rotate(0);
 }
 
 /* ---------- Page ---------- */
