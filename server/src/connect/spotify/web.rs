@@ -24,16 +24,48 @@ pub(super) struct Playback {
     #[serde(default)]
     pub is_playing: bool,
     pub progress_ms: Option<u32>,
+    pub timestamp: Option<i64>,
     pub item: Option<Item>,
     pub shuffle_state: Option<bool>,
     pub repeat_state: Option<RepeatMode>,
     pub actions: Option<Actions>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(super) struct Item {
     pub name: String,
+    #[serde(default)]
+    pub uri: String,
     pub duration_ms: u32,
+    #[serde(default)]
+    pub artists: Vec<Artist>,
+    pub album: Option<Album>,
+    pub show: Option<Album>,
+    #[serde(default)]
+    pub images: Vec<Image>,
+}
+
+#[derive(Clone, Deserialize)]
+pub(super) struct Artist {
+    pub name: String,
+}
+
+#[derive(Clone, Deserialize)]
+pub(super) struct Album {
+    pub name: String,
+    #[serde(default)]
+    pub images: Vec<Image>,
+}
+
+#[derive(Clone, Deserialize)]
+pub(super) struct Image {
+    pub url: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Queue {
+    pub currently_playing: Option<Item>,
+    pub queue: Vec<Item>,
 }
 
 #[derive(Deserialize)]
@@ -184,6 +216,27 @@ impl Request {
         Ok(Some(response.json().await.map_err(|_| Error::Response)?))
     }
 
+    pub async fn queue(provider: &SpotifyProvider) -> Result<Queue, Error> {
+        Self::new(Method::GET, "/me/player/queue")
+            .send(provider)
+            .await?
+            .json()
+            .await
+            .map_err(|_| Error::Response)
+    }
+
+    pub async fn start(
+        provider: &SpotifyProvider,
+        id: &str,
+        uris: &[String],
+        position_ms: u32,
+    ) -> Result<(), Error> {
+        let mut request = Self::new(Method::PUT, "/me/player/play");
+        request.query.push(("device_id", id.into()));
+        request.body = Some(json!({ "uris": uris, "position_ms": position_ms }));
+        request.send(provider).await.map(drop)
+    }
+
     pub async fn transfer(
         provider: &SpotifyProvider,
         id: &str,
@@ -227,7 +280,7 @@ impl Request {
             Command::Queue { uri } => {
                 (Method::POST, "/me/player/queue", Some(("uri", uri.clone())))
             }
-            Command::Transfer { .. } => unreachable!(),
+            Command::Transfer { .. } | Command::Disconnect => unreachable!(),
         };
         let mut request = Self::new(method, path);
         request.query.push(("device_id", id.into()));
@@ -272,9 +325,13 @@ mod tests {
                             "device":{"id":"remote-phone","name":"Cellular phone","is_active":true,
                                 "supports_volume":true,"volume_percent":37},
                             "is_playing":true,"progress_ms":4567,
-                            "item":{"name":"Cloud track","duration_ms":210000},
+                            "item":{"name":"Cloud track","duration_ms":210000,"uri":"spotify:track:4uLU6hMCjMI75M1A2tKUQC"},
                             "shuffle_state":true,"repeat_state":"track",
                             "actions":{"disallows":{"skipping_prev":true}}
+                        })).into_response(),
+                        "/me/player/queue" => axum::Json(json!({
+                            "currently_playing":{"name":"Cloud track","duration_ms":210000,"uri":"spotify:track:4uLU6hMCjMI75M1A2tKUQC"},
+                            "queue":[{"name":"Next song","duration_ms":180000,"uri":"spotify:track:6rqhFgbbKwnb9MLmUQDhG6"}]
                         })).into_response(),
                         _ => StatusCode::NOT_FOUND.into_response(),
                     };
@@ -289,6 +346,7 @@ mod tests {
         let provider = SpotifyProvider::test_connect_provider(format!("http://{address}")).await;
         let devices = Request::devices(&provider).await.unwrap();
         let playback = Request::playback(&provider).await.unwrap().unwrap();
+        let queue = Request::queue(&provider).await.unwrap();
         let connect = super::super::Connect::default();
         connect.cluster("ambra", &super::super::tests::cluster("", 20, true));
         {
@@ -296,6 +354,7 @@ mod tests {
             state.web_devices = devices;
             state.web_devices_at = Some(std::time::Instant::now());
             state.web_playback = Some(playback);
+            state.tracks.web(queue);
             state.web_at = state.web_devices_at;
             state.web_revision = state.cluster_revision;
             state.update_devices("ambra");
@@ -321,6 +380,15 @@ mod tests {
                     && !device.can_transfer)
         );
         assert!(connect.route("remote-phone").unwrap().cluster.is_none());
+        let session = connect.session();
+        assert_eq!(
+            session.queue["current"]["globalTrackId"],
+            "spotify:4uLU6hMCjMI75M1A2tKUQC"
+        );
+        assert_eq!(
+            session.queue["upcoming"][0]["globalTrackId"],
+            "spotify:6rqhFgbbKwnb9MLmUQDhG6"
+        );
 
         let id = "remote-phone";
         let uri = "spotify:episode:4uLU6hMCjMI75M1A2tKUQC";

@@ -137,6 +137,7 @@ import {
   useServiceAvailability,
 } from "./hooks/useServiceAvailability";
 import "./components/UnavailableTracks.css";
+import { coreView, subscribeCore } from "./api/core";
 import { useCorePlayer } from "./hooks/useCorePlayer";
 import { useSettingsProfile } from "./hooks/useSettingsProfile";
 import { useCoreQueue } from "./hooks/useCoreQueue";
@@ -387,6 +388,7 @@ function App({
     localOnly,
     usingCore,
   ]);
+  const spotify = useSyncExternalStore(subscribeCore, () => usingCore ? coreView()?.spotifyConnect : undefined);
   const queueStep = useQueueStep(queue);
   // Which way the queue last moved, so the player cover slides in from that side.
   const skipDirectionRef = useRef({ direction: 1, at: 0 });
@@ -1534,9 +1536,11 @@ function App({
           onPrevious={player.previous}
           onTogglePlayback={player.togglePlayback}
           onNext={player.next}
-          canGoBack={queue.historyEntries.length > 0}
+          canGoBack={spotify ? !spotify.disallowed.includes("skipping_prev") : queue.historyEntries.length > 0}
           queueStep={queueStep}
-          canSkip={queue.upcomingEntries.length > 0}
+          canSkip={spotify ? !spotify.disallowed.includes("skipping_next") : queue.upcomingEntries.length > 0}
+          canSeek={!spotify?.disallowed.includes("seeking")}
+          canTogglePlayback={!spotify?.disallowed.includes(player.isPlaying ? "pausing" : "resuming")}
           onSeek={player.seek}
           onOpenBigscreen={openPlayer}
           onToggleQueue={toggleQueue}

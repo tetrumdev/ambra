@@ -171,15 +171,6 @@ impl SpotifyProvider {
             .timeout(Duration::from_secs(8))
     }
 
-    pub fn connect_bitrate(&self) -> librespot_playback::config::Bitrate {
-        use librespot_playback::config::Bitrate;
-        match self.quality {
-            SpotifyQuality::Kbps96 => Bitrate::Bitrate96,
-            SpotifyQuality::Kbps160 => Bitrate::Bitrate160,
-            SpotifyQuality::Kbps320 => Bitrate::Bitrate320,
-        }
-    }
-
     /// Spotify stays optional so an absent login never prevents other providers from starting.
     pub async fn authenticate_if_configured(interactive: bool) -> ProviderResult<Option<Self>> {
         Self::authenticate(interactive, None).await
