@@ -41,16 +41,17 @@
     background: transparent;
 }
 
+/* The same box as the provider marks beside it, so the two draw at one size and weight. */
 .searchExpandButton img,
 .searchInputIcon {
-    width: 28px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
 }
 
 .searchInputIcon {
     position: absolute;
     top: 50%;
-    left: 10px;
+    left: 8px;
     z-index: 1;
     pointer-events: none;
     transform: translateY(-50%);
