@@ -146,6 +146,7 @@ export function AlbumCover({
   onShown,
   glowStyle,
   glowCornerStyle = cornerStyle,
+  glow = true,
 }: {
   track: Track | null;
   size: number;
@@ -160,6 +161,8 @@ export function AlbumCover({
   glowStyle?: StyleProp<AnimatedStyle<ViewStyle>>;
   /** Corner radius for the resting-open glow, kept off per-frame expansion updates so boxShadow layers aren't rebuilt while hidden. */
   glowCornerStyle?: StyleProp<AnimatedStyle<ViewStyle>>;
+  /** false: no rim glow (a copy drawn small, where it wouldn't show). */
+  glow?: boolean;
 }) {
   const hooks = useRef({ instant, onShown });
   useLayoutEffect(() => { hooks.current = { instant, onShown }; });
@@ -299,7 +302,7 @@ export function AlbumCover({
   }, [layers]);
 
   return <>
-    <CoverGlow track={track} cornerStyle={glowCornerStyle} style={glowStyle} />
+    {glow && <CoverGlow track={track} cornerStyle={glowCornerStyle} style={glowStyle} />}
     {layers.map((layer) => (
       <CoverLayer key={layer.id} layer={layer} size={travel} drop={drop} cornerStyle={cornerStyle} />
     ))}

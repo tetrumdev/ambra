@@ -609,17 +609,24 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   useAnimatedReaction(() => expansion.get() > 0.999, (resting, before) => { if (resting !== before) scheduleOnRN(restChanged, resting); });
   // The lyrics are let go once the player has come to rest closed: taking them down as it started to
   // close, or on a timer that a slow close outlasted, was a hitch while it still moved.
-  useAnimatedReaction(() => expansion.get() < 0.001, (closed, before) => { if (closed && before === false) scheduleOnRN(setLyricsReady, false); });
   const expandedNow = useRef(startExpanded);
   /** The same, for gestures running on the UI thread. */
   const expandedUI = useSharedValue(startExpanded);
   const commitExpanded = useCallback((open: boolean) => {
     expandedNow.current = open;
-    setExpanded(open);
-    // In the same render: the neighbouring covers are built again a moment after it next settles open.
-    if (!open) setStripBuilt(false);
     rememberPlace({ expanded: open });
+    // Closing, the player re-renders only once it has come to rest (`closedAtRest`): that render
+    // landing mid-close froze the last stretch of the motion for several frames.
+    if (open) setExpanded(true);
   }, []);
+  const closedAtRest = useCallback(() => {
+    setLyricsReady(false);
+    if (expandedNow.current) return;
+    setExpanded(false);
+    // In the same render: the neighbouring covers are built again a moment after it next settles open.
+    setStripBuilt(false);
+  }, []);
+  useAnimatedReaction(() => expansion.get() < 0.001, (closed, before) => { if (closed && before === false) scheduleOnRN(closedAtRest); });
   const settle = useCallback((open: boolean, velocity = 0) => {
     commitExpanded(open);
     expandedUI.set(open);
@@ -1197,30 +1204,31 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     return { transform: [{ translateX: 2 * f.left }, { translateY: height - f.height }] };
   });
   // Transforms only: moving or resizing with left/top would lay the player out again every frame.
-  // The size apart from the motion, so it's written only when the player comes to rest or leaves
-  // it: a size in a style that runs every frame lays the whole player out again every frame.
+  // At rest small, a second cover drawn at its real size takes over: a scaled-down cover went
+  // coarse on iOS whenever the app behind a sheet was transformed at all. They swap by opacity
+  // alone: resizing the one cover there landed a few frames after its transform, drawing it huge.
   const artRest = useSharedValue(!startExpanded);
   useAnimatedReaction(() => atRest(frame.get()), (rest, before) => { if (rest !== before) artRest.set(rest); });
   const artStyle = useAnimatedStyle(() => {
     const f = frame.get();
     const reach = f.expansion < 0.5 ? width - 16 : carouselStep;
     // Album art stays rigid and fixed to the player: no trailing or squash.
-    // At rest small, drawn at its real size rather than scaled down: a scaled-down cover went
-    // coarse on iOS whenever the app behind a sheet was transformed at all. The size changes
-    // only there, never frame by frame.
     return {
-      opacity: 1 - skipVeil.get(),
-      transform: [{ translateX: f.artLeft - skipPos.get() * reach }, { translateY: f.artTop }, { scale: artRest.get() ? 1 : f.artScale }],
+      opacity: artRest.get() ? 0 : 1 - skipVeil.get(),
+      transform: [{ translateX: f.artLeft - skipPos.get() * reach }, { translateY: f.artTop }, { scale: f.artScale }],
     };
   });
-  const artSizeStyle = useAnimatedStyle(() => {
-    const size = artRest.get() ? MINI_ART_SIZE : layout.coverSize;
-    return { width: size, height: size };
+  const miniArtStyle = useAnimatedStyle(() => {
+    const f = frame.get();
+    return {
+      opacity: artRest.get() ? 1 - skipVeil.get() : 0,
+      transform: [{ translateX: f.artLeft - skipPos.get() * (width - 16) }, { translateY: f.artTop }],
+    };
   });
   // The corner follows the cover's size changes but not the pause shrink, so play/pause only moves a transform.
   const artCornerStyle = useAnimatedStyle(() => {
     const f = playerFrame(layout, expansion.get(), 1, lyricsMode.get());
-    return { borderRadius: artRest.get() ? f.artRadius : f.artRadius / f.artScale };
+    return { borderRadius: f.artRadius / f.artScale };
   });
   // The strip's covers, either side of the open player's cover.
   const carouselStyle = useAnimatedStyle(() => ({ opacity: frame.get().expansion > 0.98 && skipActive.get() ? 1 : 0 }));
@@ -1312,8 +1320,11 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   // Sheets push everything back a step, as a card behind them.
   const recedeStyle = useAnimatedStyle(() => {
     const d = Math.min(1, sheetDepth.get());
-    return { transform: [{ translateY: d * 10 }, { scale: 1 - d * 0.05 }], opacity: 1 - d * 0.25 };
+    return { transform: [{ translateY: d * 10 }, { scale: 1 - d * 0.05 }] };
   });
+  // Darkened by a black layer over it rather than its own opacity: a whole app at part opacity is
+  // drawn offscreen first on iOS, which left the player coarse until the depth settled back to 0.
+  const recedeDimStyle = useAnimatedStyle(() => ({ opacity: Math.min(1, sheetDepth.get()) * 0.25 }));
 
   // The connection's state is the corner dot's (StatusDot); this is playback's own.
   // The server waiting for this very phone to reconnect reads as nonsense here: the phone plays on.
@@ -1408,8 +1419,11 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
             {expanded && stripBuilt && !lyricsOpen && <Animated.View pointerEvents="none" style={[styles.carousel, { top: layout.coverTop }, carouselStyle]}>
               <CoverStrip strip={strip} pos={skipPos} step={carouselStep} left={layout.coverLeft} size={layout.coverSize} scale={coverScale} veil={skipVeil} />
             </Animated.View>}
-            <Animated.View pointerEvents="none" accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.cover, artSizeStyle, artStyle, !track && styles.coverEmpty]}>
-              <AlbumCover track={shownTrack} size={layout.coverSize} travel={expanded ? layout.coverSize : MINI_ART_SIZE} direction={skipDirection} cornerStyle={artCornerStyle} glowCornerStyle={glowCornerStyle} instant={coverInstant} onShown={coverShown} glowStyle={glowStyle} />
+            <Animated.View pointerEvents="none" accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.cover, { width: layout.coverSize, height: layout.coverSize }, artStyle, !track && styles.coverEmpty]}>
+              <AlbumCover track={shownTrack} size={layout.coverSize} direction={skipDirection} cornerStyle={artCornerStyle} glowCornerStyle={glowCornerStyle} instant={coverInstant} onShown={expanded ? coverShown : undefined} glowStyle={glowStyle} />
+            </Animated.View>
+            <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.cover, styles.miniCover, miniArtStyle]}>
+              <AlbumCover track={shownTrack} size={MINI_ART_SIZE} direction={skipDirection} cornerStyle={styles.miniCoverCorner} instant={coverInstant} onShown={expanded ? undefined : coverShown} glow={false} />
             </Animated.View>
             {TEXT_MODES.map((mode, laid) => {
               // The small player's copy is set at its real size, so at rest it isn't scaled at all:
@@ -1483,6 +1497,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
             </GestureDetector>
           </Animated.View>
         </Animated.View>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.recedeDim, recedeDimStyle]} />
       </Animated.View>
       <QueueHost view={view} openerRef={queueOpener} onCovered={setQueueOpen} push={pushFromPlayer} />
       {outputOpen && <OutputPicker view={view} onClose={closeOutput} />}
@@ -1499,6 +1514,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
 const styles = StyleSheet.create({
   screen: { flex: 1, overflow: "hidden", backgroundColor: colors.base },
   recede: { flex: 1, overflow: "hidden", borderCurve: "continuous", backgroundColor: colors.base },
+  recedeDim: { backgroundColor: colors.base },
   library: { flex: 1, overflow: "hidden", borderCurve: "continuous" },
   dock: { position: "absolute", left: 0, right: 0, bottom: 0, overflow: "hidden" },
   dockTint: { backgroundColor: NO_BLUR ? "rgba(10, 10, 10, 0.92)" : "rgba(10, 10, 10, 0.45)" },
@@ -1542,6 +1558,9 @@ const styles = StyleSheet.create({
   washEdge: { width: WASH_EDGE },
   ghost: { position: "absolute", left: 10, right: 96, top: 10, height: 44, flexDirection: "row", alignItems: "center", gap: 12 },
   cover: { position: "absolute", left: 0, top: 0, transformOrigin: "top left", zIndex: 1 },
+  miniCover: { width: MINI_ART_SIZE, height: MINI_ART_SIZE },
+  // playerFrame's artRadius at rest small.
+  miniCoverCorner: { borderRadius: 6 },
   carousel: { position: "absolute", left: 0, right: 0, height: 1, overflow: "visible" },
   neighbour: { position: "absolute", top: 0, borderRadius: 15, overflow: "hidden", backgroundColor: fill.faint },
   coverEmpty: { shadowColor: colors.text, shadowOpacity: 0.18, shadowRadius: 30, shadowOffset: { width: 0, height: 0 } },
