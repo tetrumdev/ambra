@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { isTauri } from "@tauri-apps/api/core";
+import { ArrowIcon } from "../design-system/ArrowIcon";
 import { haptic } from "../utils/haptics";
 import { listen } from "@tauri-apps/api/event";
 import { reducedMotion } from "../utils/reducedMotion";
@@ -297,9 +298,6 @@ export function NavigationSwipe({ canNavigate, navigate, contextKey, screenRef }
   }, [canNavigate, navigate, screenRef]);
 
   return <div ref={indicatorRef} className="navigationSwipe" aria-hidden="true" data-state="idle" data-direction="back">
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m9 4.5-5.5 5.5 5.5 5.5" />
-      <path className="navigationSwipeShaft" d="M4 10h12.5" pathLength={1} />
-    </svg>
+    <ArrowIcon shaftClassName="navigationSwipeShaft" />
   </div>;
 }
