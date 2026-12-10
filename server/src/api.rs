@@ -284,7 +284,7 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         .merge(crate::network::local_router(network.clone()))
         .merge(crate::endpoints::router(endpoints.clone()))
         .merge(crate::session::router(sessions.clone()))
-        .merge(crate::soloist::router(state.soloist.clone()).layer(Extension(state.spotify_connect.clone())))
+        .merge(crate::soloist::router(state.soloist.clone()))
         .route("/api/connect/spotify", get(spotify_connect_status).post(spotify_connect_command)
             .layer(Extension(connect_core.clone())))
         .route("/api/connect/spotify/events", get(spotify_connect_events))
@@ -2765,7 +2765,7 @@ async fn spotify_connect_status(State(state): State<AppState>) -> impl IntoRespo
 
 async fn spotify_connect_events(State(state): State<AppState>) -> Response {
     let connect = state.spotify_connect;
-    let mut receiver = connect.subscribe();
+    let mut receiver = connect.watch_devices();
     receiver.borrow_and_update();
     let lines = stream::unfold((connect, receiver, true), |(connect, mut receiver, first)| async move {
         if !first {
@@ -2796,6 +2796,7 @@ async fn run_spotify_connect(state: AppState, core: Arc<crate::session::Core>, d
     while !connect.shutdown.is_cancelled() {
         if current_spotify(&state).is_none_or(|provider| !provider.is_connected() && !provider.needs_reconnect()) {
             connect.signed_out();
+            core.leave_spotify().await;
             tokio::select! {
                 _ = connect.shutdown.cancelled() => break,
                 _ = connect.login_changed.notified() => continue,

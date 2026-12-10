@@ -603,70 +603,12 @@
     background: var(--error-surface);
 }
 
-.connectPlayback {
-    display: grid;
-    gap: var(--space-1);
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-md);
-    background: var(--surface-hover);
+.connectDisconnect {
+    align-self: start;
 }
 
-.connectTrack {
-    font-size: var(--text-control);
-    font-weight: var(--weight-semibold);
-}
-
-.connectPlayback .volumeSlider {
-    display: block;
+.connectVolume .volumeSlider {
     margin: 0;
-    border-radius: var(--radius-sm);
-}
-
-.connectTimes,
-.connectVolume {
-    color: var(--ink-muted);
-    font-size: var(--text-caption);
-    font-variant-numeric: tabular-nums;
-    line-height: 1.25;
-}
-
-.connectTimes {
-    display: flex;
-    justify-content: space-between;
-}
-
-.connectTransport {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-3);
-}
-
-.connectTransport .uiIconButton {
-    width: var(--space-8);
-    height: var(--space-8);
-}
-
-.connectTransport .uiIconButton:disabled {
-    opacity: var(--disabled-opacity);
-}
-
-.connectTransport .connectPlayButton {
-    background: var(--ink);
-    opacity: 1;
-}
-
-.connectPlayButton:hover:not(:disabled) {
-    background: var(--action-hover);
-}
-
-.connectPlayButton img {
-    filter: invert(calc(1 - var(--icon-invert))) var(--icon-press-filter, );
-}
-
-.connectPlayButton:focus {
-    outline-color: var(--focus-edge);
-    outline-offset: -4px;
 }
 
 .connectVolume {
@@ -676,6 +618,9 @@
     gap: var(--space-2);
     padding-top: var(--space-1);
     border-top: var(--border-width) solid var(--border-subtle);
+    color: var(--ink-muted);
+    font-size: var(--text-caption);
+    font-variant-numeric: tabular-nums;
 }
 
 .connectVolume img {
@@ -715,19 +660,12 @@
     font-size: var(--text-control);
 }
 
-.connectQueue {
-    display: grid;
-    gap: var(--space-2);
-    padding-top: var(--space-3);
-    border-top: var(--border-width) solid var(--border-subtle);
-}
 
-.connectQueueActions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-2);
-}
-
-.connectQueueActions .uiButton {
-    padding: var(--space-1);
+.connectOutputName {
+    max-inline-size: 18ch;
+    overflow: hidden;
+    color: var(--ink-secondary);
+    font-size: var(--text-caption);
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }

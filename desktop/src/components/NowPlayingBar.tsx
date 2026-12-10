@@ -92,6 +92,8 @@ type NowPlayingBarProps = {
   /** How the queue got to the song, for the progress bar. */
   queueStep?: QueueStep | null;
   canSkip: boolean;
+  canSeek?: boolean;
+  canTogglePlayback?: boolean;
   onSeek: (time: number) => void;
   onOpenBigscreen?: () => void;
   onToggleQueue?: () => void;
@@ -123,6 +125,8 @@ export function NowPlayingBar({
   canGoBack,
   queueStep,
   canSkip,
+  canSeek = true,
+  canTogglePlayback = true,
   onSeek,
   onToggleQueue,
   queueSidebarOpen,
@@ -169,8 +173,8 @@ export function NowPlayingBar({
       <AudioDecks controller={audioDecks} />
       <div className="playerToasts">
         {toasts}
-        {track && playbackError && (
-          <PlaybackErrorPill key={JSON.stringify([track.globalId, playbackError])} error={playbackError} />
+        {playbackError && (
+          <PlaybackErrorPill key={JSON.stringify([track?.globalId, playbackError])} error={playbackError} />
         )}
       </div>
       {/* Kept while the player is open, so its image is already decoded when the bar returns to compact. */}
@@ -201,6 +205,7 @@ export function NowPlayingBar({
           disabled={isEmpty}
           canGoBack={canGoBack}
           canSkip={canSkip}
+          canTogglePlayback={canTogglePlayback}
         />
         <div className="playbackReadout">
           <PlaybackProgress
@@ -208,7 +213,7 @@ export function NowPlayingBar({
             duration={duration}
             isPlaying={isPlaying}
             onSeek={onSeek}
-            disabled={isEmpty}
+            disabled={isEmpty || !canSeek}
             songKey={track?.globalId}
             queueStep={queueStep}
           />

@@ -285,14 +285,6 @@ fn validate_id(id: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn normalized(value: &str) -> String {
-    value
-        .chars()
-        .filter(|character| character.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
 async fn matching_track(
     state: &AppState,
     provider: MusicProvider,
@@ -334,24 +326,7 @@ async fn matching_track(
         )
         .await?;
         for track in page.tracks {
-            let same_recording = match (&source.isrc, &track.isrc) {
-                (Some(source), Some(target)) => source.eq_ignore_ascii_case(target),
-                _ => false,
-            };
-            let title = match &track.version {
-                Some(version) => format!("{} ({version})", track.title),
-                None => track.title.clone(),
-            };
-            let same_metadata = normalized(&source.name) == normalized(&title)
-                && track
-                    .artists
-                    .iter()
-                    .chain(std::iter::once(&track.primary_artist))
-                    .any(|artist| normalized(&source.artist) == normalized(&artist.name))
-                && source.duration_seconds > 0.0
-                && (source.duration_seconds - track.duration_seconds as f64).abs() <= 3.0;
-            if same_recording || (same_metadata && (source.isrc.is_none() || track.isrc.is_none()))
-            {
+            if source.same_recording(&track) {
                 return Ok(track.provider_track_id);
             }
         }

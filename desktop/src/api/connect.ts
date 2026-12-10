@@ -8,7 +8,7 @@ export type RepeatMode = "off" | "context" | "track";
 export type ConnectDevice = {
   id: string;
   name: string;
-  local: boolean;
+  local?: boolean;
   canTransfer: boolean;
   requiresActivation?: boolean;
   restricted?: boolean;
@@ -39,13 +39,10 @@ export type ConnectStatus = {
 
 export type ConnectCommand =
   | { type: "transfer"; deviceId: string }
-  | { type: "play" | "pause" | "previous" | "next" }
-  | { type: "seek"; positionMs: number }
+  | { type: "disconnect" }
   | { type: "volume"; percent: number }
   | { type: "shuffle"; enabled: boolean }
-  | { type: "repeat"; mode: RepeatMode }
-  | { type: "queue"; uri: string }
-  | { type: "start"; uri: string; positionMs?: number };
+  | { type: "repeat"; mode: RepeatMode };
 
 async function request(provider: ConnectProvider, init: RequestInit) {
   const response = await fetch(`${serverBaseUrl}/api/connect/${provider}`, init);
@@ -123,7 +120,7 @@ export function mergeConnectDevices(devices: ConnectDevice[], receivers: LanRece
       device.name.toLowerCase() === receiver.name.toLowerCase()
       && (device.id === receiver.id || device.discoveryIds?.includes(identity)))) continue;
     seen.add(id);
-    result.push({ id, name: receiver.name, local: false, canTransfer: false, requiresActivation: true });
+    result.push({ id, name: receiver.name, canTransfer: false, requiresActivation: true });
   }
   return result;
 }
