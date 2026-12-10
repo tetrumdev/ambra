@@ -1,17 +1,11 @@
 .providerIcon {
-    width: 1em;
-    height: 1em;
+    /* The logos sit in the icon pack's padded square: drawn larger, the padding overlapping
+       its neighbours, so the mark keeps a 1em footprint centred where it was. */
+    width: 1.8em;
+    height: 1.8em;
+    margin: -0.4em;
     flex: none;
-    object-fit: contain;
     opacity: 0.55;
-    vertical-align: -0.15em;
+    vertical-align: -0.55em;
     -webkit-user-drag: none;
-}
-
-.providerIcon[data-provider="tidal"] {
-    width: 1.45em;
-}
-
-.providerIcon[data-provider="local"] {
-    width: 1.28em;
 }

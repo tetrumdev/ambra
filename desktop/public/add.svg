@@ -1,14 +1,11 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg width="100%" height="100%" viewBox="0 0 155 155" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve" xmlns:affinity="https://www.affinity.studio/" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linejoin:round;stroke-miterlimit:2;">
-    <g transform="matrix(1,0,0,1,-171.819235,-1633.297157)">
-        <g transform="matrix(0.917982,0,0,0.917982,20.410258,140.277969)">
-            <g transform="matrix(0.801545,0,0,0.864244,40.870888,142.184766)">
-                <rect x="245.418" y="1717.374" width="28.111" height="194.19" style="fill:#ebebeb;"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 137.859 137.859" version="1.1" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:round;stroke-miterlimit:1.5;">
+<g transform="translate(68.9297,68.9297) scale(1.1345) translate(-68.9297,-68.9297)"><g transform="translate(-598.392311,-553.081874)"><g transform="matrix(0.312888,0,0,0.312888,585.288151,86.788034)">
+            <g transform="matrix(3.246865,0,0,3.246865,-1899.52099,-308.998281)">
+                <path d="M665.782,587.559L665.782,656.463" style="fill:none;stroke:#ebebeb;stroke-width:5.877px;" />
             </g>
-            <g transform="matrix(0,0.801545,-0.864244,0,1816.994187,1502.34881)">
-                <rect x="245.418" y="1717.374" width="28.111" height="194.19" style="fill:#ebebeb;"/>
+            <g transform="matrix(-0,3.246865,-3.246865,-0,2281.770663,-451.115439)">
+                <path d="M665.782,587.559L665.782,656.463" style="fill:none;stroke:#ebebeb;stroke-width:5.877px;" />
             </g>
         </g>
-    </g>
+        </g></g>
 </svg>

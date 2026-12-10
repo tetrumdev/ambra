@@ -43,16 +43,14 @@
 
 .searchExpandButton img,
 .searchInputIcon {
-    width: 18px;
-    height: 18px;
-    object-fit: contain;
-    margin-top: 1px;
+    width: 28px;
+    height: 28px;
 }
 
 .searchInputIcon {
     position: absolute;
     top: 50%;
-    left: 15px;
+    left: 10px;
     z-index: 1;
     pointer-events: none;
     transform: translateY(-50%);
@@ -104,7 +102,3 @@
     font-size: var(--text-body);
 }
 
-.searchProviderControl .dropdownTrigger .dropdownIcon {
-    width: 22px;
-    height: 22px;
-}

@@ -1,9 +1,6 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg width="100%" height="100%" viewBox="0 0 116 116" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve" xmlns:serif="http://www.serif.com/" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:square;stroke-linejoin:round;stroke-miterlimit:1.5;">
-    <g transform="matrix(1,0,0,1,-1808.037707,-1521.863261)">
-        <g transform="matrix(0.940846,0,0,0.940846,482.760766,-159.307558)">
-            <circle cx="1469.984" cy="1848.255" r="54.74" style="fill:none;stroke:#ebebeb;stroke-width:13.29px;"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 137.859 137.859" version="1.1" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:round;stroke-miterlimit:1.5;">
+<g transform="translate(68.9297,68.9297) scale(0.8043) translate(-68.9297,-68.9297)"><g transform="translate(-874.111185,-277.363000)"><g transform="matrix(0.82895,0,0,0.82895,-275.502589,-1185.81077)">
+            <circle cx="1469.984" cy="1848.255" r="54.74" style="fill:none;stroke:#ebebeb;stroke-width:10.160px;stroke-linecap:square;stroke-linejoin:round;" />
         </g>
-    </g>
+        </g></g>
 </svg>

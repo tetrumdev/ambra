@@ -305,7 +305,7 @@
 }
 
 .libraryCompactBtn img {
-    width: 16px;
+    width: 26px;
 }
 
 .libraryCompactPlay {
@@ -567,7 +567,8 @@
 }
 
 .libraryShuffleBtn img {
-    width: 18px;
+    width: 28px;
+    height: 28px;
 }
 
 /* A circle as tall as the shuffle button, in the same outline style. */
@@ -1263,8 +1264,8 @@
 }
 
 .trackCollectionMenuTrigger .selectionIndicator {
-    width: 20px;
-    height: 20px;
+    width: 32px;
+    height: 32px;
     object-fit: contain;
 }
 
