@@ -1,5 +1,6 @@
 import { colors, haptic, textSize } from "./theme";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { feelGrab, feelMove, type SliderFeel } from "./shell/sliderFeel";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, usePanGesture, type PanGestureConfig } from "react-native-gesture-handler";
 import Animated, {
@@ -12,6 +13,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 
 const clock = (seconds: number) => {
   const whole = Math.max(0, Math.floor(seconds));
@@ -74,9 +76,7 @@ export function Progress({
   /** How the queue got to the song: 1 ahead, -1 back, 0 any other way. */
   step?: -1 | 0 | 1;
 }) {
-  const width = useRef(1);
-  const drag = useRef({ start: 0, value: 0, moved: false, edge: 0 });
-  const texture = useRef({ x: 0, at: 0 });
+  const width = useSharedValue(1);
   const [scrub, setScrub] = useState<number | null>(null);
   const [showRemaining, setShowRemaining] = useState(true);
   // After letting go, the bar stays where it was dropped until the session reports a position
@@ -120,8 +120,8 @@ export function Progress({
   const heldBy = useSharedValue(-1);
   const song = useRef({ key: songKey, changedAt: -Infinity, wiped: false, glideUntil: 0 });
   useEffect(() => {
-    // Follows a finger exactly.
-    if (scrubbing) { fill.set(fraction); return; }
+    // The scrub moves the bar itself, on the UI thread.
+    if (scrubbing) return;
     const now = Date.now();
     const shown = song.current;
     // A moment with no song (one loading) isn't a change of song.
@@ -165,49 +165,50 @@ export function Progress({
   }, [fraction, scrubbing, fill, songKey, step, duration, reduced, wipes, heldFrom, heldBy]);
 
   // Kept between renders (it re-renders as the song plays): a new object sent the gesture's settings to
-  // the native side again each time. Its callbacks read only refs, shared values and state setters.
+  // the native side again each time. It runs on the UI thread, so the bar follows the finger and the
+  // detents land in step with it even while JavaScript is busy; the time shown follows each second.
   const seekable = !disabled && duration > 0;
+  const seconds = useSharedValue(duration);
+  useEffect(() => { seconds.set(duration); }, [duration, seconds]);
+  const drag = useSharedValue({ start: 0, value: 0, moved: false, second: -1 });
+  const feel = useSharedValue<SliderFeel>({ edge: 0, detent: 0 });
+  const finish = useCallback((value: number, moved: boolean, canceled: boolean) => {
+    setScrub(null);
+    if (!moved || canceled) return;
+    const { duration, onSeek, songKey: song } = latest.current;
+    setHeld({ fraction: value, song });
+    onSeek(value * duration);
+  }, []);
   const panConfig = useMemo<PanGestureConfig>(() => ({
     enabled: seekable,
     minDistance: 0,
-    runOnJS: true,
     onBegin: () => {
-      drag.current = {
-        start: latest.current.fraction,
-        value: latest.current.fraction,
-        moved: false,
-        edge: 0,
-      };
+      "worklet";
+      const at = fill.get();
+      drag.set({ start: at, value: at, moved: false, second: -1 });
+      feelGrab(feel, at);
       pressed.set(withSpring(1, grow));
-      haptic.soft();
     },
     onUpdate: (event) => {
-      const raw = drag.current.start + event.translationX / width.current;
+      "worklet";
+      const { start, second: shown } = drag.get();
+      const raw = start + event.translationX / width.get();
       const next = Math.min(1, Math.max(0, raw));
-      if (Math.abs(event.translationX) > 2) drag.current.moved = true;
-      // A fine, steady texture while the playhead moves, like a gentle vibration under the
-      // thumb; it stops as soon as the thumb does. (Expo's haptics have no continuous effect.)
-      const now = Date.now();
-      if (Math.abs(event.absoluteX - texture.current.x) >= 2.5 && now - texture.current.at >= 22) {
-        texture.current = { x: event.absoluteX, at: now };
-        haptic.tick();
+      const moved = drag.get().moved || Math.abs(event.translationX) > 2;
+      let second = shown;
+      if (moved) {
+        feelMove(feel, raw);
+        fill.set(next);
+        second = Math.floor(next * seconds.get());
+        if (second !== shown) scheduleOnRN(setScrub, next);
       }
-      // A firmer tap at either end, once per arrival.
-      const edge = raw <= 0 ? -1 : raw >= 1 ? 1 : 0;
-      if (edge !== 0 && edge !== drag.current.edge)
-        haptic.hold();
-      drag.current.edge = edge;
-      drag.current.value = next;
-      if (drag.current.moved) setScrub(next);
+      drag.set({ start, value: next, moved, second });
     },
     onFinalize: (event) => {
+      "worklet";
       pressed.set(withSpring(0, grow));
-      setScrub(null);
-      if (!drag.current.moved || event.canceled) return;
-      const { duration, onSeek, songKey: song } = latest.current;
-      setHeld({ fraction: drag.current.value, song });
-      onSeek(drag.current.value * duration);
-      haptic.tap();
+      const { value, moved } = drag.get();
+      scheduleOnRN(finish, value, moved, event.canceled);
     },
   }), [seekable]); // eslint-disable-line react-hooks/exhaustive-deps
   const pan = usePanGesture(panConfig);
@@ -240,7 +241,7 @@ export function Progress({
         <View
           style={styles.hit}
           onLayout={(event) => {
-            width.current = Math.max(1, event.nativeEvent.layout.width);
+            width.set(Math.max(1, event.nativeEvent.layout.width));
           }}
         >
           <View style={styles.barSlot}>

@@ -166,8 +166,9 @@ function ControlButton({
       onPressIn={() => down.set(withTiming(1, press))}
       onPressOut={() => down.set(withSpring(0, springs.release))}
       onPress={() => {
-        onPress();
+        // First, so the press is felt at once however long what it starts takes.
         feedback[haptic]();
+        onPress();
       }}
       style={[styles.button, compact && styles.compact, disabled && styles.disabled]}
     >

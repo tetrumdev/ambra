@@ -19,13 +19,12 @@ const FROSTED = Platform.OS === "ios";
 /** Material below the sheet, so pulling it up past its height never shows a gap. */
 const OVERDRAW = 240;
 /**
- * Opened from a point (`origin`), the sheet ripples out of it instead of rising: a circle grows
- * from there to the screen's far corner, a soft rim of light on its edge, and the sheet grows into
- * place inside it. Eased out hard, so it pours out fast and settles slowly.
+ * Opened from a point (`origin`), a soft rim of light ripples out of it to the screen's far corner
+ * as the sheet rises. Eased out hard, so it pours out fast and settles slowly. The sheet itself
+ * isn't clipped to the circle: on iOS that drew its contents coarse and without their blur until
+ * the circle had opened fully.
  */
 const REVEAL = { duration: 640, easing: Easing.bezier(0.2, 0.9, 0.25, 1) };
-/** How small the sheet starts inside the circle, growing to its size as the circle opens. */
-const REVEAL_GROWTH = 0.9;
 /** The circle the ripple starts as: about the size of the pill it comes out of. */
 const REVEAL_START = 22;
 /** The rim is drawn on a circle this much wider than the opening, so its glow falls both sides of the edge. */
@@ -188,12 +187,7 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
     // Closed before it ever measured: it stays down.
     if (risen.current || closing.get()) return;
     risen.current = true;
-    if (origin) {
-      // Already in place: the ripple's opening is what shows it.
-      shown.set(1);
-      reveal.set(withTiming(1, REVEAL, done => { if (done) scheduleOnRN(setSettled, true); }));
-      return;
-    }
+    if (origin) reveal.set(withTiming(1, REVEAL));
     shown.set(withSpring(1, motion.sheetIn, done => { if (done) scheduleOnRN(setSettled, true); }));
   };
   useEffect(() => {
@@ -327,15 +321,6 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
     const start = REVEAL_START / reach;
     return start + (1 - start) * value;
   };
-  const clipStyle = useAnimatedStyle(() => {
-    const value = reveal.get();
-    // Fully open, it stops masking to a circle: the square it is then shows the same, for less work.
-    return { borderRadius: value < 1 ? reach : 0, transform: [{ scale: opening(value) }] };
-  });
-  const growStyle = useAnimatedStyle(() => {
-    const value = reveal.get();
-    return { transform: [{ scale: (REVEAL_GROWTH + (1 - REVEAL_GROWTH) * value) / opening(value) }] };
-  });
   const rimStyle = useAnimatedStyle(() => {
     const value = reveal.get();
     return { opacity: interpolate(value, [0, 0.12, 0.55, 1], [0, 1, 0.75, 0], "clamp"), transform: [{ scale: opening(value) * reach * 2 * RIM_SPREAD / RIM_SIZE }] };
@@ -353,13 +338,8 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
         <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel={`Close ${label}`} onPress={dismiss} />
       </Animated.View>
       {behind?.(sheetMotion)}
-      {origin ? <>
-        <Animated.View pointerEvents="box-none" style={[styles.clip, { left: origin.x - reach, top: origin.y - reach, width: reach * 2, height: reach * 2 }, clipStyle]}>
-          <Animated.View pointerEvents="box-none" style={[styles.clip, { left: reach - origin.x, top: reach - origin.y, width: screenWidth, height: screenHeight, transformOrigin: [origin.x, origin.y, 0] }, growStyle]}>
-            {sheet()}
-          </Animated.View>
-        </Animated.View>
-        <Animated.View pointerEvents="none" style={[styles.rim, { left: origin.x - RIM_SIZE / 2, top: origin.y - RIM_SIZE / 2 }, rimStyle]}>
+      {sheet()}
+      {origin && <Animated.View pointerEvents="none" style={[styles.rim, { left: origin.x - RIM_SIZE / 2, top: origin.y - RIM_SIZE / 2 }, rimStyle]}>
           <Svg width={RIM_SIZE} height={RIM_SIZE}>
             <Defs>
               <RadialGradient id="rim" cx="50%" cy="50%" r="50%">
@@ -368,8 +348,7 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
             </Defs>
             <Circle cx="50%" cy="50%" r="50%" fill="url(#rim)" />
           </Svg>
-        </Animated.View>
-      </> : sheet()}
+        </Animated.View>}
     </View>
   );
 
@@ -410,7 +389,6 @@ const styles = StyleSheet.create({
     // Android draws a soft shadow from elevation where iOS lets the dimmed app show the edge.
     elevation: 24,
   },
-  clip: { position: "absolute", overflow: "hidden" },
   rim: { position: "absolute", width: RIM_SIZE, height: RIM_SIZE },
   material: { borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, overflow: "hidden" },
   // Sizes as the ScrollView alone would: grows into room it's given, shrinks under a capped sheet.
