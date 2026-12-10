@@ -185,6 +185,14 @@ function PlayerVolume({ view, active }: { view: SessionView | null; active: bool
   const phoneLeads = lead?.deviceId === PHONE_DEVICE_ID;
   // Two bars showing this phone's level would be one too many: iOS's overlay stays away meanwhile.
   useEffect(() => (active && phoneLeads ? hideSystemVolumeOverlay() : undefined), [active, phoneLeads]);
+  const spotify = view?.spotifyConnect;
+  const volumeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(volumeTimer.current), [spotify?.deviceId]);
+  if (spotify) return <VolumeSlider thin value={spotify.volumePercent ?? 0} disabled={spotify.volumePercent === null} label="Spotify volume"
+    onChange={volume => {
+      clearTimeout(volumeTimer.current);
+      volumeTimer.current = setTimeout(() => void command("volume", { volume }).catch(() => {}), 80);
+    }} />;
   return <VolumeSlider thin value={lead ? levelOf(lead) : 0} disabled={!lead} label="Volume" onChange={level => setGroupVolume(outputs, level)} />;
 }
 
@@ -762,7 +770,9 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   }, [skipHold]);
   const playing = holding ? true : wanted ?? (view?.playing ?? false);
   const duration = view?.duration || track?.durationSeconds || 0;
-  const disabled = !track || !view?.output;
+  const spotify = view?.spotifyConnect;
+  const hasOutput = !!(view?.output || spotify?.deviceId);
+  const disabled = !track || !hasOutput;
   const send = (action: string, details?: Record<string, unknown>) => {
     if (action === "previous" || action === "next") {
       skip.current = { direction: action === "previous" ? -1 : 1, at: Date.now() };
@@ -1310,9 +1320,9 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const self = !!view?.output && view.output.endpointId === phoneEndpointInfo()?.id;
   const shownError = error ?? (self && view?.error?.startsWith("Waiting for") ? "Reconnecting to the server…" : view?.error);
   const outputs = playingOutputs(view);
-  const outputName = outputs.length > 1 ? `${outputs[0].deviceName} + ${outputs.length - 1}` : view?.output?.deviceName;
+  const outputName = spotify?.deviceName ?? (outputs.length > 1 ? `${outputs[0].deviceName} + ${outputs.length - 1}` : view?.output?.deviceName);
   const shownArtist = (!expanded && shownError) || (shownTrack?.artist ?? (expanded
-    ? (view && !view.output ? "Choose an output below" : " ")
+    ? (view && !hasOutput ? "Choose an output below" : " ")
     : outputName ?? "Choose an output"));
   const dockHeight = layout.miniBottom + MINI_HEIGHT + 8;
   const miniBlur = <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={55} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" />;
@@ -1415,7 +1425,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
             {/* Only the placement a swipe can happen in: each copy is restyled every frame of an open or close. */}
             <TextStrip key={stripMode} strip={strip} pos={skipPos} active={skipActive} frame={frame} lyrics={lyricsMode} laid={TEXT_MODES.indexOf(stripMode)} place={textFrame} mini={width - 16} step={carouselStep} veil={skipVeil} width={textWidth(stripMode)} />
             <Animated.View pointerEvents={expanded && lyricsOpen ? "auto" : "none"} accessibilityElementsHidden={!expanded || !lyricsOpen} importantForAccessibility={expanded && lyricsOpen ? "auto" : "no-hide-descendants"} style={[styles.lyrics, { top: layout.lyricsTop, width, height: layout.lyricsHeight }, lyricsStyle]}>
-              {lyricsBuilt && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && !covered} height={layout.lyricsHeight} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
+              {lyricsBuilt && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && !covered} height={layout.lyricsHeight} disabled={disabled || !!spotify?.disallowed.includes("seeking")} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
             </Animated.View>
             {/* In lyrics, everything but the lyrics themselves drags the player: down to close, up for the queue. */}
             <GestureDetector gesture={headerPan}>
@@ -1436,7 +1446,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
                 <LiveProgress view={view} duration={duration} active={expanded} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />
               </Animated.View>
               <Animated.View style={[styles.controls, { top: layout.controlsTop, width }, controlsStyle]}>
-                <Controls playing={playing} disabled={disabled} canGoBack={(queueHistory?.length ?? 0) > 0} canSkip={(queueUpcoming?.length ?? 0) > 0} onPrevious={() => send("previous")} onToggle={toggle} onNext={() => send("next")} />
+                <Controls playing={playing} disabled={disabled} canGoBack={spotify ? !spotify.disallowed.includes("skipping_prev") : (queueHistory?.length ?? 0) > 0} canSkip={spotify ? !spotify.disallowed.includes("skipping_next") : (queueUpcoming?.length ?? 0) > 0} onPrevious={() => send("previous")} onToggle={toggle} onNext={() => send("next")} />
               </Animated.View>
               <Animated.View style={[styles.volume, { top: layout.volumeTop, left: 50, width: width - 100 }, volumeStyle]}>
                 <PlayerVolume view={view} active={expanded && !covered} />
@@ -1445,8 +1455,8 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
                 <Animated.View style={[styles.footerText, outputStyle]}>
                   <Touchable accessibilityRole="button" accessibilityLabel={`Change audio output, currently ${outputName ?? "none selected"}`} scale={0.92} onPress={() => setOutputOpen(true)} style={styles.outputButton}
                     onLayout={event => outputRight.set(20 + event.nativeEvent.layout.x + event.nativeEvent.layout.width)}>
-                    <Icon name="output" size={14} color={view?.output ? colors.text : colors.muted} />
-                    <Text style={[styles.output, !view?.output && { color: colors.muted }]} numberOfLines={1}>{outputName ?? "Choose an output"}</Text>
+                    <Icon name="output" size={14} color={hasOutput ? colors.text : colors.muted} />
+                    <Text style={[styles.output, !hasOutput && { color: colors.muted }]} numberOfLines={1}>{outputName ?? "Choose an output"}</Text>
                   </Touchable>
                   {shownError && <Text accessibilityRole="alert" numberOfLines={2} style={styles.error}>{shownError}</Text>}
                 </Animated.View>
@@ -1466,7 +1476,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
                   <Touchable accessibilityRole="button" accessibilityLabel={`Open player${track ? `: ${track.name}, ${track.artist}` : ""}`} accessibilityHint="Swipe up to open, sideways to skip" scale={0.98} haptic="soft" onPress={openPlayer} style={StyleSheet.absoluteFill}><View /></Touchable>
                 </View>
               </GestureDetector>
-              <Touchable accessibilityRole="button" accessibilityLabel={`Change audio output, currently ${outputName ?? "none selected"}`} haptic="select" scale={0.8} onPress={() => setOutputOpen(true)} style={styles.miniButton}><Icon name="output" size={16} color={view?.output ? colors.secondary : colors.muted} /></Touchable>
+              <Touchable accessibilityRole="button" accessibilityLabel={`Change audio output, currently ${outputName ?? "none selected"}`} haptic="select" scale={0.8} onPress={() => setOutputOpen(true)} style={styles.miniButton}><Icon name="output" size={16} color={hasOutput ? colors.secondary : colors.muted} /></Touchable>
               <PlayPauseButton playing={playing} disabled={disabled} size={17} onToggle={toggle} />
             </Animated.View>
               </Animated.View>

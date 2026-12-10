@@ -108,6 +108,7 @@ type PlayerControlsProps = {
   canGoBack?: boolean;
   /** False with nothing left in the queue. */
   canSkip?: boolean;
+  canTogglePlayback?: boolean;
 };
 
 export function PlayerControls({
@@ -121,6 +122,7 @@ export function PlayerControls({
   disabled = false,
   canGoBack = true,
   canSkip = true,
+  canTogglePlayback = true,
 }: PlayerControlsProps) {
   return (
     <div id="controls">
@@ -141,7 +143,7 @@ export function PlayerControls({
         type="button"
         onClick={onTogglePlayback}
         className={isPlaying ? "uiIconButton pause" : "uiIconButton play"}
-        disabled={disabled}
+        disabled={disabled || !canTogglePlayback}
         data-tooltip={isPlaying ? "Pause" : "Play"}
         aria-label={isPlaying ? "Pause" : "Play"}
       >

@@ -123,8 +123,13 @@ export function useCorePlayer(
     outputId: string | undefined;
     at: number;
   } | null>(null);
+  const spotifySeek = useRef<object | null>(null);
   const followsEngine = useCallback(() => {
     const current = coreView();
+    if (current?.spotifyConnect) {
+      skipping.current = null;
+      return false;
+    }
     const heard = engine.current;
     const fresh = !!heard && performance.now() - heard.at < ENGINE_FRESH_MS;
     const pending = skipping.current;
@@ -223,7 +228,7 @@ export function useCorePlayer(
     if (!view) return;
     const sample = () => {
       // Mid-skip the server still describes the song being left; the clock waits at the start.
-      if (followsEngine() || skipping.current) return;
+      if (followsEngine() || skipping.current || (view.spotifyConnect && spotifySeek.current)) return;
       if (shownEngine.current.playing !== null)
         setEnginePlaying((shownEngine.current.playing = null));
       if (shownEngine.current.duration !== null)
@@ -234,6 +239,7 @@ export function useCorePlayer(
     sample();
     if (
       !view.playing &&
+      !view.spotifyConnect &&
       !ownsPlaybackOutput(view.output, serverConnection?.clientId)
     )
       return;
@@ -261,7 +267,7 @@ export function useCorePlayer(
   /** With no output chosen yet, playing starts on this computer's current one. */
   const ensureOutput = useCallback(() => {
     const output = outputHere();
-    if (coreView()?.output || !output) return;
+    if (coreView()?.spotifyConnect || coreView()?.output || !output) return;
     void coreCommand("output", { output }).catch(() => {});
   }, [outputHere]);
   // Once per connection (or session followed), after this computer's outputs are known.
@@ -273,7 +279,7 @@ export function useCorePlayer(
       return;
     }
     const fallback = outputHere();
-    if (restoreChecked.current || audioLoading || !fallback) return;
+    if (view.spotifyConnect || restoreChecked.current || audioLoading || !fallback) return;
     restoreChecked.current = true;
     const localDevices = new Set([
       "",
@@ -368,22 +374,41 @@ export function useCorePlayer(
     [followsEngine],
   );
   const setPlaying = useCallback(
-    (playing: boolean) => {
+    async (playing: boolean) => {
+      const spotify = coreView()?.spotifyConnect;
+      if (spotify?.disallowed.includes(playing ? "resuming" : "pausing")) return;
       if (playing) ensureOutput();
       setPendingPlaying({ playing, at: performance.now() });
       // The clock's listeners run before the next render and publish to Now Playing. A stale
       // "playing" right after a headset pause makes macOS drop it from the AirPods' auto-resume.
       playingNow.current = playing;
-      clock.setRunning(playing && !!coreView()?.output);
+      clock.setRunning(playing && !!coreView()?.outputOnline);
       return control(playing ? "play" : "pause");
     },
     [clock, control, ensureOutput],
   );
   const seekTo = useCallback(
     (positionSeconds: number) => {
+      const current = coreView();
+      if (current?.spotifyConnect?.disallowed.includes("seeking")) return;
       clock.setRunning(false);
       clock.set(positionSeconds);
-      void control("seek", positionSeconds).catch(() => {});
+      const spotify = current?.spotifyConnect;
+      if (!spotify) {
+        void control("seek", positionSeconds).catch(() => {});
+        return;
+      }
+      const pending = {};
+      spotifySeek.current = pending;
+      clock.setRunning(current.playing && !current.buffering && current.outputOnline);
+      void control("seek", positionSeconds).catch(() => {}).finally(() => {
+        if (spotifySeek.current !== pending) return;
+        spotifySeek.current = null;
+        const latest = coreView();
+        if (latest?.instanceId !== current.instanceId || !latest.spotifyConnect) return;
+        clock.set(positionOf(latest));
+        clock.setRunning(latest.playing && !latest.buffering && latest.outputOnline);
+      });
     },
     [clock, control],
   );
@@ -398,6 +423,14 @@ export function useCorePlayer(
   }, []);
   const skip = useCallback(
     (direction: "next" | "previous") => {
+      const spotify = coreView()?.spotifyConnect;
+      if (spotify) {
+        if (!spotify.disallowed.includes(direction === "next" ? "skipping_next" : "skipping_prev")) {
+          markSkipDirection?.(direction);
+          void coreCommand(direction).catch(() => {});
+        }
+        return;
+      }
       if (direction === "previous" && clock.get() > RESTART_AFTER_SECONDS) {
         // Starting the song over. Only a seek: a "previous" sent after it would find the server
         // already at 0 and go back a song instead.

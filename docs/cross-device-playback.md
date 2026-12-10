@@ -38,7 +38,16 @@ preserve device files, playlists, history, and settings. See [ownership and migr
 
 ## Spotify Connect
 
-Open the desktop volume menu and choose **Spotify Connect**. Ambra Server combines
+Open the desktop volume menu and choose **Spotify Connect** in the main shared
+session. Select a Spotify device to play there. The regular Ambra playback bar
+controls the device, and the queue follows Spotify as songs change. When a
+Tidal or Qobuz song is playing, Ambra looks up the same recording on Spotify
+and hands it over at the current position. If there is no match, the song
+continues on the Ambra output. Choose **Return to Ambra playback** to restore
+the original song, position, and queue.
+
+Ambra Server acts as a controller and is hidden from Spotify's device picker.
+It combines
 Spotify's live Connect cluster, the account Web API, and receivers on its network.
 The desktop app also checks its own network while the picker is open. It reports
 receiver names and identities to the picker. Spotify credentials and control

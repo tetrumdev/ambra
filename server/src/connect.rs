@@ -13,6 +13,7 @@ pub enum Command {
     Transfer {
         device_id: String,
     },
+    Disconnect,
     Play,
     Pause,
     Previous,
@@ -71,7 +72,6 @@ struct Controls {
 pub struct Device {
     id: String,
     name: String,
-    local: bool,
     can_transfer: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     requires_activation: bool,
@@ -84,6 +84,7 @@ pub struct Device {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Playback {
+    pub uri: String,
     pub title: String,
     pub position_ms: u32,
     pub duration_ms: u32,
@@ -104,6 +105,22 @@ pub struct Status {
     web_authorization_required: bool,
 }
 
+pub(crate) struct SessionPlayback {
+    pub playback: Option<Playback>,
+    pub output: SessionOutput,
+    pub queue: std::sync::Arc<serde_json::Value>,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SessionOutput {
+    pub device_id: Option<String>,
+    pub device_name: Option<String>,
+    pub volume_percent: Option<u8>,
+    pub disallowed: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ConnectionState {
@@ -112,5 +129,3 @@ pub enum ConnectionState {
     Connecting,
     Ready,
 }
-
-mod audio;

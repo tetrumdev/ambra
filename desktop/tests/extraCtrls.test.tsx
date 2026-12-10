@@ -138,18 +138,17 @@ test("the volume menu restores the chosen tab after closing and after the player
   }
 });
 
-test("Spotify Connect displays the active device and uses server-confirmed transfer and pause state", async () => {
+test("Spotify Connect lists remote devices and returns playback to Ambra", async () => {
   const oldFetch = globalThis.fetch;
   const commands: unknown[] = [];
   const statusRequests: AbortSignal[] = [];
   let activeDeviceId = "speaker";
-  let playing = true;
   globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === "POST") {
       const command = JSON.parse(String(init.body));
       commands.push(command);
       if (command.type === "transfer") activeDeviceId = command.deviceId;
-      if (command.type === "pause") playing = false;
+      if (command.type === "disconnect") activeDeviceId = "";
       return new Response(null, { status: 204 });
     }
     statusRequests.push(init!.signal!);
@@ -157,13 +156,13 @@ test("Spotify Connect displays the active device and uses server-confirmed trans
       state: "ready",
       devices: [
         { id: "ambra", name: "Ambra", local: true, canTransfer: true },
-        { id: "other-ambra", name: "Ambra", local: false, canTransfer: true },
+        { id: "phone", name: "Phone", canTransfer: true },
         { id: "speaker", name: "Speaker", local: false, canTransfer: true },
         { id: "restricted", name: "Restricted", local: false, canTransfer: false },
         { id: "lan:echo:1", name: "Echo Dot", local: false, canTransfer: false, requiresActivation: true },
       ],
       activeDeviceId,
-      playback: { title: "Track", positionMs: 6000, durationMs: 90000, playing, buffering: false },
+      playback: { title: "Track", positionMs: 6000, durationMs: 90000, playing: true, buffering: false },
       error: null,
     });
   }) as typeof fetch;
@@ -176,23 +175,26 @@ test("Spotify Connect displays the active device and uses server-confirmed trans
     await act(async () => root!.render(<ConnectDevices provider="spotify" connected />));
     const button = (text: string) => [...host.querySelectorAll("button")].find(row => row.textContent === text)!;
     expect(button("Speaker").getAttribute("aria-current")).toBe("true");
-    expect(button("Ambra").disabled).toBe(false);
+    expect(button("Ambra")).toBeUndefined();
+    expect(button("Phone").disabled).toBe(false);
     expect(button("Restricted").disabled).toBe(true);
     expect(button("Echo Dot").disabled).toBe(true);
     expect(host.textContent).toContain("Start Spotify on an unavailable device to enable transfers.");
 
-    await act(async () => button("Ambra (this server)").click());
-    expect(commands).toEqual([{ type: "transfer", deviceId: "ambra" }]);
-    expect(button("Ambra (this server)").getAttribute("aria-current")).toBe("true");
+    await act(async () => button("Phone").click());
+    expect(commands).toEqual([{ type: "transfer", deviceId: "phone" }]);
+    expect(button("Phone").getAttribute("aria-current")).toBe("true");
 
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Pause Spotify"]')!.click());
-    expect(commands.at(-1)).toEqual({ type: "pause" });
-    expect(host.querySelector('[aria-label="Play Spotify"]')).not.toBeNull();
+    await act(async () => root!.render(<ConnectDevices provider="spotify" connected linked />));
+    expect(host.querySelector('[aria-label="Pause Spotify"]')).toBeNull();
+    expect(host.querySelector('input[placeholder*="URI"]')).toBeNull();
+    await act(async () => button("Return to Ambra playback").click());
+    expect(commands.at(-1)).toEqual({ type: "disconnect" });
 
     const lastStatus = statusRequests.at(-1)!;
     await act(async () => root!.render(<ConnectDevices provider="spotify" connected active={false} />));
     expect(lastStatus.aborted).toBe(true);
-    expect(button("Ambra (this server)").getAttribute("aria-current")).toBe("true");
+    expect(button("Phone").getAttribute("aria-current")).toBeNull();
   } finally {
     await act(async () => root?.unmount());
     root = undefined;
@@ -206,10 +208,14 @@ test("Spotify Connect streams remote playback and sends advanced controls to the
   let stream: ReadableStreamDefaultController<Uint8Array>;
   let streamSignal: AbortSignal | null = null;
   let volumePercent = 37;
+  let state = "ready";
+  const phone = { id: "cellular-phone", name: "Cellular phone", canTransfer: true };
+  const computer = { id: "computer", name: "Computer", canTransfer: true };
+  let devices = [phone];
   const encoder = new TextEncoder();
   const publish = () => stream.enqueue(encoder.encode(JSON.stringify({
-    state: "ready",
-    devices: [{ id: "cellular-phone", name: "Cellular phone", local: false, canTransfer: true }],
+    state,
+    devices,
     activeDeviceId: "cellular-phone",
     playback: { title: "Remote track", positionMs: 6000, durationMs: 90000, playing: false, buffering: false },
     controls: { volumePercent, supportsVolume: true, shuffle: false, repeat: "off", disallowed: ["skipping_prev"] },
@@ -234,10 +240,10 @@ test("Spotify Connect streams remote playback and sends advanced controls to the
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
-    await act(async () => root!.render(<ConnectDevices provider="spotify" connected />));
+    await act(async () => root!.render(<ConnectDevices provider="spotify" connected linked />));
     const volume = () => host.querySelector<HTMLInputElement>('[aria-label="Spotify volume"]')!;
     expect(volume().value).toBe("37");
-    expect(host.querySelector<HTMLButtonElement>('[aria-label="Previous Spotify track"]')!.disabled).toBe(true);
+    expect(host.querySelector('[aria-label="Previous Spotify track"]')).toBeNull();
     await act(async () => {
       volumePercent = 42;
       publish();
@@ -246,6 +252,29 @@ test("Spotify Connect streams remote playback and sends advanced controls to the
     const shuffle = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Shuffle")!;
     await act(async () => shuffle().click());
     expect(commands).toEqual([{ type: "shuffle", enabled: true }]);
+    const row = (name: string) => [...host.querySelectorAll(".connectDevice")].find(device => device.textContent === name);
+    const phoneRow = row("Cellular phone");
+    await act(async () => {
+      state = "connecting";
+      devices = [];
+      publish();
+      publish();
+    });
+    expect(row("Cellular phone")).toBe(phoneRow);
+    await act(async () => {
+      state = "ready";
+      devices = [computer, phone];
+      publish();
+    });
+    expect(row("Computer")).toBeDefined();
+    expect(row("Cellular phone")).toBe(phoneRow);
+    const computerRow = row("Computer");
+    await act(async () => {
+      devices = [computer];
+      publish();
+    });
+    expect(row("Cellular phone")).toBeUndefined();
+    expect(row("Computer")).toBe(computerRow);
   } finally {
     await act(async () => root?.unmount());
     root = undefined;

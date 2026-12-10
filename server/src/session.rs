@@ -78,7 +78,8 @@ struct Loaded {
 
 #[derive(Default)]
 struct Transport {
-    connect_loaded: Option<ConnectOutput>,
+    /// While Spotify controls the shared session, whether to resume the saved Ambra song.
+    spotify_resume: Option<bool>,
     playing: bool,
     position: f64,
     position_at: Option<Instant>,
@@ -117,18 +118,16 @@ struct Transport {
     sync_epoch: u64,
 }
 
-#[derive(PartialEq)]
-struct ConnectOutput {
-    output: Output,
-    source: String,
-    instance: Option<String>,
+pub(crate) struct SpotifyHandoff {
+    queue: Arc<Value>,
+    playing: bool,
+    generation: u64,
 }
 
-pub(crate) struct SpotifyHandoff {
-    pub track_id: String,
-    pub position_ms: u32,
-    generation: u64,
-    queue_revision: u64,
+impl SpotifyHandoff {
+    pub(crate) fn current(&self) -> Option<&Value> {
+        self.playing.then(|| track_of(&self.queue, &self.queue["current"])).flatten()
+    }
 }
 
 /// An output playing in step with the session's own (`Transport::output`).
@@ -557,49 +556,72 @@ impl Core {
         self.sessions.upgrade()?.connect.get().cloned()
     }
 
-    pub(crate) fn connect_changed(&self) {
-        self.commands.send_modify(|revision| *revision += 1);
-        self.wake.notify_one();
+    pub(crate) fn spotify_linked(&self) -> bool {
+        self.transport().spotify_resume.is_some()
     }
 
-    pub(crate) async fn connect_output_ready(&self) -> bool {
-        let output = self.transport().output.clone();
-        if let Some(output) = output {
-            return self.endpoints.status(&output.endpoint_id).await
-                .is_some_and(|(status, ..)| status["livePcmV1"] == true);
-        }
-        false
+    pub(crate) fn spotify_changed(&self) {
+        if self.spotify_linked() { self.changed(); }
     }
 
-    pub(crate) async fn spotify_handoff(&self) -> Option<SpotifyHandoff> {
+    pub(crate) async fn spotify_handoff(&self) -> SpotifyHandoff {
         let _operation = self.operation.lock().await;
         let queue = self.queue().await;
-        let track = track_of(&queue, &queue["current"])?;
-        let track_id = track["providerTrackId"].as_str()?;
         let transport = self.transport();
-        if !transport.playing || track["provider"] != "spotify" || track_id.len() != 22
-            || !track_id.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        {
-            return None;
-        }
-        Some(SpotifyHandoff {
-            track_id: track_id.to_owned(),
-            position_ms: (transport.position_now() * 1000.0) as u32,
-            generation: transport.generation,
-            queue_revision: queue_revision(&queue),
-        })
+        SpotifyHandoff { queue, playing: transport.playing, generation: transport.generation }
     }
 
-    pub(crate) async fn finish_spotify_handoff(&self, handoff: &SpotifyHandoff) {
+    async fn handoff_unchanged(&self, handoff: &SpotifyHandoff) -> bool {
+        let queue = self.queue().await;
+        let transport = self.transport();
+        queue_revision(&queue) == queue_revision(&handoff.queue)
+            && transport.generation == handoff.generation && transport.playing == handoff.playing
+    }
+
+    pub(crate) async fn spotify_handoff_position(&self, handoff: &SpotifyHandoff) -> Option<u32> {
         let _operation = self.operation.lock().await;
-        if queue_revision(self.queue().await.as_ref()) == handoff.queue_revision {
-            let mut transport = self.transport();
-            if transport.playing && transport.generation == handoff.generation {
-                transport.pause_for_connect();
-                drop(transport);
-                self.connect_changed();
-                self.changed();
-            }
+        self.handoff_unchanged(handoff).await
+            .then(|| (self.transport().position_now() * 1000.0) as u32)
+    }
+
+    pub(crate) async fn enter_spotify(&self, handoff: &SpotifyHandoff) -> std::io::Result<()> {
+        let _operation = self.operation.lock().await;
+        if self.spotify_linked() { self.changed(); return Ok(()); }
+        if !self.handoff_unchanged(handoff).await {
+            return Err(std::io::Error::other("Ambra playback changed. Choose the device again."));
+        }
+        let mut transport = self.transport();
+        transport.spotify_resume = Some(transport.playing);
+        transport.pause_for_connect();
+        transport.pending_seek = None;
+        transport.error = None;
+        drop(transport);
+        self.commands.send_modify(|revision| *revision += 1);
+        self.changed();
+        Ok(())
+    }
+
+    pub(crate) async fn leave_spotify(&self) {
+        let _operation = self.operation.lock().await;
+        let mut transport = self.transport();
+        if let Some(resume) = transport.spotify_resume.take() {
+            transport.playing = resume;
+            transport.buffering = resume;
+            transport.generation += 1;
+            transport.pending_play = resume.then_some(true);
+            transport.error = None;
+            drop(transport);
+            self.commands.send_modify(|revision| *revision += 1);
+            self.changed();
+        }
+    }
+
+    fn spotify_error(&self, error: Option<String>) {
+        let mut transport = self.transport();
+        if transport.spotify_resume.is_some() {
+            transport.error = error;
+            drop(transport);
+            self.changed();
         }
     }
 
@@ -971,6 +993,8 @@ struct SessionView {
     audio_quality: Value,
     output: Option<Output>,
     output_online: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spotify_connect: Option<crate::connect::SessionOutput>,
     /// Every output playing, in step: `output` first, then those following it.
     outputs: Vec<Output>,
     /// The session whose settings apps apply while following this one: its own id, or the
@@ -1017,13 +1041,7 @@ impl QueueDetail {
 
 /// `known_queue`: the queue revision the app already has, if any.
 async fn view(core: &Core, known_queue: Option<u64>, detail: QueueDetail) -> SessionView {
-    let queue = core.queue().await;
-    let queue_revision = queue_revision(&queue);
-    let queue_patch = (detail != QueueDetail::Whole && known_queue != Some(queue_revision))
-        .then(|| core.queue_patch.lock().ok().and_then(|patch| patch.clone()))
-        .flatten()
-        .filter(|patch| Some(patch.base) == known_queue && patch.revision == queue_revision);
-    let output_endpoint = core.transport().output.as_ref().map(|output| output.endpoint_id.clone());
+    let output_endpoint = (!core.spotify_linked()).then(|| core.transport().output.as_ref().map(|output| output.endpoint_id.clone())).flatten();
     let output_online = match &output_endpoint {
         Some(endpoint) => core.endpoints.online(endpoint).await,
         None => false,
@@ -1031,22 +1049,33 @@ async fn view(core: &Core, known_queue: Option<u64>, detail: QueueDetail) -> Ses
     let settings_profile = core.sessions.upgrade()
         .and_then(|sessions| sessions.list().iter().find(|(info, _)| info.id == core.id).map(|(info, _)| info.settings_profile()))
         .unwrap_or_else(|| core.id.clone());
+    let saved = core.queue().await;
     let transport = core.transport();
+    let remote = transport.spotify_resume.and_then(|_| core.connect()).map(|connect| connect.session());
+    let queue = remote.as_ref().map_or(saved, |remote| remote.queue.clone());
+    let queue_revision = queue_revision(&queue);
+    let queue_patch = (remote.is_none() && detail != QueueDetail::Whole && known_queue != Some(queue_revision))
+        .then(|| core.queue_patch.lock().ok().and_then(|patch| patch.clone()))
+        .flatten()
+        .filter(|patch| Some(patch.base) == known_queue && patch.revision == queue_revision);
+    let playback = remote.as_ref().and_then(|remote| remote.playback.as_ref());
+    let connected = remote.is_some();
     SessionView {
         instance_id: core.instance_id.clone(),
         settings_profile,
         revision: *core.revision.borrow(),
-        playing: transport.playing,
-        position_seconds: transport.position_now(),
+        playing: if connected { playback.is_some_and(|p| p.playing) } else { transport.playing },
+        position_seconds: if connected { playback.map_or(0.0, |p| f64::from(p.position_ms) / 1000.0) } else { transport.position_now() },
         server_time_ms: server_time_ms(),
-        loaded_source: transport.loaded.as_ref().map(|loaded| loaded.source.clone()),
-        duration: transport.duration,
-        buffering: transport.buffering,
-        error: transport.error.clone(),
-        audio_quality: transport.audio_quality.clone(),
-        output: transport.output.clone(),
-        output_online,
-        outputs: transport.outputs(),
+        loaded_source: (!connected).then(|| transport.loaded.as_ref().map(|loaded| loaded.source.clone())).flatten(),
+        duration: if connected { playback.map_or(0.0, |p| f64::from(p.duration_ms) / 1000.0) } else { transport.duration },
+        buffering: if connected { playback.is_some_and(|p| p.buffering) } else { transport.buffering },
+        error: transport.error.clone().or_else(|| remote.as_ref().and_then(|remote| remote.error.clone())),
+        audio_quality: if connected { Value::Null } else { transport.audio_quality.clone() },
+        output: if connected { None } else { transport.output.clone() },
+        output_online: remote.as_ref().map_or(output_online, |remote| remote.output.device_id.is_some()),
+        outputs: if connected { Vec::new() } else { transport.outputs() },
+        spotify_connect: remote.map(|remote| remote.output),
         queue: (known_queue != Some(queue_revision) && queue_patch.is_none() && detail != QueueDetail::PatchedOrLeftOut).then(|| Kept(queue.clone())),
         queue_patch: queue_patch.map(Kept),
         queue_revision,
@@ -1188,10 +1217,28 @@ struct QueueChange {
 }
 
 async fn set_queue(InSession(core): InSession, Json(change): Json<QueueChange>) -> Response {
-    let _operation = core.operation.lock().await;
     if change.queue["version"] != 1 {
         return error(StatusCode::BAD_REQUEST, "Unsupported queue");
     }
+    let operation = core.operation.lock().await;
+    if let Some(connect) = core.connect().filter(|_| core.spotify_linked()) {
+        drop(operation);
+        return match connect.change_queue(&core, change.base, &change.queue, change.play_track_id.as_deref()).await {
+            Ok(true) => {
+                core.spotify_error(None);
+                Json(view(&core, None, QueueDetail::Whole).await).into_response()
+            }
+            Ok(false) => (StatusCode::CONFLICT, Json(json!({
+                "error": "The queue changed meanwhile",
+                "session": view(&core, None, QueueDetail::Whole).await,
+            }))).into_response(),
+            Err(err) => {
+                core.spotify_error(Some(err.to_string()));
+                error(StatusCode::BAD_GATEWAY, err.to_string())
+            }
+        };
+    }
+    let _operation = operation;
     let base = change.base;
     let replay = change.play_track_id.is_some();
     let mut queue = change.queue;
@@ -1238,7 +1285,6 @@ async fn set_queue(InSession(core): InSession, Json(change): Json<QueueChange>) 
 async fn play_track(core: &Core, track_id: &str) {
     let queue = core.queue().await;
     let is_current = queue["current"]["globalTrackId"].as_str() == Some(track_id);
-    if is_current && let Some(connect) = core.connect() { connect.release_output(); }
     let mut transport = core.transport();
     if is_current {
         transport.generation += 1;
@@ -1273,12 +1319,57 @@ enum Command {
     Volume { volume: f64, #[serde(default)] output: Option<Output> },
 }
 
+fn spotify_command(command: &Command, remote: &crate::connect::SessionPlayback) -> Result<Option<crate::connect::Command>, &'static str> {
+    use crate::connect::Command as Spotify;
+    Ok(Some(match command {
+        Command::Play => Spotify::Play,
+        Command::Pause | Command::Stop => Spotify::Pause,
+        Command::Toggle if remote.playback.as_ref().is_some_and(|p| p.playing) => Spotify::Pause,
+        Command::Toggle => Spotify::Play,
+        Command::Seek { position_seconds } if position_seconds.is_finite() && *position_seconds >= 0.0 =>
+            Spotify::Seek { position_ms: (*position_seconds * 1000.0) as u32 },
+        Command::Seek { .. } => return Err("Invalid position"),
+        Command::Next => Spotify::Next,
+        Command::Previous { restart: Some(true) } => Spotify::Seek { position_ms: 0 },
+        Command::Previous { .. } => Spotify::Previous,
+        Command::Volume { volume, output: None } => Spotify::Volume { percent: volume.clamp(0.0, 100.0).round() as u8 },
+        Command::Volume { .. } => return Err("Select the Ambra output before changing its volume"),
+        Command::PlayTrack { track_id } => {
+            if remote.queue["current"]["globalTrackId"] != *track_id { return Err("The Spotify queue changed"); }
+            let playback = remote.playback.as_ref().ok_or("Spotify has no current track")?;
+            Spotify::Start { uri: playback.uri.clone(), position_ms: None }
+        }
+        Command::Output { .. } | Command::Outputs { .. } => return Ok(None),
+    }))
+}
+
 async fn command(InSession(core): InSession, Query(query): Query<ReadQuery>, Json(command): Json<Command>) -> Response {
     let retry_live = matches!(&command, Command::Play | Command::Toggle | Command::Seek { .. }) && core.transport().error.is_some();
     let interrupts_live = retry_live || matches!(&command, Command::Pause | Command::Stop | Command::Seek { .. } | Command::Next | Command::Previous { .. } | Command::PlayTrack { .. } | Command::Output { .. } | Command::Outputs { .. })
         || matches!(&command, Command::Toggle) && core.transport().playing;
     if interrupts_live && let Some(manager) = core.soloist(false) { manager.interrupt(); }
-    let guard = core.operation.lock().await;
+    let mut guard = core.operation.lock().await;
+    if let Some(connect) = core.connect().filter(|_| core.spotify_linked()) {
+        let remote = spotify_command(&command, &connect.session());
+        drop(guard);
+        match remote {
+            Ok(Some(command)) => {
+                if let Err(err) = connect.command(command, &core).await {
+                    core.spotify_error(Some(err.to_string()));
+                    return error(StatusCode::BAD_GATEWAY, err.to_string());
+                }
+                core.spotify_error(None);
+                return Json(view(&core, query.queue, QueueDetail::of(query.patches)).await).into_response();
+            }
+            Ok(None) => {
+                if let Err(err) = connect.command(crate::connect::Command::Disconnect, &core).await {
+                    return error(StatusCode::BAD_GATEWAY, err.to_string());
+                }
+                guard = core.operation.lock().await;
+            }
+            Err(message) => return error(StatusCode::BAD_REQUEST, message),
+        }
+    }
     if !matches!(&command, Command::Volume { .. }) {
         core.commands.send_modify(|revision| *revision += 1);
     }
@@ -1300,7 +1391,6 @@ async fn command(InSession(core): InSession, Query(query): Query<ReadQuery>, Jso
                 Command::Pause => false,
                 _ => !core.transport().playing,
             };
-            if playing && let Some(connect) = core.connect() { connect.release_output(); }
             let mut transport = core.transport();
             let position = transport.position_now();
             transport.set_position(position);
@@ -1527,7 +1617,10 @@ async fn drive(core: Shared) {
         // Without an output there is nothing to keep in time: choosing one, a queue change or
         // a command wakes the driver. Idle sessions (every one but the playing one) then cost
         // no wakeups, rather than four a second each.
-        let idle = core.transport().output.is_none();
+        let idle = {
+            let transport = core.transport();
+            transport.output.is_none() && transport.spotify_resume.is_none()
+        };
         tokio::select! {
             _ = core.wake.notified() => {}
             _ = core.endpoints.reported() => {}
@@ -1554,6 +1647,7 @@ async fn drive(core: Shared) {
         if position_reported_at.elapsed() >= Duration::from_secs(1) {
             let running = { let transport = core.transport(); transport.playing && !transport.buffering };
             if running { core.changed(); }
+            else if core.spotify_linked() { core.positions.send_modify(|revision| *revision += 1); }
             position_reported_at = Instant::now();
         }
     }
@@ -1611,12 +1705,10 @@ async fn step(core: &Core) -> Result<(), String> {
             core.release_soloist();
         };
     }
-    if let Some(connect) = core.connect() {
-        if connect.active_here() {
-            stop_soloist!();
-            return drive_connect(core, &mut io, &connect).await;
-        }
-        stop_connect_output(core, &mut io).await?;
+    if core.spotify_linked() {
+        pause_for_spotify(core, &mut io).await?;
+        stop_soloist!();
+        return Ok(());
     }
     let queue = core.queue().await;
     let (current, mut next) = current_and_next(&queue);
@@ -2079,90 +2171,25 @@ async fn step(core: &Core) -> Result<(), String> {
 
 /// Only an active native output can create a history entry. A warmed URL,
 /// failed output, or late completion report provides no proof of playback.
-async fn stop_connect_output(core: &Core, io: &mut OutputOperation<'_>) -> Result<(), String> {
-    let loaded = core.transport().connect_loaded.take();
-    if let Some(loaded) = loaded {
-        let _ = io.interruptible(core.endpoints.call(&loaded.output.endpoint_id, "pause_native_audio", json!({}))).await?;
+async fn pause_for_spotify(core: &Core, io: &mut OutputOperation<'_>) -> Result<(), String> {
+    let endpoint = core.transport().loaded.as_ref().map(|loaded| loaded.endpoint_id.clone());
+    if let Some(endpoint) = endpoint {
+        // Keep the load until the operation returns so a superseding command can still stop it.
+        let _ = io.interruptible(core.endpoints.call(&endpoint, "pause_native_audio", json!({}))).await?;
     }
-    Ok(())
-}
-
-async fn drive_connect(core: &Core, io: &mut OutputOperation<'_>, connect: &crate::connect::spotify::Connect) -> Result<(), String> {
-    let (normal, output, had_playing) = {
+    {
         let mut transport = core.transport();
-        let playing = transport.playing;
-        if playing { transport.pause_for_connect(); }
+        transport.loaded = None;
         transport.pending_play = None;
-        transport.pending_seek = None;
         transport.queued_next = None;
         transport.orphaned = None;
-        (transport.loaded.take(), transport.output.clone(), playing)
-    };
-    if had_playing { core.changed(); }
-    if let Some(normal) = normal {
-        let _ = io.interruptible(core.endpoints.call(&normal.endpoint_id, "pause_native_audio", json!({}))).await?;
+        transport.sync = SyncPhase::Idle;
     }
-    pause_followers(core, io, true).await?;
-    let Some(source) = connect.audio_source() else {
-        return stop_connect_output(core, io).await;
-    };
-    let Some(output) = output else {
-        connect.pause_output("Choose an output in Ambra Devices for the main shared session".into());
-        return Ok(());
-    };
-    let endpoint = &output.endpoint_id;
-    let Some((status, .., instance)) = core.endpoints.status(endpoint).await else {
-        connect.pause_output(format!("Audio output {} is offline", output.endpoint_name));
-        return stop_connect_output(core, io).await;
-    };
-    if status["livePcmV1"] != true {
-        connect.pause_output("Choose a desktop output that supports live audio".into());
-        return stop_connect_output(core, io).await;
-    }
-    let url = source.url();
-    let previous_matches = core.transport().connect_loaded.as_ref().map(|loaded| {
-        (loaded.output == output && loaded.instance == instance, loaded.source == url)
-    });
-    match previous_matches {
-        Some((true, true)) => {
-            if status["currentSource"].as_str() == Some(url.as_str())
-                && (status["error"].is_string() || status["ended"] == true)
-            {
-                connect.pause_output("Spotify Connect audio was interrupted. Press Play to resume.".into());
-                stop_connect_output(core, io).await?;
-            }
-            return Ok(());
-        }
-        Some((false, true)) => {
-            stop_connect_output(core, io).await?;
-            connect.restart_output();
-            return Ok(());
-        }
-        Some((false, false)) => stop_connect_output(core, io).await?,
-        _ => {}
-    }
-    if !previous_matches.is_some_and(|(same_output, _)| same_output)
-        && let Err(error) = io.interruptible(core.endpoints.call(endpoint, "select_native_audio_device", json!({ "deviceId": output.device_id }))).await?
-    {
-        connect.pause_output(error);
-        return Ok(());
-    }
-    if !connect.allow_audio(&source, endpoint) {
-        if connect.audio_source().as_ref() == Some(&source) { connect.restart_output(); }
-        return Ok(());
-    }
-    // Record the target before sending the load so a superseding transfer can still pause it.
-    core.transport().connect_loaded = Some(ConnectOutput { output: output.clone(), source: url.clone(), instance });
-    match io.interruptible(core.endpoints.call(endpoint, "load_native_audio", json!({
-        "source": url,
-        "positionSeconds": source.position,
-        "autoplay": true,
-    }))).await? {
-        Ok(_) => connect.output_ready(),
-        Err(error) => {
-            connect.pause_output(error);
-            stop_connect_output(core, io).await?;
-        }
+    pause_followers(core, io, false).await?;
+    let mut transport = core.transport();
+    for follower in &mut transport.followers {
+        follower.loaded = None;
+        follower.queued_next = None;
     }
     Ok(())
 }
@@ -2885,6 +2912,34 @@ mod driver_tests {
         sending: Arc<Mutex<()>>,
         load_delay: Arc<SyncMutex<Duration>>,
         workers: Vec<tokio::task::JoinHandle<()>>,
+    }
+
+    #[tokio::test]
+    async fn spotify_connect_restores_the_saved_ambra_queue_and_position() {
+        let harness = Harness::playing_output().await;
+        let core = &harness.core;
+        let sessions = core.sessions.upgrade().unwrap();
+        sessions.attach_connect(Arc::new(crate::connect::spotify::Connect::default()));
+        let before = harness.queue().await;
+        let handoff = core.spotify_handoff().await;
+        assert_eq!(handoff.current().unwrap()["globalId"], "a");
+
+        core.enter_spotify(&handoff).await.unwrap();
+        harness.wait_for_command("pause_native_audio").await;
+        let remote = view(core, None, QueueDetail::Whole).await;
+        assert!(remote.spotify_connect.is_some());
+        assert!(remote.output.is_none());
+        assert!(remote.queue.unwrap().0["current"].is_null());
+        assert_eq!(harness.queue().await, before);
+
+        let paused_at = core.transport().position;
+        assert!(paused_at >= 42.0);
+        core.leave_spotify().await;
+        let restored = view(core, None, QueueDetail::Whole).await;
+        assert!(restored.spotify_connect.is_none());
+        assert!(restored.playing);
+        assert_eq!(*restored.queue.unwrap().0, before);
+        assert!(restored.position_seconds >= paused_at);
     }
 
     impl Harness {

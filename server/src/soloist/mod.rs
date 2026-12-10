@@ -1314,7 +1314,6 @@ async fn live(
     RouteState(manager): RouteState<Arc<Manager>>,
     Extension(caller): Extension<crate::access::Caller>,
     RoutePath(id): RoutePath<String>,
-    connect: Option<Extension<Arc<crate::connect::spotify::Connect>>>,
     headers: HeaderMap,
 ) -> Result<Response, Error> {
     if headers.contains_key(header::RANGE) {
@@ -1323,11 +1322,6 @@ async fn live(
             "Live PCM is not byte-seekable; seek through the shared session",
         )
             .into_response());
-    }
-    if let Some(Extension(connect)) = connect
-        && connect.owns_audio(&id)
-    {
-        return Ok(connect.open_audio(&id, &caller).unwrap_or_else(IntoResponse::into_response));
     }
     let compressed = headers
         .get(header::ACCEPT)

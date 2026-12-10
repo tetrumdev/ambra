@@ -101,6 +101,12 @@ export type SessionView = {
   error: string | null;
   output: Output | null;
   outputOnline: boolean;
+  spotifyConnect?: {
+    deviceId: string | null;
+    deviceName: string | null;
+    volumePercent: number | null;
+    disallowed: string[];
+  };
   /** Every output playing in step, the leading one first. Missing from older servers. */
   outputs?: Output[];
   audioQuality?: { bitDepth?: number | null; sampleRate?: number | null; codec?: string | null; label?: string | null } | null;
@@ -938,7 +944,7 @@ function inOrder<T>(work: () => Promise<T>): Promise<T> {
 export function command(action: string, details: Record<string, unknown> = {}) {
   if (offline) return offline.command(action, details);
   const before = skipQueue ?? view?.queue;
-  const handled = localControl?.(action, details);
+  const handled = view?.spotifyConnect ? null : localControl?.(action, details);
   if (handled === true) {
     // This phone's player moved on by itself: show the song it is now playing straight away.
     if ((action === "next" || action === "previous") && before) {
@@ -963,7 +969,7 @@ export function command(action: string, details: Record<string, unknown> = {}) {
     unansweredPlays += 1;
     show();
   }
-  const skip = (action === "next" || action === "previous") && view ? action : null;
+  const skip = (action === "next" || action === "previous") && view && !view.spotifyConnect ? action : null;
   // Whether a previous starts the song over, decided from what was on screen when it was pressed
   // and sent along: the server's own position can run ahead of a slow start.
   let restarts = false;

@@ -35,6 +35,12 @@ export type CoreView = {
   audioQuality: AudioQuality | null;
   output: CoreOutput | null;
   outputOnline: boolean;
+  spotifyConnect?: {
+    deviceId: string | null;
+    deviceName: string | null;
+    volumePercent: number | null;
+    disallowed: string[];
+  };
   /**
    * Every output playing, in step with one another: `output`, which leads, then the rest.
    * Missing from servers older than synced playback.
