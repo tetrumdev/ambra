@@ -1,14 +1,3 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 137.859 137.859" version="1.1" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:round;stroke-miterlimit:1.5;">
-<g transform="translate(68.9297,68.9297) scale(1.0068) translate(-68.9297,-68.9297)"><g transform="translate(-736.251748,-553.081874)"><g transform="matrix(1,0,0,1,-0,-4.235842)">
-            <ellipse cx="805.182" cy="626.247" rx="34.393" ry="34.63" style="fill:none;stroke:#ebebeb;stroke-width:6.727px;stroke-linejoin:bevel;" />
-        </g>
-        <g transform="matrix(0.116124,0.116124,-0.116124,0.116124,973.376913,392.924468)">
-            <g transform="matrix(3.246865,0,0,3.246865,-1899.52099,-308.998281)">
-                <path d="M665.782,587.559L665.782,656.463" style="fill:none;stroke:#ebebeb;stroke-width:12.569px;" />
-            </g>
-            <g transform="matrix(-0,3.246865,-3.246865,-0,2281.770663,-451.115439)">
-                <path d="M665.782,587.559L665.782,656.463" style="fill:none;stroke:#ebebeb;stroke-width:12.569px;" />
-            </g>
-        </g>
-        </g></g>
+<g transform="translate(68.9297,68.9297) scale(1.0048) translate(-68.9297,-68.9297)"><g transform="translate(-736.251748,-553.081874)"><path d="M839.575,622.011C839.575,641.137 824.177,656.641 805.182,656.641C786.187,656.641 770.789,641.137 770.789,622.011C770.789,602.886 786.187,587.381 805.182,587.381C824.177,587.381 839.575,602.886 839.575,622.011Z" style="fill:none;stroke:#ebebeb;stroke-width:6.540px;stroke-linejoin:bevel;" /><path d="M818.172,609.021L792.193,635.000" style="fill:none;stroke:#ebebeb;stroke-width:6.539px;" /><path d="M818.172,635.001L792.193,609.021" style="fill:none;stroke:#ebebeb;stroke-width:6.539px;" /></g></g>
 </svg>

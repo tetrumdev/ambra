@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { ArrowIcon } from "../design-system/ArrowIcon";
 import { ArtworkImage } from "./ArtworkImage";
 import { ArtistLinks } from "./ArtistLinks";
 import { Dropdown } from "../design-system/Dropdown";
@@ -93,17 +94,7 @@ function HomeRow({
                   })
                 }
               >
-                <svg
-                  viewBox="0 0 20 20"
-                  width="20"
-                  height="20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  aria-hidden="true"
-                >
-                  <path d={direction < 0 ? "M12 5l-5 5 5 5" : "M8 5l5 5-5 5"} />
-                </svg>
+                <ArrowIcon width="20" height="20" style={direction < 0 ? undefined : { scale: "-1 1" }} />
               </button>
             ))}
           </div>

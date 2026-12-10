@@ -1,3 +1,4 @@
+import { ArrowIcon } from "../design-system/ArrowIcon";
 import type { LyricsAvailability } from "../hooks/useLyricsAvailability";
 import type { AppScreen } from "../utils/preferences";
 import { canUseWindowDragRegion, desktopPlatform } from "../utils/windowChrome";
@@ -56,10 +57,7 @@ export function AppChrome({
             <button key={direction} type="button" aria-label={label} data-tooltip={label} data-direction={direction}
               disabled={direction === "back" ? !canGoBack : !canGoForward}
               onClick={() => onNavigate(direction)}>
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"
-                strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M9 4.5 3.5 10 9 15.5M4 10h12.5" />
-              </svg>
+              <ArrowIcon />
             </button>
           ))}
         </nav>

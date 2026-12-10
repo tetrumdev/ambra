@@ -997,9 +997,7 @@ function LyricsControls({
     <div className="lyricsControls" data-resume={Boolean(onResume)}>
       {onResume && (
         <button className="lyricsResume" type="button" onClick={onResume}>
-          <svg viewBox="0 0 20 20" aria-hidden="true">
-            <path d="m6 4 8 6-8 6Z" />
-          </svg>
+          <img src="/play.svg" alt="" />
           Back to current line
         </button>
       )}
@@ -1122,9 +1120,7 @@ function SyncMenu({
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        <svg viewBox="0 0 20 20" aria-hidden="true">
-          <path d="M10 3.5a6.5 6.5 0 1 0 6.5 6.5h-1.6A4.9 4.9 0 1 1 10 5.1V7l3-2.75L10 1.5Z" />
-        </svg>
+        <img src="/resync.svg" alt="" />
         {timed ? "Sync" : "Source"}
       </button>
       {open && (

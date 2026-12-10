@@ -1,23 +1,3 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 137.859 137.859" version="1.1" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:round;stroke-miterlimit:1.5;">
-<g transform="translate(68.9297,68.9297) scale(0.9617) translate(-68.9297,-68.9297)"><g transform="translate(-598.392311,-277.363000)"><g transform="matrix(1.185983,0,0,1.185983,-358.151287,-17.431999)">
-            <g transform="matrix(0.103003,0,0,1,806.914978,-82.204703)">
-                <path d="M819.702,367.818L917.815,367.818" style="fill:none;stroke:#ebebeb;stroke-width:6.291px;" />
-            </g>
-            <g transform="matrix(0.797819,0,0,1,167.708594,0)">
-                <path d="M839.604,327.772C886.09,327.772 860.535,285.613 907.021,285.613" style="fill:none;stroke:#ebebeb;stroke-width:6.590px;" />
-            </g>
-            <g transform="matrix(-0.103003,0,0,1,985.885278,-40.045577)">
-                <path d="M819.702,367.818L917.815,367.818" style="fill:none;stroke:#ebebeb;stroke-width:6.476px;" />
-            </g>
-            <g transform="matrix(0.103003,0,0,1,743.437516,-82.204703)">
-                <path d="M819.702,367.818L917.815,367.818" style="fill:none;stroke:#ebebeb;stroke-width:6.476px;" />
-            </g>
-            <g transform="matrix(-0.103003,0,0,1,922.407817,-40.045577)">
-                <path d="M819.702,367.818L917.815,367.818" style="fill:none;stroke:#ebebeb;stroke-width:6.476px;" />
-            </g>
-            <g transform="matrix(-0.797819,0,0,1,1561.199695,0)">
-                <path d="M839.604,327.772C886.09,327.772 860.535,285.613 907.021,285.613" style="fill:none;stroke:#ebebeb;stroke-width:6.610px;" />
-            </g>
-        </g>
-        </g></g>
+<g transform="translate(68.9297,68.9297) scale(0.9867) translate(-68.9297,-68.9297)"><g transform="translate(-598.392311,-277.363000)"><path d="M698.971,321.301L710.956,321.301" style="fill:none;stroke:#ebebeb;stroke-width:6.628px;" /><path d="M635.181,371.300C679.166,371.300 654.986,321.300 698.971,321.300" style="fill:none;stroke:#ebebeb;stroke-width:6.671px;" /><path d="M710.957,371.301L698.972,371.301" style="fill:none;stroke:#ebebeb;stroke-width:6.628px;" /><path d="M623.688,321.301L635.673,321.301" style="fill:none;stroke:#ebebeb;stroke-width:6.628px;" /><path d="M635.674,371.301L623.689,371.301" style="fill:none;stroke:#ebebeb;stroke-width:6.628px;" /><path d="M698.972,371.300C654.987,371.300 679.167,321.300 635.182,321.300" style="fill:none;stroke:#ebebeb;stroke-width:6.671px;" /></g></g>
 </svg>

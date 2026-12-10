@@ -10,6 +10,7 @@ const assets = {
   shuffle: require("../../desktop/public/shuffle.svg"),
   queue: require("../../desktop/public/queue.svg"),
   lyrics: require("../../desktop/public/lyrics.svg"),
+  lyricsFill: require("../../desktop/public/lyrics-fill.svg"),
   more: require("../../desktop/public/menu.svg"),
   playNext: require("../../desktop/public/play-next.svg"),
   addToQueue: require("../../desktop/public/add-to-queue.svg"),
@@ -49,13 +50,13 @@ export const iconAsset = (name: IconName): number => assets[name];
 const pack = new Set<IconName>([
   "playNext", "addToQueue", "remove", "output", "search", "settings", "download", "add", "album", "credits",
   "edit", "duplicate", "playlistAdd", "sparkle", "volumeMid", "volumeMuted", "shuffle", "queue", "lyrics",
-  "tidal", "qobuz", "spotify",
+  "lyricsFill", "close", "tidal", "qobuz", "spotify",
 ]);
 export const PACK_SCALE = 1.6;
 
 /** The older drawings not yet in the pack: each one's width over its height (its SVG viewBox), for sizing them by eye. */
 const aspect: Partial<Record<IconName, number>> = {
-  play: 639 / 737, pause: 130 / 183, skip: 430 / 276, more: 51 / 250,
+  play: 639 / 737, pause: 130 / 183, skip: 430 / 276, more: 3.6 / 15.6,
 };
 
 /**

@@ -1,16 +1,3 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 137.859 137.859" version="1.1" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:round;stroke-miterlimit:1.5;">
-<g transform="translate(68.9297,68.9297) scale(1.0363) translate(-68.9297,-68.9297)"><g transform="translate(-598.392311,-690.941311)"><g transform="matrix(1.162487,0,0,1.162487,65.058082,-123.22473)">
-            <g transform="matrix(0.304712,0,0,0.304712,338.212352,195.037618)">
-                <path d="M496.435,1903.11L496.435,1804.22L545.939,1804.22L616.917,1754.858L616.917,1952.473L545.939,1903.11L496.435,1903.11Z" style="fill:none;stroke:#ebebeb;stroke-width:18.528px;stroke-linecap:butt;stroke-linejoin:round;" />
-            </g>
-            <g transform="matrix(0.139313,0.139313,-0.139313,0.139313,704.571228,402.230352)">
-                <g transform="matrix(1,0,0,1,-18.719467,5.509726)">
-                    <path d="M672.409,1848.156L792.048,1848.156" style="fill:none;stroke:#ebebeb;stroke-width:28.235px;stroke-linejoin:round;" />
-                </g>
-                <g transform="matrix(0,1,-1,0,2561.664873,1121.436438)">
-                    <path d="M672.409,1848.156L792.048,1848.156" style="fill:none;stroke:#ebebeb;stroke-width:28.235px;stroke-linejoin:round;" />
-                </g>
-            </g>
-        </g>
-        </g></g>
+<g transform="translate(68.9297,68.9297) scale(1.0348) translate(-68.9297,-68.9297)"><g transform="translate(-598.392311,-690.941311)"><path d="M634.075,777.631L634.075,742.602L651.610,742.602L676.752,725.116L676.752,795.116L651.610,777.631L634.075,777.631Z" style="fill:none;stroke:#ebebeb;stroke-width:6.401px;stroke-linecap:butt;stroke-linejoin:round;" /><path d="M689.777,750.428L709.153,769.803" style="fill:none;stroke:#ebebeb;stroke-width:6.307px;stroke-linejoin:round;" /><path d="M709.153,750.428L689.777,769.803" style="fill:none;stroke:#ebebeb;stroke-width:6.307px;stroke-linejoin:round;" /></g></g>
 </svg>

@@ -1,14 +1,3 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 137.859 137.859" version="1.1" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:round;stroke-miterlimit:1.5;">
-<g transform="translate(68.9297,68.9297) scale(1.0363) translate(-68.9297,-68.9297)"><g transform="translate(-460.532874,-690.941311)"><g transform="matrix(1.354018,0,0,1.354018,-2.294371,-268.763362)">
-            <g transform="matrix(0.172629,0,0,0.149715,329.437333,538.451933)">
-                <path d="M455.871,1413.865C473.31,1430.101 484.224,1453.255 484.224,1478.938C484.224,1504.622 473.31,1527.776 455.871,1544.012" style="fill:none;stroke:#ebebeb;stroke-width:29.108px;stroke-linejoin:round;" />
-            </g>
-            <g transform="matrix(0.230448,0,0,0.24142,312.031056,402.825776)">
-                <path d="M455.871,1413.865C473.31,1430.101 484.224,1453.255 484.224,1478.938C484.224,1504.622 473.31,1527.776 455.871,1544.012" style="fill:none;stroke:#ebebeb;stroke-width:20.694px;stroke-linejoin:round;" />
-            </g>
-            <g transform="matrix(0.261609,0,0,0.261609,238.298563,274.935335)">
-                <path d="M496.435,1903.11L496.435,1804.22L545.939,1804.22L616.917,1754.858L616.917,1952.473L545.939,1903.11L496.435,1903.11Z" style="fill:none;stroke:#ebebeb;stroke-width:18.528px;stroke-linecap:butt;stroke-linejoin:round;" />
-            </g>
-        </g>
-        </g></g>
+<g transform="translate(68.9297,68.9297) scale(1.0348) translate(-68.9297,-68.9297)"><g transform="translate(-460.532874,-690.941311)"><path d="M550.326,746.924C554.402,750.216 556.954,754.909 556.954,760.116C556.954,765.322 554.402,770.016 550.326,773.307" style="fill:none;stroke:#ebebeb;stroke-width:6.346px;stroke-linejoin:round;" /><path d="M562.447,738.844C567.889,744.151 571.294,751.720 571.294,760.116C571.294,768.511 567.889,776.080 562.447,781.387" style="fill:none;stroke:#ebebeb;stroke-width:6.326px;stroke-linejoin:round;" /><path d="M496.215,777.630L496.215,742.601L513.750,742.601L538.893,725.116L538.893,795.115L513.750,777.630L496.215,777.630Z" style="fill:none;stroke:#ebebeb;stroke-width:6.401px;stroke-linecap:butt;stroke-linejoin:round;" /></g></g>
 </svg>

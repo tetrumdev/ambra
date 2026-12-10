@@ -72,7 +72,7 @@ export function LyricSyncControls({ timed, source, using, onSource, value, loade
         </ScrollView>
       </Animated.View>
     </>}
-    {!plain && !following && <Animated.View entering={controlsAppear(5)} style={styles.resumeSlot} pointerEvents="box-none"><Touchable accessibilityRole="button" accessibilityLabel="Return to current lyric" scale={0.96} onPress={onResume} style={styles.resume}>{Platform.OS === "ios" && <BlurView pointerEvents="none" tint="dark" intensity={40} style={StyleSheet.absoluteFill} />}<Icon name="lyrics" size={15} /><Text style={styles.label}>Live lyrics</Text></Touchable></Animated.View>}
+    {!plain && !following && <Animated.View entering={controlsAppear(5)} style={styles.resumeSlot} pointerEvents="box-none"><Touchable accessibilityRole="button" accessibilityLabel="Return to current lyric" scale={0.96} onPress={onResume} style={styles.resume}>{Platform.OS === "ios" && <BlurView pointerEvents="none" tint="dark" intensity={40} style={StyleSheet.absoluteFill} />}<Icon name="play" size={12} /><Text style={styles.label}>Live lyrics</Text></Touchable></Animated.View>}
     {/* The fade in and the step back while playing are separate layers, so neither undoes the other. */}
     <Animated.View entering={controlsAppear(0)} style={styles.sync}>
       <Animated.View style={quietStyle}>

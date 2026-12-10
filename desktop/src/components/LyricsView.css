@@ -406,11 +406,16 @@ button.lyricLine:hover {
 .lyricsResume + .lyricsSyncMenu {
     border-left: 1px solid rgba(100, 100, 100, 0.4);
 }
-.lyricsResume svg,
-.lyricsSyncTrigger svg {
-    width: 14px;
-    height: 14px;
-    fill: currentColor;
+.lyricsResume img {
+    width: 10px;
+    height: 12px;
+    object-fit: contain;
+}
+/* The pack's padded square, drawn large enough that its glyph is 14px. */
+.lyricsSyncTrigger img {
+    width: 22px;
+    height: 22px;
+    margin: -4px;
 }
 /* Matches the track menus in TrackMenus.css. */
 .lyricsSyncPanel {
