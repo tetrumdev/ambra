@@ -26,6 +26,9 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
     let maximumScroll = 0;
     let thumbHeight = 0;
     let thumbTravel = 0;
+    // Read once per measure: reading it on every pointer move forced a layout each scroll frame,
+    // since WebKit sends pointer moves while a page scrolls under a still pointer.
+    let railRect = rail.getBoundingClientRect();
     let measureFrame = 0;
     let motionFrame = 0;
     let targetScroll = scrollElement.scrollTop;
@@ -39,7 +42,7 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
     scrollElement.style.scrollBehavior = "auto";
 
     const showActivity = () => {
-      rail.dataset.active = "true";
+      if (!rail.dataset.active) rail.dataset.active = "true";
       clearTimeout(idleTimer);
       idleTimer = setTimeout(() => delete rail.dataset.active, 700);
     };
@@ -99,6 +102,7 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
     const measure = () => {
       measureFrame = 0;
       const railHeight = rail.clientHeight;
+      railRect = rail.getBoundingClientRect();
       maximumScroll = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
       thumbHeight = maximumScroll === 0 ? railHeight : Math.min(railHeight,
         Math.max(MINIMUM_THUMB_HEIGHT, (scrollElement.clientHeight / scrollElement.scrollHeight) * railHeight));
@@ -167,9 +171,9 @@ export function AppScrollbar({ scrollElement, hidden = false }: AppScrollbarProp
 
     // The rail takes no pointer input, so its strip is found by position to bring the thumb up.
     const onWindowPointerMove = (event: PointerEvent) => {
-      const rect = rail.getBoundingClientRect();
-      const near = event.clientX >= rect.left && event.clientX <= rect.right
-        && event.clientY >= rect.top && event.clientY <= rect.bottom;
+      const near = event.clientX >= railRect.left && event.clientX <= railRect.right
+        && event.clientY >= railRect.top && event.clientY <= railRect.bottom;
+      if (near === !!rail.dataset.near) return;
       if (near) rail.dataset.near = "true";
       else delete rail.dataset.near;
     };

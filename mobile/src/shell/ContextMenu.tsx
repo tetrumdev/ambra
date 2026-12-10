@@ -10,7 +10,7 @@ import { LAND_MS, RIPPLE_MS, rippleScale } from "../ripple";
 import type { Track } from "../client";
 import { Icon, type IconName } from "../Icons";
 import { Sheet, SheetScrollView, useTrail, type SheetMotion } from "../Sheet";
-import { colors, fill, fonts, radius, space, springs, textSize } from "../theme";
+import { colors, fill, fonts, haptic, radius, space, springs, textSize } from "../theme";
 import { Touchable, type Anchor, type Frame, type RowLeave } from "../Touchable";
 import { morphY, squash, squish, useFluid } from "./fluid";
 import { ROW_HEIGHT } from "../TrackRow";
@@ -71,6 +71,7 @@ export function openMenu(request: MenuRequest) {
   handedOff.set(0);
   publish({ ...request, id: Date.now() });
 }
+const settleSoon = () => { setTimeout(haptic.settle, LAND_MS); };
 /** Closes the open menu as a held row starts being dragged: the row leaves with the finger. */
 export function closeMenu() { handedOff.set(1); dismiss?.(); }
 /** Where the held row's floating copy is on screen, so a drag can take it from there. */
@@ -295,6 +296,8 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
     ripple.at.set(ripple.index.get());
     ripple.clock.set(0);
     ripple.clock.set(withTiming(RIPPLE_MS, { duration: RIPPLE_MS, easing: Easing.linear }));
+    // Felt as it bottoms out in its slot, as a dragged row's drop is (reorder.tsx).
+    scheduleOnRN(settleSoon);
     holding.set(1);
     holding.set(withDelay(LAND_MS, withTiming(0, { duration: 0 })));
   });

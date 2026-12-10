@@ -229,9 +229,10 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         extraData={`${nowId}:${playing}`}
         // Only what shows under the cover and buttons as the page slides in.
         initialNumToRender={7}
-        // More than a screenful a batch, soon after one another: a fast scroll or a scrub jumps a
-        // whole screen at a time, and 8 rows every 50 ms left it blank until the list caught up.
-        maxToRenderPerBatch={16}
+        // Small batches every frame rather than a screenful at once: each row sets up its gestures
+        // and animated styles on the UI thread as it mounts, and 16 at a time dropped a frame or two
+        // every ~120 ms of a fling. Six a frame still outruns a scrub (8 every 50 ms didn't).
+        maxToRenderPerBatch={6}
         updateCellsBatchingPeriod={16}
         // A screenful while the page slides in, then a few ahead: building many rows at once stalls touches.
         windowSize={settled ? 9 : 1}

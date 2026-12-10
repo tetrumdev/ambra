@@ -552,7 +552,8 @@ export class PhonePlayback {
       const player = kept ?? this.host.create(url);
       this.player = player;
       if (kept) {
-        if (!autoplay) kept.pause();
+        // Starting further in, it stays silent until it's there rather than playing from the top first.
+        if (!autoplay || position > 0) kept.pause();
         kept.replace!(url);
       } else {
         // With the system volume in charge, the player itself stays at full.
@@ -565,7 +566,9 @@ export class PhonePlayback {
         });
       }
       await this.ready(player, controller.signal);
-      await player.seekTo(Math.max(0, position), 0, 0);
+      // A new song already starts at its start. Seeking there anyway restarted it whenever this
+      // landed late (a busy moment after a skip), with the swapped-in song already playing.
+      if (position > 0) await player.seekTo(position, 0, 0);
       if (controller.signal.aborted || !this.host.ownsOutput()) throw new Error("Playback was stopped.");
       const metadata = this.host.metadata();
       player.setActiveForLockScreen(true, metadata, { showSeekForward: false, showSeekBackward: false, showNextTrack: true, showPreviousTrack: true });
@@ -578,7 +581,15 @@ export class PhonePlayback {
       }
       throw reason;
     } finally {
-      if (this.loading === controller) { this.busy = false; this.loading = null; this.host.changed(); }
+      if (this.loading === controller) {
+        this.busy = false;
+        this.loading = null;
+        // A next song set while this one loaded (the core's queue command lands mid-load after an
+        // end this phone moved on from by itself) couldn't be queued natively then; the core won't
+        // send it again, so without this every later song started after a load's gap.
+        this.queueNative();
+        this.host.changed();
+      }
     }
   }
 
