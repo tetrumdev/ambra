@@ -205,8 +205,8 @@
 }
 
 .audioStageIconButton img {
-    width: 11px;
-    height: 11px;
+    width: 18px;
+    height: 18px;
 }
 
 .audioStageTile .audioStageIconButton {
@@ -226,8 +226,8 @@
 }
 
 .audioStageAdd img {
-    width: 11px;
-    height: 11px;
+    width: 18px;
+    height: 18px;
     opacity: 0.7;
 }
 
@@ -422,18 +422,16 @@
 
 #queueImg {
     display: block;
-    width: 20px;
-    height: auto;
-    object-fit: contain;
+    width: 32px;
+    height: 32px;
 }
 
-/* The icons share one height and one left edge, so the speaker keeps its size and place
-   while the waves beside it come and go. 22.6px is the high icon's height at 25px wide. */
+/* The icons share one square, so the speaker keeps its size and place while the waves beside it come and go. */
 #volumeImg {
     position: relative;
     display: block;
-    width: 25px;
-    height: 22.6px;
+    width: 34px;
+    height: 34px;
 }
 
 /* Pinned to the box: a grid row would grow to the images' own height and enlarge the narrower ones. */
@@ -442,8 +440,6 @@
     inset: 0;
     width: 100%;
     height: 100%;
-    object-fit: contain;
-    object-position: left center;
     visibility: hidden;
 }
 
@@ -675,7 +671,7 @@
 
 .connectVolume {
     display: grid;
-    grid-template-columns: var(--icon-sm) minmax(0, 1fr) 4ch;
+    grid-template-columns: 20px minmax(0, 1fr) 4ch;
     align-items: center;
     gap: var(--space-2);
     padding-top: var(--space-1);
@@ -683,10 +679,8 @@
 }
 
 .connectVolume img {
-    width: 100%;
-    height: var(--icon-sm);
-    object-fit: contain;
-    object-position: left center;
+    width: 20px;
+    height: 20px;
 }
 
 .connectVolume span {

@@ -340,7 +340,7 @@ export function Sidebar({
             onClick={onOpenSettings}
             aria-current={isSettingsActive ? "page" : undefined}
           >
-            <img src="/settings.svg" alt="" width={18} height={18} />
+            <img src="/settings.svg" alt="" />
             <span>Settings</span>
           </button>
         </div>

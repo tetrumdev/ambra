@@ -55,8 +55,8 @@
 
 .sidebarSettingsButton img {
     display: block;
-    width: 18px;
-    height: 18px;
+    width: 28px;
+    height: 28px;
     opacity: 0.7;
 }
 
@@ -456,9 +456,8 @@
 }
 
 .sidebarCoverIcon {
-    width: 16px;
-    height: 16px;
-    object-fit: contain;
+    width: 26px;
+    height: 26px;
     opacity: 0.7;
 }
 
