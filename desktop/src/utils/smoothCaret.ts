@@ -6,7 +6,7 @@ import { cancelMotion, expressiveMotion } from "./motion";
  * The native caret is hidden only while this one is drawn: number fields, read-only fields
  * and centred or right-to-left text keep the platform's own.
  */
-const TEXT_TYPES = new Set(["text", "search", "url", "email", "tel"]);
+const TEXT_TYPES = new Set(["text", "search", "url", "tel"]);
 const TYPOGRAPHY = [
   "fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch", "fontVariant",
   "fontFeatureSettings", "fontVariationSettings", "fontKerning", "letterSpacing", "wordSpacing", "textTransform",
@@ -49,10 +49,18 @@ export function installSmoothCaret() {
     if (!(element instanceof window.HTMLInputElement) || !TEXT_TYPES.has(element.type) || element.readOnly || element.disabled) return false;
     const style = window.getComputedStyle(element);
     if (style.direction !== "ltr" || (style.textAlign !== "start" && style.textAlign !== "left")) return false;
+    box.hidden = false;
+    element.setAttribute("data-smooth-caret", "");
+    element.after(box);
+    const parent = element.parentElement;
+    // Both offsets must be local to the field's parent, inside any scrolling or clipping ancestors.
+    if (!parent || element.offsetParent !== parent || box.offsetParent !== parent) {
+      element.removeAttribute("data-smooth-caret");
+      box.remove();
+      return false;
+    }
     field = element;
-    field.setAttribute("data-smooth-caret", "");
-    field.after(box);
-    resize.observe(field);
+    resize.observe(element);
     return true;
   };
 
@@ -83,8 +91,7 @@ export function installSmoothCaret() {
     const padTop = parseFloat(style.paddingTop);
     const width = input.offsetWidth - borderLeft - parseFloat(style.borderRightWidth) - padLeft - parseFloat(style.paddingRight);
     const height = input.offsetHeight - borderTop - parseFloat(style.borderBottomWidth) - padTop - parseFloat(style.paddingBottom);
-    // Layout offsets, not screen rectangles: the box is the field's sibling, so both share an
-    // offset parent, and an animation or transform mid-flight can't skew where it lands.
+    // These local offsets let the box scroll and transform with the field.
     box.style.left = `${input.offsetLeft + borderLeft + padLeft}px`;
     box.style.top = `${input.offsetTop + borderTop + padTop}px`;
     box.style.width = `${Math.max(0, width)}px`;

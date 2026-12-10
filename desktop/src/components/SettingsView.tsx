@@ -191,9 +191,9 @@ export function SettingsView({
       </div>
       <div className="settingsGroup">
         <h2 className="uiSectionLabel">Library</h2>
-        <SettingRow label="Sidebar style" help="Spotify shows playlist covers in one list.">
+        <SettingRow label="Sidebar style" help="Full shows playlist covers in one list.">
           <Segmented label="Sidebar style" value={librarySidebarStyle} onChange={librarySidebarStyle => onPreferencesChange({ librarySidebarStyle })}
-            options={[{ value: "default", label: "Default" }, { value: "spotify", label: "Spotify" }]} />
+            options={[{ value: "default", label: "Minimal" }, { value: "spotify", label: "Full" }]} />
         </SettingRow>
         {(["tidal", "qobuz", "spotify"] as const).map(provider => {
           const label = `Show ${musicProviderName(provider)} playlists`;

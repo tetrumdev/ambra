@@ -67,6 +67,11 @@
     caret-color: transparent;
 }
 
+/* Give the overlay a local origin and preserve any position set by the component. */
+:where(:has(> input[data-smooth-caret])) {
+    position: relative;
+}
+
 .smoothCaret {
     position: absolute;
     overflow: hidden;
