@@ -12,7 +12,7 @@ use std::{
     collections::{HashSet, VecDeque},
     fs,
     io::{Read, Seek, SeekFrom, Write},
-    path::PathBuf,
+    path::{Path as FsPath, PathBuf},
     sync::{Mutex as SyncMutex, atomic::{AtomicBool, Ordering}},
 };
 use symphonia::core::io::MediaSource;
@@ -51,6 +51,7 @@ impl Job {
 pub(super) struct VocalTiming {
     directory: PathBuf,
     model: SyncMutex<Model>,
+    installing: tokio::sync::Mutex<()>,
     separator: SyncMutex<Option<Arc<Separator>>>,
     queue: SyncMutex<VecDeque<Job>>,
     /// Songs queued or being analyzed.
@@ -66,10 +67,54 @@ fn lock<T>(mutex: &SyncMutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
 
+fn directory() -> PathBuf {
+    crate::storage::data_path("vocal-timing")
+}
+
+fn persisted_model(directory: &FsPath) -> Model {
+    if !directory.join("enabled").exists() {
+        Model::Off
+    } else if verify_model(&directory.join("model.onnx")) {
+        Model::Ready
+    } else {
+        Model::Downloading { received: 0, total: MODEL_BYTES }
+    }
+}
+
+fn persist_enabled(directory: &FsPath, enabled: bool) -> io::Result<()> {
+    let marker = directory.join("enabled");
+    if enabled {
+        fs::create_dir_all(directory)?;
+        fs::write(marker, b"")?;
+    } else {
+        match fs::remove_file(marker) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let _ = fs::remove_file(directory.join("model.onnx"));
+    }
+    Ok(())
+}
+
+pub(crate) fn offline_config(enabled: Option<bool>) -> Result<String, String> {
+    // A starting server holds this lock before it reads the setting.
+    let _lock = crate::server_process::lock().map_err(|error| error.to_string())?;
+    let directory = directory();
+    if let Some(enabled) = enabled {
+        persist_enabled(&directory, enabled).map_err(|error| error.to_string())?;
+    }
+    let detail = match persisted_model(&directory) {
+        Model::Off => "Precise lyric timing is off.",
+        Model::Ready => "Precise lyric timing is on and the vocal model is installed.",
+        _ => "Precise lyric timing is on. The vocal model will download when the server starts.",
+    };
+    Ok(format!("Ambra server is stopped. {detail}"))
+}
+
 impl VocalTiming {
     pub(super) fn open() -> Self {
         // Scratch copies share the downloads' key, which lives with the configuration.
-        Self::at(crate::storage::data_path("vocal-timing"), &crate::storage::config_path("download-vault.key"))
+        Self::at(directory(), &crate::storage::config_path("download-vault.key"))
     }
 
     pub(super) fn at(directory: PathBuf, key_path: &std::path::Path) -> Self {
@@ -83,17 +128,11 @@ impl VocalTiming {
                 let _ = fs::remove_file(item.path());
             }
         }
-        let enabled = directory.join("enabled").exists();
-        let model = if !enabled {
-            Model::Off
-        } else if verify_model(&directory.join("model.onnx")) {
-            Model::Ready
-        } else {
-            Model::Downloading { received: 0, total: MODEL_BYTES }
-        };
+        let model = persisted_model(&directory);
         Self {
             directory,
             model: SyncMutex::new(model),
+            installing: tokio::sync::Mutex::new(()),
             separator: SyncMutex::new(None),
             queue: SyncMutex::new(VecDeque::new()),
             pending: SyncMutex::new(HashSet::new()),
@@ -238,24 +277,23 @@ struct Configure {
 
 async fn configure(State(state): State<AppState>, Json(request): Json<Configure>) -> Result<Json<Status>, ApiError> {
     let timing = &state.vocal_timing;
-    let marker = timing.directory.join("enabled");
-    if request.enabled {
-        fs::create_dir_all(&timing.directory).and_then(|_| fs::write(&marker, b""))
-            .map_err(|error| ApiError::internal(error.to_string()))?;
+    {
         let mut model = lock(&timing.model);
-        if matches!(*model, Model::Off | Model::Failed { .. }) {
-            *model = Model::Downloading { received: 0, total: MODEL_BYTES };
-            tokio::spawn(install(state.clone()));
-        }
-    } else {
-        let _ = fs::remove_file(&marker);
-        let _ = fs::remove_file(timing.directory.join("model.onnx"));
-        *lock(&timing.model) = Model::Off;
-        *lock(&timing.separator) = None;
-        lock(&timing.queue).clear();
-        lock(&timing.pending).clear();
-        if let Some((_, _, cancel)) = lock(&timing.running).as_ref() {
-            cancel.store(true, Ordering::Relaxed);
+        persist_enabled(&timing.directory, request.enabled)
+            .map_err(|error| ApiError::internal(error.to_string()))?;
+        if request.enabled {
+            if matches!(*model, Model::Off | Model::Failed { .. }) {
+                *model = Model::Downloading { received: 0, total: MODEL_BYTES };
+                tokio::spawn(install(state.clone()));
+            }
+        } else {
+            *model = Model::Off;
+            *lock(&timing.separator) = None;
+            lock(&timing.queue).clear();
+            lock(&timing.pending).clear();
+            if let Some((_, _, cancel)) = lock(&timing.running).as_ref() {
+                cancel.store(true, Ordering::Relaxed);
+            }
         }
     }
     Ok(status(State(state)).await)
@@ -264,9 +302,13 @@ async fn configure(State(state): State<AppState>, Json(request): Json<Configure>
 /// Downloads the model, checked against its pinned hash before it is used.
 async fn install(state: AppState) {
     let timing = &state.vocal_timing;
+    let _install = timing.installing.lock().await;
+    if !matches!(*lock(&timing.model), Model::Downloading { .. }) {
+        return;
+    }
     let path = timing.directory.join("model.onnx");
+    let partial = path.with_extension("part");
     let result = async {
-        let partial = path.with_extension("part");
         fs::create_dir_all(&timing.directory).map_err(|error| error.to_string())?;
         let mut response = state.download_http_client.get(MODEL_URL).send().await
             .and_then(|response| response.error_for_status())
@@ -290,20 +332,20 @@ async fn install(state: AppState) {
         }
         drop(file);
         if !verify_model(&partial) {
-            let _ = fs::remove_file(&partial);
             return Err("The downloaded vocal model did not match the expected file".to_owned());
         }
-        fs::rename(&partial, &path).map_err(|error| error.to_string())?;
         let mut model = lock(&timing.model);
         if matches!(*model, Model::Downloading { .. }) {
+            fs::rename(&partial, &path).map_err(|error| error.to_string())?;
             *model = Model::Ready;
         } else {
-            let _ = fs::remove_file(&path);
+            let _ = fs::remove_file(&partial);
         }
         Ok(())
     }
     .await;
     if let Err(error) = result {
+        let _ = fs::remove_file(&partial);
         eprintln!("{error}");
         let mut model = lock(&timing.model);
         if matches!(*model, Model::Downloading { .. }) {

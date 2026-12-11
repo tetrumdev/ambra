@@ -317,6 +317,9 @@ export function useCorePlayer(
     (!view.loadedSource ||
       view.loadedSource.includes("/api/playback/live/") ||
       sameSource(view.loadedSource, serverAudioSource(currentTrack)));
+  const reportedQuality = sessionMatchesTrack ? view.audioQuality ?? null : null;
+  const audioQuality = reportedQuality?.playbackBackend === "librespot" && !reportedQuality.codec
+    ? null : reportedQuality;
   const engineMatchesTrack =
     !!currentTrack &&
     (sameSource(
@@ -616,7 +619,7 @@ export function useCorePlayer(
 
   return {
     currentTrack,
-    audioQuality: view?.audioQuality ?? null,
+    audioQuality,
     clock,
     duration,
     isPlaying: playingNow.current,
