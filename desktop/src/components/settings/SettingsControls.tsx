@@ -3,6 +3,7 @@ import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type Reac
 import { createPortal } from "react-dom";
 import { useEscapeToClose } from "../../hooks/useEscapeToClose";
 import { IconButton } from "../../design-system/IconButton";
+import { useLens } from "../../hooks/useLens";
 
 /**
  * One setting: its name on the left, its control on the right. `hint` is a short status shown
@@ -99,7 +100,9 @@ export function Segmented<T extends string>({ label, value, options, disabled, o
     onChange(next.value);
     (event.currentTarget.querySelector(`[data-value="${next.value}"]`) as HTMLElement | null)?.focus();
   };
-  return <div className="settingsSegmented" role="radiogroup" aria-label={label} onKeyDown={move}>
+  const { group, lens } = useLens<HTMLDivElement>('[aria-checked="true"]');
+  return <div ref={group} className="settingsSegmented uiLensGroup" role="radiogroup" aria-label={label} onKeyDown={move}>
+    <span ref={lens} className="uiLens" aria-hidden="true" />
     {options.map(option => <button key={option.value} type="button" role="radio" data-value={option.value}
       aria-checked={option.value === value} tabIndex={option.value === value ? 0 : -1} disabled={disabled}
       onClick={() => onChange(option.value)}>{option.label}</button>)}

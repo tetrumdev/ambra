@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { DropdownChevron } from "../design-system/DropdownChevron";
+import { useLens } from "../hooks/useLens";
 import { useClientConnection } from "../hooks/ClientConnectionContext";
 import { setDetailsOpen } from "../utils/detailsMotion";
 import type { ServerTab } from "../utils/preferences";
@@ -36,6 +37,7 @@ export function SettingsSidebar({ tab, onSelect, serverTab, onSelectServerTab, o
     if (serverGroup.current) setDetailsOpen(serverGroup.current, serverExpanded);
   }, [serverExpanded]);
 
+  const { group, lens } = useLens<HTMLElement>('[aria-current="page"]');
   return <aside className="settingsSidebar" aria-label="Settings navigation">
     <div className="settingsSidebarHeader">
       <h2 className="uiSectionLabel">Settings</h2>
@@ -43,7 +45,7 @@ export function SettingsSidebar({ tab, onSelect, serverTab, onSelectServerTab, o
         <img src="/x.svg" alt="" />
       </button>
     </div>
-    <nav>{tabs.map(item => item.id === "server" ?
+    <nav ref={group} className="uiLensGroup"><span ref={lens} className="uiLens" aria-hidden="true" />{tabs.map(item => item.id === "server" ?
       <details ref={serverGroup} className="settingsServerNavigation playlistDropdown" key={item.id}>
         <summary id="settings-tab-server" className="sidebarBtn sidebarLibraryButton settingsServerToggle"
           aria-current={serverActive && !serverExpanded ? "page" : undefined}

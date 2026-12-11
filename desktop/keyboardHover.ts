@@ -5,6 +5,10 @@
  * focused control, the list item holding the keyboard cursor, and anything containing either,
  * just as hover applies to an element and its ancestors. Done at build time so each stylesheet
  * keeps writing plain `:hover` and the keyboard look can't drift from it.
+ *
+ * While a mouse button is held (`data-pointer-held`, src/utils/keyboardNav.ts) hover stays only on
+ * the pressed control and what contains it, as in native controls: WebKit otherwise leaves `:hover`
+ * on everything the pointer crosses until the press ends.
  */
 
 type Rule = {
@@ -19,6 +23,7 @@ const KEYBOARD = "[data-keyboard-nav]";
 const KEYBOARD_HOVER = ":is(:focus-visible, [data-nav-cursor], :has(:focus-visible, [data-nav-cursor]))";
 // `:has()` can't hold another `:has()`.
 const KEYBOARD_HOVER_IN_HAS = ":is(:focus-visible, [data-nav-cursor])";
+const UNLESS_HELD_ELSEWHERE = ":where(:not(:root[data-pointer-held] *), :active)";
 
 /** Limits a selector to one input mode without changing its specificity. */
 function onlyWhen(selector: string, state: string) {
@@ -28,14 +33,15 @@ function onlyWhen(selector: string, state: string) {
 }
 
 /** Keeps hover styles on an item while its popup is expanded, including its ancestors. */
-function popupSelector(selector: string) {
+function popupSelector(selector: string, pointer = false) {
+  const hover = pointer ? `:hover${UNLESS_HELD_ELSEWHERE}` : ":hover";
   let result = "";
   const functions: string[] = [];
   for (let index = 0; index < selector.length; index++) {
     if (selector.startsWith(":hover", index) && !/[\w-]/.test(selector[index + 6] ?? "")) {
       result += functions.includes("has")
-        ? ':is(:hover, :where([aria-expanded="true"]))'
-        : ':is(:hover, :where([aria-expanded="true"]), :where(:has([aria-expanded="true"])))';
+        ? `:is(${hover}, :where([aria-expanded="true"]))`
+        : `:is(${hover}, :where([aria-expanded="true"]), :where(:has([aria-expanded="true"])))`;
       index += 5;
       continue;
     }
@@ -75,7 +81,7 @@ export function keyboardHover() {
         if (!hovers.length) return;
         // In a rule of its own: a selector the engine rejects would drop the whole rule.
         rule.cloneAfter({ selectors: hovers.map(selector => onlyWhen(keyboardSelector(popupSelector(selector)), KEYBOARD)) });
-        rule.selectors = rule.selectors.map(selector => selector.includes(":hover") ? onlyWhen(popupSelector(selector), POINTER) : selector);
+        rule.selectors = rule.selectors.map(selector => selector.includes(":hover") ? onlyWhen(popupSelector(selector, true), POINTER) : selector);
       });
     },
   };

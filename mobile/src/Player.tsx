@@ -1449,9 +1449,6 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
               {!lyricsOpen && <GestureDetector gesture={coverGestures}>
                 <View collapsable={false} accessible accessibilityLabel="Album cover" accessibilityHint="Swipe left or right to skip. Hold for options." style={[styles.coverTouch, { left: layout.coverLeft, top: layout.coverTop, width: layout.coverSize, height: layout.coverSize + TITLE_GAP + TEXT_HEIGHT }]} />
               </GestureDetector>}
-              <Animated.View style={[styles.settingsButton, { top: insets.top }, detailItemStyle]}>
-                <Touchable accessibilityRole="button" accessibilityLabel="Open settings" scale={0.85} onPress={() => pushFromPlayer({ kind: "settings" })} style={styles.footerButton}><Icon name="settings" size={20} color={colors.secondary} /></Touchable>
-              </Animated.View>
               {/* In lyrics, the whole band above them closes the player; the lyrics themselves scroll. */}
               <Animated.View style={[lyricsOpen ? [styles.closeBand, { height: layout.lyricsTop, paddingTop: insets.top }] : [styles.collapseGesture, { top: insets.top }], detailItemStyle]}>
                 <Touchable accessibilityRole="button" accessibilityLabel="Close player" accessibilityHint="You can also swipe down" haptic="tap" scale={0.85} onPress={closePlayer} style={styles.collapse}><View style={styles.grabHandle} /></Touchable>
@@ -1519,7 +1516,6 @@ const styles = StyleSheet.create({
   dock: { position: "absolute", left: 0, right: 0, bottom: 0, overflow: "hidden" },
   dockTint: { backgroundColor: NO_BLUR ? "rgba(10, 10, 10, 0.92)" : "rgba(10, 10, 10, 0.45)" },
   navigation: { position: "absolute", left: 0, right: 0, bottom: 0, justifyContent: "flex-end" },
-  settingsButton: { position: "absolute", right: 14, width: 44, height: 44, alignItems: "center", justifyContent: "center", zIndex: 3 },
   shade: { backgroundColor: colors.base },
   swirlClip: { overflow: "hidden", borderCurve: "continuous" },
   surface: { position: "absolute", left: 0, top: 0, overflow: "hidden", borderCurve: "continuous" },
