@@ -157,17 +157,22 @@
     width: calc(var(--bigscreen-control-size) + 2px);
 }
 
+/* One inset all round: the lens sits as far from the pill's edge on every side. */
 .bigscreenViewPicker {
+    --view-inset: 4px;
+    --view-size: calc(var(--bigscreen-control-size) - var(--view-inset) * 2);
+    --view-gap: 6px;
     display: flex;
     flex: none;
+    gap: var(--view-gap);
     overflow: hidden;
-    padding: 0 6px;
+    padding: var(--view-inset);
 }
 
 .bigscreenViewButton {
     flex: none;
-    width: var(--bigscreen-control-size);
-    height: var(--bigscreen-control-size);
+    width: var(--view-size);
+    height: var(--view-size);
     border: 0;
     border-radius: 50%;
     background: transparent;
@@ -200,6 +205,11 @@
     width: 2rem;
     height: 2rem;
     object-fit: contain;
+}
+
+.bigscreenViewButton .bigscreenBtn {
+    width: 28px;
+    height: 28px;
 }
 
 .closeBtn,

@@ -25,10 +25,11 @@ import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
 import { VirtualSpacer } from "./VirtualSpacer";
 import "./LibraryView.css";
 import "./PlaybackSidebar.css";
+import { useLens } from "../hooks/useLens";
 
 const views = [
-  { id: "queue", label: "Queue" },
-  { id: "lyrics", label: "Lyrics" },
+  { id: "queue", label: "Queue", icon: "/queue.svg" },
+  { id: "lyrics", label: "Lyrics", icon: "/lyrics.svg" },
 ] as const;
 
 export type PlaybackSidebarView = typeof views[number]["id"];
@@ -70,6 +71,7 @@ const entryId = (entry: SidebarEntry) => entry.id;
 export function PlaybackSidebar({
   view, preferredWidth, onResize, onChangeView, onClose, lyrics, ...tracks
 }: PlaybackSidebarProps) {
+  const tabs = useLens<HTMLDivElement>('[aria-selected="true"]');
   return (
     <aside className="playbackSidebar" id="playbackSidebar" aria-label="Playback sidebar"
       onKeyDown={event => { if (event.key === " " && event.target instanceof HTMLButtonElement) event.stopPropagation(); }}>
@@ -77,10 +79,11 @@ export function PlaybackSidebar({
         min={MIN_SIDEBAR_WIDTH} max={MAX_SIDEBAR_WIDTH} defaultWidth={windowWidth => Math.min(380, windowWidth * 0.28)}
         preferredWidth={preferredWidth} onResize={onResize} />
       <header className="playbackSidebarHeader">
-        <div className="playbackSidebarTabs" role="tablist" aria-label="Playback sidebar view">
-          {views.map(({ id, label }) => (
+        <div ref={tabs.group} className="playbackSidebarTabs uiLensGroup" role="tablist" aria-label="Playback sidebar view">
+          <span ref={tabs.lens} className="uiLens" aria-hidden="true" />
+          {views.map(({ id, label, icon }) => (
             <button key={id} id={`playbackSidebarTab-${id}`} type="button" role="tab" aria-selected={view === id} aria-controls="playbackSidebarPanel"
-              onClick={() => onChangeView(id)}>{label}</button>
+              aria-label={label} data-tooltip={label} onClick={() => onChangeView(id)}><img src={icon} alt="" /></button>
           ))}
         </div>
         <button type="button" className="xContainer playbackSidebarClose" aria-label="Close playback sidebar"
