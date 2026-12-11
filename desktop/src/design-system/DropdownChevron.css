@@ -59,6 +59,14 @@
     flex-direction: column;
     gap: var(--space-1);
     overflow-y: auto;
+    isolation: isolate;
+    --lens-color: var(--surface-selected);
+    --lens-radius: var(--radius-sm);
+}
+
+/* The lens behind the chosen or pointed-at option is its highlight (hooks/useLens.ts). */
+.dropdownMenu .uiMenuOption:is(:hover, :focus-visible):not(:disabled) {
+    background: transparent;
 }
 
 .dropdownMenu::backdrop {
@@ -89,10 +97,6 @@
     grid-template-columns: 1fr;
     justify-items: center;
     padding-inline: 4px;
-}
-
-.dropdownMenu[data-icon-only] .uiMenuOption[aria-checked="true"] {
-    background: var(--surface-selected);
 }
 
 .playlistDropdown[open] > summary .dropdownChevron {

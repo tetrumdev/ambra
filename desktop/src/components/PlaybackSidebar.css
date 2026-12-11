@@ -29,35 +29,42 @@
     border-bottom: 1px solid var(--sidebar-divider);
 }
 
+/* A pill like the player's view picker: one inset all round, a circle lens behind the chosen tab. */
 .playbackSidebarTabs {
+    --tab-inset: 3px;
     display: flex;
+    flex: none;
     align-items: center;
-    gap: var(--space-1);
-    min-width: 0;
+    gap: var(--tab-inset);
+    padding: var(--tab-inset);
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 
 .playbackSidebarTabs button {
+    display: grid;
     flex: none;
-    min-height: 32px;
-    padding: var(--space-1) var(--space-2);
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: 50%;
     background: transparent;
-    color: var(--ink-muted);
-    font: inherit;
-    font-size: var(--text-small);
-    font-weight: 500;
-    white-space: nowrap;
 }
 
-.playbackSidebarTabs button:is(:hover, :focus-visible),
-.playbackSidebarTabs button[aria-selected="true"] {
-    color: var(--ink);
+.playbackSidebarTabs img {
+    display: block;
+    width: 20px;
+    height: 20px;
+    opacity: 0.45;
+    transition: opacity var(--motion-feedback);
 }
 
-.playbackSidebarTabs button[aria-selected="true"] {
-    background: var(--surface-selection);
-    font-weight: var(--weight-semibold);
+.playbackSidebarTabs button:is(:hover, :focus-visible) img,
+.playbackSidebarTabs button[aria-selected="true"] img {
+    opacity: 1;
 }
 
 .playbackSidebarClose {

@@ -36,7 +36,7 @@ function cubicBezier([x1, y1, x2, y2]: number[]) {
 }
 
 /** Track changes move the old progress away in the direction the queue moved. */
-const EXPRESSIVE_WIPE_MS = 750;
+const EXPRESSIVE_WIPE_MS = 480;
 const glideEase = cubicBezier(motion.smooth.easing.match(/[\d.]+/g)!.map(Number));
 const backEase = cubicBezier([0.45, 0, 0.15, 1]);
 const exitEase = (t: number) => 1 - backEase(1 - t);

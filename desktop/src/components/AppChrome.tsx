@@ -1,6 +1,7 @@
 import { ArrowIcon } from "../design-system/ArrowIcon";
 import type { LyricsAvailability } from "../hooks/useLyricsAvailability";
 import type { AppScreen } from "../utils/preferences";
+import { useLens } from "../hooks/useLens";
 import { canUseWindowDragRegion, desktopPlatform } from "../utils/windowChrome";
 import "./AppChrome.css";
 import "../App.css";
@@ -39,6 +40,7 @@ export function AppChrome({
   onSelectPlayerView,
 }: AppChromeProps) {
   const canDragWindow = canUseWindowDragRegion(desktopPlatform(), isFullscreen);
+  const { group, lens } = useLens<HTMLDivElement>('[aria-pressed="true"]');
   const isPlayerScreen =
     currentScreen === "bigscreen" || currentScreen === "lyrics";
   const lyricsUnavailable = lyricsAvailability === "none" ? "No lyrics for this song" : undefined;
@@ -75,10 +77,12 @@ export function AppChrome({
               <img src="/x.svg" alt="" className="bigscreenBtn" id="closeBtn" />
             </button>
             <div
-              className="bigscreenViewPicker"
+              className="bigscreenViewPicker uiLensGroup"
               role="group"
               aria-label="Player view"
+              ref={group}
             >
+              <span ref={lens} className="uiLens" aria-hidden="true" />
               {playerViews.map((view) => (
                 <button
                   key={view.label}

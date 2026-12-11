@@ -485,38 +485,14 @@
 }
 
 .audioPanelSelector .settingsSegmented {
-    --segment-padding: 3px;
-    position: relative;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
-    padding: var(--segment-padding);
-}
-
-.audioPanelSelector .settingsSegmented::before {
-    position: absolute;
-    inset-block: var(--segment-padding);
-    inset-inline-start: var(--segment-padding);
-    width: calc(50% - var(--segment-padding));
-    border-radius: var(--radius-pill);
-    background: var(--ink);
-    content: "";
-    pointer-events: none;
-    transition: translate var(--volume-panel-motion);
-}
-
-.audioPanelSelector[data-panel="spotify"] .settingsSegmented::before {
-    translate: 100% 0;
 }
 
 .audioPanelSelector .settingsSegmented button {
-    position: relative;
     padding-inline: 4px;
     transition: color var(--volume-panel-motion);
-}
-
-.audioPanelSelector .settingsSegmented button[aria-checked="true"] {
-    background: transparent;
 }
 
 .audioPanelStack {

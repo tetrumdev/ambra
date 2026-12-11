@@ -202,3 +202,24 @@
 :root[data-reduce-motion] .uiSearch {
     transition: none;
 }
+
+/* A lens behind a group's chosen item that glides between items (hooks/useLens.ts). It paints
+   over the group's own background but under its items. */
+.uiLensGroup {
+    position: relative;
+    isolation: isolate;
+}
+
+.uiLens {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: -1;
+    border-radius: var(--lens-radius, var(--radius-pill));
+    background: var(--lens-color, color-mix(in srgb, var(--ink) 11%, transparent));
+    pointer-events: none;
+}
+
+.uiLens[data-hidden] {
+    opacity: 0;
+}

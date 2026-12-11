@@ -222,10 +222,14 @@ const POPUP_CONTROLS = "[role='dialog'] *, [role='menu'] *, [role='listbox'] *";
 /** The pointer takes over: clicking an item moves the cursor there, without showing it. */
 export function installPointerCursor() {
   let pressed: EventTarget | null = null;
+  let wandered = false;
   let pointerInput = false;
+  const html = document.documentElement;
   const onPointerDown = (event: PointerEvent) => {
     pressed = event.target;
+    wandered = false;
     pointerInput = true;
+    if (event.pointerType === "mouse") html.toggleAttribute("data-pointer-held", true);
     showKeyboardCursor(false);
     const item = event.target instanceof Element ? event.target.closest<HTMLElement>(NAV_ITEMS) : null;
     if (!item) return;
@@ -236,18 +240,26 @@ export function installPointerCursor() {
   };
   const onPointerMove = (event: PointerEvent) => {
     if (event.movementX || event.movementY) showKeyboardCursor(false);
+    if (event.buttons && event.target !== pressed) wandered = true;
   };
-  // WebKit leaves `:hover` stuck on the element a press is released over when the press began
-  // on another, until the pointer enters it again. Turning pointer events off for a frame makes
-  // it test what's under the pointer afresh.
+  // WebKit leaves `:hover` stuck on whatever a press passed over, until the pointer enters it
+  // again. Turning pointer events off for a frame makes it test what's under the pointer afresh;
+  // hover stays limited to the pressed control (keyboardHover.ts) until then, so none of it shows.
   const onPointerUp = (event: PointerEvent) => {
-    if (event.pointerType !== "mouse" || event.target === pressed) return;
+    if (event.pointerType !== "mouse") return;
+    if (event.target === pressed && !wandered) {
+      html.removeAttribute("data-pointer-held");
+      return;
+    }
     requestAnimationFrame(() => {
-      const root = document.documentElement;
-      root.style.pointerEvents = "none";
-      requestAnimationFrame(() => { root.style.pointerEvents = ""; });
+      html.style.pointerEvents = "none";
+      requestAnimationFrame(() => {
+        html.style.pointerEvents = "";
+        html.removeAttribute("data-pointer-held");
+      });
     });
   };
+  const onPointerCancel = () => html.removeAttribute("data-pointer-held");
   // A control the pointer pressed, or one a closing popup hands focus back to, doesn't keep it:
   // Space would light it up and Enter would press it again.
   const onFocusIn = (event: FocusEvent) => {
@@ -255,7 +267,10 @@ export function installPointerCursor() {
     if (pointerInput && !document.documentElement.hasAttribute("data-keyboard-nav")
       && target instanceof HTMLElement && target.matches(PRESSABLE) && !target.matches(NAV_ITEMS) && !target.closest(POPUP_CONTROLS)) target.blur();
   };
-  const onWindowBlur = () => showKeyboardCursor(true);
+  const onWindowBlur = () => {
+    html.removeAttribute("data-pointer-held");
+    showKeyboardCursor(true);
+  };
   const onKeyDown = (event: KeyboardEvent) => {
     pointerInput = false;
     // Letters typed into a field aren't shortcuts, even when they share a key with one.
@@ -265,12 +280,15 @@ export function installPointerCursor() {
   window.addEventListener("pointerdown", onPointerDown, true);
   window.addEventListener("pointermove", onPointerMove, true);
   window.addEventListener("pointerup", onPointerUp, true);
+  window.addEventListener("pointercancel", onPointerCancel, true);
   window.addEventListener("blur", onWindowBlur);
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("focusin", onFocusIn, true);
   return () => {
     window.removeEventListener("focusin", onFocusIn, true);
     window.removeEventListener("pointerup", onPointerUp, true);
+    window.removeEventListener("pointercancel", onPointerCancel, true);
+    html.removeAttribute("data-pointer-held");
     window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("pointerdown", onPointerDown, true);
     window.removeEventListener("pointermove", onPointerMove, true);

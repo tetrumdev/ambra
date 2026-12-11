@@ -25,7 +25,6 @@ const COLLAPSED_HEADER_INSET = 16;
 // Everything the collapse sets on the scroll element; cleared when it detaches.
 const COLLAPSE_PROPERTIES = [
   "--playlist-artwork-scale",
-  "--playlist-title-progress",
   "--playlist-title-scale",
   "--playlist-title-shift",
   "--playlist-actions-progress",
@@ -39,23 +38,32 @@ const COLLAPSE_PROPERTIES = [
   "--playlist-title-size",
   "--playlist-body-drop",
 ];
+/** The header and the column headings are all that read the collapse: set on the scrolling list
+    instead, its values would restyle every row on every frame. */
+function collapseTargets(element: HTMLElement) {
+  return element.querySelectorAll<HTMLElement>(":scope > .libraryHeader, .columnInfo");
+}
+function setCollapse(element: HTMLElement, property: string, value: string) {
+  for (const target of collapseTargets(element)) target.style.setProperty(property, value);
+}
 /** The smallest a long title shrinks to fit before it is cut off after all. */
 const MIN_TITLE_FIT = 0.55;
 
-const easeCollapse = (value: number) => 1 - (1 - value) ** 3 * (1 + 2.55 * value);
+const smoothstep = (value: number) => value * value * (3 - 2 * value);
 const collapseSegment = (progress: number, start: number, end: number) => Math.min(1, Math.max(0, (progress - start) / (end - start)));
 /** How far the header has collapsed at a scroll progress (0 to 1): the title's size and sideways shift, and the buttons' trade. */
 function headerCollapse(rawProgress: number) {
-  const smooth = (value: number) => value * value * (3 - 2 * value);
-  const artworkProgress = easeCollapse(rawProgress);
-  const titleLag = 16 * rawProgress * rawProgress * (1 - rawProgress) * (1 - rawProgress);
-  const titleProgress = easeCollapse(collapseSegment(rawProgress, 0.04, 1));
-  const actionsProgress = easeCollapse(collapseSegment(rawProgress, 0, 0.48));
-  const detailsProgress = smooth(collapseSegment(rawProgress, 0.48, 1));
-  const artworkSize = 145 - 18 * titleProgress - 70 * detailsProgress - 13 * artworkProgress;
+  // One curve moves the artwork, the title's size and its slide together, so the title never
+  // shrinks in place and only then moves; the buttons and details trade on overlapping stretches of it.
+  const progress = collapseSegment(rawProgress, 0, 1);
+  // Eased only at the ends: a steep middle made the title leap when the scroll was quick.
+  const titleProgress = 0.6 * progress + 0.4 * smoothstep(progress);
+  const actionsProgress = smoothstep(collapseSegment(progress, 0.05, 0.6));
+  const detailsProgress = smoothstep(collapseSegment(progress, 0.2, 0.9));
+  const artworkSize = 145 - 101 * titleProgress;
   const titleScale = 1 - 0.375 * titleProgress;
-  const titleShift = 165 - (artworkSize + 14 + 6 * (1 - artworkProgress) + 15 * titleLag);
-  return { artworkProgress, titleProgress, actionsProgress, detailsProgress, artworkSize, titleScale, titleShift };
+  const titleShift = 165 - (artworkSize + 14 + 6 * (1 - titleProgress));
+  return { titleProgress, actionsProgress, detailsProgress, artworkSize, titleScale, titleShift };
 }
 
 type HeaderGeometry = {
@@ -150,10 +158,9 @@ export function TrackCollectionView({
     // The header keeps its expanded footprint in the layout and only its visible
     // box shrinks, so collapsing never moves the content being scrolled.
     const collapseDistance = 280;
-    const rawProgress = Math.min(
-      1,
-      Math.max(0, element.scrollTop / collapseDistance),
-    );
+    // Locked to the scroll, not eased behind it: the column headings and the rows under the
+    // header follow the scroll exactly, and a lagging header drifts apart from them on a quick flick.
+    const rawProgress = Math.min(1, Math.max(0, element.scrollTop / collapseDistance));
     const { titleProgress, actionsProgress, detailsProgress, artworkSize, titleScale, titleShift } = headerCollapse(rawProgress);
     const actionsShift =
       geometry.titleHeight * (1 - titleScale) + 8 * titleProgress + 6 * detailsProgress;
@@ -164,19 +171,18 @@ export function TrackCollectionView({
       - (geometry.extraHeight + geometry.actionsHeight + geometry.detailsHeight + 14) * detailsProgress;
     const currentHeight = Math.max(44, artworkSize, bodyHeight);
 
-    element.style.setProperty("--playlist-artwork-scale", String(artworkSize / 145));
-    element.style.setProperty("--playlist-title-progress", String(titleProgress));
-    element.style.setProperty("--playlist-title-scale", String(titleScale));
-    element.style.setProperty("--playlist-title-shift", `${titleShift}px`);
+    setCollapse(element, "--playlist-artwork-scale", String(artworkSize / 145));
+    setCollapse(element, "--playlist-title-scale", String(titleScale));
+    setCollapse(element, "--playlist-title-shift", `${titleShift}px`);
     // Collapsing, the title row settles centred on the artwork beside it: the title's visual
     // centre (0.58em, as .libraryCompactActions) meets the artwork's middle.
     const bodyDrop = (artworkSize / 2 - geometry.titleSize * titleScale * 0.58) * titleProgress;
-    element.style.setProperty("--playlist-body-drop", `${bodyDrop}px`);
-    element.style.setProperty("--playlist-actions-progress", String(actionsProgress));
-    element.style.setProperty("--playlist-actions-shift", `${actionsShift}px`);
-    element.style.setProperty("--playlist-details-shift", `${detailsShift}px`);
-    element.style.setProperty("--playlist-current-header-height", `${currentHeight}px`);
-    element.style.setProperty(
+    setCollapse(element, "--playlist-body-drop", `${bodyDrop}px`);
+    setCollapse(element, "--playlist-actions-progress", String(actionsProgress));
+    setCollapse(element, "--playlist-actions-shift", `${actionsShift}px`);
+    setCollapse(element, "--playlist-details-shift", `${detailsShift}px`);
+    setCollapse(element, "--playlist-current-header-height", `${currentHeight}px`);
+    setCollapse(element, 
       "--playlist-background-scale",
       String(
         (currentHeight + COLLAPSED_HEADER_INSET) /
@@ -253,19 +259,29 @@ export function TrackCollectionView({
       titleElement.style.fontSize = "";
       const fullSize = parseFloat(getComputedStyle(titleElement).fontSize);
       const natural = titleWidth();
-      const shiftNow = parseFloat(element.style.getPropertyValue("--playlist-title-shift")) || 0;
+      const shiftNow = parseFloat(header.style.getPropertyValue("--playlist-title-shift")) || 0;
       const bodyRight = body.getBoundingClientRect().left + shiftNow + body.clientWidth;
       const search = document.getElementById("searchBar");
       const searchLeft = search && !search.hasAttribute("data-away") ? search.getBoundingClientRect().left : Infinity;
-      const reserve = (compactActions?.offsetWidth ?? 0) + 16 + Math.max(0, bodyRight - searchLeft + 16);
-      let fit = 1;
-      for (let step = 0; natural && step <= 20; step++) {
-        const at = headerCollapse(step / 20);
-        fit = Math.min(fit, (body.clientWidth + at.titleShift - reserve * at.actionsProgress) / (natural * at.titleScale));
+      const searchOverlap = Math.max(0, bodyRight - searchLeft + 16);
+      const titleFit = (reserve: number) => {
+        let fit = 1;
+        for (let step = 0; natural && step <= 20; step++) {
+          const at = headerCollapse(step / 20);
+          fit = Math.min(fit, (body.clientWidth + at.titleShift - reserve * at.actionsProgress) / (natural * at.titleScale));
+        }
+        return fit;
+      };
+      // The compact row's counts give way before the title shrinks: the expanded header still shows them.
+      compactActions?.removeAttribute("data-without-info");
+      let reserve = (compactActions?.offsetWidth ?? 0) + 16 + searchOverlap;
+      if (compactActions && titleFit(reserve) < 1 && compactActions.querySelector(".libraryCompactInfo")) {
+        compactActions.setAttribute("data-without-info", "");
+        reserve = compactActions.offsetWidth + 16 + searchOverlap;
       }
-      fit = Math.max(MIN_TITLE_FIT, fit);
+      const fit = Math.max(MIN_TITLE_FIT, titleFit(reserve));
       if (fit < 1) titleElement.style.fontSize = `${fullSize * fit}px`;
-      element.style.setProperty("--playlist-title-size", `${fullSize * fit}px`);
+      setCollapse(element, "--playlist-title-size", `${fullSize * fit}px`);
       // Contents retain their intrinsic dimensions; transforms never trigger this observer.
       const bodyHeight = body.getBoundingClientRect().height;
       const expandedHeight = Math.max(145, bodyHeight);
@@ -280,11 +296,11 @@ export function TrackCollectionView({
         actions,
         compactActions,
       };
-      element.style.setProperty("--playlist-expanded-header-height", `${expandedHeight}px`);
+      setCollapse(element, "--playlist-expanded-header-height", `${expandedHeight}px`);
       // Untransformed, so the compact buttons can follow the title's end as it shrinks.
-      if (titleText) element.style.setProperty("--playlist-title-text-width", `${titleWidth()}px`);
+      if (titleText) setCollapse(element, "--playlist-title-text-width", `${titleWidth()}px`);
       // The title gives way to the compact row, counts included, once it has room to show.
-      if (compactActions) element.style.setProperty("--playlist-compact-reserve", `${reserve}px`);
+      if (compactActions) setCollapse(element, "--playlist-compact-reserve", `${reserve}px`);
       updateCollapsibleHeader(element);
     };
     const scheduleMeasure = () => {
@@ -315,14 +331,14 @@ export function TrackCollectionView({
       headerGeometryRef.current = null;
       resizeObserver.disconnect();
       window.removeEventListener("resize", scheduleMeasure);
-      for (const property of COLLAPSE_PROPERTIES) element.style.removeProperty(property);
+      for (const target of collapseTargets(element)) for (const property of COLLAPSE_PROPERTIES) target.style.removeProperty(property);
       element.removeAttribute("data-playlist-actions-hidden");
       if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
       settleTimerRef.current = null;
       element.removeAttribute("data-playlist-actions-settled");
       titleElement.style.fontSize = "";
       if (actions) actions.inert = false;
-      if (compactActions) compactActions.inert = false;
+      if (compactActions) { compactActions.inert = false; compactActions.removeAttribute("data-without-info"); }
     };
   }, [collapsibleHeader, updateCollapsibleHeader, title, titleProvider, showPlaybackActions, summary === null]);
 

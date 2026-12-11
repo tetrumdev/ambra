@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import {
   Fragment,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -17,6 +18,8 @@ import { Segmented } from "./settings/SettingsControls";
 import { useAudioSettings } from "../hooks/AudioSettingsContext";
 import { visibleOutputs, type AudioSettings } from "../utils/audioSettings";
 import { acceptsPlaybackShortcut } from "../utils/keyboard";
+import { reducedMotion } from "../utils/reducedMotion";
+import { spring } from "../utils/spring";
 import { getPersistentItem, setPersistentItem } from "../utils/persistentStorage";
 import { matchesShortcut } from "../utils/shortcuts";
 import "./ExtraCtrls.css";
@@ -85,6 +88,8 @@ type ExtraCtrlsProps = {
 };
 
 type VolumePanel = "ambra" | "spotify";
+/** The menu growing or shrinking to the other panel: settles without overshoot, so no gap opens past the content. */
+const PANEL_RESIZE = spring(0.42, 1, "cubic-bezier(0.2, 0.8, 0.2, 1)");
 const volumeMenuTabKey = "ambra.volume-menu-tab.v1";
 
 function VolumeMenu({ anchor, onClose, panel, onPanelChange, spotify, children }: {
@@ -95,15 +100,32 @@ function VolumeMenu({ anchor, onClose, panel, onPanelChange, spotify, children }
   spotify: ReactNode;
   children: ReactNode;
 }) {
+  const stack = useRef<HTMLDivElement>(null);
+  const heightBefore = useRef<number | null>(null);
+  const changePanel = (next: VolumePanel) => {
+    heightBefore.current = stack.current?.offsetHeight ?? null;
+    onPanelChange(next);
+  };
+  // Switching panels eases the menu from the old panel's height to the new one's, rather than jumping.
+  useLayoutEffect(() => {
+    const element = stack.current;
+    const from = heightBefore.current;
+    heightBefore.current = null;
+    if (!element || from === null || reducedMotion()) return;
+    for (const animation of element.getAnimations()) if (animation.id === "panelResize") animation.cancel();
+    const to = element.offsetHeight;
+    if (from !== to) element.animate({ height: [`${from}px`, `${to}px`] },
+      { id: "panelResize", duration: PANEL_RESIZE.duration, easing: PANEL_RESIZE.easing });
+  }, [panel]);
   return (
     <AudioControlsMenu anchor={anchor} onClose={onClose} className="volumeMenu">
       <div className="audioPanelSelector" data-panel={panel}>
-        <Segmented label="Audio device setup" value={panel} onChange={onPanelChange} options={[
+        <Segmented label="Audio device setup" value={panel} onChange={changePanel} options={[
           { value: "ambra", label: "Ambra Devices" },
           { value: "spotify", label: "Spotify Connect" },
         ]} />
       </div>
-      <div className="audioPanelStack">
+      <div ref={stack} className="audioPanelStack">
         <div className="audioPanelContent" inert={panel !== "ambra"}>{children}</div>
         <div className="audioPanelContent audioPanelSpotify" inert={panel !== "spotify"}>{spotify}</div>
       </div>

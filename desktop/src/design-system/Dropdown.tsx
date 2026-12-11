@@ -1,6 +1,7 @@
 import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useEscapeToClose } from "../hooks/useEscapeToClose";
+import { useLens } from "../hooks/useLens";
 import { moveTabFocus } from "../utils/keyboard";
 import { DropdownChevron } from "./DropdownChevron";
 import "./controls.css";
@@ -42,6 +43,8 @@ function DropdownMenu({ menu, trigger, id, label, iconOnly, instant, children }:
   children: ReactNode;
 }) {
   useFadeOutOnUnmount(menu);
+  // The highlight rests on the chosen option and glides to whichever one the pointer or focus is on.
+  const { lens } = useLens('[aria-checked="true"]', ".uiMenuOption", menu);
   useLayoutEffect(() => {
     const button = trigger.current;
     const popup = menu.current;
@@ -60,6 +63,7 @@ function DropdownMenu({ menu, trigger, id, label, iconOnly, instant, children }:
   return (
     <div ref={menu} id={id} popover="manual" className="dropdownMenu uiMenu uiMenuPopup" role="menu" aria-label={label}
       data-icon-only={iconOnly || undefined} data-instant={instant || undefined}>
+      <span ref={lens} className="uiLens" aria-hidden="true" />
       {children}
     </div>
   );

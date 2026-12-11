@@ -8,6 +8,7 @@ import Animated, {
   makeMutable,
   type SharedValue,
   useAnimatedStyle,
+  useDerivedValue,
   useReducedMotion,
   useSharedValue,
   withSpring,
@@ -227,8 +228,10 @@ export function Progress({
     const by = heldBy.get();
     // Covered once the sweep's left edge reaches the start; gone (landed) past the end.
     const showing = by >= 0 && wipes[by].get() > 1 && wipes[by].get() <= 2;
-    return { width: `${showing ? heldFrom.get() * 100 : 0}%` };
+    return { transform: [{ scaleX: showing ? heldFrom.get() : 0 }] };
   });
+  // The bar reaches past the margins while held.
+  const barWidth = useDerivedValue(() => width.get() + 2 * HELD_REACH * pressed.get());
   const timesStyle = useAnimatedStyle(() => ({
     opacity: 0.75 + 0.25 * pressed.value,
     transform: [{ translateY: 4 * pressed.value }],
@@ -248,7 +251,7 @@ export function Progress({
             <Animated.View style={[styles.bar, barStyle]}>
               <Animated.View style={[styles.wipe, heldStyle]} />
               <Animated.View style={[styles.fill, fillStyle]} />
-              {wipes.map((wipe, index) => <Wipe key={index} at={wipe} />)}
+              {wipes.map((wipe, index) => <Wipe key={index} at={wipe} barWidth={barWidth} />)}
             </Animated.View>
           </View>
         </View>
@@ -281,12 +284,16 @@ function landOn(wipe: SharedValue<number>, playhead: number) {
   });
 }
 
-/** One wipe: a bar a full bar long, its right edge at `at`, cut to the bar. */
-function Wipe({ at }: { at: SharedValue<number> }) {
+/**
+ * One wipe: a bar a full bar long, its right edge at `at`, cut to the bar by its clipping. Moved by a
+ * transform, not a left and width: those laid the player out again on every frame of the wipe.
+ */
+function Wipe({ at, barWidth }: { at: SharedValue<number>; barWidth: SharedValue<number> }) {
   const style = useAnimatedStyle(() => {
-    const right = Math.min(1, at.get());
-    const left = Math.max(0, at.get() - 1);
-    return right <= left ? { left: "0%", width: "0%" } : { left: `${left * 100}%`, width: `${(right - left) * 100}%` };
+    const edge = at.get();
+    return edge <= 0 || edge >= 2
+      ? { opacity: 0, transform: [{ translateX: 0 }] }
+      : { opacity: 1, transform: [{ translateX: (edge - 1) * barWidth.get() }] };
   });
   return <Animated.View style={[styles.wipe, style]} />;
 }
@@ -296,7 +303,7 @@ const styles = StyleSheet.create({
   hit: { paddingVertical: 14, marginVertical: -14 },
   barSlot: { height: HELD_HEIGHT, justifyContent: "center" },
   bar: { overflow: "hidden" },
-  wipe: { position: "absolute", top: 0, bottom: 0, left: 0, backgroundColor: colors.text },
+  wipe: { position: "absolute", top: 0, bottom: 0, left: 0, right: 0, transformOrigin: "left", backgroundColor: colors.text },
   fill: { width: "100%", height: "100%", transformOrigin: "left", backgroundColor: colors.text },
   times: {
     flexDirection: "row",

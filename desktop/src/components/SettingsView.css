@@ -34,8 +34,18 @@
     gap: var(--space-1);
 }
 
+.settingsSidebar nav {
+    --lens-color: var(--surface-selection);
+    --lens-radius: var(--radius-sm);
+}
+
 .settingsSidebar nav :is(button, summary) {
     min-height: var(--space-8);
+}
+
+/* The lens behind the current page is its highlight (hooks/useLens.ts). */
+.settingsSidebar .sidebarBtn[aria-current="page"] {
+    background: transparent;
 }
 
 .settingsServerNavigation {
@@ -327,7 +337,7 @@
     padding: 3px;
     border: 1px solid var(--border-control);
     border-radius: var(--radius-pill);
-    background: var(--surface-field);
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 
 .settingsSegmented button {
@@ -348,9 +358,9 @@
     color: var(--ink);
 }
 
+/* The lens behind the choice is its highlight (hooks/useLens.ts). */
 .settingsSegmented button[aria-checked="true"] {
-    background: var(--ink);
-    color: var(--ink-inverse);
+    color: var(--ink);
 }
 
 .settingsSegmented button[aria-checked="true"]:focus-visible {
