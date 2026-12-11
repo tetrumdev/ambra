@@ -167,11 +167,17 @@ ambra set bind lan
 ambra set bind 192.168.1.20:38147
 ambra set name Living Room
 ambra set discovery off
+ambra set precise-lyric-timing on
+ambra lyrics status
 ambra list
 ambra approve 123456
 ambra deny 456789
 ambra revoke Laptop
 ```
+
+Precise lyric timing downloads a roughly 30 MB vocal model on the server. You can also
+control it in Ambra desktop under **Settings → Server → Settings → Lyrics**. Use
+`ambra set precise-lyric-timing off` to disable it.
 
 Binding changes take effect after stopping and starting the server. Opening, closing or
 updating the desktop app does not start or stop the server. An app acting as an audio

@@ -25,30 +25,36 @@ import { coreCommand, coreView, subscribeCore } from "../api/core";
 import { serverConnection } from "../api/serverConnection";
 import { preferredService, setPreferredService, subscribePreferredService, type PreferredService } from "../utils/servicePreference";
 
-/** Which service's copy is shown when several have a song or album in the same quality. */
 /**
  * The server's optional vocal model, which hears where each line's singing ends and lines the
  * lyrics up with the isolated vocals. It downloads once (about 30 MB) and runs on the server.
  */
 function VocalTimingSetting() {
   const [status, setStatus] = useState<VocalTimingStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const downloading = status?.model.state === "downloading";
+  const refreshInterval = status?.model.state === "downloading" || status?.pending ? 2_000 : 10_000;
   useEffect(() => {
+    if (busy) return;
     let cancelled = false;
-    const load = () => vocalTimingStatus().then(
-      value => { if (!cancelled) { setStatus(value); setError(null); } },
-      reason => { if (!cancelled) setError(String(reason instanceof Error ? reason.message : reason)); },
-    );
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      try {
+        const value = await vocalTimingStatus();
+        if (!cancelled) { setStatus(value); setLoadError(null); }
+      } catch (reason) {
+        if (!cancelled) setLoadError(String(reason instanceof Error ? reason.message : reason));
+      } finally {
+        if (!cancelled) timer = setTimeout(load, refreshInterval);
+      }
+    };
     void load();
-    // Download progress and the songs waiting are only shown while there is something to show.
-    const timer = downloading || status?.pending ? setInterval(load, 2000) : undefined;
-    return () => { cancelled = true; clearInterval(timer); };
-  }, [downloading, Boolean(status?.pending)]);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [busy, refreshInterval]);
   const model = status?.model;
   const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
-  const hint = error
+  const hint = updateError ?? loadError
     ?? (model?.state === "downloading" ? `Downloading the vocal model, ${megabytes(model.received)} of ${megabytes(model.total)}`
       : model?.state === "failed" ? model.error
         : model?.state === "ready" && status?.pending ? `Analyzing ${status.pending} ${status.pending === 1 ? "song" : "songs"}`
@@ -58,12 +64,14 @@ function VocalTimingSetting() {
     <Toggle label="Precise lyric timing" checked={Boolean(status?.enabled)} disabled={!status || busy}
       onChange={enabled => {
         setBusy(true);
-        setVocalTiming(enabled).then(setStatus, reason => setError(String(reason instanceof Error ? reason.message : reason)))
+        setUpdateError(null);
+        setVocalTiming(enabled).then(setStatus, reason => setUpdateError(String(reason instanceof Error ? reason.message : reason)))
           .finally(() => setBusy(false));
       }} />
   </SettingRow>;
 }
 
+/** Which service's copy is shown when several have a song or album in the same quality. */
 function PreferredServiceSetting() {
   const service = useSyncExternalStore(subscribePreferredService, preferredService);
   const options: { value: PreferredService; label: string }[] = [
@@ -251,7 +259,6 @@ export function SettingsView({
         <SettingRow label="Auto-sync lyrics" hint={audio.native ? undefined : DESKTOP_ONLY} help="Lines lyrics up with the vocals of the song playing.">
           <Toggle label="Auto-sync lyrics" checked={autoSyncLyrics} disabled={!audio.native} onChange={autoSyncLyrics => onPreferencesChange({ autoSyncLyrics })} />
         </SettingRow>
-        <VocalTimingSetting />
         <SettingRow label="Lyrics offset" help="For a delay in your speakers or headphones, like Bluetooth. A positive offset shows lyrics earlier, on every song.">
           <span className="settingsFieldRow settingsUnitInput">
             <input className="uiField" type="number" aria-label="Lyrics offset (milliseconds)" min={-MAX_LYRICS_OFFSET_MS} max={MAX_LYRICS_OFFSET_MS} step={10} required
@@ -303,6 +310,10 @@ export function SettingsView({
         aria-label="Server settings" hidden={visibleServerTab !== "settings"}>
         <ServiceSettings active={tab === "server" && visibleServerTab === "settings"} onServiceConnected={onServiceConnected} />
         <PreferredServiceSetting />
+        {tab === "server" && visibleServerTab === "settings" && <div className="settingsGroup">
+          <h2 className="uiSectionLabel">Lyrics</h2>
+          <VocalTimingSetting key={serverConnection?.server?.id} />
+        </div>}
       </div>}
     </section>
 

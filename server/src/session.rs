@@ -87,6 +87,7 @@ struct Transport {
     buffering: bool,
     error: Option<String>,
     audio_quality: Value,
+    audio_quality_track_id: Option<String>,
     output: Option<Output>,
     /// Bumped to play the current song again from where `position` says, even if it's loaded.
     generation: u64,
@@ -196,6 +197,16 @@ const FOLLOWER_RETRY: Duration = Duration::from_secs(5);
 const RESUME_IN_PLACE_SECONDS: f64 = 1.0;
 
 impl Transport {
+    fn set_audio_quality(&mut self, track: &Value, quality: Value) -> bool {
+        let track_id = track["globalId"].as_str();
+        if self.audio_quality == quality && self.audio_quality_track_id.as_deref() == track_id {
+            return false;
+        }
+        self.audio_quality = quality;
+        self.audio_quality_track_id = track_id.map(str::to_owned);
+        true
+    }
+
     fn pause_for_connect(&mut self) {
         self.set_position(self.position_now());
         self.playing = false;
@@ -1060,6 +1071,9 @@ async fn view(core: &Core, known_queue: Option<u64>, detail: QueueDetail) -> Ses
         .filter(|patch| Some(patch.base) == known_queue && patch.revision == queue_revision);
     let playback = remote.as_ref().and_then(|remote| remote.playback.as_ref());
     let connected = remote.is_some();
+    let has_current_quality = !connected
+        && transport.loaded.as_ref().is_some_and(|loaded| loaded.generation == transport.generation)
+        && transport.audio_quality_track_id.as_deref() == queue["current"]["globalTrackId"].as_str();
     SessionView {
         instance_id: core.instance_id.clone(),
         settings_profile,
@@ -1071,7 +1085,7 @@ async fn view(core: &Core, known_queue: Option<u64>, detail: QueueDetail) -> Ses
         duration: if connected { playback.map_or(0.0, |p| f64::from(p.duration_ms) / 1000.0) } else { transport.duration },
         buffering: if connected { playback.is_some_and(|p| p.buffering) } else { transport.buffering },
         error: transport.error.clone().or_else(|| remote.as_ref().and_then(|remote| remote.error.clone())),
-        audio_quality: if connected { Value::Null } else { transport.audio_quality.clone() },
+        audio_quality: if has_current_quality { transport.audio_quality.clone() } else { Value::Null },
         output: if connected { None } else { transport.output.clone() },
         output_online: remote.as_ref().map_or(output_online, |remote| remote.output.device_id.is_some()),
         outputs: if connected { Vec::new() } else { transport.outputs() },
@@ -1881,6 +1895,7 @@ async fn step(core: &Core) -> Result<(), String> {
                         transport.generation += 1;
                         transport.loaded = Some(Loaded { endpoint_id: endpoint.clone(), endpoint_instance: endpoint_instance.clone(), device_id: output.device_id.clone(),
                             source: reported, track_source: canonical.clone(), live: true, generation: transport.generation });
+                        transport.set_audio_quality(upcoming, output_audio_quality(core, upcoming, true, status["audioQuality"].clone()));
                         transport.queued_next = None;
                         transport.revoked_preloads.clear();
                         transport.set_position(status["currentTime"].as_f64().unwrap_or(0.0));
@@ -1992,6 +2007,7 @@ async fn step(core: &Core) -> Result<(), String> {
         {
             let mut transport = core.transport();
             transport.loaded = Some(wanted);
+            transport.set_audio_quality(&track, output_audio_quality(core, &track, live, Value::Null));
             transport.orphaned = None;
             transport.queued_next = Some(next.clone());
             transport.revoked_preloads.clear();
@@ -2082,6 +2098,9 @@ async fn step(core: &Core) -> Result<(), String> {
             loaded.source = next.clone().unwrap_or_default();
             loaded.track_source = loaded.source.clone();
         }
+        if let Some(upcoming) = upcoming {
+            transport.set_audio_quality(upcoming, output_audio_quality(core, upcoming, false, status["audioQuality"].clone()));
+        }
         transport.queued_next = None;
         transport.set_position(status["currentTime"].as_f64().unwrap_or(0.0));
         let count = transport.playing && is_audible_report(&status);
@@ -2118,7 +2137,7 @@ async fn step(core: &Core) -> Result<(), String> {
     let buffering = status["buffering"].as_bool().unwrap_or(false);
     let count = {
         let mut transport = core.transport();
-        let before = (transport.buffering, transport.error.clone(), transport.duration, transport.audio_quality.clone());
+        let before = (transport.buffering, transport.error.clone(), transport.duration);
         transport.position = status["currentTime"].as_f64().unwrap_or(transport.position);
         transport.position_at = Some(sampled_at);
         core.positions.send_modify(|count| *count += 1);
@@ -2127,21 +2146,14 @@ async fn step(core: &Core) -> Result<(), String> {
         }
         transport.buffering = transport.playing && (buffering || !engine_playing && !ended);
         transport.error = status["error"].as_str().map(str::to_owned);
-        transport.audio_quality = status["audioQuality"].clone();
-        if track["provider"] == "spotify" {
-            if !transport.audio_quality.is_object() { transport.audio_quality = json!({}); }
-            transport.audio_quality["playbackBackend"] = json!(if live { "soloist" } else { "librespot" });
-            transport.audio_quality["requestedQuality"] = json!(if live { "lossless" } else { "high" });
-            if let Some(manager) = &core.spotify_playback { transport.audio_quality["preferredQuality"] = json!(manager.status().preferred_quality); }
-            if live { transport.audio_quality["sourceFormatVerified"] = json!(false); }
-        }
-        let after = (transport.buffering, transport.error.clone(), transport.duration, transport.audio_quality.clone());
+        let quality_changed = transport.set_audio_quality(&track, output_audio_quality(core, &track, live, status["audioQuality"].clone()));
+        let after = (transport.buffering, transport.error.clone(), transport.duration);
         let generation = transport.generation;
         let count = transport.playing && is_audible_report(&status) && transport.counted.as_ref() != Some(&(canonical_source.clone(), generation));
         if count {
             transport.counted = Some((canonical_source.clone(), generation));
         }
-        if before != after {
+        if before != after || quality_changed {
             drop(transport);
             core.changed();
         }
@@ -2167,6 +2179,17 @@ async fn step(core: &Core) -> Result<(), String> {
         core.changed();
     }
     Ok(())
+}
+
+fn output_audio_quality(core: &Core, track: &Value, live: bool, mut quality: Value) -> Value {
+    if track["provider"] == "spotify" {
+        if !quality.is_object() { quality = json!({}); }
+        quality["playbackBackend"] = json!(if live { "soloist" } else { "librespot" });
+        quality["requestedQuality"] = json!(if live { "lossless" } else { "high" });
+        if let Some(manager) = &core.spotify_playback { quality["preferredQuality"] = json!(manager.status().preferred_quality); }
+        if live { quality["sourceFormatVerified"] = json!(false); }
+    }
+    quality
 }
 
 /// Only an active native output can create a history entry. A warmed URL,
@@ -3985,8 +4008,12 @@ mod driver_tests {
         assert_eq!(h.history().await, history);
         h.post("/api/session/command", json!({ "action": "next" })).await;
         let live = latest_live(&h, None).await;
+        eventually!("lossless reported before capture details", h.core.transport().audio_quality["playbackBackend"] == "soloist");
+        let pending_quality = view(&h.core, None, QueueDetail::Whole).await.audio_quality;
+        assert_eq!(pending_quality["requestedQuality"], "lossless");
+        assert_eq!(pending_quality["sourceFormatVerified"], false);
+        assert!(pending_quality["captureFormat"].is_null());
         h.report(json!({ "currentSource": live, "currentTime": 20.0, "duration": 200.0, "isPlaying": true, "buffering": false, "livePcmV1": true })).await;
-        eventually!("Lossless selected", h.core.transport().audio_quality["requestedQuality"] == "lossless");
         // An output restart is a safe initialization boundary; old outputs need no live support.
         *h.instance.lock().unwrap() = Some("unsupported-output".into());
         h.report(json!({ "currentSource": null, "isPlaying": false, "buffering": false, "livePcmV1": false })).await;
@@ -4038,6 +4065,7 @@ mod driver_tests {
         let generation = h.core.transport().generation;
         h.report(json!({ "currentSource": live, "currentTime": 26.0, "isPlaying": false, "buffering": false, "error": "Capture interrupted" })).await;
         eventually!("High recovery loaded", h.core.transport().loaded.as_ref().is_some_and(|l| !l.live));
+        assert_eq!(view(&h.core, None, QueueDetail::Whole).await.audio_quality["requestedQuality"], "high");
         let canonical = h.core.transport().loaded.as_ref().unwrap().source.clone();
         h.report(json!({ "currentSource": canonical, "currentTime": 27.0, "duration": 200.0, "isPlaying": true, "buffering": false, "ended": false, "error": null })).await;
         eventually!("truthful fallback quality", h.core.transport().audio_quality["requestedQuality"] == "high");

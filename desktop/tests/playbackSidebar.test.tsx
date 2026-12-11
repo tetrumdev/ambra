@@ -79,6 +79,35 @@ function queueSong(track: Track, entryId: number): QueueItem {
   return { track, source: { kind: "library", id: "library", entryId }, shufflePackageId: null };
 }
 
+test("the Quality column uses the active Spotify renderer for the current song", async () => {
+  const { TrackExtraCells } = await import("../src/components/TrackExtraCells");
+  const { NowPlayingProvider } = await import("../src/hooks/useNowPlaying");
+  const { TrackColumnsContext } = await import("../src/hooks/useTrackColumns");
+  const current: Track = { ...song("Current"), globalId: "spotify:current", provider: "spotify", quality: "Ogg Vorbis 160 kbps" };
+  const upcoming: Track = { ...current, globalId: "spotify:upcoming" };
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const noop = () => {};
+  const render = (qualityLabel?: string) => act(async () => root.render(
+    <NowPlayingProvider trackId={current.globalId} qualityLabel={qualityLabel} isPlaying togglePlayback={noop}>
+      <TrackColumnsContext.Provider value={{ extra: ["quality"], setExtra: noop, hidden: [], setHidden: noop, stats: new Map() }}>
+        <TrackExtraCells track={current} />
+        <TrackExtraCells track={upcoming} />
+      </TrackColumnsContext.Provider>
+    </NowPlayingProvider>,
+  ));
+  const qualityCells = () => Array.from(host.querySelectorAll(".qualityColumnCell"), cell => cell.textContent);
+
+  try {
+    await render("Lossless requested");
+    expect(qualityCells()).toEqual(["Lossless requested", "Ogg Vorbis 160"]);
+    await render();
+    expect(qualityCells()).toEqual(["Ogg Vorbis 160", "Ogg Vorbis 160"]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 test("the sidebar edits the live queue, displays lyrics and history, and restores the queue after the player", async () => {
   const current = song("Current");
   const next = [song("First"), song("Second"), song("Third"), song("Fourth")];

@@ -46,6 +46,7 @@ import { useTrackSearch } from "./hooks/useTrackSearch";
 import { useQueue } from "./hooks/useQueue";
 import { useQueueStep } from "./hooks/useQueueStep";
 import { NowPlayingProvider } from "./hooks/useNowPlaying";
+import { soloistPlaybackQualityLabel } from "./utils/audioQuality";
 import { useClientConnection } from "./hooks/ClientConnectionContext";
 import { isTauri } from "@tauri-apps/api/core";
 import {
@@ -1107,6 +1108,7 @@ function App({
     <SongContextMenu.Provider value={preferences.ui.songContextMenu}>
       <NowPlayingProvider
         trackId={player.currentTrack?.globalId}
+        qualityLabel={soloistPlaybackQualityLabel(player.audioQuality)}
         isPlaying={player.isPlaying}
         togglePlayback={togglePlayback}
       >

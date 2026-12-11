@@ -22,6 +22,8 @@ USAGE:
     ambra set bind <address>                      Listen on lan, local, an IP, or IP:port
     ambra set name <name>                         The name clients see
     ambra set discovery on|off                    Whether clients on the network can find it
+    ambra set precise-lyric-timing on|off         Enable or disable server vocal analysis
+    ambra lyrics status                           Vocal model and analysis status
     ambra network status                          Native listeners and network diagnostics
     ambra network identity                        Public cryptographic server identity
     ambra network endpoint <IP:port>|auto         Set a public hint or use signed discovery
@@ -218,6 +220,10 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
             Err(error) => Err(error),
         },
         ["config"] | ["config", "show"] => config_show().await,
+        ["lyrics", "status"] => vocal_timing(None).await,
+        ["set", "precise-lyric-timing", enabled @ ("on" | "off")] => {
+            vocal_timing(Some(*enabled == "on")).await
+        }
         ["set", "bind", address] => config_set(json!({ "bind": address })).await,
         ["set", "name", name @ ..] if !name.is_empty() => {
             config_set(json!({ "name": name.join(" ") })).await
@@ -289,6 +295,19 @@ fn service_name(provider: &str) -> &str {
 
 fn pretty(value: Value) -> Result<String, String> {
     serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
+}
+
+async fn vocal_timing(enabled: Option<bool>) -> Result<String, String> {
+    let path = "/api/vocal-timing";
+    let response = match enabled {
+        Some(enabled) => local("PUT", path, Some(json!({ "enabled": enabled }))).await,
+        None => local("GET", path, None).await,
+    };
+    match response {
+        Ok(status) => pretty(status),
+        Err(error) if error == NOT_RUNNING => crate::api::vocal_timing::offline_config(enabled),
+        Err(error) => Err(error),
+    }
 }
 
 async fn login_spotify() -> Result<String, String> {
@@ -438,6 +457,9 @@ async fn local(method: &str, path: &str, body: Option<Value>) -> Result<Value, S
     let request = match method {
         "POST" => client
             .post(local_url(path))
+            .json(&body.unwrap_or(Value::Null)),
+        "PUT" => client
+            .put(local_url(path))
             .json(&body.unwrap_or(Value::Null)),
         _ => client.get(local_url(path)),
     };
