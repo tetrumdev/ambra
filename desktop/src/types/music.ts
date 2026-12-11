@@ -14,14 +14,14 @@ export type QueueId = number;
 export type QueueSourceEntryId = number;
 export type ShufflePackageId = string;
 
-/** Source audio properties reported by the decoder, before output conversion. */
+/** Playback quality and source properties, available once the decoder reports them. */
 export type AudioQuality = {
-  codec: string;
-  sampleRateHz: number;
-  bitDepth: number | null;
-  channels: number;
-  bitrateKbps: number | null;
-  bitrateIsEstimate: boolean;
+  codec?: string;
+  sampleRateHz?: number;
+  bitDepth?: number | null;
+  channels?: number;
+  bitrateKbps?: number | null;
+  bitrateIsEstimate?: boolean;
   /** The level change volume normalization applies; absent while the song plays unchanged. */
   normalizationGainDb?: number | null;
   captureFormat?: { codec: string; sampleFormat: string; sampleRate: number; channels: number };

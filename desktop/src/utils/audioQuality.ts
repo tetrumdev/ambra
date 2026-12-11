@@ -21,7 +21,7 @@ function qualityFields(track: Track, decoded?: AudioQuality | null) {
     ? decoded.bitDepth
     : Number(reported.match(/([\d.]+)-bit\b/i)?.[1])) : null;
   const sampleRate = decoded
-    ? positive(decoded.sampleRateHz / 1000)
+    ? positive((decoded.sampleRateHz ?? 0) / 1000)
     : positive(Number(reported.match(/([\d.]+)\s*kHz\b/i)?.[1]));
   const channels = decoded ? positive(decoded.channels) : null;
   // Catalog maxima describe available editions, not the audio being decoded.
@@ -37,15 +37,22 @@ function qualityFields(track: Track, decoded?: AudioQuality | null) {
   return { codec, lossless, bitDepth, sampleRate, channels, bitrate, estimated };
 }
 
+export function soloistPlaybackQualityLabel(decoded?: AudioQuality | null) {
+  if (!decoded?.captureFormat && decoded?.playbackBackend !== "soloist") return undefined;
+  return decoded.requestedQuality === "lossless" ? "Lossless requested" : "Soloist capture";
+}
+
 export function formatAudioQuality(track: Track, decoded?: AudioQuality | null) {
-  if (decoded?.captureFormat) {
-    const capture = decoded.captureFormat;
-    const bitDepth = positive(Number(capture.sampleFormat.match(/\d+/)?.[0]));
+  const soloistLabel = soloistPlaybackQualityLabel(decoded);
+  if (soloistLabel) {
+    const capture = decoded?.captureFormat;
+    const bitDepth = positive(Number(capture?.sampleFormat.match(/\d+/)?.[0]));
     return {
-      name: decoded.requestedQuality === "lossless" ? "Lossless requested" : "Soloist capture",
-      details: ["PCM", bitDepth ? `${bitDepth}-bit` : null, `${capture.sampleRate / 1000} kHz`,
-        capture.channels === 1 ? "Mono" : capture.channels === 2 ? "Stereo" : `${capture.channels} channels`].filter(Boolean).join(" · "),
-      description: `Requested Spotify quality: ${decoded.requestedQuality ?? "unknown"}. Original Spotify codec and bit depth are unverified. These details describe captured PCM before Ambra output conversion and DSP.`,
+      name: soloistLabel,
+      details: capture ? ["PCM", bitDepth ? `${bitDepth}-bit` : null, `${capture.sampleRate / 1000} kHz`,
+        capture.channels === 1 ? "Mono" : capture.channels === 2 ? "Stereo" : `${capture.channels} channels`].filter(Boolean).join(" · ") : "",
+      description: "Original Spotify codec and bit depth are unverified." +
+        (capture ? " These details describe captured PCM before Ambra output conversion and DSP." : ""),
     };
   }
   const { codec, lossless, bitDepth, sampleRate, channels } = qualityFields(track, decoded);
@@ -85,8 +92,9 @@ const tierLabels: Record<QualityTier, string> = {
 export function signalPathQuality(track: Track, decoded?: AudioQuality | null) {
   const quality = formatAudioQuality(track, decoded);
   const { lossless, bitrate, estimated } = qualityFields(track, decoded);
-  const capture = decoded?.captureFormat != null;
-  const tier: QualityTier = capture ? "lossy"
+  const capture = soloistPlaybackQualityLabel(decoded) != null;
+  // A Soloist request leaves the original Spotify format unverified.
+  const tier: QualityTier = capture ? "unknown"
     : quality.name === "Quality unavailable" ? "unknown"
     : !lossless ? "lossy"
     : decoded?.bitPerfect ? "bitPerfect"
@@ -96,8 +104,8 @@ export function signalPathQuality(track: Track, decoded?: AudioQuality | null) {
     { label: "Service", value: musicProviderName(track.provider) },
     { label: "Format", value: quality.details || "Unknown" },
   ];
-  if (bitrate != null) rows.push({ label: "Bitrate", value: `${estimated ? "~" : ""}${Math.round(bitrate).toLocaleString()} kbps` });
-  if (decoded) {
+  if (bitrate != null) rows.push({ label: capture ? "Capture bitrate" : "Bitrate", value: `${estimated ? "~" : ""}${Math.round(bitrate).toLocaleString()} kbps` });
+  if (decoded && (!capture || decoded.captureFormat)) {
     rows.push({
       label: "Volume leveling",
       value: gain == null || !Number.isFinite(gain) ? "Off"
@@ -110,7 +118,7 @@ export function signalPathQuality(track: Track, decoded?: AudioQuality | null) {
   }
   return {
     tier,
-    label: tier === "lossless" ? quality.name : tierLabels[tier],
+    label: capture || tier === "lossless" ? quality.name : tierLabels[tier],
     /** The source's own class, which stays visible when the output is bit-perfect. */
     name: quality.name,
     rows,

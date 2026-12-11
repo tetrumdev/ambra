@@ -1,5 +1,6 @@
 import type { Track } from "../types/music";
 import { useTrackColumns } from "../hooks/useTrackColumns";
+import { useNowPlaying } from "../hooks/useNowPlaying";
 import { compactAudioQuality } from "../utils/audioQuality";
 import { orderedOptionalColumns, type OptionalColumnKey } from "../utils/trackColumnWidths";
 
@@ -16,9 +17,9 @@ function formatLastPlayed(time: number) {
 }
 
 /** The text a song shows in an optional column, or null when it has nothing to show. */
-function cellText(key: OptionalColumnKey, track: Track, stats: ReturnType<typeof useTrackColumns>["stats"]) {
+function cellText(key: OptionalColumnKey, track: Track, stats: ReturnType<typeof useTrackColumns>["stats"], qualityLabel?: string) {
   switch (key) {
-    case "quality": return compactAudioQuality(track);
+    case "quality": return qualityLabel ?? compactAudioQuality(track);
     case "year": return track.releaseDate?.slice(0, 4) || null;
     case "genre": return track.genres[0] ?? null;
     case "plays": return String(stats.get(track.globalId)?.plays ?? 0);
@@ -32,8 +33,10 @@ function cellText(key: OptionalColumnKey, track: Track, stats: ReturnType<typeof
 /** A song's cells for the optional columns, between its album and its duration. */
 export function TrackExtraCells({ track }: { track: Track }) {
   const { extra, stats, excluded = [] } = useTrackColumns();
+  const nowPlaying = useNowPlaying();
+  const qualityLabel = nowPlaying.trackId === track.globalId ? nowPlaying.qualityLabel : undefined;
   return orderedOptionalColumns(extra).filter(column => !excluded.includes(column.key)).map(column => {
-    const text = cellText(column.key, track, stats);
+    const text = cellText(column.key, track, stats, qualityLabel);
     return <span key={column.key} className={`extraCell ${column.className}Cell trackDescriptor`} title={text ?? undefined}>
       {text ?? <span className="extraCellEmpty" aria-label="None">–</span>}
     </span>;

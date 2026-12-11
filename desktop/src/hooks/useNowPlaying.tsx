@@ -3,6 +3,7 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 type NowPlaying = {
   /** The song the player has loaded, playing or paused. */
   trackId: string | undefined;
+  qualityLabel?: string;
   isPlaying: boolean;
   togglePlayback: () => void;
 };
@@ -10,8 +11,8 @@ type NowPlaying = {
 const NowPlayingContext = createContext<NowPlaying>({ trackId: undefined, isPlaying: false, togglePlayback: () => {} });
 
 /** Lets every song list mark the song that is playing, and pause or resume it in place. */
-export function NowPlayingProvider({ trackId, isPlaying, togglePlayback, children }: NowPlaying & { children: ReactNode }) {
-  const value = useMemo(() => ({ trackId, isPlaying, togglePlayback }), [trackId, isPlaying, togglePlayback]);
+export function NowPlayingProvider({ trackId, qualityLabel, isPlaying, togglePlayback, children }: NowPlaying & { children: ReactNode }) {
+  const value = useMemo(() => ({ trackId, qualityLabel, isPlaying, togglePlayback }), [trackId, qualityLabel, isPlaying, togglePlayback]);
   return <NowPlayingContext.Provider value={value}>{children}</NowPlayingContext.Provider>;
 }
 

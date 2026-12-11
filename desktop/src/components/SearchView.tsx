@@ -202,6 +202,7 @@ function SearchResult({
   const available = isTrackAvailable(track, connected);
   const nowPlaying = useNowPlaying();
   const state = nowPlayingState(nowPlaying, track.globalId);
+  const quality = (state && nowPlaying.qualityLabel) ?? track.quality;
   function playSong(allowPause: boolean) {
     if (!state) playTrack(track.globalId);
     else if (state === "paused" || allowPause) nowPlaying.togglePlayback();
@@ -252,7 +253,7 @@ function SearchResult({
         <div className="searchResultMeta">
           <span className="searchResultQuality">
             <ProviderIcon provider={track.provider} />
-            {track.quality ? ` · ${track.quality}` : ""}
+            {quality ? ` · ${quality}` : ""}
           </span>
           <span className="searchResultDuration">
             {formatTime(track.durationSeconds)}

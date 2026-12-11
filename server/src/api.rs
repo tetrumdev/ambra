@@ -4,7 +4,7 @@ mod downloads;
 mod playlists;
 mod provider_recommendations;
 mod qobuz_hls;
-mod vocal_timing;
+pub(crate) mod vocal_timing;
 
 use crate::library_sync::{Change, Events, Journal};
 use crate::loudness::Loudness;
@@ -270,7 +270,7 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
     let access = crate::access::AccessPolicy::from_env(network.clone());
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::list(access.origin_values()))
-        .allow_methods([Method::GET, Method::HEAD, Method::POST])
+        .allow_methods([Method::GET, Method::HEAD, Method::POST, Method::PUT])
         .allow_headers([RANGE, CONTENT_TYPE, AUTHORIZATION])
         .expose_headers([CONTENT_LENGTH, CONTENT_RANGE, ACCEPT_RANGES, CONTENT_TYPE])
         .allow_private_network(true);
