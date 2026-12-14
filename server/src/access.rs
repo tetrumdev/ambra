@@ -9,7 +9,8 @@
 //!   loopback address and names a loopback host, so a DNS-rebinding page that reaches the
 //!   port under its own host name is not mistaken for the local app;
 //! * any other device must be paired and send its token, as `Authorization: Bearer …` or,
-//!   for media elements that can't set headers, an `access_token` query parameter.
+//!   for media elements that can't set headers, an `access_token` query parameter. Paired
+//!   devices on the encrypted transport may also administer the server, except stopping it.
 //!   Unpaired devices may only ask what the server is and ask to pair.
 
 use std::{env, net::SocketAddr, sync::Arc};
@@ -31,8 +32,10 @@ const APP_ORIGINS: &[&str] = &[
     "http://localhost:1420",
     "http://127.0.0.1:1420",
 ];
-/// Pairing approval and server settings, for the server machine only.
+/// Pairing approval and server settings: the server machine, and paired devices over the
+/// encrypted transport (never plain-HTTP LAN clients, whose token anyone on the network can read).
 pub const LOCAL_ONLY_PREFIX: &str = "/api/local/";
+const STOP_PATH: &str = "/api/local/stop";
 const PUBLIC_PATHS: &[&str] = &["/api/health", "/api/server/info", "/api/pair/request", crate::remote::PATH];
 pub const TOKEN_PARAMETER: &str = "access_token";
 
@@ -132,7 +135,7 @@ fn public_path(path: &str) -> bool {
         .any(|public| path == *public || path.strip_prefix(public).is_some_and(|rest| rest.starts_with('/')))
 }
 
-/// Paired apps may sign in, but server configuration and provider sign-out remain local administration.
+/// Sign-in is open to paired apps on any transport; other provider administration is admin-only.
 fn browser_sign_in_path(path: &str) -> bool {
     matches!(path.strip_prefix("/api/auth/").and_then(|path| path.split_once('/')),
         Some(("tidal" | "qobuz" | "spotify", "start" | "complete" | "cancel")))
@@ -187,12 +190,10 @@ pub async fn enforce(State(policy): State<AccessPolicy>, mut request: Request, n
     let local = remote_peer.is_none() && peer_is_loopback && headers.get(HOST).is_none_or(|host| loopback_host(host.as_bytes()));
     let path = request.uri().path().to_owned();
 
-    if path.starts_with(LOCAL_ONLY_PREFIX) || (path.starts_with("/api/auth/") && path != "/api/auth/status" && !browser_sign_in_path(&path)) {
-        return if local {
-            next.run(request).await
-        } else {
-            (StatusCode::FORBIDDEN, "Only the server machine can change pairing and settings").into_response()
-        };
+    let admin = path.starts_with(LOCAL_ONLY_PREFIX) || (path.starts_with("/api/auth/") && path != "/api/auth/status" && !browser_sign_in_path(&path));
+    // Stopping leaves no way back in from another device, so only the server machine may.
+    if admin && !local && (path == STOP_PATH || remote_peer.is_none()) {
+        return (StatusCode::FORBIDDEN, "Only the server machine can do this").into_response();
     }
     // Preflights carry no credentials; CORS answers them, and the real request is checked.
     if local { request.extensions_mut().insert(Caller { client_id: None }); }
@@ -361,6 +362,7 @@ mod tests {
             id: "device".into(), name: "Device".into(), token_sha256: crate::server_config::token_hash("valid"), paired_at_ms: 0, public_key: Some(device_key),
         });
         let app = Router::new().route("/api/local/config", get(|| async { "admin" }))
+            .route("/api/local/stop", get(|| async { "stop" }))
             .route("/api/music", get(|| async { "audio" }))
             .route("/api/auth/tidal/start", axum::routing::post(|| async { "provider admin" }))
             .route("/api/auth/tidal/disconnect", axum::routing::post(|| async { "provider sign-out" }))
@@ -374,8 +376,10 @@ mod tests {
         };
         assert_eq!(app.clone().oneshot(request("/api/auth/tidal/start", Some(device_key), "valid")).await.unwrap().status(), StatusCode::OK);
         assert_eq!(app.clone().oneshot(request("/api/auth/tidal/start", Some(device_key), "wrong")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(app.clone().oneshot(request("/api/auth/tidal/disconnect", Some(device_key), "valid")).await.unwrap().status(), StatusCode::FORBIDDEN);
-        assert_eq!(app.clone().oneshot(request("/api/local/config", Some(device_key), "valid")).await.unwrap().status(), StatusCode::FORBIDDEN);
+        assert_eq!(app.clone().oneshot(request("/api/auth/tidal/disconnect", Some(device_key), "valid")).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(app.clone().oneshot(request("/api/local/config", Some(device_key), "valid")).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(app.clone().oneshot(request("/api/local/config", Some(device_key), "wrong")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(app.clone().oneshot(request("/api/local/stop", Some(device_key), "valid")).await.unwrap().status(), StatusCode::FORBIDDEN);
         assert_eq!(app.clone().oneshot(request("/api/music", Some(device_key), "valid")).await.unwrap().status(), StatusCode::OK);
         assert_eq!(app.clone().oneshot(request("/api/music", Some(device_key), "wrong")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         let stranger = ambra_net::Identity::generate().unwrap().public_key();

@@ -432,6 +432,10 @@ export function loadTheme(): Theme {
   return loadLocalPreferences(false).ui.theme;
 }
 
+export function loadReduceMotion(): boolean {
+  return loadLocalPreferences(false).ui.reduceMotion;
+}
+
 /**
  * Where this device left off, kept on it alone: another device opening the same server starts
  * where it left off, not here. Settings and playback remain owned by this device.

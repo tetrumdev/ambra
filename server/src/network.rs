@@ -202,7 +202,7 @@ pub fn public_router<S: Clone + Send + Sync + 'static>(network: SharedNetwork) -
         .with_state(network)
 }
 
-/// Routes only the server machine may call (see `access::LOCAL_ONLY_PREFIX`).
+/// Administration routes (see `access::LOCAL_ONLY_PREFIX` for who may call them).
 pub fn local_router<S: Clone + Send + Sync + 'static>(network: SharedNetwork) -> Router<S> {
     Router::new()
         .route("/api/local/network", get(network_status))

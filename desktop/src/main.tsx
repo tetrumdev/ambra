@@ -20,7 +20,8 @@ import { mark, perfEnabled, setProcessOffset, startPerfTracing } from "./utils/p
 import { desktopPlatform, installWindowDragRegions } from "./utils/windowChrome";
 import { startDownloads } from "./utils/offlineDownloads";
 import { detectGraphicsTier, followWindowFocus } from "./utils/graphicsTier";
-import { loadTheme } from "./utils/preferences";
+import { loadReduceMotion, loadTheme } from "./utils/preferences";
+import { setReducedMotion } from "./utils/reducedMotion";
 import "./lowGraphics.css";
 import "./expressiveMotion.css";
 import "./design-system/light-theme.css";
@@ -36,6 +37,8 @@ if (perfEnabled()) {
 
 document.documentElement.dataset.platform = desktopPlatform();
 document.documentElement.dataset.theme = loadTheme();
+// Before the first render, so the startup splash already follows it.
+setReducedMotion(loadReduceMotion());
 // WebKit stops backdrop blur in a background window, leaving glass see-through; CSS firms it up meanwhile.
 const syncWindowFocus = () => document.documentElement.toggleAttribute("data-window-inactive", !document.hasFocus());
 window.addEventListener("focus", syncWindowFocus);

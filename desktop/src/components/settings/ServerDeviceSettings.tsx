@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { localServerAction, type LocalServerAction } from "../../api/localServer";
+import { localServerAction, type LocalServerAction, type ServerAdmin } from "../../api/localServer";
 import { ServerActionDialog } from "./ServerActionDialog";
 import { SettingRow } from "./SettingsControls";
 
@@ -8,8 +8,9 @@ type Request = { code: string; clientName: string; address: string };
 type Device = { id: string; name: string; pairedAtMs: number };
 type Pairing = { pending: Request[]; paired: Device[] };
 
-export function ServerDeviceSettings({ active, disabled, pairedClients, onChanged }: {
+export function ServerDeviceSettings({ active, disabled, pairedClients, onChanged, admin = localServerAction }: {
   active: boolean;
+  admin?: ServerAdmin;
   disabled: boolean;
   pairedClients: number;
   onChanged: () => void;
@@ -29,7 +30,7 @@ export function ServerDeviceSettings({ active, disabled, pairedClients, onChange
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       try {
-        const value = await localServerAction<Pairing>({ type: "pairing" });
+        const value = await admin<Pairing>({ type: "pairing" });
         if (!disposed) { setPairing(value); setPollError(""); }
       } catch (reason) {
         if (!disposed) setPollError(String(reason));
@@ -39,15 +40,15 @@ export function ServerDeviceSettings({ active, disabled, pairedClients, onChange
     };
     void refresh();
     return () => { disposed = true; clearTimeout(timer); };
-  }, [active, open, busy]);
+  }, [active, open, busy, admin]);
   const act = async (action: LocalServerAction, feedback: string) => {
     if (busy || disabled) return;
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      await localServerAction(action);
-      setPairing(await localServerAction<Pairing>({ type: "pairing" }));
+      await admin(action);
+      setPairing(await admin<Pairing>({ type: "pairing" }));
       setMessage(feedback);
       onChanged();
     } catch (reason) { setError(String(reason)); }
@@ -57,7 +58,7 @@ export function ServerDeviceSettings({ active, disabled, pairedClients, onChange
     setBusy(true);
     setError("");
     setCopied(false);
-    try { setLink(await localServerAction<PairingLink>({ type: "pairing-link" })); }
+    try { setLink(await admin<PairingLink>({ type: "pairing-link" })); }
     catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };

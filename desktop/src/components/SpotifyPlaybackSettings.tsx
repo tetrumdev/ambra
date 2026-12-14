@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { localServerAction, type LocalServerAction } from "../api/localServer";
+import { localServerAction, type LocalServerAction, type ServerAdmin } from "../api/localServer";
 import { spotifyPlaybackStatus, type SoloistStatus } from "../api/spotifyPlayback";
 import { ServerActionDialog, type ServerConfirmation } from "./settings/ServerActionDialog";
 import { SettingRow } from "./settings/SettingsControls";
@@ -11,10 +11,12 @@ const playbackStates: Record<SoloistStatus["state"], string> = {
   expired: "The Soloist build has expired", error: "Soloist needs attention",
 };
 
-export function SpotifyPlaybackSettings({ active, connected, local = false, spotifyConnected = false, windows = false }: {
+export function SpotifyPlaybackSettings({ active, connected, local = false, admin, spotifyConnected = false, windows = false }: {
   active: boolean;
   connected: boolean;
   local?: boolean;
+  /** Shows the server's lossless and Connect controls; `local` uses the server on this computer. */
+  admin?: ServerAdmin;
   spotifyConnected?: boolean;
   windows?: boolean;
 }) {
@@ -28,20 +30,21 @@ export function SpotifyPlaybackSettings({ active, connected, local = false, spot
   const [consent, setConsent] = useState(false);
   const [clientId, setClientId] = useState("");
   const [pairing, setPairing] = useState(false);
+  const control = admin ?? (local ? localServerAction : undefined);
   useEffect(() => {
     if (!active || !connected) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       try {
-        const value = await (local ? localServerAction<SoloistStatus>({ type: "spotify-status" }) : spotifyPlaybackStatus());
+        const value = await (control ? control<SoloistStatus>({ type: "spotify-status" }) : spotifyPlaybackStatus());
         if (!disposed) { setStatus(value); setStatusError(""); }
       } catch (reason) { if (!disposed) setStatusError(String(reason)); }
       finally { if (!disposed) timer = setTimeout(refresh, 3000); }
     };
     void refresh();
     return () => { disposed = true; clearTimeout(timer); };
-  }, [active, connected, local]);
+  }, [active, connected, control]);
   if (!connected) return null;
   const work = async (progress: string, action: () => Promise<void>) => {
     if (busy) return;
@@ -53,18 +56,18 @@ export function SpotifyPlaybackSettings({ active, connected, local = false, spot
     finally { setBusy(""); }
   };
   const run = (action: LocalServerAction, progress: string, done: string) => void work(progress, async () => {
-    setStatus(await localServerAction<SoloistStatus>(action));
+    setStatus(await control!<SoloistStatus>(action));
     setPairing(action.type === "soloist-pair");
     setMessage(done);
   });
   const setup = () => void work("Preparing Soloist. Installation may take a few minutes…", async () => {
-    const result = await localServerAction<SoloistStatus>({ type: "soloist-setup", apiKey: apiKey.trim() || undefined });
+    const result = await control!<SoloistStatus>({ type: "soloist-setup", apiKey: apiKey.trim() || undefined });
     setStatus(result);
     setApiKey("");
     if (!result.losslessEnabled || !result.downloadConsent) throw new Error("Lossless playback was disabled during setup. Try setup again to enable it.");
     if (!result.build || result.state === "expired") throw new Error(result.error?.message ?? "Soloist installation did not finish. Check for updates or try setup again.");
     if (!(result.paired && result.accountMatches)) {
-      setStatus(await localServerAction<SoloistStatus>({ type: "soloist-pair" }));
+      setStatus(await control!<SoloistStatus>({ type: "soloist-pair" }));
       setPairing(true);
     } else setMessage("Soloist is installed and paired.");
   });
@@ -75,16 +78,16 @@ export function SpotifyPlaybackSettings({ active, connected, local = false, spot
     <h2 className="uiSectionLabel">Spotify playback{local ? " · this computer" : ""}</h2>
     {status && <SettingRow label={quality}
       hint={[playbackStates[status.state], renderer && `Current renderer: ${renderer}`].filter(Boolean).join(" · ")}>
-      {local && status.losslessEnabled && <button type="button" className="uiButton" disabled={Boolean(busy)}
+      {control && status.losslessEnabled && <button type="button" className="uiButton" disabled={Boolean(busy)}
         onClick={() => run({ type: "soloist-check" }, "Checking for updates…", "Soloist update check requested.")}>Check for updates</button>}
     </SettingRow>}
     {!status && !statusError && <p className="settingsMuted" role="status">Reading playback status…</p>}
     {statusError && <p className="settingsError" role="alert">{statusError}</p>}
-    {local && <>
+    {control && <>
       <details className="serverSettingsDisclosure">
         <summary>Lossless playback</summary>
         <p className="settingsMuted">{spotifyConnected ? "Soloist runs on this server and pairs with the Spotify account connected to Ambra."
-          : "Sign in to Spotify on this computer’s server before setting up lossless playback."}</p>
+          : `Sign in to Spotify on ${local ? "this computer’s" : "this"} server before setting up lossless playback.`}</p>
         {status?.error && <p className="settingsError" role="alert">{status.error.message}</p>}
         {status && <>
           <form onSubmit={event => { event.preventDefault(); setup(); }}>
@@ -129,7 +132,7 @@ export function SpotifyPlaybackSettings({ active, connected, local = false, spot
               title: "Set up the Windows audio driver?",
               description: "Ambra uses the signed VB-CABLE driver for lossless Spotify capture. Setup configures the virtual cable for 44,100 Hz stereo and disables Listen monitoring. Windows may request administrator approval and a restart.",
               confirm: "Set up driver", run: () => void work("Configuring the Windows audio driver…", async () => {
-                const response = await localServerAction<{ message: string }>({ type: "soloist-driver" });
+                const response = await control!<{ message: string }>({ type: "soloist-driver" });
                 setMessage(response.message);
               }),
             })}>Set up driver</button>
@@ -141,7 +144,7 @@ export function SpotifyPlaybackSettings({ active, connected, local = false, spot
         <form onSubmit={event => {
           event.preventDefault();
           void work("Finish Spotify authorization in your browser…", async () => {
-            await localServerAction({ type: "spotify-connect", clientId: clientId.trim() });
+            await control!({ type: "spotify-connect", clientId: clientId.trim() });
             setClientId("");
             setMessage("Spotify Connect authorization saved.");
           });
