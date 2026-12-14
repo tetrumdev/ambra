@@ -48,6 +48,7 @@ import {
 } from "./client";
 import { phoneEndpointInfo } from "./phoneEndpoint";
 import { Controls, PlayPauseButton } from "./Controls";
+import { usePlaybackNotice } from "../../desktop/src/hooks/useSustained";
 import { StatusDot } from "./StatusDot";
 import { AlbumCover } from "./AlbumCover";
 import { Artwork } from "./Artwork";
@@ -1329,7 +1330,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   // The connection's state is the corner dot's (StatusDot); this is playback's own.
   // The server waiting for this very phone to reconnect reads as nonsense here: the phone plays on.
   const self = !!view?.output && view.output.endpointId === phoneEndpointInfo()?.id;
-  const shownError = error ?? (self && view?.error?.startsWith("Waiting for") ? "Reconnecting to the server…" : view?.error);
+  const shownError = usePlaybackNotice(error ?? (self && view?.error?.startsWith("Waiting for") ? "Reconnecting to the server…" : view?.error));
   const outputs = playingOutputs(view);
   const outputName = spotify?.deviceName ?? (outputs.length > 1 ? `${outputs[0].deviceName} + ${outputs.length - 1}` : view?.output?.deviceName);
   const shownArtist = (!expanded && shownError) || (shownTrack?.artist ?? (expanded

@@ -25,7 +25,7 @@ const job = (overrides: Partial<DownloadJob> = {}): DownloadJob => ({
 beforeAll(() => {
   Object.assign(globalThis, {
     window: dom, document: dom.document, navigator: dom.navigator,
-    HTMLElement: dom.HTMLElement, Node: dom.Node, getComputedStyle: dom.getComputedStyle.bind(dom),
+    HTMLElement: dom.HTMLElement, Node: dom.Node, ResizeObserver: dom.ResizeObserver, getComputedStyle: dom.getComputedStyle.bind(dom),
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   setReducedMotion(true);
@@ -224,8 +224,8 @@ test("queue icon keeps its size regardless of player stylesheet load order", () 
   try {
     for (const css of [controls + player, player + controls]) {
       style.textContent = css;
-      expect(dom.getComputedStyle(container.querySelector("img")!).width).toBe("20px");
-      expect(dom.getComputedStyle(container.querySelector("img")!).height).toBe("auto");
+      expect(dom.getComputedStyle(container.querySelector("img")!).width).toBe("32px");
+      expect(dom.getComputedStyle(container.querySelector("img")!).height).toBe("32px");
       expect(dom.getComputedStyle(container.querySelector("button")!).width).toBe("35px");
     }
   } finally { container.remove(); style.remove(); }

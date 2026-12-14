@@ -8,6 +8,7 @@ import { parsePlaylistSnapshot, PLAYLIST_STORAGE_KEY } from "../src/utils/playli
 import { queueSnapshot } from "../src/utils/queueStorage";
 
 const dom = new Window({ url: "http://localhost/" });
+let scannedSongs: Track[] = [];
 let fullscreen = false;
 let resized: (() => Promise<void>) | undefined;
 const tauri = await import("@tauri-apps/api/core");
@@ -16,7 +17,7 @@ mock.module("@tauri-apps/api/core", () => ({
   isTauri: () => true,
   convertFileSrc: (path: string) => `asset://localhost${path}`,
   invoke: async (name: string) => {
-    if (name === "load_cached_music" || name === "scan_music") return [];
+    if (name === "load_cached_music" || name === "scan_music") return scannedSongs;
     if (name === "native_audio_status") {
       return { currentSource: null, currentTime: 0, duration: 0, isPlaying: false, buffering: false, ended: false, error: null, audioQuality: null };
     }
@@ -62,6 +63,7 @@ beforeAll(() => {
     Element: dom.Element, HTMLElement: dom.HTMLElement, HTMLButtonElement: dom.HTMLButtonElement, Image: dom.Image,
     ResizeObserver: dom.ResizeObserver, MutationObserver: dom.MutationObserver, CustomEvent: dom.CustomEvent,
     requestAnimationFrame: dom.requestAnimationFrame.bind(dom), cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+    SVGElement: dom.SVGElement, HTMLImageElement: dom.HTMLImageElement, matchMedia: dom.matchMedia.bind(dom),
     CSS: dom.CSS, getComputedStyle: dom.getComputedStyle.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
   });
 });
@@ -130,7 +132,7 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
   const pane = () => viewport.querySelector("#playbackSidebar");
   const click = async (selector: string) => {
     const button = viewport.querySelector<HTMLButtonElement>(selector);
-    expect(button).not.toBeNull();
+    expect(button, selector).not.toBeNull();
     await act(async () => button!.click());
   };
   const press = (key: string, code = key) => act(async () => {
@@ -159,7 +161,8 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     expect(upcoming()).toEqual(["Play First", "Play Second", "Play Third", "Play Fourth"]);
     expect(pane()?.querySelector('[aria-current="true"] .trackPlayButton')).not.toBeNull();
 
-    await click('[aria-label="Upcoming songs"] .trackTitleText.entityLink');
+    await click('[aria-label="Actions for First"].trackCollectionMenuTrigger');
+    await menuAction("Go to Album");
     expect(viewport.querySelector(".albumView h1")?.textContent).toBe("Album");
     expect(menu()).toBeNull();
     await click('.pageHistoryControls [aria-label="Back"]');
@@ -184,6 +187,7 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     document.elementFromPoint = () => dragTo;
     scroll.getBoundingClientRect = () => new dom.DOMRect(20, 0, 280, 450);
     dragFrom.parentElement!.getBoundingClientRect = () => new dom.DOMRect(20, 130, 280, 150);
+    dragFrom.getBoundingClientRect = () => new dom.DOMRect(20, 230, 280, 50);
     dragTo.getBoundingClientRect = () => new dom.DOMRect(20, 180, 280, 50);
     const pointer = (type: string, y: number) => new dom.PointerEvent(type, {
       bubbles: true, cancelable: true, isPrimary: true, pointerType: "mouse", pointerId: 1, clientX: 250, clientY: y,
@@ -213,9 +217,9 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     expect(savedQueue().current.globalTrackId).toBe(next[1].globalId);
     expect(upcoming()).toEqual(["Play Fourth"]);
 
-    await click('.playbackSidebarTabs button:nth-child(2)');
+    await click('[role="tab"][aria-label="Lyrics"]');
     expect(pane()?.querySelector("button.lyricLine")?.textContent).toBe("An actual line");
-    await click('.playbackSidebarTabs button:nth-child(1)');
+    await click('[role="tab"][aria-label="Queue"]');
     await click(".playbackSidebarHistoryToggle");
     expect(trackPlays("Played songs")).toEqual(expect.arrayContaining(["Play Older", "Play Latest"]));
     const latestRow = '[aria-label="Played songs"] .libraryItem:has([aria-label="Play Latest"])';
@@ -244,13 +248,16 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     await click('[aria-label="Close player"]');
     expect(viewport.querySelector(".pageHistoryControls")).not.toBeNull();
     expect(viewport.querySelector("main.appScreen")).toBe(main);
-    expect(pane()?.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Queue");
+    expect(pane()?.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute("aria-label")).toBe("Queue");
     await click('[aria-label="Close playback sidebar"]');
     expect(pane()).toBeNull();
     await press("q", "KeyQ");
-    expect(pane()?.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Queue");
+    expect(pane()?.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute("aria-label")).toBe("Queue");
     await click(".playbackSidebarHistoryToggle");
     await click(`${latestRow} .coverImgContainer`);
+    expect(menu()?.textContent).toContain("Standalone Play");
+    await click("#trackMenuBackdrop");
+    await click(`${latestRow} .trackPlayButton`);
     expect(savedQueue().current.globalTrackId).toBe(recent[1].globalId);
 
     await click("#albumName button");
@@ -560,6 +567,10 @@ test("Combined song menus open from the dots without starting playback", async (
     expect(menu()).toBeNull();
     expect(loadPreferences().playback.trackId).toBe(second.globalId);
 
+    // Changing playback doesn't clear the playlist selection. Return to single-song actions.
+    await mouse(row(second), "contextmenu", 0, 2);
+    await selectAction("Deselect All");
+    expect(row(second).dataset.selected).toBeUndefined();
     const firstTrigger = find(".trackCollectionMenuTrigger", row(first));
     await mouse(firstTrigger, "click", 1);
     expect(labels()).toContain("Play from Here");
@@ -597,6 +608,37 @@ test("Combined song menus open from the dots without starting playback", async (
   }
 });
 
+test("empty collections offer a route into the library and local music settings", async () => {
+  const { default: App } = await import("../src/App");
+  const { AudioSettingsProvider } = await import("../src/hooks/AudioSettingsContext");
+  const { defaultAudioSettings } = await import("../src/utils/audioSettings");
+  const audio = { native: false, load: async () => defaultAudioSettings(), devices: async () => [], save: async () => {} };
+  const viewport = document.createElement("div");
+  document.body.append(viewport);
+  const root = createRoot(viewport);
+  const click = (button: HTMLButtonElement) => act(async () => button.click());
+  const emptyAction = () => viewport.querySelector<HTMLButtonElement>(".collectionEmpty button")!;
+  try {
+    await act(async () => root.render(<AudioSettingsProvider api={audio}><App localOnly /></AudioSettingsProvider>));
+    const downloaded = Array.from(viewport.querySelectorAll<HTMLButtonElement>(".sidebarLibrarySections button"))
+      .find(button => button.textContent === "Downloaded")!;
+    await click(downloaded);
+    expect(viewport.querySelector(".libraryPlayActions")).toBeNull();
+    expect(emptyAction().textContent).toBe("Browse tracks");
+    await click(emptyAction());
+    expect(viewport.querySelector(".libraryTitle")?.textContent).toBe("Tracks");
+    expect(emptyAction().textContent).toBe("Local music settings");
+    await click(emptyAction());
+    expect(viewport.querySelector("#settings-panel-local")?.hasAttribute("hidden")).toBe(false);
+    expect(viewport.querySelector('[aria-label="Music sources"] #settings-tab-local')?.getAttribute("aria-current")).toBe("page");
+    await click(viewport.querySelector<HTMLButtonElement>('[aria-label="Close settings"]')!);
+    expect(viewport.querySelector(".libraryTitle")?.textContent).toBe("Tracks");
+  } finally {
+    await act(async () => root.unmount());
+    viewport.remove();
+  }
+});
+
 test("page history restores scroll positions and clears the page filter across visits", async () => {
   const { default: App } = await import("../src/App");
   const { AudioSettingsProvider } = await import("../src/hooks/AudioSettingsContext");
@@ -617,14 +659,19 @@ test("page history restores scroll positions and clears the page filter across v
   });
   const filter = () => viewport.querySelector(".pageFilter");
   const libraryPage = () => viewport.querySelector<HTMLDivElement>(".libraryView")!;
+  scannedSongs = [song("Filter target")];
   try {
     await act(async () => root.render(<AudioSettingsProvider api={audio}><App localOnly /></AudioSettingsProvider>));
     await click(".sidebarHomeButton");
     await nextFrame();
     libraryPage().scrollTop = 150;
 
-    await click("#libraryContainer > button.sidebarLibraryButton:not(.sidebarHomeButton)");
-    await click(".libraryOverviewCard:last-child");
+    const openSection = (label: string) => act(async () => {
+      Array.from(viewport.querySelectorAll<HTMLButtonElement>(".sidebarLibrarySections button"))
+        .find(button => button.textContent === label)!.click();
+    });
+    await openSection("Albums");
+    await openSection("Tracks");
     await nextFrame();
     expect(libraryPage().querySelector("h1")?.textContent).toContain("Tracks");
     libraryPage().scrollTop = 60;
@@ -634,7 +681,7 @@ test("page history restores scroll positions and clears the page filter across v
     expect(filter()).not.toBeNull();
 
     await moveHistory(3);
-    expect(libraryPage().querySelector("h1")?.textContent).toBe("My Library");
+    expect(libraryPage().querySelector("h1")?.textContent).toBe("Albums");
     expect(filter()).toBeNull();
     await moveHistory(3);
     expect(libraryPage().classList.contains("homeView")).toBe(true);
@@ -655,6 +702,7 @@ test("page history restores scroll positions and clears the page filter across v
     expect(libraryPage().querySelector("h1")?.textContent).toContain("Tracks");
     expect(libraryPage().scrollTop).toBe(60);
   } finally {
+    scannedSongs = [];
     await act(async () => root.unmount());
     viewport.remove();
   }

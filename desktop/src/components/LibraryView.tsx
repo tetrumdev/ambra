@@ -15,6 +15,7 @@ import {
   type LibraryArtist,
 } from "../utils/librarySections";
 import {
+  EmptyCollection,
   TrackCollectionView,
   type TrackCollectionViewProps,
 } from "./TrackCollectionView";
@@ -224,11 +225,13 @@ export const LibraryView = memo(function LibraryView({
   if (section === "stats") return <ListeningStats entries={listeningEntries} registerScrollElement={props.registerScrollElement} />;
   const empty = section === "artists" ? !artists.length : section === "albums" ? !albums.length : !props.tracks.length;
   const guidance = section === "downloaded"
-    ? "Songs downloaded to this computer will appear here."
-    : "Import music or save songs from a connected service to build your library.";
+    ? "To listen offline, open a song’s options and choose Download."
+    : props.emptyAction
+      ? "Drop audio files here or scan your music folder to build your library."
+      : "Save songs from a connected service or import music in the desktop app.";
   const content =
     empty ? (
-      <p className="collectionEmpty uiMessage" role={loading ? "status" : undefined}>{loading ? "Loading your library…" : guidance}</p>
+      <EmptyCollection message={loading ? "Loading your library…" : guidance} action={loading ? undefined : props.emptyAction} />
     ) : section === "artists" ? (
       <ArtistSection artists={artists} onOpenEntity={props.onOpenEntity} />
     ) : section === "albums" ? (
@@ -240,7 +243,7 @@ export const LibraryView = memo(function LibraryView({
       {...props}
       title={librarySections.find(item => item.id === section)!.label}
       removalLabel={section === "downloaded" ? "Remove Download" : "Remove from Library"}
-      showPlaybackActions={section !== "artists"}
+      showPlaybackActions={!empty && section !== "artists"}
       // Song lists behave like a playlist: the header shrinks into a bar that keeps Play and Shuffle.
       collapsibleHeader={!content}
       headerArtwork={content ? undefined : (
@@ -254,7 +257,7 @@ export const LibraryView = memo(function LibraryView({
       playbackActions={<LibraryActions tracks={props.tracks} />}
       compactActions={<LibraryActions tracks={props.tracks} className="libraryCompactBtn" />}
       summary={
-        section === "artists"
+        empty ? null : section === "artists"
           ? { count: artists.length, unit: "artist", showDuration: false }
           : section === "albums"
             ? { count: albums.length, unit: "album", durationSeconds: duration }

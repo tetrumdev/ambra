@@ -54,10 +54,10 @@
     margin: 0;
     width: max-content;
     max-width: calc(100vw - 24px);
-    padding: 6px;
+    padding: var(--menu-inset);
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: 2px;
     overflow-y: auto;
     isolation: isolate;
     --lens-color: var(--surface-selected);
@@ -75,9 +75,6 @@
 }
 
 .dropdownMenu .uiMenuOption {
-    min-height: 34px;
-    height: auto;
-    padding-block: 6px;
     cursor: default;
 }
 

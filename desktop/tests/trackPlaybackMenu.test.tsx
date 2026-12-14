@@ -125,7 +125,8 @@ for (const id of ['pointerTrigger', 'keyboardTrigger']) {
       } }],
     });
     expect(built.success, String(built.logs)).toBe(true);
-    const css = await readFile(join(desktop, "src/components/TrackMenus.css"), "utf8");
+    const css = (await Promise.all(["design-system/tokens.css", "design-system/controls.css", "components/TrackMenus.css"]
+      .map(path => readFile(join(desktop, "src", path), "utf8")))).join("\n");
     const script = (await built.outputs[0].text()).replaceAll("</script", "<\\/script");
     const htmlPath = join(directory, "menu.html");
     await writeFile(htmlPath, `<style>${css}</style><input id="field"><div id="pointerTrigger">Pointer row</div><button id="keyboardTrigger">Keyboard options</button><div id="root"></div><script>${script}</script>`);
@@ -143,8 +144,17 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(${JSON.stringify(pathToFileURL(htmlPath).href)});
     assert.deepEqual(errors, []);
-    const base = "rgba(29, 29, 29, 0.7)";
-    const highlighted = "rgba(42, 42, 42, 0.7)";
+    const base = "rgba(0, 0, 0, 0)";
+    // Let Chromium serialize the design token's fractional alpha.
+    const highlighted = await page.evaluate(() => {
+      const probe = document.createElement("div");
+      probe.style.backgroundColor = "rgb(var(--ink-rgb) / 0.085)";
+      document.body.append(probe);
+      const color = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return color;
+    });
+    assert.notEqual(highlighted, base);
     const color = id => page.locator('#root #' + id).evaluate(element => getComputedStyle(element).backgroundColor);
     // A field keeps :focus-visible even after pointer use. Opening from a
     // non-focusable playlist row must not transfer that heuristic to an action.
@@ -172,6 +182,20 @@ try {
     assert.equal(await color("playNext"), highlighted);
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#keyboardTrigger").evaluate(element => element === document.activeElement), true);
+    await page.locator("#keyboardTrigger").click();
+    await page.locator("#root #trackPlaybackMenu").waitFor();
+    await page.keyboard.press("End");
+    assert.equal(await color("addToQueue"), highlighted);
+    await page.setViewportSize({ width: 240, height: 110 });
+    await page.waitForFunction(() => {
+      const panel = document.querySelector("#root #trackPlaybackMenu");
+      const box = panel.getBoundingClientRect();
+      const item = document.activeElement.getBoundingClientRect();
+      return panel.scrollHeight > panel.clientHeight && box.left >= 0 && box.right <= innerWidth
+        && box.top >= 0 && box.bottom <= innerHeight && item.bottom <= box.bottom && item.top >= box.top;
+    });
+    await page.keyboard.press("Home");
+    assert.equal(await color("standalonePlay"), highlighted);
     assert.deepEqual(errors, []);
     console.log('Pointer and keyboard menu styles passed');
 } finally { await browser.close(); }

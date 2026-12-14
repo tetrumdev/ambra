@@ -34,7 +34,7 @@ export function AlbumMenu({ title, tracks, savedTrackIds, onAction, onAddTracks,
       disabled: !unsaved.length,
       onSelect: () => onAddTracks(unsaved),
     },
-    ...(downloads.length ? [{ label: "Download", icon: "/download.svg", onSelect: () => openDownloadDialog(downloads, title) }] : []),
+    ...(downloads.length ? [{ label: "Download", icon: "/download.svg", group: "download" as const, onSelect: () => openDownloadDialog(downloads, title) }] : []),
   ];
   // Portaled, so a clipped header or a scrolling grid can't trap the fixed menu.
   return createPortal(

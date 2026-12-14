@@ -140,6 +140,7 @@ test("a refresh asks only for library changes since the last one, and an unchang
     if (url.pathname.endsWith("/api/library")) {
       const since = url.searchParams.get("since");
       asked.push(`library ${since}`);
+      if (since === "c2") return respond({ tracks: [], cursor: "c2", reset: false });
       return respond(since === "c1"
         ? { tracks: [remote("3")], cursor: "c2", reset: false, removedTrackIds: ["tidal:1"], updatedTrackIds: [] }
         : { tracks: [remote("1"), remote("2")], cursor: "c1", reset: true });
@@ -150,5 +151,35 @@ test("a refresh asks only for library changes since the last one, and an unchang
   expect(library.librarySnapshot().tracks.map(track => track.globalId)).toEqual(["tidal:1", "tidal:2"]);
   await library.refreshLibrary();
   expect(asked).toEqual(["library ", "local ", "library c1", "local t1"]);
-  expect(library.librarySnapshot().tracks.map(track => track.globalId)).toEqual(["tidal:2", "tidal:3"]);
+  const unchanged = library.librarySnapshot().tracks;
+  expect(unchanged.map(track => track.globalId)).toEqual(["tidal:2", "tidal:3"]);
+  await library.refreshLibrary();
+  expect(library.librarySnapshot().tracks).toBe(unchanged);
+});
+
+test("service adds update counts immediately, deduplicate pending taps and roll back failures", async () => {
+  const playlist = { id: "fast", name: "Fast", editable: true, trackCount: 2 };
+  let finish!: (response: Response) => void;
+  let posts = 0;
+  globalThis.fetch = (async (input, init) => {
+    if (init?.method === "POST") {
+      posts++;
+      return new Promise<Response>(resolve => { finish = resolve; });
+    }
+    const url = String(input);
+    if (url.endsWith("/api/state")) return respond({ revision: 1, values: {} });
+    if (url.endsWith("/api/auth/status")) return respond({ tidal: true });
+    if (url.endsWith("/playlists")) return respond([playlist]);
+    return respond({ tracks: [] });
+  }) as typeof globalThis.fetch;
+  await library.refreshLibrary();
+  const count = () => library.librarySnapshot().servicePlaylists.tidal[0].trackCount;
+  const track = { globalId: "tidal:fast" } as import("../../desktop/src/types/music").Track;
+  const saving = library.addToServicePlaylist("tidal", "fast", track);
+  expect(count()).toBe(3);
+  await library.addToServicePlaylist("tidal", "fast", track);
+  expect(posts).toBe(1);
+  finish(respond({ error: "Denied" }, 403));
+  await expect(saving).rejects.toThrow();
+  expect(count()).toBe(2);
 });

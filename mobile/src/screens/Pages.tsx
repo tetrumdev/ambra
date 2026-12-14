@@ -9,7 +9,7 @@ import { pickCover, type PickedCover } from "../coverPicker";
 import { phoneTrack, removePhoneDownloads, useDownloads, type DownloadedCollection } from "../downloads";
 import { Icon, type IconName } from "../Icons";
 import {
-  albumInfo, albumTracks, artistAlbums, artistProfile, createPlaylist, deletePlaylist, deleteServicePlaylist, discover, duplicatePlaylist,
+  cachedPlaylist, usePendingSongs, albumInfo, albumTracks, artistAlbums, artistProfile, createPlaylist, deletePlaylist, deleteServicePlaylist, discover, duplicatePlaylist,
   libraryAlbums, libraryArtists, librarySnapshot, playlistSongs, providerRecommendations, recommendationArtwork, recommendationMix, refreshLibrary, removeFromLibrary,
   removeFromPlaylist, removeFromServicePlaylist, renamePlaylist, renameServicePlaylist, reorderLibrary, reorderPlaylists, setServicePlaylistCover, reorderPlaylist, servicePlaylistContents, useLibrary,
   type ArtistProfile, type Discover, type ProviderRecommendations, type RecommendationMix, type ServicePlaylistContents,
@@ -94,7 +94,10 @@ type Prompt = { title: string; message?: string; initial?: string; confirmLabel:
 export function PlaylistScreen({ id, provider, name }: { id: string; provider?: Service; name: string }) {
   const library = useLibrary();
   const { back } = useNavigation();
-  const [contents, setContents] = useState<ServicePlaylistContents | null>(null);
+  const [loaded, setContents] = useState<ServicePlaylistContents | null>(null);
+  const contents = provider ? cachedPlaylist(provider, id) ?? (loaded?.playlist.id === id ? loaded : null) : null;
+  const pending = usePendingSongs(provider, id);
+  const adding = !!pending;
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
@@ -106,13 +109,22 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
   useEffect(() => () => improvement.current?.abort(), []);
   useEffect(() => {
     if (!provider) return;
+    if (adding) return;
     const abort = new AbortController();
-    void servicePlaylistContents(provider, id, abort.signal).then(value => { setContents(value); setError(null); })
+    void servicePlaylistContents(provider, id, abort.signal).then(value => {
+      if (!abort.signal.aborted) { setContents(value); setError(null); }
+    })
       .catch(failure => { if (!abort.signal.aborted) setError(reason(failure, "Couldn't load this playlist.")); });
     return () => abort.abort();
-  }, [provider, id, reload]);
+  }, [provider, id, reload, adding]);
   const ambra = provider ? undefined : library.playlists.find(playlist => playlist.id === id);
-  const tracks = useMemo(() => ambra ? playlistSongs(ambra, library) : contents?.tracks ?? [], [ambra, library, contents]);
+  const tracks = useMemo(() => {
+    if (ambra) return playlistSongs(ambra, library);
+    const rows = contents?.tracks ?? [];
+    if (!pending) return rows;
+    const known = new Set(rows.map(track => track.globalId));
+    return [...rows, ...pending.filter(track => !known.has(track.globalId))];
+  }, [ambra, library, contents, pending]);
   const title = ambra?.name ?? contents?.playlist.name ?? name;
   const editable = !provider || !!contents?.playlist.editable;
   const artwork = contents?.playlist.artwork ?? (provider ? library.servicePlaylists[provider].find(playlist => playlist.id === id)?.artwork : undefined);
@@ -148,10 +160,10 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
     ...(editable ? [{ label: "Delete Playlist", icon: "remove" as const, destructive: true, run: () => setPrompt({ title: "Delete playlist?", message: `Delete “${title}”? This can't be undone.`, confirmLabel: "Delete", destructive: true,
       onSubmit: () => (provider ? deleteServicePlaylist(provider, id) : deletePlaylist(id)).then(back) }) }] : []),
   ];
-  const remove = !editable ? undefined : {
+  const remove = !editable || adding ? undefined : {
     label: "Remove from Playlist",
     run: (track: Track) => provider && contents
-      ? removeFromServicePlaylist(provider, id, contents.entries.filter(entry => entry.trackId === track.globalId || entry.trackId === track.providerTrackId).map(entry => entry.id), contents.revision).then(() => setReload(count => count + 1))
+      ? removeFromServicePlaylist(provider, id, [track.providerTrackId], contents.revision).then(() => setReload(count => count + 1))
       : removeFromPlaylist(id, [track.globalId]),
   };
   return <>
@@ -166,7 +178,7 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
       tracks={tracks}
       source={{ kind: "playlist", id }}
       packages={ambra?.packages}
-      loading={provider ? !contents && !error : library.loading && !ambra}
+      loading={provider ? !contents && !adding && !error : library.loading && !ambra}
       error={error ?? (!provider && !ambra && !library.loading ? "This playlist was deleted." : null)}
       onRefresh={() => provider ? setReload(count => count + 1) : refreshLibrary()}
       remove={remove}

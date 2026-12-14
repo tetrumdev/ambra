@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { AlbumActions } from "../src/components/AlbumActions";
 import type { EntityAction } from "../src/components/EntityView";
-import type { PlaylistMenuOptions } from "../src/components/TrackCollectionMenu";
+import { TrackCollectionMenu, type PlaylistMenuOptions } from "../src/components/TrackCollectionMenu";
 import type { Track } from "../src/types/music";
 
 const dom = new Window({ url: "http://localhost/" });
@@ -51,7 +51,7 @@ test("the album menu adds the whole album to a playlist", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   const playlistOptions: PlaylistMenuOptions = {
-    playlists: [{ id: "mix", name: "Mix", trackIds: [] }],
+    playlists: [{ id: "added", name: "Saved", trackIds: tracks.map(track => track.globalId) }, { id: "mix", name: "Mix", trackIds: [] }],
     groups: { ambra: true, spotify: true, qobuz: true, tidal: true },
     onToggleGroup: () => {},
     onAdd: () => false, onCreate: () => false, onCreateWithTracks: () => false,
@@ -61,8 +61,49 @@ test("the album menu adds the whole album to a playlist", async () => {
     onAction={() => {}} onAddTracks={() => {}} playlistOptions={playlistOptions} />));
   await act(async () => host.querySelector<HTMLButtonElement>(".libraryMoreBtn")!.click());
   const menuItem = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".menuItem")].find(button => button.textContent?.includes(label))!;
+  const press = async (key: string) => {
+    await act(async () => {
+      document.activeElement!.dispatchEvent(new dom.KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }) as unknown as KeyboardEvent);
+    });
+  };
+  await press("End");
+  expect(document.activeElement === menuItem("Download")).toBe(true);
+  await press("ArrowUp");
+  expect(document.activeElement === menuItem("Add to Playlist")).toBe(true);
+  await press("ArrowRight");
+  expect(document.activeElement?.tagName).toBe("SUMMARY");
+  expect(menuItem("Saved").disabled).toBe(true);
+  await press("ArrowDown");
+  expect(document.activeElement === menuItem("Mix")).toBe(true);
+  await press("ArrowLeft");
+  expect(document.activeElement === menuItem("Add to Playlist")).toBe(true);
   await act(async () => menuItem("Add to Playlist").click());
   await act(async () => menuItem("Mix").click());
   expect(added).toEqual([["mix", tracks.map(track => track.globalId)]]);
   await act(async () => root.unmount());
+});
+
+test("song menus put playlist and download actions before details and removals", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const noop = () => {};
+  await act(async () => root.render(<TrackCollectionMenu trackId="local:song" xPos={20} yPos={20}
+    onClose={noop} playlistOptions={{
+      playlists: [], groups: { ambra: true, spotify: true, qobuz: true, tidal: true },
+      onToggleGroup: noop, onAdd: () => false, onCreate: () => false,
+      onAddTracks: () => false, onCreateWithTracks: () => false,
+    }}
+    actions={[
+      { label: "Remove from Playlist", group: "remove", icon: "/delete.svg", onSelect: noop },
+      { label: "Versions", group: "details", icon: "/sparkle.svg", onSelect: noop },
+      { label: "Credits", group: "details", icon: "/credits.svg", onSelect: noop },
+      { label: "Download", group: "download", icon: "/download.svg", onSelect: noop },
+      { label: "Remove from Server Downloads", group: "remove", icon: "/delete.svg", onSelect: noop },
+    ]} />));
+  expect([...host.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual([
+    "Add to Playlist", "Download", "Versions", "Credits", "Remove from Playlist", "Remove from Server Downloads",
+  ]);
+  await act(async () => root.unmount());
+  host.remove();
 });

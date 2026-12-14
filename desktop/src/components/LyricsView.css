@@ -422,41 +422,45 @@ button.lyricLine:hover {
     position: absolute;
     bottom: calc(100% + 12px);
     left: 50%;
-    width: 220px;
+    width: min(270px, calc(100vw - 16px));
+    max-height: 65dvh;
+    padding: var(--menu-inset);
+    box-shadow: var(--menu-shadow);
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow-y: auto;
     translate: -50% 0;
     transform-origin: center bottom;
 }
 .lyricsSyncPanel .menuItem:disabled {
     opacity: var(--disabled-opacity);
 }
+.lyricsSyncPanel > * {
+    flex-shrink: 0;
+}
 .lyricsSources {
+    margin-bottom: var(--menu-inset);
+    padding-bottom: var(--menu-inset);
     display: flex;
     flex-direction: column;
     border-bottom: 1px solid var(--border-subtle);
 }
-.lyricsSourcesLabel {
-    padding: 10px 15px 2px;
-    color: var(--ink-secondary);
-    font-size: var(--text-caption);
-}
+
 .lyricsSources .menuItem {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    height: 34px;
-    min-height: 34px;
-}
-.lyricsSources .menuItem[aria-checked="true"] {
-    font-weight: 600;
+    grid-template-columns: 14px auto minmax(0, 1fr);
+    padding-block: 6px;
 }
 .lyricsSources .menuItem strong {
+    justify-self: end;
+    white-space: normal;
+    text-align: right;
+    overflow-wrap: anywhere;
     color: var(--ink-secondary);
     font-size: 0.8rem;
     font-weight: 400;
+}
+.lyricsSources .menuItem[aria-checked="true"] {
+    font-weight: var(--weight-semibold);
 }
 .lyricsSyncTiming {
     display: flex;
@@ -488,12 +492,12 @@ button.lyricLine:hover {
     font: inherit;
     font-size: 0.8rem;
     font-variant-numeric: tabular-nums;
-    background: #353535;
+    background: var(--surface-hover);
     cursor: default;
 }
 .lyricsSyncNudges button:hover,
 .lyricsSyncNudges button:focus-visible {
-    background: #424242;
+    background: var(--surface-selected);
 }
 .lyricsSyncHint {
     color: var(--ink-secondary);

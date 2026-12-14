@@ -5,10 +5,10 @@ import { advanceLyricRipple, advanceLyricScrollMotion, advanceNativeDot, advance
 const heldLetter = () => nativeLetter(letterMotion({ text: "Oh", startMs: 1000, endMs: 3000, singer: null, granularity: "word" }, 0, 2));
 
 describe("continuous mobile lyric motion", () => {
-  test("lead lyric size is exactly five percent below the previous size on compact phones and tablets", () => {
+  test("lead lyric size includes the five and ten percent reductions on compact phones and tablets", () => {
     for (const width of [320, 390, 430, 768, 1024]) {
       const previous = Math.min(48, Math.max(34, width * 0.1)) * 1.15;
-      expect(lyricFontSize(width)).toBeCloseTo(previous * 0.95, 8);
+      expect(lyricFontSize(width)).toBeCloseTo(previous * 0.95 * 0.9, 8);
     }
   });
 
@@ -107,7 +107,7 @@ describe("continuous mobile lyric motion", () => {
     expect(lyricScrollTarget(50, 25, 400, 200)).toBe(0);
   });
 
-  test("scroll jumps are compensated in the same frame and each row follows the desktop spring", () => {
+  test("native scrolling follows the lead row without a jump and each row follows the desktop spring", () => {
     for (const fps of [60, 120]) {
       const motion: LyricScrollMotion = { offset: 0, ripples: Array.from({ length: 4 }, lyricRipple) };
       const initial: LyricScrollGoal = { offset: 0, focus: 0, origin: 0, epoch: 1, snap: true };
@@ -115,10 +115,10 @@ describe("continuous mobile lyric motion", () => {
       const target = { ...initial, offset: 160, focus: 1, epoch: 2, snap: false };
       // The native scroll event still reports the old offset at this point.
       advanceLyricScrollMotion(motion, target, 0, 0, 0, true, false);
-      expect(motion.offset).toBe(160);
+      expect(motion.offset).toBe(0);
       for (const ripple of motion.ripples) {
         const transform = motion.offset - ripple.value;
-        expect(-160 + transform).toBe(0);
+        expect(-motion.offset + transform).toBe(0);
       }
       const desktop = motion.ripples.map(() => ({ value: 0, velocity: 0 }));
       for (let frame = 1; frame <= fps; frame++) {
@@ -130,6 +130,7 @@ describe("continuous mobile lyric motion", () => {
           expect(motion.ripples[index].value).toBeCloseTo(desktop[index].value, 8);
           expect(motion.ripples[index].velocity).toBeCloseTo(desktop[index].velocity, 8);
         }
+        expect(motion.offset).toBeCloseTo(desktop[0].value, 8);
       }
       // Browsing and reduced motion remove every compensating transform immediately.
       advanceLyricScrollMotion(motion, target, 1100, 1 / fps, 87, false, false);

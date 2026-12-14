@@ -108,6 +108,22 @@ function ordered<T>(items: T[], order: unknown, id: (item: T) => string): T[] {
   return [...items].sort((a, b) => (rank.get(id(a)) ?? order.length) - (rank.get(id(b)) ?? order.length));
 }
 
+// Unchanged deltas retain both input arrays. Avoid rebuilding and sorting the
+// entire library on focus, background refresh, and unrelated playlist edits.
+let merged: { address: string; songs: Track[]; imported: Track[]; order: string | null; removed: string | null; tracks: Track[] } | undefined;
+function mergeSongs(songs: Track[], imported: Track[], order: string | null, removed: string | null) {
+  const address = serverAddress();
+  if (merged && merged.address === address && merged.songs === songs && merged.imported === imported
+    && merged.order === order && merged.removed === removed) return merged.tracks;
+  const hidden = new Set(parseJson<string[]>(removed, []));
+  const positions = new Map(parseJson<string[]>(order, []).map((id, index) => [id, index]));
+  const local = (JSON.parse(rebased(JSON.stringify(imported))) as Track[]).filter(track => track && typeof track.globalId === "string");
+  const tracks = [...songs, ...local].filter(track => !hidden.has(track.globalId));
+  if (positions.size) tracks.sort((a, b) => (positions.get(a.globalId) ?? Infinity) - (positions.get(b.globalId) ?? Infinity));
+  merged = { address, songs, imported, order, removed, tracks };
+  return tracks;
+}
+
 let refreshing: Promise<void> | null = null;
 /** Loads everything again; screens show the last snapshot meanwhile. */
 export function refreshLibrary(): Promise<void> {
@@ -121,26 +137,25 @@ export function refreshLibrary(): Promise<void> {
         readState(undefined, true),
         request<ServiceAuthStatus>("/api/auth/status", { timeoutMs: 10_000 }).catch(() => null),
       ]);
-      const order = parseJson<string[]>(stateValue(state, ORDER_KEY), []);
-      const removed = new Set(parseJson<string[]>(stateValue(state, REMOVED_KEY), []));
-      const positions = new Map(order.map((id, index) => [id, index]));
-      const local = (JSON.parse(rebased(JSON.stringify(imported))) as Track[]).filter(track => track && typeof track.globalId === "string");
-      const tracks = [...libraryTracks, ...local]
-        .filter(track => !removed.has(track.globalId))
-        .sort((a, b) => (positions.get(a.globalId) ?? Infinity) - (positions.get(b.globalId) ?? Infinity));
+      const tracks = mergeSongs(libraryTracks, imported, stateValue(state, ORDER_KEY), stateValue(state, REMOVED_KEY));
       const playlistOrder = parseJson<Record<string, unknown>>(stateValue(state, PLAYLIST_ORDER_KEY), {});
       const parsed = parsePlaylists(stateValue(state, PLAYLISTS_KEY));
       const playlists = ordered(parsed.playlists, playlistOrder.ambra, playlist => playlist.id);
       const playlistTracks = parsed.tracks;
       const history = parseJson<{ entries?: HistoryEntry[] }>(stateValue(state, HISTORY_KEY), {}).entries ?? [];
       publish({ tracks, playlists, playlistTracks, connected, history, error: null, loadedAt: Date.now() });
-      // Service playlists load after, so the library shows without waiting on every service.
-      const lists = emptyServices();
+      // Show each service as it answers. Keep the last listing through transient failures.
+      if (connected) {
+        const lists = { ...snapshot.servicePlaylists };
+        for (const service of services) if (!connected[service]) lists[service] = [];
+        publish({ servicePlaylists: lists });
+      }
       await Promise.all(services.filter(service => connected?.[service]).map(async service => {
-        const fetched = await request<ServicePlaylist[]>(`/api/providers/${service}/playlists`, { timeoutMs: 60_000 }).catch(() => []);
-        lists[service] = ordered(fetched, playlistOrder[service], playlist => `service:${service}:${playlist.id}`);
+        const fetched = await request<ServicePlaylist[]>(`/api/providers/${service}/playlists`, { timeoutMs: 60_000 }).catch(() => null);
+        if (!fetched) return;
+        const list = ordered(fetched, playlistOrder[service], playlist => `service:${service}:${playlist.id}`);
+        publish({ servicePlaylists: { ...snapshot.servicePlaylists, [service]: list } });
       }));
-      publish({ servicePlaylists: lists });
     } catch (reason) {
       publish({ error: reason instanceof Error ? reason.message : "Couldn't load your library." });
     } finally {
@@ -165,9 +180,31 @@ export type ServicePlaylistContents = {
   unavailableCount: number;
 };
 
+// Keep a small working set for instant back navigation. Always revalidate on open.
+const recent = new Map<string, ServicePlaylistContents>();
+const additions = new Map<string, Track[]>();
+const playlistKey = (provider: Service, id: string) => JSON.stringify([serverAddress(), provider, id]);
+export function cachedPlaylist(provider: Service, id: string) {
+  return recent.get(playlistKey(provider, id)) ?? null;
+}
+export function usePendingSongs(provider: Service | undefined, id: string) {
+  return useSyncExternalStore(subscribe, () => provider ? additions.get(playlistKey(provider, id)) : undefined);
+}
+
 export async function servicePlaylistContents(provider: Service, id: string, signal?: AbortSignal): Promise<ServicePlaylistContents> {
+  const key = playlistKey(provider, id);
   const result = await request<Omit<ServicePlaylistContents, "tracks"> & { tracks: RemoteTrack[] }>(`/api/providers/${provider}/playlists/${encodeURIComponent(id)}`, { signal, timeoutMs: 60_000 });
-  return { ...result, tracks: result.tracks.map(playableTrack) };
+  const contents = { ...result, tracks: result.tracks.map(playableTrack) };
+  if (!signal?.aborted && key === playlistKey(provider, id) && !additions.has(key)) {
+    recent.delete(key);
+    recent.set(key, contents);
+    if (recent.size > 8) recent.delete(recent.keys().next().value!);
+    const list = snapshot.servicePlaylists[provider];
+    if (list.some(item => item.id === id && item.trackCount !== result.playlist.trackCount)) {
+      publish({ servicePlaylists: { ...snapshot.servicePlaylists, [provider]: list.map(item => item.id === id ? result.playlist : item) } });
+    }
+  }
+  return contents;
 }
 
 const uuid = () => "10000000-1000-4000-8000-100000000000".replace(/[018]/g, digit =>
@@ -234,9 +271,36 @@ export function duplicatePlaylist(name: string, tracks: Track[]) {
 }
 
 export async function addToServicePlaylist(provider: Service, playlistId: string, track: Track) {
-  await request(`/api/providers/${provider}/playlists/${encodeURIComponent(playlistId)}`, {
-    method: "POST", body: JSON.stringify({ action: "add", track }), timeoutMs: 60_000,
-  });
+  const key = playlistKey(provider, playlistId);
+  const pending = additions.get(key) ?? [];
+  if (pending.some(item => item.globalId === track.globalId)) return;
+  const cached = recent.get(key);
+  const known = cached?.tracks.some(item => item.globalId === track.globalId);
+  const original = snapshot.servicePlaylists[provider].find(item => item.id === playlistId);
+  const adjust = (delta: number) => {
+    if (key !== playlistKey(provider, playlistId)) return;
+    const list = snapshot.servicePlaylists[provider].map(item => item.id === playlistId && !known && original
+      ? { ...item, trackCount: Math.max(0, item.trackCount + delta) } : item);
+    publish({ servicePlaylists: { ...snapshot.servicePlaylists, [provider]: list } });
+  };
+  additions.set(key, [...pending, track]);
+  adjust(1);
+  let saved = false;
+  try {
+    await request(`/api/providers/${provider}/playlists/${encodeURIComponent(playlistId)}`, {
+      method: "POST", body: JSON.stringify({ action: "add", track }), timeoutMs: 60_000,
+    });
+    saved = true;
+    const current = recent.get(key);
+    if (current && !current.tracks.some(item => item.globalId === track.globalId)) {
+      recent.set(key, { ...current, tracks: [...current.tracks, track] });
+    }
+  } finally {
+    const rest = additions.get(key)?.filter(item => item !== track);
+    if (rest?.length) additions.set(key, rest);
+    else additions.delete(key);
+    adjust(saved ? 0 : -1);
+  }
 }
 
 export async function removeFromServicePlaylist(provider: Service, playlistId: string, entryIds: string[], revision: string) {

@@ -2002,29 +2002,35 @@ async fn load_available_tracks(
     entries: &[LibraryEntry],
     concurrency: usize,
 ) -> (Vec<TrackMetadata>, Vec<LibraryEntry>) {
-    let results = stream::iter(entries.iter().cloned())
-        .map(|entry| async move {
+    // A slow first song must not leave the other provider slots idle.
+    let results = stream::iter(entries.iter().cloned().enumerate())
+        .map(|(index, entry)| async move {
             let result = load_track(state, &entry).await;
-            (entry, result)
+            (index, entry, result)
         })
-        .buffered(concurrency);
+        .buffer_unordered(concurrency);
     futures_util::pin_mut!(results);
     let mut tracks = Vec::with_capacity(entries.len());
     let mut failed = Vec::new();
-    while let Some((entry, result)) = results.next().await {
+    while let Some((index, entry, result)) = results.next().await {
         match result {
-            Ok(track) => tracks.push(track),
+            Ok(track) => tracks.push((index, track)),
             Err(error) => {
                 eprintln!(
                     "Could not load {} track {}: {error}",
                     provider_name(entry.provider),
                     entry.provider_track_id
                 );
-                failed.push(entry);
+                failed.push((index, entry));
             }
         }
     }
-    (tracks, failed)
+    tracks.sort_unstable_by_key(|(index, _)| *index);
+    failed.sort_unstable_by_key(|(index, _)| *index);
+    (
+        tracks.into_iter().map(|(_, track)| track).collect(),
+        failed.into_iter().map(|(_, entry)| entry).collect(),
+    )
 }
 
 async fn load_search_tracks(state: &AppState, entries: &[LibraryEntry]) -> Vec<TrackMetadata> {

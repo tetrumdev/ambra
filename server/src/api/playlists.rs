@@ -141,10 +141,13 @@ pub(super) async fn change(
     validate_id(&id)?;
     let lock = mutation_lock(&state, provider, &id).await;
     let _guard = lock.lock().await;
-    let current = editable_playlist(&state, provider, &id).await?;
+    let current = editable_playlist(&state, provider, &id);
     match change {
         PlaylistChange::Add { track } => {
-            let target = matching_track(&state, provider, &track).await?;
+            let (current, target) = tokio::try_join!(
+                current,
+                matching_track(&state, provider, &track)
+            )?;
             if !current.entries.iter().any(|entry| entry.track_id == target) {
                 provider_call!(
                     &state,
@@ -160,6 +163,7 @@ pub(super) async fn change(
             track_ids,
             revision,
         } => {
+            let current = current.await?;
             if revision != current.revision {
                 return Err(changed_elsewhere());
             }
@@ -187,6 +191,7 @@ pub(super) async fn change(
             track_ids,
             revision,
         } => {
+            let current = current.await?;
             if revision != current.revision {
                 return Err(changed_elsewhere());
             }
@@ -208,6 +213,7 @@ pub(super) async fn change(
             }
         }
         PlaylistChange::Rename { name } => {
+            let current = current.await?;
             let name = name.trim();
             if name.is_empty() || name.chars().count() > 200 {
                 return Err(ApiError::bad_request("Enter a name up to 200 characters."));

@@ -45,6 +45,10 @@
     margin: 0;
 }
 
+.homeSection:not([data-empty]) .homeSectionHeader {
+    min-height: 30px;
+}
+
 .homeRowControls {
     display: flex;
     gap: var(--space-2);
@@ -246,4 +250,24 @@
 
 .homeError {
     color: var(--error-text);
+}
+
+/* Give empty shelves a quieter rhythm without reserving space for artwork. */
+.homeSection[data-empty] {
+    margin: 0 var(--workspace-gutter) var(--space-6);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border-subtle);
+}
+
+.homeSection[data-empty] .homeSectionHeader {
+    padding: 0 0 var(--space-1);
+}
+
+.homeSection[data-empty] h2 {
+    font-size: var(--text-body);
+}
+
+.homeSection[data-empty] .homeEmpty {
+    margin: 0;
+    padding: 0;
 }

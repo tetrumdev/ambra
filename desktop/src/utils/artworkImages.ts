@@ -13,10 +13,10 @@ const UPCOMING_BIGSCREEN_ARTWORK_COUNT = 2;
 
 export function cachedArtwork(url: string): boolean {
   // Image.complete also becomes true on failure; only successful decodes count.
-  const request = thumbnails.get(url);
-  return !!request && readyThumbnails.has(url);
+  return readyThumbnails.has(url) || readyFullSize.has(url);
 }
 const readyThumbnails = new Set<string>();
+const readyFullSize = new Set<string>();
 
 function bigscreenArtworkKey(track: Track) {
   return [
@@ -70,7 +70,12 @@ export function preloadArtwork(url: string, large = false, options: {
   /** For a cover shown later: ends once it has loaded, its decode left to run in the background. */
   background?: boolean;
 } = {}) {
+  // Local covers often use one URL for both sizes. Share the decode without
+  // retaining a full resolution image in the much larger thumbnail cache.
+  const full = !large && fullSize.get(url);
+  if (full) return full;
   const cache = large ? fullSize : thumbnails;
+  const decodedUrls = large ? readyFullSize : readyThumbnails;
   const cached = cache.get(url);
   if (cached) {
     cache.delete(url);
@@ -97,7 +102,7 @@ export function preloadArtwork(url: string, large = false, options: {
     }),
   ]);
   const request = ready.then(() => {
-    if (!large && cache.get(url) === request) readyThumbnails.add(url);
+    if (cache.get(url) === request) decodedUrls.add(url);
     return image;
   }).catch((error) => {
     if (cache.get(url) === request) cache.delete(url);
@@ -107,7 +112,7 @@ export function preloadArtwork(url: string, large = false, options: {
   while (cache.size > (large ? 3 : 192)) {
     const oldest = cache.keys().next().value!;
     cache.delete(oldest);
-    if (!large) readyThumbnails.delete(oldest);
+    decodedUrls.delete(oldest);
   }
   return request;
 }

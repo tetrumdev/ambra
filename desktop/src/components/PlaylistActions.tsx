@@ -37,7 +37,6 @@ export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, a
 
   useEffect(() => {
     if (action) openDialog(dialog.current);
-    else closeDialog(dialog.current);
   }, [action]);
 
   useEffect(() => {
@@ -48,8 +47,7 @@ export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, a
   }, [cover]);
 
   function close() {
-    setAction(null);
-    trigger.current?.focus();
+    closeDialog(dialog.current);
   }
 
   function edit(next: "edit" | "delete") {
@@ -104,11 +102,11 @@ export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, a
             ...actions,
             {
               label: "Download Playlist",
-              icon: "/download.svg",
+              icon: "/download.svg", group: "download" as const,
               disabled: !downloadIds.some(isDownloadable),
               onSelect: () => openDownloadDialog(downloadIds, playlist.name),
             },
-            ...(onDelete ? [{ label: "Delete Playlist", icon: "/delete.svg", onSelect: () => edit("delete") }] : []),
+            ...(onDelete ? [{ label: "Delete Playlist", icon: "/delete.svg", group: "remove" as const, onSelect: () => edit("delete") }] : []),
           ]}
         />,
         document.body,
@@ -118,19 +116,16 @@ export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, a
         className="playlistEditDialog"
         aria-label={action === "edit" ? "Edit playlist" : "Delete playlist"}
         onDismiss={close}
+        onClose={() => {
+          setAction(null);
+          trigger.current?.focus();
+        }}
         onKeyDown={(event) => event.stopPropagation()}
       >
-        <button
-          type="button"
-          className="uiDialogClose"
-          autoFocus={action === "delete"}
-          onClick={close}
-        >
-          Cancel
-        </button>
         <form
           onSubmit={async (event) => {
             event.preventDefault();
+            if (!action || saving || dialog.current?.hasAttribute("data-closing")) return;
             setSaving(true);
             const saved = action === "edit"
               ? (!onRename || name === playlist.name || await onRename(playlist.id, name))
@@ -150,33 +145,35 @@ export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, a
                 {shownCover
                   ? <img src={shownCover} alt="" />
                   : <span className="playlistEditCoverEmpty" aria-hidden="true" />}
-                <button type="button" className="uiButton" onClick={chooseCover}>Choose Image…</button>
+                <button type="button" className="uiButton" onClick={chooseCover}>{shownCover ? "Change cover…" : "Add cover…"}</button>
                 {coverRemovable && <button type="button" className="settingsLink" onClick={() => setCover(cover ? undefined : null)}>Remove</button>}
               </div>
             )}
             {action === "edit" ? onRename && (
               <input className="uiField"
                 spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
-                autoFocus
+                data-dialog-focus=""
                 aria-label="Playlist name"
+                placeholder="Playlist name"
                 value={name}
                 onFocus={(event) => event.currentTarget.select()}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) => { setName(event.target.value); setError(false); }}
               />
             ) : (
-              <p>Delete “{playlist.name}”?</p>
+              <p>“{playlist.name}” will be deleted. Songs in your library will stay there.</p>
             )}
             {error && (
-              <p role="alert">Could not save this change. Please try again.</p>
+              <p role="alert">{action === "edit" ? "Couldn’t save changes." : "Couldn’t delete the playlist."} Try again.</p>
             )}
           </div>
           <div className="playlistEditButtons">
+            <button type="button" className="uiButton" onClick={close}>Cancel</button>
             <button
               className="uiButton uiButtonPrimary"
               type="submit"
               disabled={saving || (action === "edit" && Boolean(onRename) && !name.trim())}
             >
-              {action === "edit" ? "Save" : "Delete"}
+              {action === "edit" ? (saving ? "Saving…" : "Save") : (saving ? "Deleting…" : "Delete")}
             </button>
           </div>
         </form>

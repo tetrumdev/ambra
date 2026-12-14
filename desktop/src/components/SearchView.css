@@ -260,6 +260,7 @@
 
 .searchResultMeta {
     display: flex;
+    align-items: center;
     gap: 10px;
     min-width: 0;
     margin-top: 5px;
@@ -273,6 +274,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* Cancel the row gap so the dot sits one space from the icon's 1em mark, as from the text. */
+.providerIcon + .searchResultQuality {
+    margin-left: calc(0.25em - 10px);
 }
 
 .searchResultDuration {

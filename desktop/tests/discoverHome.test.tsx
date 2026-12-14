@@ -346,7 +346,7 @@ test("Provider shelves open mixes as playlists and releases as albums, then retu
     const trigger = () => container.querySelector<HTMLButtonElement>('.homeSource button[aria-haspopup="menu"]')!;
     const options = () => [...container.querySelectorAll<HTMLButtonElement>('.homeSource [role="menuitemradio"]')];
     const key = (target: Element, value: string) => act(async () => {
-      target.dispatchEvent(new dom.KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }) as unknown as KeyboardEvent);
+      target.dispatchEvent(new dom.KeyboardEvent("keydown", { key: value, code: value, bubbles: true, cancelable: true }) as unknown as KeyboardEvent);
     });
     const open = () => act(async () => { trigger().click(); });
     const choose = async (value: string) => {

@@ -287,3 +287,50 @@
     align-self: flex-end;
     margin-bottom: var(--extra-controls-bottom);
 }
+
+/* Narrow windows share a row for artwork, song and volume, leaving the full
+   width below for transport and seeking in either compact style. */
+@media screen and (width <= 799px) {
+    #bottomInfoBar[data-variant="compact"] {
+        --compact-artwork-size: 44px;
+        padding-inline: var(--space-3);
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-rows: 54px 46px;
+        column-gap: var(--space-2);
+    }
+
+    #bottomInfoBar[data-variant="compact"][data-compact-style] > #songInfo {
+        grid-column: 2;
+        margin-inline-start: 0;
+    }
+
+    #bottomInfoBar[data-variant="compact"] #extraCtrlsCluster {
+        position: relative;
+        inset: auto;
+        grid-column: 3;
+        grid-row: 1;
+        --extra-controls-bottom: 0px;
+    }
+
+    #bottomInfoBar[data-variant="compact"] #playbackCluster {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+    }
+
+    #bottomInfoBar[data-variant="compact"] #controls {
+        gap: 0;
+    }
+
+    #bottomInfoBar[data-variant="compact"] #playbackCluster .playbackReadout {
+        flex: 1;
+        align-self: center;
+    }
+
+    #bottomInfoBar[data-variant="compact"] #playbackCluster #progressContainer {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: var(--space-1);
+    }
+}
