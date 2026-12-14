@@ -25,27 +25,35 @@
 
 .settingsSidebar h2 {
     margin: 0;
+    font-size: var(--text-heading);
+    color: var(--ink);
+    letter-spacing: normal;
+    text-transform: none;
 }
 
 .settingsSidebar nav {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: var(--space-1);
+    gap: 1px;
 }
 
-.settingsSidebar nav {
-    --lens-color: var(--surface-selection);
-    --lens-radius: var(--radius-sm);
+.settingsSidebar nav + nav {
+    margin-top: var(--space-5);
+}
+
+.settingsSidebar nav h3 {
+    margin: 0 var(--space-2) var(--space-1);
+    color: var(--ink-muted);
 }
 
 .settingsSidebar nav :is(button, summary) {
     min-height: var(--space-8);
 }
 
-/* The lens behind the current page is its highlight (hooks/useLens.ts). */
-.settingsSidebar .sidebarBtn[aria-current="page"] {
-    background: transparent;
+@media (max-height: 680px) {
+    .settingsSidebar nav + nav { margin-top: var(--space-2); }
+    .settingsSidebar nav :is(button, summary) { min-height: 28px; }
 }
 
 .settingsServerNavigation {
@@ -244,7 +252,9 @@
     width: min(340px, calc(100vw - 16px));
     padding: var(--space-3) var(--space-4);
     outline: none;
-    box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    box-shadow: var(--menu-shadow);
     font: 400 0.85rem/1.5 var(--font-sans);
 }
 

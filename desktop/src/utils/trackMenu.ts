@@ -12,12 +12,27 @@ export function menuBounds(menu: Element | null) {
   // A view with no size isn't laid out, so it bounds nothing.
   const view = rect?.width && rect.height ? rect : undefined;
   const inset = view ? 1 : 4;
-  const bar = document.getElementById("bottomInfoBar")?.getBoundingClientRect().top ?? Infinity;
+  const bar = document.getElementById("bottomInfoBar")?.getBoundingClientRect();
   return {
     left: (view?.left ?? 0) + inset,
     right: (view?.right ?? window.innerWidth) - inset,
-    bottom: Math.min(view?.bottom ?? Infinity, window.innerHeight, bar) - 4,
+    bottom: Math.min(view?.bottom ?? Infinity, window.innerHeight, bar?.height ? bar.top : Infinity) - 4,
   };
+}
+
+/** Constrain the scrollable panel before measuring which side of the anchor fits. */
+export function sizeTrackMenu(element: HTMLElement) {
+  const bounds = menuBounds(element);
+  element.style.setProperty("--menu-available-width", Math.max(0, bounds.right - bounds.left) + "px");
+  element.style.maxWidth = "var(--menu-available-width)";
+  element.style.maxHeight = Math.max(0, bounds.bottom - 4) + "px";
+  // Resizing does not fire another focus event on an already selected row.
+  const focused = document.activeElement;
+  if (focused instanceof HTMLElement && focused !== element && element.contains(focused)
+    && element.scrollHeight > element.clientHeight) {
+    focused.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  }
+  return bounds;
 }
 
 /** Keyboard button activation has no click count; a pointer contextmenu can also have detail 0. */

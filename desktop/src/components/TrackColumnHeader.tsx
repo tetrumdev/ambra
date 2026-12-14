@@ -4,6 +4,7 @@ import { useTrackColumns } from "../hooks/useTrackColumns";
 import { nextTrackSort, type TrackSort } from "../utils/trackCollectionOrder";
 import { isHideableColumn, isOptionalColumn, resizeColumnPair, trackColumns, type ColumnKey, type ColumnWidths } from "../utils/trackColumnWidths";
 import { MenuDotsIcon } from "./MenuDotsIcon";
+import { moveMenuFocus } from "../design-system/menuNavigation";
 import { isUnmodifiedKey, moveTabFocus } from "../utils/keyboard";
 import "./TrackColumnHeader.css";
 
@@ -181,14 +182,19 @@ export function TrackColumnHeader({ headerRef, sort = null, onSortChange }: Prop
 
 function anchorPosition(button: HTMLElement) {
   const rect = button.getBoundingClientRect();
-  return { top: rect.bottom + 6, right: window.innerWidth - rect.right };
+  const below = window.innerHeight - rect.bottom - 10;
+  const above = rect.top - 10;
+  const right = Math.max(4, Math.min(window.innerWidth - rect.right, window.innerWidth - 194));
+  return below >= above
+    ? { top: rect.bottom + 6, right, maxHeight: below }
+    : { bottom: window.innerHeight - rect.top + 6, right, maxHeight: above };
 }
 
 /** Chooses every column but the song's name, for every song list. */
 function ColumnPicker() {
   const id = useId();
   const { extra, setExtra, hidden, setHidden, excluded = [] } = useTrackColumns();
-  const [position, setPosition] = useState<{ top: number; right: number } | null>(null);
+  const [position, setPosition] = useState<ReturnType<typeof anchorPosition> | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const open = position !== null;
@@ -236,11 +242,7 @@ function ColumnPicker() {
       moveTabFocus(event.nativeEvent, button.current);
       return;
     }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    const items = [...event.currentTarget.querySelectorAll<HTMLElement>("[role='menuitemcheckbox']")];
-    const index = items.indexOf(document.activeElement as HTMLElement);
-    items[(index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+    moveMenuFocus(event);
   }
 
   return <div className="columnPicker">
@@ -250,8 +252,8 @@ function ColumnPicker() {
     </button>
     {/* On the page itself: a scroller around the list would otherwise place this fixed menu relative to it. */}
     {position && createPortal(<div ref={menu} id={id} className="columnPickerMenu uiMenu uiMenuPopup" role="menu" aria-label="Columns" onKeyDown={moveFocus}
-      style={{ top: position.top, right: position.right }}>
-      <span className="columnPickerHeading" aria-hidden="true">Show columns</span>
+      style={position}>
+      <span className="uiMenuHeading" aria-hidden="true">Show columns</span>
       {trackColumns.filter(column => column.key !== "track" && !excluded.includes(column.key)).map(column => {
         const key = column.key;
         const checked = isOptionalColumn(key) ? extra.includes(key) : isHideableColumn(key) && !hidden.includes(key);

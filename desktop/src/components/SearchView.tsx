@@ -251,10 +251,8 @@ function SearchResult({
         <div className="searchResultArtist">By <ArtistLinks track={track} onOpenEntity={onOpenEntity} /></div>
         <div className="searchResultAlbum">On <button type="button" className="entityLink" onClick={event => { event.stopPropagation(); onOpenEntity({ kind: "album", album: albumForTrack(track), revealTrack: { trackId: track.globalId } }); }}>{track.album}</button></div>
         <div className="searchResultMeta">
-          <span className="searchResultQuality">
-            <ProviderIcon provider={track.provider} />
-            {quality ? ` · ${quality}` : ""}
-          </span>
+          <ProviderIcon provider={track.provider} />
+          {quality && <span className="searchResultQuality">· {quality}</span>}
           <span className="searchResultDuration">
             {formatTime(track.durationSeconds)}
           </span>
@@ -443,7 +441,7 @@ export function SearchView({
               ...trackPlaybackActions(menuTrack.globalId, { playStandalone, playNext, addToQueue }),
             ] : []),
             { label: "Add to Library", icon: "/add.svg", onSelect: () => addToLibrary(openMenu.trackId) },
-            ...(openMenu.kind === "collection" ? [{ label: "Credits", icon: "/credits.svg", onSelect: () => showTrackCredits(menuTrack ?? null) }] : []),
+            ...(openMenu.kind === "collection" ? [{ label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menuTrack ?? null) }] : []),
           ]}
         />
       )}

@@ -19,7 +19,7 @@ import { LibraryView } from "./components/LibraryView";
 import { HomeView, type RecommendationSource } from "./components/HomeView";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarResize } from "./components/SidebarResize";
-import { PlaybackSidebar } from "./components/PlaybackSidebar";
+import { PlaybackSidebar, playbackSidebarWidthCss } from "./components/PlaybackSidebar";
 import { BigscreenQueue } from "./components/Queue";
 import { AppScrollbar } from "./components/AppScrollbar";
 import { ScrollbarOverlay } from "./components/ScrollbarOverlay";
@@ -57,6 +57,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
 } from "react";
 import {
   getServerConnection,
@@ -68,6 +69,7 @@ import {
   setServerItem,
   subscribeServerState,
 } from "./utils/serverState";
+import { usePlaybackNotice } from "./hooks/useSustained";
 import { useStableCallback } from "./hooks/useStableCallback";
 import { useAppNavigation } from "./hooks/useAppNavigation";
 import { usePageLayout } from "./hooks/usePageLayout";
@@ -438,7 +440,7 @@ function App({
   useEffect(() => {
     if (starting || !player.playbackError) setStartupError(player.playbackError);
   }, [starting, player.playbackError]);
-  const playbackError = starting || player.playbackError === startupError ? null : player.playbackError;
+  const playbackError = usePlaybackNotice(starting || player.playbackError === startupError ? null : player.playbackError);
   useStaleTrackRefresh(
     playlistStore.tracks,
     library.isServerReachable,
@@ -517,6 +519,7 @@ function App({
     serverTab,
     setServerTab,
     sidebarView,
+    librarySidebarOpen,
     setPlaybackSidebarView,
     closePlaybackSidebar,
     sidebarWidth,
@@ -603,17 +606,13 @@ function App({
   const addTracksToPlaylist = useStableCallback(
     async (playlistId: string, tracks: Track[]) => {
       const playlist = playlists.find((playlist) => playlist.id === playlistId);
+      const existing = new Set(playlist?.trackIds);
       const pending = tracks.filter(
-        (track) =>
-          isTrackAvailable(track) &&
-          !playlist?.trackIds.includes(track.globalId),
+        (track) => isTrackAvailable(track) && !existing.has(track.globalId),
       );
       if (!playlist || !pending.length) return false;
       if (playlist.provider) {
-        for (const track of pending)
-          if (!(await servicePlaylistStore.addTrack(playlistId, track)))
-            return false;
-        return true;
+        return servicePlaylistStore.addTracks(playlistId, pending);
       }
       const resolved = await Promise.all(
         pending.map((track) =>
@@ -1151,6 +1150,10 @@ function App({
               }
               data-hidden={isPlayerView || undefined}
               inert={isPlayerView && searchSummon !== "on"}
+              // The sidebar is unmounted behind the player; keep its width so summoned search stays put.
+              style={isPlayerView && librarySidebarOpen
+                ? ({ "--playback-sidebar-width": playbackSidebarWidthCss(sidebarWidth) } as CSSProperties)
+                : undefined}
             >
               {/* On every screen; where a screen has no search of its own it waits hidden until summoned. */}
               {!localOnly && (
@@ -1377,9 +1380,10 @@ function App({
                   playlist={selectedPlaylist}
                   emptyMessage={
                     !mix && !selectedPlaylist.provider
-                      ? "Add songs from their library options to start this playlist."
+                      ? "Open a song’s options and choose Add to Playlist to add it here."
                       : undefined
                   }
+                  emptyAction={{ label: "Browse tracks", onClick: () => openLibrarySection("tracks") }}
                   artworkTracks={baseCollectionTracks}
                   headerArtwork={
                     mix?.imageUrl ? (
@@ -1502,6 +1506,10 @@ function App({
                 <LibraryView
                   key={`library:${librarySection}`}
                   {...collectionViewProps}
+                  emptyAction={librarySection === "downloaded"
+                    ? { label: "Browse tracks", onClick: () => openLibrarySection("tracks") }
+                    : isTauri() ? { label: "Local music settings", onClick: () => { openSettings(); setSettingsTab("local"); } }
+                    : undefined}
                   loading={library.isRestoring}
                   playlistStatsTracks={servicePlaylistStore.statsTracks}
                   listeningEntries={listeningHistory.entries}

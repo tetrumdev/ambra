@@ -398,7 +398,18 @@
 }
 
 .collectionEmpty {
-    margin: var(--space-6) var(--workspace-gutter) 0;
+    margin: var(--space-6) var(--workspace-gutter);
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-4);
+}
+
+.collectionEmpty p {
+    margin: 0;
+    max-inline-size: 52ch;
 }
 
 .libraryTitle {
@@ -992,13 +1003,26 @@
     cursor: default;
 }
 
-.selectionActionMenu button:hover,
+.selectionActionMenu.uiMenu {
+    padding: var(--menu-inset);
+    box-shadow: var(--menu-shadow);
+}
+
+.selectionActionMenu.uiMenu button {
+    border-radius: var(--radius-sm);
+    min-height: var(--menu-row-height);
+    height: auto;
+    padding: 8px 10px;
+    font-size: var(--text-small);
+}
+
+.selectionActionMenu button:enabled:hover,
 .selectionActionMenu button:focus-visible {
     background: var(--surface-hover);
 }
 
-.selectionActionMenu .selectionRemoveAction {
-    color: #ff9d9d;
+.selectionActionMenu .selectionRemoveAction:not(:hover, :focus-visible) {
+    color: var(--ink-secondary);
 }
 
 .selectionActionMenu button:disabled {
@@ -1193,7 +1217,7 @@
 
 .trackTitleWithDetails {
     display: inline-flex;
-    align-items: baseline;
+    align-items: center;
     max-width: 100%;
     vertical-align: bottom;
 }
@@ -1247,7 +1271,7 @@
     background: transparent;
 }
 
-/* Over the ⋯ (or with its menu open), a soft round lift fades in behind it, over the row's own
+/* Over the â‹¯ (or with its menu open), a soft round lift fades in behind it, over the row's own
    shade, so moving down the list never hops a hard block from cell to cell. */
 .trackCollectionMenuTrigger::before {
     content: "";

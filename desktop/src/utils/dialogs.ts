@@ -11,6 +11,8 @@ export function openDialog(dialog: HTMLDialogElement | null) {
   pendingClose.delete(dialog);
   delete dialog.dataset.closing;
   if (!dialog.open) dialog.showModal();
+  // React's autoFocus runs at mount, while persistent dialogs are still hidden.
+  dialog.querySelector<HTMLElement>("[data-dialog-focus]")?.focus();
 }
 
 export function closeDialog(dialog: HTMLDialogElement | null) {

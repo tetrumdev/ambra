@@ -121,7 +121,10 @@ body,
     top: 32px;
     left: 0;
     width: max-content;
-    max-width: 300px;
+    max-width: min(300px, calc(100vw - 32px));
+    max-height: calc(100dvh - var(--player-height) - 48px);
+    overflow-y: auto;
+    box-shadow: var(--menu-shadow);
     padding: var(--space-1) 0;
     color: var(--ink-secondary);
     font-size: var(--text-control);

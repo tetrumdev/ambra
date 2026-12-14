@@ -23,6 +23,13 @@ mock.module("../../mobile/node_modules/expo-secure-store", () => ({
   getItemAsync: async (key: string) => ({ "ambra.server": "old-address", "ambra.token": "token", "ambra.client": "phone-test", "ambra.pairingPayload.v1": "ambra://pair/key" } as Record<string, string>)[key],
   setItemAsync: async () => {}, deleteItemAsync: async () => {},
 }));
+mock.module("../../mobile/src/downloads", () => ({
+  isPhoneDownloadUrl: () => false, phoneUrlForSource: () => null,
+  phonePlayableDownload: (source: string) => source, flacOnServer: () => false,
+}));
+mock.module("../../mobile/modules/ambra-activity/src", () => ({
+  playerSync: null, systemVolume: () => 1, setSystemVolume: () => {}, subscribeSystemVolume: () => () => {},
+}));
 const baseUrl = `http://127.0.0.1:45000/${"a".repeat(64)}`;
 mock.module("../../mobile/modules/ambra-network/src", () => ({ nativeNetworkAvailable: true, networkCall: async () => ({ baseUrl }) }));
 const { command, refreshSession, restore } = await import("../../mobile/src/client");

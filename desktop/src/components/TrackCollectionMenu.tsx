@@ -4,8 +4,9 @@ import { ProviderIcon } from "./ProviderIcon";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Playlist, Track } from "../types/music";
 import { DropdownChevron } from "../design-system/DropdownChevron";
+import { moveMenuFocus } from "../design-system/menuNavigation";
 import { TrackMenuBackdrop } from "./TrackMenuBackdrop";
-import { menuBounds } from "../utils/trackMenu";
+import { sizeTrackMenu } from "../utils/trackMenu";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { isDownloadable, isDownloadedOnServer, offlineSource, openDownloadDialog, removeLocalDownloads, removeServerDownloads } from "../utils/offlineDownloads";
 import { serverOnline } from "../api/serverConnection";
@@ -27,6 +28,7 @@ export type TrackCollectionAction = {
   id?: string;
   label: string;
   icon: string;
+  group?: "download" | "details" | "remove";
   disabled?: boolean;
   /** Still offered when the song's service is signed out, e.g. removing it. */
   whenUnavailable?: boolean;
@@ -39,6 +41,8 @@ type TrackCollectionMenuProps = {
   yPos: number;
   actions: TrackCollectionAction[];
   trackId: string;
+  /** A selection's context menu can be replaced by right-clicking another song. */
+  songSelection?: boolean;
   playlistOptions?: PlaylistMenuOptions;
   /** "above" opens upward from yPos, for menus anchored near the bottom of the window. */
   placement?: "below" | "above";
@@ -55,26 +59,34 @@ type TrackCollectionMenuProps = {
   downloads?: boolean;
 };
 
-export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, playlistOptions, placement = "below", flipY, tracks, startWithPlaylistPicker = false, returnFocusTo, downloads = true, alignEnd = false }: TrackCollectionMenuProps) {
+export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, songSelection, playlistOptions, placement = "below", flipY, tracks, startWithPlaylistPicker = false, returnFocusTo, downloads = true, alignEnd = false }: TrackCollectionMenuProps) {
   const collection = tracks !== undefined;
   const connected = useServiceAvailability();
   const available = collection || isTrackAvailable(trackId, connected);
   if (!available) { actions = actions.filter(action => action.whenUnavailable); playlistOptions = undefined; }
   // Every song's edit menu offers a download; collection menus (no song) bring their own.
   if (downloads && available && trackId && isDownloadable(trackId)) {
-    actions = [...actions, { label: "Download", icon: "/download.svg", onSelect: () => openDownloadDialog([trackId], "this song") }];
+    actions = [...actions, { label: "Download", icon: "/download.svg", group: "download" as const, onSelect: () => openDownloadDialog([trackId], "this song") }];
   }
   if (downloads && trackId && offlineSource(trackId)) {
-    actions = [...actions, { label: "Remove Download", icon: "/delete.svg", whenUnavailable: true, onSelect: () => void removeLocalDownloads([trackId]) }];
+    actions = [...actions, { label: "Remove Download", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => void removeLocalDownloads([trackId]) }];
   }
   if (downloads && trackId && isDownloadedOnServer(trackId) && serverOnline) {
-    actions = [...actions, { label: "Remove from Server Downloads", icon: "/delete.svg", whenUnavailable: true, onSelect: () => void removeServerDownloads([trackId]) }];
+    actions = [...actions, { label: "Remove from Server Downloads", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => void removeServerDownloads([trackId]) }];
   }
   const [choosingPlaylist, setChoosingPlaylist] = useState(startWithPlaylistPicker);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const pickerTrigger = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
+  function backToActions() {
+    if (startWithPlaylistPicker) return onClose();
+    returning.current = true;
+    setError(null);
+    setChoosingPlaylist(false);
+  }
   async function save(action: () => boolean | Promise<boolean>) {
     if (saving) return;
     setSaving(true);
@@ -95,8 +107,8 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
     const element = panel.current;
     if (!element) return;
     const reposition = () => {
+      const bounds = sizeTrackMenu(element);
       const { width, height } = element.getBoundingClientRect();
-      const bounds = menuBounds(element);
       // A menu opened at the cursor turns to its left at the view's edge; one already lined up
       // with its trigger fits, and a wider playlist chooser only shifts in.
       const naturalWidth = element.offsetWidth || width;
@@ -107,7 +119,7 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
       const bottom = bounds.bottom;
       const above = placement === "above"
         || (flipY !== undefined && yPos + naturalHeight > bottom && flipY - naturalHeight >= 4);
-      const top = Math.max(4, Math.min(above ? (placement === "above" ? yPos : flipY!) - naturalHeight : yPos, window.innerHeight - naturalHeight - 4));
+      const top = Math.max(4, Math.min(above ? (placement === "above" ? yPos : flipY!) - naturalHeight : yPos, bottom - naturalHeight));
       setPosition(current => current.left === left && current.top === top && current.above === above ? current : { left, top, above });
     };
     reposition();
@@ -118,20 +130,52 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
       observer.disconnect();
       window.removeEventListener("resize", reposition);
     };
-  }, [xPos, yPos, placement, flipY, alignEnd]);
-  useEffect(() => { panel.current?.focus(); }, [choosingPlaylist]);
+  }, [xPos, yPos, placement, flipY, alignEnd, choosingPlaylist]);
+  useLayoutEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    const target = returning.current ? pickerTrigger.current
+      : choosingPlaylist ? element.querySelector<HTMLElement>(".playlistMenuGroup summary, input") : null;
+    returning.current = false;
+    (target ?? element).focus({ preventScroll: !target });
+  }, [choosingPlaylist]);
   useEffect(() => () => {
     if (returnFocusTo?.isConnected) returnFocusTo.focus({ preventScroll: true });
   }, [returnFocusTo]);
-  const width = choosingPlaylist ? 260 : "max-content";
+  function renderActions(group: TrackCollectionAction["group"]) {
+    return actions.filter(action => action.group === group).map(action => (
+      <button type="button" role="menuitem" key={action.id ?? action.label} className="menuItem"
+        data-action={action.id} data-group={group} disabled={action.disabled}
+        onClick={() => { action.onSelect(); onClose(); }}>
+        <img className="menuIcon" src={action.icon} alt="" aria-hidden="true" />
+        <span className="menuItemLabel">{action.label}</span>
+      </button>
+    ));
+  }
+  const width = choosingPlaylist ? 300 : "max-content";
   return (
-    <TrackMenuBackdrop song={Boolean(trackId)} onClose={onClose}>
-      <div ref={panel} id="trackCollectionMenu" className="uiMenu uiMenuPopup" tabIndex={-1} style={{
+    <TrackMenuBackdrop song={Boolean(trackId || songSelection)} onClose={onClose}>
+      <div ref={panel} id="trackCollectionMenu" className="uiMenu uiMenuPopup" tabIndex={-1}
+        role={choosingPlaylist ? "dialog" : "menu"} aria-label={choosingPlaylist ? "Add to Playlist" : "Actions"}
+        onKeyDown={event => {
+          if (event.key === "Tab" && !choosingPlaylist) {
+            event.preventDefault();
+            onClose();
+          } else if (event.key === "ArrowLeft" && choosingPlaylist && !(event.target as Element).matches("input")) {
+            event.preventDefault();
+            event.stopPropagation();
+            backToActions();
+          } else if (event.key === "ArrowRight" && event.target === pickerTrigger.current) {
+            event.preventDefault();
+            event.stopPropagation();
+            pickerTrigger.current?.click();
+          } else moveMenuFocus(event);
+        }} style={{
         left: position.left, top: position.top, transformOrigin: `${Math.max(0, xPos - position.left)}px ${position.above ? "bottom" : "top"}`,
-        width, maxWidth: "calc(100vw - 8px)", maxHeight: "calc(100vh - 8px)",
+        width,
       }} onClick={event => event.stopPropagation()}>
         {choosingPlaylist && playlistOptions ? <>
-          <button type="button" className="menuItem menuBack" onClick={startWithPlaylistPicker ? onClose : () => setChoosingPlaylist(false)}><DropdownChevron />Add to Playlist</button>
+          <button type="button" className="menuItem menuBack" aria-label={startWithPlaylistPicker ? "Close playlist picker" : "Back to actions"} onClick={backToActions}><DropdownChevron />Add to Playlist</button>
           <div className="playlistMenuList">
             {playlistOptions.playlists.length === 0 && <p>No playlists yet. Create one below.</p>}
             {([undefined, "spotify", "qobuz", "tidal"] as const).map(provider => {
@@ -144,29 +188,37 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
               const added = collection
                 ? Boolean(tracks?.length) && tracks!.every(track => playlist.trackIds.includes(track.globalId))
                 : playlist.trackIds.includes(trackId);
-              return <button type="button" className="menuItem" key={playlist.id} disabled={added || saving || (collection && !tracks?.length)} onClick={() => {
+              return <button type="button" className="menuItem" key={playlist.id} data-added={added || undefined}
+                aria-label={added ? `${playlist.name}, already added` : undefined} disabled={added || saving || (collection && !tracks?.length)} onClick={() => {
                 void save(() => collection ? playlistOptions.onAddTracks(playlist.id, tracks ?? []) : playlistOptions.onAdd(playlist.id, trackId));
-              }}>{playlist.name}{added ? " ✓" : ""}</button>;
+              }}><span>{playlist.name}</span>{added && <img src="/check.svg" alt="" />}</button>;
                 })}
               </details>;
             })}
           </div>
           <form className="playlistMenuCreate" onSubmit={event => {
             event.preventDefault();
+            if (!name.trim() || saving || (collection && !tracks?.length)) return;
             void save(() => collection ? playlistOptions.onCreateWithTracks(name, tracks ?? []) : playlistOptions.onCreate(name, trackId));
           }}>
-            <input className="uiField" spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off" aria-label="New AMBRA playlist name" placeholder="New playlist" value={name} onChange={event => setName(event.target.value)} />
+            <input className="uiField" spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off" aria-label="New AMBRA playlist name" placeholder="New playlist name" value={name} onChange={event => { setName(event.target.value); setError(null); }} />
             <button className="uiButton uiButtonPrimary" type="submit" disabled={!name.trim() || saving || (collection && !tracks?.length)}>{saving ? "Saving…" : "Create"}</button>
             {error && <span role="alert">{error}</span>}
           </form>
         </> : <>
-        {actions.map(action => (
-          <button type="button" key={action.id ?? action.label} className="menuItem" data-action={action.id} disabled={action.disabled} onClick={() => { action.onSelect(); onClose(); }}>
-            <img className="menuIcon" src={action.icon} alt="" aria-hidden="true" />
-            <span className="menuItemLabel">{action.label}</span>
-          </button>
-        ))}
-        {playlistOptions && <button type="button" className="menuItem" disabled={collection && !tracks?.length} onClick={() => setChoosingPlaylist(true)}><img className="menuIcon" src="/playlist-add.svg" alt="" aria-hidden="true" />Add to Playlist</button>}
+          {renderActions(undefined)}
+          {playlistOptions && (
+            <button ref={pickerTrigger} type="button" role="menuitem" aria-haspopup="dialog"
+              className="menuItem playlistPickerTrigger" disabled={collection && !tracks?.length}
+              onClick={() => setChoosingPlaylist(true)}>
+              <img className="menuIcon" src="/playlist-add.svg" alt="" aria-hidden="true" />
+              Add to Playlist
+              <DropdownChevron />
+            </button>
+          )}
+          {renderActions("download")}
+          {renderActions("details")}
+          {renderActions("remove")}
         </>}
       </div>
     </TrackMenuBackdrop>

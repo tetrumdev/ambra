@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { act } from "react";
+import { act, useState } from "react";
+import { DspPanel } from "../src/components/settings/DspPanel";
+import { LocalSettings } from "../src/components/settings/LocalSettings";
 import { createRoot, type Root } from "react-dom/client";
 import { ExtraCtrls } from "../src/components/ExtraCtrls";
 import { ConnectDevices } from "../src/components/ConnectDevices";
@@ -26,6 +28,41 @@ afterEach(async () => {
   saved = [];
 });
 afterAll(() => { dom.happyDOM.abort(); });
+
+test("browser settings do not offer a native scan or report a false success", async () => {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<LocalSettings onRescanLocalMusic={async () => 0} />));
+  expect(host.querySelectorAll("button:disabled")).toHaveLength(2);
+  expect(host.textContent).toContain("desktop app");
+});
+
+test("DSP protects a dirty preset and clears its warning after saving", async () => {
+  function Panel() {
+    const [id, select] = useState<string | null>(null);
+    return <DspPanel active presetId={id} onPresetChange={select} />;
+  }
+  const api: AudioSettingsApi = {
+    native: false, devices: async () => [], load: async () => defaultAudioSettings(), save: async () => {},
+  };
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<AudioSettingsProvider api={api}><Panel /></AudioSettingsProvider>));
+  const click = (label: string) => act(async () => {
+    Array.from(host.querySelectorAll("button")).find(button => button.textContent === label)!.click();
+  });
+  await click("New preset");
+  await click("Add band");
+  await click("Delete");
+  expect(host.querySelector("[role=alert]")?.textContent).toContain("Save or discard");
+  await click("Save preset");
+  expect(host.querySelector("[role=alert]")).toBeNull();
+  expect(host.querySelector(".dspPresetItem span")?.textContent).toBe("1 band");
+  await click("Delete");
+  expect(host.querySelector(".dspPresetItem")).toBeNull();
+});
 
 async function mount(volume = 50) {
   let settings = defaultAudioSettings();

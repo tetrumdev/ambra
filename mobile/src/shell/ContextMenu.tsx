@@ -564,7 +564,7 @@ function MenuTile({ action, wide, compact, onPress }: { action: MenuAction; wide
       style={[styles.tile, wide && styles.tileWide, compact && styles.tileCompact]}
     >
       <Icon name={action.icon} size={MENU_ICON} color={colors.text} optical />
-      <Text style={styles.tileLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{action.short ?? action.label}</Text>
+      <Text style={styles.tileLabel} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{action.short ?? action.label}</Text>
     </Touchable>
   );
 }
@@ -575,6 +575,7 @@ function MenuItem({ action, rule, compact, onPress }: { action: MenuAction; rule
   return (
     <Touchable
       accessibilityRole="menuitem"
+      accessibilityLabel={action.label}
       accessibilityState={{ disabled: action.disabled }}
       disabled={action.disabled}
       // A long menu scrolls, so a press shows only once it isn't a scroll, as the app's rows do.
@@ -587,7 +588,7 @@ function MenuItem({ action, rule, compact, onPress }: { action: MenuAction; rule
     >
       {rule && <View style={styles.rule} />}
       <Icon name={action.icon} size={MENU_ICON} color={tint} optical />
-      <Text style={[styles.label, { color: tint }]} numberOfLines={1}>{action.label}</Text>
+      <Text style={[styles.label, { color: tint }]} numberOfLines={2}>{action.label}</Text>
     </Touchable>
   );
 }

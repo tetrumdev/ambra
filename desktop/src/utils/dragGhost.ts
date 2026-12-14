@@ -54,15 +54,25 @@ const lerp = (from: number, to: number, t: number) => from + (to - from) * t;
 /** The set-down curve, mobile's `Easing.out(Easing.cubic)`: it moves at once and eases into its slot. */
 const ease = (t: number) => 1 - (1 - t) ** 3;
 
-/** Copies every computed style onto the clone, so it looks the same away from the list's rules. */
+// The clone leaves its list. Preserve its appearance without serializing hundreds
+// of unrelated computed properties per node on the first pointer move.
+const pieceStyles = [
+  "display", "position", "box-sizing", "width", "height", "min-width", "max-width",
+  "margin", "padding", "border", "border-radius", "background-color", "box-shadow",
+  "font", "font-variation-settings", "letter-spacing", "color", "text-align",
+  "text-overflow", "white-space", "overflow", "opacity", "visibility", "vertical-align",
+  "flex", "flex-direction", "align-items", "justify-content", "gap", "grid-template-columns",
+  "object-fit", "filter", "fill", "stroke", "stroke-width", "transform", "scale", "translate",
+];
+
 function freeze(source: Element, clone: HTMLElement) {
   const computed = getComputedStyle(source);
-  let text = "";
-  for (let index = 0; index < computed.length; index++) {
-    const name = computed[index];
-    text += `${name}:${computed.getPropertyValue(name)};`;
+  for (const name of pieceStyles) {
+    const value = computed.getPropertyValue(name);
+    if (value) clone.style.setProperty(name, value);
   }
-  clone.style.cssText = `${text}transition:none;animation:none;`;
+  clone.style.transition = "none";
+  clone.style.animation = "none";
   clone.removeAttribute("id");
   clone.removeAttribute("data-track-id");
   clone.removeAttribute("data-virtual-item");
@@ -122,6 +132,7 @@ export function liftRow(
     stack.style.setProperty("-webkit-backdrop-filter", "blur(12px)");
   }
   freeze(row, root);
+  root.style.willChange = "transform";
   Object.assign(root.style, {
     position: "fixed",
     left: "0",
@@ -210,7 +221,8 @@ export function liftRow(
           const { width: markWidth } = el.getBoundingClientRect();
           const gap = parseFloat(getComputedStyle(title.el).columnGap) || 0;
           Object.assign(el.style, { flexShrink: "0", overflow: "hidden" });
-          return { el, width: markWidth, gap };
+          const style = getComputedStyle(el);
+          return { el, width: markWidth, gap, left: parseFloat(style.marginLeft) || 0, right: parseFloat(style.marginRight) || 0 };
         },
       )
     : [];
@@ -303,11 +315,6 @@ export function liftRow(
   const stretchY = { at: 0, speed: 0 };
   /** A slight swing about the pointer as it's swept sideways, on its own pendulum spring. */
   const tilt = { at: 0, speed: 0 };
-  /** The card trails the pointer on a stiff spring instead of being bolted to it. */
-  const position = {
-    x: { at: rect.left, speed: 0 },
-    y: { at: rect.top, speed: 0 },
-  };
   /** How far the corners bulge, followed smoothly so they never snap as the motion changes. */
   const bulge = { at: 0, speed: 0 };
   /** How far the lower edge is drawn in (negative), springing back (see gulp). */
@@ -326,6 +333,7 @@ export function liftRow(
     width: number;
     height: number;
     pieces: number;
+    pop: number;
     start: number;
     done: () => void;
   } | null = null;
@@ -340,9 +348,13 @@ export function liftRow(
     damping: number,
     dt: number,
   ) {
-    value.speed +=
-      (stiffness * (target - value.at) - damping * value.speed) * dt;
-    value.at += value.speed * dt;
+    // Bound the integration step even when a frame is late.
+    const steps = Math.max(1, Math.ceil(dt * 120));
+    const step = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      value.speed += (stiffness * (target - value.at) - damping * value.speed) * step;
+      value.at += value.speed * step;
+    }
   }
 
   /** Springs the stretch and swing toward the current speed (all back to rest once it stops). */
@@ -352,8 +364,9 @@ export function liftRow(
     spring(tilt, 3 * Math.tanh(velocity.x / SWEEP_X), 200, 12, dt);
   }
 
+  let lastMaterial = -1;
   function draw() {
-    const ew = width_.at;
+    const ew = clamp(width_.at);
     const eh = height_.at;
     const e = clamp(eh);
     // Swelling, it thins a little across, as liquid keeps its volume.
@@ -380,23 +393,28 @@ export function liftRow(
     const rx = (side: number, bulge: number) =>
       `${Math.max(0, (base + bulge) * side).toFixed(1)}px`;
     root.style.borderRadius = `${rx(left * top, pour * 0.4)} ${rx(right * top, pour)} ${rx(right * bottom, pour)} ${rx(left * bottom, pour * 0.4)} / ${rx(top * left, pour * 0.6)} ${rx(top * right, pour * 0.8)} ${rx(bottom * right, pour * 0.8)} ${rx(bottom * left, pour * 0.6)}`;
-    // Frosted glass over the list rather than a solid block.
-    root.style.backgroundColor = `color-mix(in srgb, rgb(var(--drag-card-rgb) / 0.5) ${Math.round(e * 100)}%, ${background})`;
-    const frost = `blur(${18 * e}px) saturate(${1 + 0.4 * e})`;
-    root.style.backdropFilter = frost;
-    root.style.setProperty("-webkit-backdrop-filter", frost);
     if (stack) {
       stack.style.width = `${w}px`;
       stack.style.height = `${h}px`;
       stack.style.transform = `translate(${x}px, ${y + 9}px) rotate(${tilt.at.toFixed(2)}deg) scale(${scaleX * 0.95}, ${scaleY * 0.95})`;
       stack.style.borderRadius = root.style.borderRadius;
-      stack.style.opacity = String(e);
-      stack.style.backgroundColor = `color-mix(in srgb, ${root.style.backgroundColor} 88%, black)`;
-      stack.style.backdropFilter = frost;
-      stack.style.setProperty("-webkit-backdrop-filter", frost);
     }
-    // A close shadow under its edge and a wide, soft one below, so it reads as held up off the list.
-    root.style.boxShadow = `0 ${4 * e}px ${12 * e}px rgb(0 0 0 / ${0.35 * e}), 0 ${20 * e}px ${48 * e}px rgb(0 0 0 / ${0.55 * e}), inset 0 0 0 1px rgb(255 255 255 / ${0.1 * e})`;
+    // Keep glass and shadow stable while the card moves at its lifted size.
+    const material = Math.round(e * 100);
+    if (material !== lastMaterial) {
+      lastMaterial = material;
+      const frost = `blur(${18 * e}px) saturate(${1 + 0.4 * e})`;
+      root.style.backgroundColor = `color-mix(in srgb, rgb(var(--drag-card-rgb) / 0.5) ${material}%, ${background})`;
+      root.style.backdropFilter = frost;
+      root.style.setProperty("-webkit-backdrop-filter", frost);
+      root.style.boxShadow = `0 ${4 * e}px ${12 * e}px rgb(0 0 0 / ${0.35 * e}), 0 ${20 * e}px ${48 * e}px rgb(0 0 0 / ${0.55 * e}), inset 0 0 0 1px rgb(255 255 255 / ${0.1 * e})`;
+      if (stack) {
+        stack.style.opacity = String(e);
+        stack.style.backgroundColor = `color-mix(in srgb, ${root.style.backgroundColor} 88%, black)`;
+        stack.style.backdropFilter = frost;
+        stack.style.setProperty("-webkit-backdrop-filter", frost);
+      }
+    }
     const ep = pieces_.at;
     const scale = lerp(1, GROW, ep);
     for (const piece of pieces) {
@@ -416,13 +434,14 @@ export function liftRow(
     for (const mark of marks) {
       mark.el.style.opacity = String(clamp(1 - progress / EARLY));
       mark.el.style.width = `${mark.width * (1 - progress)}px`;
-      mark.el.style.marginLeft = `${-mark.gap * progress}px`;
+      mark.el.style.marginLeft = `${lerp(mark.left, -mark.gap, progress)}px`;
+      mark.el.style.marginRight = `${mark.right * (1 - progress)}px`;
     }
   }
 
   function tick(now: number) {
     frame = 0;
-    const dt = Math.min(0.034, (now - last) / 1000);
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
     if (landing) {
       const t = clamp((now - landing.start) / LAND_MS);
@@ -435,17 +454,19 @@ export function liftRow(
       progress = Math.min(progress, clamp(width_.at));
       velocity.x = velocity.y = 0;
       jiggle(dt);
+      // End any residual stretch exactly at the live row's geometry.
+      const settle = 1 - t;
+      for (const value of [stretchX, stretchY, tilt, swallow, bulge]) {
+        value.at *= settle;
+        value.speed *= settle;
+      }
       spring(bulge, 0, 260, 26, dt);
       spring(swallow, 0, 260, 21, dt);
       const to = landing.to;
-      pop = expressiveMotion() ? 1 - LAND_DIP * k : lerp(pop, 1, k);
-      popX =
-        1 -
-        (1 - pop) *
-          Math.min(
-            1,
-            PHONE_ROW_WIDTH / Math.max(1, to?.width ?? PHONE_ROW_WIDTH),
-          );
+      const dip = expressiveMotion() ? LAND_DIP : 0;
+      const across = Math.min(1, PHONE_ROW_WIDTH / Math.max(1, to?.width ?? PHONE_ROW_WIDTH));
+      pop = lerp(landing.pop, 1 - dip, k);
+      popX = lerp(landing.pop, 1 - dip * across, k);
       if (to) {
         x = lerp(landing.from.x, to.left, k);
         y = lerp(landing.from.y, to.top, k);
@@ -479,22 +500,9 @@ export function liftRow(
       }
       lastPointer = pointer;
       jiggle(dt);
-      spring(
-        position.x,
-        pointer.x - lerp(grabX, compactGrabX, clamp(width_.at)),
-        900,
-        48,
-        dt,
-      );
-      spring(
-        position.y,
-        pointer.y - lerp(grabY, compactGrabY, clamp(height_.at)),
-        900,
-        48,
-        dt,
-      );
-      x = position.x.at;
-      y = position.y.at;
+      // Animate the grab point as the row folds, never the pointer coordinates.
+      x = pointer.x - lerp(grabX, compactGrabX, clamp(width_.at));
+      y = pointer.y - lerp(grabY, compactGrabY, clamp(height_.at));
       draw();
       const atRest = (
         value: { at: number; speed: number },
@@ -513,8 +521,7 @@ export function liftRow(
         atRest(tilt, 0, 0.01) &&
         atRest(bulge, 0, 0.1) &&
         atRest(swallow, 0, 0.05) &&
-        atRest(position.x, pointer.x - compactGrabX, 0.1) &&
-        atRest(position.y, pointer.y - compactGrabY, 0.1)
+        Math.abs(velocity.x) + Math.abs(velocity.y) < 1
       )
         return;
     }
@@ -545,9 +552,10 @@ export function liftRow(
       landing = {
         from: { x, y },
         to: target,
-        width: width_.at,
+        width: clamp(width_.at),
         height: height_.at,
         pieces: pieces_.at,
+        pop,
         start: performance.now(),
         done,
       };

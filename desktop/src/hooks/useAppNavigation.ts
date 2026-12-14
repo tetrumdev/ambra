@@ -419,6 +419,7 @@ export function useAppNavigation({
     screen, isPlayerView, isSettingsView, isHomeView, isSearchView,
     browseEntity, librarySection, setLibrarySection, settingsTab, setSettingsTab, serverTab, setServerTab,
     sidebarView, setPlaybackSidebarView, closePlaybackSidebar, sidebarWidth, setSidebarWidth,
+    librarySidebarOpen: sidebarViews.library !== null,
     librarySidebarWidth, setLibrarySidebarWidth,
     sessionPreferences, canNavigate, navigate, closeCurrentScreen, selectPlayerView, lyricsOpenedFor,
     canGoBack: isSettingsView || isPlayerView || backAvailable,

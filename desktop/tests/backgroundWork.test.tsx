@@ -4,10 +4,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { usePlaylistImprovement } from "../src/hooks/usePlaylistImprovement";
 import { updateServiceAvailability, useServiceAvailability } from "../src/hooks/useServiceAvailability";
+import { usePlaybackNotice, useSustained } from "../src/hooks/useSustained";
 import { useServicePlaylists } from "../src/hooks/useServicePlaylists";
 import { refreshServerDownloads, useDownloadJobs } from "../src/utils/offlineDownloads";
 import type { RemoteTrack, StreamingProvider } from "../src/api/server";
-import type { Playlist } from "../src/types/music";
+import type { Playlist, Track } from "../src/types/music";
 
 const dom = new Window({ url: "http://localhost/" });
 const originalFetch = globalThis.fetch;
@@ -51,7 +52,7 @@ test("failed background playlist scans retry at the next scheduled check", async
     return originalInterval.call(dom, callback, delay);
   }) as typeof dom.setInterval;
   function View() {
-    usePlaylistImprovement(playlists, [], () => true, true);
+    usePlaylistImprovement(playlists, [{ globalId: "tidal:one", provider: "tidal" } as Track], () => true, true);
     return null;
   }
   try {
@@ -178,4 +179,67 @@ test("download progress renders job subscribers while availability changes reach
   entries = [{ id: "tidal:one" }];
   await act(async () => refreshServerDownloads());
   expect(availabilityRenders).toBe(initialRenders + 1);
+});
+
+test("service adds appear before the POST resolves, serialize and reconcile once after a failure", async () => {
+  updateServiceAvailability(services);
+  const playlist = { id: "fast", name: "Fast", trackCount: 0, editable: true };
+  const writes: string[] = [];
+  let reads = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  globalThis.fetch = (async (url, init) => {
+    if (String(url).endsWith("/playlists")) return Response.json([playlist]);
+    if (!String(url).endsWith("/playlists/fast")) return Response.json(services);
+    if (init?.method === "POST") {
+      writes.push(JSON.parse(String(init.body)).track.globalId);
+      await gate;
+      return writes.length === 1 ? Response.json({ error: "Denied" }, { status: 403 }) : Response.json({ ok: true });
+    }
+    reads++;
+    return Response.json({ playlist: { ...playlist, trackCount: 1 }, revision: "2", entries: [], unavailableCount: 0,
+      tracks: [{ id: "tidal:b", provider: "tidal", providerTrackId: "b", title: "B",
+        primaryArtist: { name: "Artist" }, artists: [], playback: { kind: "direct", url: "/api/b" } }] });
+  }) as typeof fetch;
+  let store!: ReturnType<typeof useServicePlaylists>;
+  function View() { store = useServicePlaylists(null, true); return null; }
+  root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<View />));
+  const id = "service:tidal:fast";
+  const song = (name: string) => ({ globalId: `tidal:${name}`, name }) as Track;
+  await act(async () => {
+    store.addTrack(id, song("a"));
+    store.addTracks(id, [song("a"), song("b")]);
+  });
+  expect(writes).toEqual(["tidal:a"]);
+  expect(store.playlists[0].trackIds).toEqual(["tidal:a", "tidal:b"]);
+  await act(async () => release());
+  expect(writes).toEqual(["tidal:a", "tidal:b"]);
+  expect(reads).toBe(1);
+  expect(store.playlists[0].trackIds).toEqual(["tidal:b"]);
+  expect(store.error).toContain("Denied");
+  expect(store.busy.has(id)).toBe(false);
+});
+
+test("brief reconnects stay silent while real errors and sustained outages surface", async () => {
+  let notice: string | null | undefined;
+  let sustained = false;
+  function View({ error }: { error: string | null }) {
+    notice = usePlaybackNotice(error);
+    sustained = useSustained(!!error, 10);
+    return null;
+  }
+  root = createRoot(document.createElement("div"));
+  const render = async (error: string | null) => act(async () => root.render(<View error={error} />));
+  await render("Waiting for Phone to reconnect");
+  expect(notice).toBeNull();
+  await render(null);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+  expect(sustained).toBe(false);
+  await render("Reconnecting to the server…");
+  expect(notice).toBeNull();
+  await render("Playback failed");
+  expect(notice).toBe("Playback failed");
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+  expect(sustained).toBe(true);
 });

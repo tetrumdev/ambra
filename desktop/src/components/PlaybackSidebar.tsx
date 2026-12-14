@@ -101,6 +101,13 @@ export function PlaybackSidebar({
 const MIN_SIDEBAR_WIDTH = 320;
 const MAX_SIDEBAR_WIDTH = 520;
 
+/** The width SidebarResize gives the sidebar, as CSS, for layouts that keep its place while it's unmounted. */
+export function playbackSidebarWidthCss(preferredWidth: number | null) {
+  const min = `min(${MIN_SIDEBAR_WIDTH}px, 100vw)`;
+  const preferred = preferredWidth === null ? "min(380px, 28vw)" : `${preferredWidth}px`;
+  return `clamp(${min}, ${preferred}, max(${min}, min(${MAX_SIDEBAR_WIDTH}px, 100vw - 500px)))`;
+}
+
 const ROW_HEIGHT = 64;
 const VIRTUALIZE_AFTER_ROWS = 120;
 
@@ -219,11 +226,11 @@ function SidebarTracks({
     if (entry.queueId !== undefined) return [
       { label: "Play from Here", icon: "/skip.svg", onSelect: () => playEntry(entry) },
       { label: "Move to Front", icon: "/play-next.svg", whenUnavailable: true, disabled: upcoming[0] === entry, onSelect: () => moveToFront(entry) },
-      { id: "remove", label: "Remove from Queue", icon: "/delete.svg", whenUnavailable: true, onSelect: () => removeEntries([entry]) },
+      { id: "remove", label: "Remove from Queue", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => removeEntries([entry]) },
     ];
     if (entry.historyId !== undefined) return [
       { label: "Play Again", icon: "/skip.svg", onSelect: () => playEntry(entry) },
-      { id: "remove", label: "Remove from History", icon: "/delete.svg", whenUnavailable: true, onSelect: () => removeEntries([entry]) },
+      { id: "remove", label: "Remove from History", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => removeEntries([entry]) },
     ];
     return [];
   }
@@ -341,7 +348,7 @@ function SidebarTracks({
             ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => addToLibrary(menuEntry.track) }] : []),
           ...(menu.kind === "collection" ? [
             { label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuEntry.track), revealTrack: { trackId: menuEntry.track.globalId } }) },
-            { label: "Credits", icon: "/credits.svg", onSelect: () => showTrackCredits(menuEntry.track) },
+            { label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menuEntry.track) },
           ] : []),
           ...(menuEntry.current || menu.kind !== "combined" ? [] : [{
             label: menuEntrySelected ? "Deselect Song" : "Select Song",

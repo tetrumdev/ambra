@@ -54,7 +54,7 @@ const { ClientConnectionContext } = await import("../src/hooks/ClientConnectionC
 const dom = new Window({ url: "http://localhost/" });
 const originalFetch = globalThis.fetch;
 beforeAll(() => {
-  Object.assign(globalThis, { window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage, Event: dom.Event, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.assign(globalThis, { window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage, Event: dom.Event, ResizeObserver: dom.ResizeObserver, IS_REACT_ACT_ENVIRONMENT: true });
   globalThis.fetch = (async () => { throw new TypeError("No server installed"); }) as typeof fetch;
 });
 

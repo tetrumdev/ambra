@@ -7,6 +7,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Unpaired, follow, restore, networkStatus, serverAnswering, subscribeReachability, wantsOffline } from "./src/client";
 import { deviceOnline, subscribeDevicePath } from "./modules/ambra-network/src";
 import { Pairing } from "./src/Pairing";
+import { useSustained } from "../desktop/src/hooks/useSustained";
 import { Player } from "./src/Player";
 import { colors } from "./src/theme";
 import { usePhoneOutput } from "./src/usePhoneOutput";
@@ -49,6 +50,7 @@ export default function App() {
   // A play or skip the server didn't answer: downloads take over at once.
   const [wanted, setWanted] = useState(false);
   const { phone } = useDownloads();
+  const prolongedLoss = useSustained(paired && unreachableSince !== null);
   const offline = paired && unreachableSince !== null && phone.size > 0 && (wanted || cut || now - unreachableSince >= OFFLINE_AFTER_MS);
   useOfflineSession(offline);
   useEffect(() => { void startPhoneDownloads(); }, []);
@@ -135,7 +137,7 @@ export default function App() {
       <SafeAreaProvider style={{ flex: 1 }}>
         <StatusBar style="light" />
         {!saved || (!fontsLoaded && !fontError) ? <View style={{ flex: 1 }} /> : paired
-          ? <Player connectionError={settling ? null : networkError} onChangeServer={changeServer} />
+          ? <Player connectionError={settling || !prolongedLoss ? null : networkError} onChangeServer={changeServer} />
           : <Pairing savedAddress={changingServer ? null : saved.address} initialError={networkError}
             onCancel={changingServer ? () => {
               void restore().then(value => { setSaved(value); setNetworkError(null); setChangingServer(false); }).catch(error => setNetworkError(String(error)));

@@ -7,6 +7,10 @@ import { EqGraph, formatFrequency } from "./EqGraph";
 import { Help, Segmented, Toggle } from "./SettingsControls";
 
 const KIND_NAMES: Record<EqBand["kind"], string> = { peak: "Peak", lowShelf: "Low shelf", highShelf: "High shelf" };
+const bandCount = (bands: EqBand[]) => {
+  const count = bands.filter(band => band.enabled).length;
+  return `${count} ${count === 1 ? "band" : "bands"}`;
+};
 const signedDb = (db: number) => `${db > 0 ? "+" : db < 0 ? "−" : ""}${Math.abs(db).toFixed(1)} dB`;
 
 type Props = { active: boolean; presetId: string | null; onPresetChange: (id: string | null) => void };
@@ -64,7 +68,10 @@ export function DspPanel({ active, presetId, onPresetChange }: Props) {
     try {
       validatePreset(draft);
       const next = { ...draft, name: draft.name.trim() };
-      if (await audio.update(current => ({ ...current, presets: current.presets.map(p => p.id === next.id ? next : p) }))) setDirty(false);
+      if (await audio.update(current => ({ ...current, presets: current.presets.map(p => p.id === next.id ? next : p) }))) {
+        setDirty(false);
+        setError(null);
+      }
     } catch (reason) { setError(String(reason)); }
   };
   const create = async (copy = false) => {
@@ -74,12 +81,13 @@ export function DspPanel({ active, presetId, onPresetChange }: Props) {
   };
   const remove = async () => {
     if (!draft) return;
+    if (dirty) { setError("Save or discard your changes first."); return; }
     const id = draft.id;
     if (await audio.update(current => ({
       ...current, presets: current.presets.filter(p => p.id !== id),
       outputs: current.outputs.map(output => output.presetId === id ? { ...output, presetId: null } : output),
     }))) {
-      setDirty(false);
+      setError(null);
       onPresetChange(null);
     }
   };
@@ -119,7 +127,7 @@ export function DspPanel({ active, presetId, onPresetChange }: Props) {
       <nav className="dspPresets" aria-label="DSP presets">
         {audio.settings.presets.map(preset => <button key={preset.id} type="button" className="dspPresetItem" aria-pressed={presetId === preset.id} onClick={() => choose(preset.id)}>
           <strong>{preset.name}</strong>
-          <span>{preset.enabled ? [`${preset.bands.filter(b => b.enabled).length} bands`, preset.convolution.length ? "convolution" : null].filter(Boolean).join(" · ") : "Bypassed"}</span>
+          <span>{preset.enabled ? [bandCount(preset.bands), preset.convolution.length ? "convolution" : null].filter(Boolean).join(" · ") : "Bypassed"}</span>
           {dirty && presetId === preset.id && <em>Unsaved</em>}
         </button>)}
         {!audio.settings.presets.length && <p className="settingsMuted">No presets yet.</p>}
@@ -137,7 +145,7 @@ export function DspPanel({ active, presetId, onPresetChange }: Props) {
         <ol className="dspSignalPath" aria-label="Signal path" data-bypassed={!draft.enabled || undefined}>
           <li><span>Source</span><strong>{playing?.sampleRate ? `${playing.sampleRate / 1000} kHz` : "Song"}</strong></li>
           <li data-off={draft.headroomDb === 0 || undefined}><span>Headroom</span><strong>{signedDb(-draft.headroomDb)}</strong></li>
-          <li data-off={!draft.bands.some(b => b.enabled && b.gainDb !== 0) || undefined}><span>Parametric EQ</span><strong>{draft.bands.filter(b => b.enabled).length} bands</strong></li>
+          <li data-off={!draft.bands.some(b => b.enabled && b.gainDb !== 0) || undefined}><span>Parametric EQ</span><strong>{bandCount(draft.bands)}</strong></li>
           <li data-off={!draft.convolution.length || undefined}><span>Convolution</span><strong>{draft.convolution.length ? `${draft.convolution.length} ${draft.convolution.length === 1 ? "filter" : "filters"}` : "Off"}</strong></li>
           <li data-clipping={playing && playing.clippedSamples > 0 || undefined}><span>Output</span>
             <strong>{playing ? playing.peakDbfs !== null ? `Peak ${playing.peakDbfs.toFixed(1)} dBFS` : "Silent" : "Not playing"}</strong>

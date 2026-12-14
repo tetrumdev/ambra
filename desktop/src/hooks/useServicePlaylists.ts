@@ -15,6 +15,16 @@ export type PlaylistServiceGroup = {
 
 const providers: StreamingProvider[] = ["spotify", "qobuz", "tidal"];
 const emptyTracks: readonly Track[] = [];
+// A background fetch replaces one contents object at a time. Reuse all other ID lists.
+const cachedIds = new WeakMap<CachedPlaylistContents, string[]>();
+function trackIdsFor(result: CachedPlaylistContents) {
+  let ids = cachedIds.get(result);
+  if (!ids) {
+    ids = [...new Set(result.tracks.map(track => track.globalId))];
+    cachedIds.set(result, ids);
+  }
+  return ids;
+}
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const playlistId = (provider: StreamingProvider, id: string) => `service:${provider}:${id}`;
 /** An open playlist cached longer than this is quietly checked for changes. */
@@ -67,6 +77,8 @@ export function useServicePlaylists(
   statsSources.current = libraryStatsPlaylists;
   const requests = useRef(new Map<string, { controller: AbortController; promise: Promise<void> }>());
   const mutations = useRef(new Set<string>());
+  const additions = useRef(new Map<string, Track[]>());
+  const [pending, setPending] = useState(new Map<string, Track[]>());
   const alive = useRef(true);
   const [hydrated, setHydrated] = useState(false);
 
@@ -111,7 +123,7 @@ export function useServicePlaylists(
       .finally(() => {
         if (requests.current.get(playlist.id)?.controller !== controller) return;
         requests.current.delete(playlist.id);
-        if (alive.current) setLoading(current => { const next = new Set(current); next.delete(playlist.id); return next; });
+        if (alive.current) setLoading(current => { if (!current.has(playlist.id)) return current; const next = new Set(current); next.delete(playlist.id); return next; });
       });
     requests.current.set(playlist.id, { controller, promise });
     return promise;
@@ -202,6 +214,10 @@ export function useServicePlaylists(
   useEffect(() => {
     if (cacheServer.current === serverKey) return;
     cacheServer.current = serverKey;
+    additions.current.clear();
+    mutations.current.clear();
+    setBusy(new Set());
+    setPending(new Map());
     currentGroups.current = []; currentContents.current = {};
     setGroups([]); setContents({}); setHydrated(false); setError(null); setErrors({});
     for (const request of requests.current.values()) request.controller.abort();
@@ -299,38 +315,102 @@ export function useServicePlaylists(
     return [...byId.values()];
   }, [statsPlaylists, contents]);
 
+  // Keep speculative rows out of the persistent cache and provider revisions.
   const playlists = useMemo(() => providers.flatMap(provider => groups.find(group => group.provider === provider)?.playlists ?? []).map(playlist => {
     const result = contents[playlist.id];
-    return result ? { ...playlist, trackIds: [...new Set(result.tracks.map(track => track.globalId))] } : playlist;
-  }), [groups, contents]);
-  const tracks = useMemo(() => {
+    const extra = pending.get(playlist.id);
+    if (!result && !extra) return playlist;
+    if (result && !extra) return { ...playlist, trackIds: trackIdsFor(result), trackCount: result.playlist.trackCount };
+    const ids = new Set(result && trackIdsFor(result));
+    const before = ids.size;
+    for (const track of extra ?? []) ids.add(track.globalId);
+    return { ...playlist, trackIds: [...ids], trackCount: (result?.playlist.trackCount ?? playlist.trackCount ?? 0) + ids.size - before };
+  }), [groups, contents, pending]);
+  const catalog = useMemo(() => {
     const byId = new Map<string, Track>();
     for (const { tracks } of Object.values(contents)) {
       for (const track of tracks) byId.set(track.globalId, track);
     }
-    return [...byId.values()];
+    return { byId, tracks: [...byId.values()] };
   }, [contents]);
+  const tracks = useMemo(() => {
+    const extra = new Map<string, Track>();
+    for (const queue of pending.values()) {
+      for (const track of queue) if (!catalog.byId.has(track.globalId)) extra.set(track.globalId, track);
+    }
+    return extra.size ? [...catalog.tracks, ...extra.values()] : catalog.tracks;
+  }, [catalog, pending]);
 
-  async function change(id: string, request: { action: "add"; track: Track } | { action: "remove" | "reorder"; trackIds: string[] }): Promise<boolean> {
+  function addTracks(id: string, items: Track[]) {
+    const playlist = playlists.find(item => item.id === id);
+    if (!playlist?.provider || !playlist.remoteId || !playlist.editable) return false;
+    const { provider, remoteId } = playlist;
+    const existing = additions.current.get(id);
+    if (!existing && mutations.current.has(id)) return false;
+    const queue = existing ?? [];
+    const known = new Set(playlist.trackIds);
+    for (const track of queue) known.add(track.globalId);
+    const start = queue.length;
+    for (const track of items) {
+      if (known.has(track.globalId)) continue;
+      known.add(track.globalId);
+      queue.push(track);
+    }
+    if (queue.length === start) return true;
+    additions.current.set(id, queue);
+    const publish = () => setPending(new Map([...additions.current].map(([key, rows]) => [key, rows.slice()])));
+    publish();
+    if (existing) return true;
+    mutations.current.add(id);
+    setBusy(new Set(mutations.current));
+    setError(null);
+    const active = () => additions.current.get(id) === queue && cacheServer.current === serverKey;
+    // Serialize writes per playlist. A burst needs just one contents read after it drains.
+    void (async () => {
+      let index = 0;
+      do {
+        while (index < queue.length) {
+          if ((getServerConnection()?.baseUrl ?? serverBaseUrl) !== serverKey) return;
+          try {
+            await changeServicePlaylist(provider, remoteId, { action: "add", track: queue[index] });
+            if (!active()) return;
+            index++;
+          } catch (reason) {
+            if (!active()) return;
+            const [failed] = queue.splice(index, 1);
+            publish();
+            setError(`${musicProviderName(provider)}: Couldn't add ${failed.name} to ${playlist.name}. ${message(reason)}`);
+          }
+        }
+        if (!alive.current || !active()) break;
+        await load(playlist, "force");
+      } while (active() && index < queue.length);
+      if (!active()) return;
+      additions.current.delete(id);
+      mutations.current.delete(id);
+      publish();
+      setBusy(new Set(mutations.current));
+    })();
+    return true;
+  }
+
+  async function change(id: string, request: { action: "remove" | "reorder"; trackIds: string[] }): Promise<boolean> {
     const playlist = playlists.find(item => item.id === id);
     if (!playlist?.provider || !playlist.remoteId || !playlist.editable || mutations.current.has(id)) return false;
     mutations.current.add(id);
     setBusy(new Set(mutations.current));
     setError(null);
     try {
-      if (request.action === "add") await changeServicePlaylist(playlist.provider, playlist.remoteId, request);
-      else {
-        const result = currentContents.current[id];
-        if (!result) throw new Error("Load the playlist before changing its songs.");
-        const byId = new Map(result.tracks.map(track => [track.globalId, track]));
-        const tracks = request.trackIds.flatMap(trackId => byId.get(trackId) ?? []);
-        if (request.action === "reorder") {
-          // The new order shows at once; the reload after the change confirms it.
-          currentContents.current = { ...currentContents.current, [id]: { ...result, tracks } };
-          setContents(currentContents.current);
-        }
-        await changeServicePlaylist(playlist.provider, playlist.remoteId, { action: request.action, trackIds: tracks.map(track => track.providerTrackId), revision: result.revision });
+      const result = currentContents.current[id];
+      if (!result) throw new Error("Load the playlist before changing its songs.");
+      const byId = new Map(result.tracks.map(track => [track.globalId, track]));
+      const tracks = request.trackIds.flatMap(trackId => byId.get(trackId) ?? []);
+      if (request.action === "reorder") {
+        // The new order shows at once; the reload after the change confirms it.
+        currentContents.current = { ...currentContents.current, [id]: { ...result, tracks } };
+        setContents(currentContents.current);
       }
+      await changeServicePlaylist(playlist.provider, playlist.remoteId, { action: request.action, trackIds: tracks.map(track => track.providerTrackId), revision: result.revision });
       await load(playlist, "force");
       return true;
     } catch (reason) {
@@ -414,5 +494,5 @@ export function useServicePlaylists(
     }
   }
 
-  return { setCover, groups, playlists, tracks, statsTracks, contents, loading, busy, errors, error, refresh, load, rename: (id: string, name: string) => edit(id, name), deletePlaylist: (id: string) => edit(id), addTrack: (id: string, track: Track) => change(id, { action: "add", track }), removeTracks: (id: string, trackIds: string[]) => change(id, { action: "remove", trackIds }), reorderTracks: (id: string, trackIds: string[]) => change(id, { action: "reorder", trackIds }) };
+  return { setCover, groups, playlists, tracks, statsTracks, contents, loading, busy, errors, error, refresh, load, rename: (id: string, name: string) => edit(id, name), deletePlaylist: (id: string) => edit(id), addTracks, addTrack: (id: string, track: Track) => addTracks(id, [track]), removeTracks: (id: string, trackIds: string[]) => change(id, { action: "remove", trackIds }), reorderTracks: (id: string, trackIds: string[]) => change(id, { action: "reorder", trackIds }) };
 }
