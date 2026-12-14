@@ -7,6 +7,7 @@ const config = getDefaultConfig(__dirname);
 // Share desktop's utilities, original icons and fonts, excluding its Rust build output.
 config.watchFolders = [
   path.resolve(__dirname, "../desktop/src/utils"),
+  path.resolve(__dirname, "../desktop/src/hooks"),
   path.resolve(__dirname, "../desktop/public"),
   path.resolve(__dirname, "../desktop/src/assets/fonts"),
 ];
