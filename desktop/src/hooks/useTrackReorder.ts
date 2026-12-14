@@ -351,6 +351,7 @@ export function useTrackReorder(
   const landing = useRef<{
     ghost: Ghost;
     find: () => HTMLElement | null;
+    previousTops: Map<HTMLElement, number>;
     timer: number;
     scope: Element;
     groupIds: string[];
@@ -465,8 +466,16 @@ export function useTrackReorder(
     if (!pending) return;
     landing.current = null;
     window.clearTimeout(pending.timer);
-    // The rows already stand where the new order puts them; they drop their offsets as it's drawn.
     clearShifts(false);
+    // A fast release can interrupt the opening gap. Carry the unfinished distance
+    // across the DOM reorder independently of the landing ripple's scale.
+    const remaining = Array.from(pending.previousTops, ([element, top]) => ({
+      element, delta: element.isConnected ? top - element.getBoundingClientRect().top : 0,
+    }));
+    for (const { element, delta } of remaining) {
+      if (Math.abs(delta) < 0.5) continue;
+      element.animate([{ translate: `0 ${delta}px` }, { translate: "0 0" }], motion.panel);
+    }
     expandGroup(pending.ghost, pending.find(), pending.scope, pending.groupIds);
   }, [clearShifts, expandGroup]);
   // The copy sets down in the same frame the list draws its new order, so nothing jumps.
@@ -535,7 +544,7 @@ export function useTrackReorder(
               ?.filter((id) => latest.current.trackIds.includes(id))
           : undefined;
       const compact = (ids: string[]) =>
-        ids.filter((id) => id === sourceId || !group.has(id));
+        group.size === 1 ? ids : ids.filter((id) => id === sourceId || !group.has(id));
       const scroller = latest.current.scrollRef?.current ?? container;
       const scope = latest.current.dropScopeRef?.current ?? container;
 
@@ -547,6 +556,7 @@ export function useTrackReorder(
       let dragging = false;
       let destination: DropTarget | null = null;
       let frame = 0;
+      let moved = false;
       let ghost: Ghost | null = null;
       const gulps: number[] = [];
       const previousScrollBehavior = scroller.style.scrollBehavior;
@@ -588,15 +598,25 @@ export function useTrackReorder(
         };
       }
 
-      /** Moves the other rows to where `next` would put them, opening a gap where the carried row would land. */
-      function makeRoom(next: string[] | null) {
+      // Reuse the index maps while the pointer stays in the same slot. Virtualized
+      // rows can still enter the viewport and need the current translation.
+      let previousIds: string[] | undefined;
+      let previousRules: ReorderRules | undefined;
+      let previousTarget: DropTarget | null = null;
+      let now = new Map<string, number>();
+      let then: Map<string, number> | null = null;
+      function makeRoom(target: DropTarget | null) {
         const height = row.offsetHeight;
-        const now = new Map(
-          compact(latest.current.trackIds).map((id, index) => [id, index]),
-        );
-        const then = next
-          ? new Map(compact(next).map((id, index) => [id, index]))
-          : null;
+        const { trackIds, rules } = latest.current;
+        if (previousIds !== trackIds || previousRules !== rules ||
+          previousTarget?.trackId !== target?.trackId || previousTarget?.position !== target?.position) {
+          if (previousIds !== trackIds) now = new Map(compact(trackIds).map((id, index) => [id, index]));
+          const next = orderFor(target);
+          then = next ? new Map(compact(next).map((id, index) => [id, index])) : null;
+          previousTarget = target;
+          previousIds = trackIds;
+          previousRules = rules;
+        }
         for (const element of Array.from(
           container!.children,
         ) as HTMLElement[]) {
@@ -609,8 +629,9 @@ export function useTrackReorder(
           if (shift === (shifted.current.get(element) ?? 0)) continue;
           element.style.transition = shiftTransition();
           element.style.transform = shift ? `translateY(${shift}px)` : "";
-          if (shift) shifted.current.set(element, shift);
-          else shifted.current.delete(element);
+          // A reversed row can still be sliding home when the pointer is released.
+          // Retain it for the final position measurement and transition cleanup.
+          shifted.current.set(element, shift);
         }
       }
 
@@ -638,7 +659,7 @@ export function useTrackReorder(
         const pointX = Math.min(Math.max(x, bounds.left + 1), bounds.right - 1);
         const pointY = Math.min(Math.max(y, bounds.top + 1), bounds.bottom - 1);
         const over =
-          bounds.right > bounds.left && bounds.bottom > bounds.top
+          scope !== container && bounds.right > bounds.left && bounds.bottom > bounds.top
             ? (document
                 .elementFromPoint(pointX, pointY)
                 ?.closest<HTMLElement>("[data-track-id]") ?? null)
@@ -686,11 +707,15 @@ export function useTrackReorder(
         // A tick each time the carried row passes a song.
         if (destination && lineOf(destination) !== line) haptic();
         // Every time, so rows scrolled into view stand aside too.
-        makeRoom(orderFor(destination));
+        makeRoom(destination);
       }
 
       function scrollAtEdge() {
         frame = 0;
+        if (moved) {
+          moved = false;
+          updateDestination();
+        }
         // Section bounds constrain drops; scrolling follows the visible scroller edges, at any x, and
         // keeps speeding up past them (over the header's fade or the player) the further the pointer goes.
         const bounds = scrollViewport();
@@ -769,7 +794,7 @@ export function useTrackReorder(
           );
         }
         ghost?.follow(x, y);
-        updateDestination();
+        moved = true;
         if (!frame) frame = requestAnimationFrame(scrollAtEdge);
       }
 
@@ -818,7 +843,15 @@ export function useTrackReorder(
         }
         // It waits where it was let go until the list redraws in the new order, then sets down there.
         const id = CSS.escape(sourceId);
+        const previousTops = new Map<HTMLElement, number>();
+        if (!reducedMotion() && !lowGraphics()) {
+          for (const element of shifted.current.keys()) {
+            if (!element.isConnected) continue;
+            previousTops.set(element, element.getBoundingClientRect().top);
+          }
+        }
         landing.current = {
+          previousTops,
           ghost: ghost!,
           groupIds,
           scope,

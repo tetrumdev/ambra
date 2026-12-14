@@ -10,13 +10,13 @@ export function LocalSettings({ onRescanLocalMusic }: Props) {
   const [busy, setBusy] = useState<"local" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const available = isTauri();
 
   async function openImportFolder() {
     setBusy("local");
     setError(null);
     setMessage(null);
     try {
-      if (!isTauri()) throw new Error("Local imports are available in the desktop app.");
       await invoke("open_local_music_directory");
       setMessage("Add audio files to the Ambra folder, then choose Scan now.");
     } catch (reason) {
@@ -46,15 +46,16 @@ export function LocalSettings({ onRescanLocalMusic }: Props) {
       <div className="settingsGroup">
         <h2 className="uiSectionLabel">Local music</h2>
         <SettingRow label="Music folder" help="Files in Music/Ambra stay on this device and play without a server.">
-          <button type="button" className="uiButton" onClick={() => void openImportFolder()} disabled={busy === "local"}>
+          <button type="button" className="uiButton" onClick={() => void openImportFolder()} disabled={!available || busy === "local"}>
             Open folder
           </button>
         </SettingRow>
         <SettingRow label="Scan music" help="Indexes new or changed files in the music folder.">
-          <button type="button" className="uiButton" onClick={() => void rescan()} disabled={busy === "local"}>
+          <button type="button" className="uiButton" onClick={() => void rescan()} disabled={!available || busy === "local"}>
             {busy === "local" ? "Working…" : "Scan now"}
           </button>
         </SettingRow>
+        {!available && <p className="settingsMuted">Local imports are available in the desktop app.</p>}
         {message && <p className="settingsMuted" role="status">{message}</p>}
         {error && <p className="settingsError" role="alert">{error}</p>}
       </div>

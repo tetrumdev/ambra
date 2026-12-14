@@ -8,11 +8,13 @@ let legacyPairing = false;
 const savedValues: [string, string][] = [];
 mock.module("../../mobile/node_modules/expo-secure-store", () => ({
   getItemAsync: async (key: string) => legacyPairing && key === "ambra.pairingPayload.v1" ? null : ({
+    "ambra.token": "phone-token",
+    "ambra.client": "phone-test",
     "ambra.server": "http://phone-server:38147",
     "ambra.pairingPayload.v1": "ambra://pair/test-pinned-key",
     "ambra.addresses": JSON.stringify(["http://phone-server:38147", "http://100.64.0.9:38147"]),
     "ambra.serverIdentity": JSON.stringify({ id: "home", name: "EWPHPC", port: 38147 }),
-  } as Record<string, string>)[key] ?? "phone-token",
+  } as Record<string, string>)[key] ?? null,
   deleteItemAsync: async () => {},
   setItemAsync: async (key: string, value: string) => { savedValues.push([key, value]); },
 }));
@@ -212,7 +214,7 @@ test("opening lyrics keeps refresh errors asynchronous and aborting an opening s
   globalThis.fetch = mock(async () => { throw new TypeError("Network request failed"); }) as typeof fetch;
   let opening: ReturnType<typeof refreshLyricPlayback> | undefined;
   expect(() => { opening = refreshLyricPlayback(new AbortController().signal); }).not.toThrow();
-  await expect(opening!).rejects.toThrow("Network request failed");
+  await expect(opening!).rejects.toThrow("Couldn't reach the server. Check your connection and try again.");
 });
 
 test("lyric re-sync still refreshes position when an older server has no clock endpoint", async () => {
@@ -230,14 +232,14 @@ test("startup delegates selected identity and token to Rust without probing othe
   nativeCalls.length = 0;
   globalThis.fetch = mock(async () => { throw new Error("No JavaScript discovery allowed"); }) as typeof fetch;
   expect(await restore()).toEqual({ address: "ambra://pair/test-pinned-key", paired: true });
-  expect(nativeCalls).toEqual([{ operation: "open", args: { payload: "ambra://pair/test-pinned-key", token: "phone-token" } }]);
+  expect(nativeCalls).toEqual([{ operation: "open", args: { payload: "ambra://pair/test-pinned-key", token: "phone-token", method: null } }]);
   expect(serverAddress()).toBe("http://phone-server:38147");
 });
 
 test("a failed mutation is sent once and keeps the logical server bridge", async () => {
   const calls: string[] = [];
   globalThis.fetch = mock(async (input: string | URL | Request) => { calls.push(String(input)); throw new TypeError("Network request failed"); }) as typeof fetch;
-  await expect(command("pause")).rejects.toThrow("Network request failed");
+  await expect(command("pause")).rejects.toThrow("Couldn't reach the server. Check your connection and try again.");
   expect(calls).toHaveLength(1);
   expect(serverAddress()).toBe("http://phone-server:38147");
 });
@@ -296,6 +298,7 @@ test("the server's step through the queue arrives as a patch, and any other chan
 });
 
 test("a new P2P bridge clears the old song and ignores a late response body from the previous connection", async () => {
+  await restore();
   const previous: QueueSnapshot = { version: 1, history: [], current: item, upcoming: [], tracks: [track] };
   globalThis.fetch = mock(async () => response(session(100, 50, previous))) as typeof fetch;
   await refreshSession(new AbortController().signal);
@@ -341,5 +344,5 @@ test("explicit pairing to another server clears the old session before using its
   globalThis.fetch = mock(async () => response({ requestId: "new-request", code: "123456" })) as typeof fetch;
   expect(await requestPairing("ambra://pair/new-pinned-key", "Phone")).toEqual({ requestId: "new-request", code: "123456" });
   expect(sessionView()).toBeNull();
-  expect(nativeCalls.at(-1)).toEqual({ operation: "open", args: { payload: "ambra://pair/new-pinned-key" } });
+  expect(nativeCalls.at(-1)).toEqual({ operation: "open", args: { payload: "ambra://pair/new-pinned-key", method: null } });
 });

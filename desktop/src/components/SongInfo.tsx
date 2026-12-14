@@ -46,7 +46,7 @@ export function SongInfo({ track, onOpenEntity, menu }: SongInfoProps) {
       : []),
     ...(!combinedMenu ? [
       ...(menu.showAlbumLink ? [{ label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(track), revealTrack: { trackId: track.globalId } }) }] : []),
-      { label: "Credits", icon: "/credits.svg", onSelect: () => showTrackCredits(track) },
+      { label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(track) },
     ] : []),
   ] : [];
   return (

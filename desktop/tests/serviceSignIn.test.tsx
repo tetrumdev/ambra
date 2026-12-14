@@ -50,7 +50,7 @@ const { ClientConnectionContext } = await import("../src/hooks/ClientConnectionC
 beforeAll(() => {
   Object.assign(globalThis, {
     window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
-    HTMLElement: dom.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
+    HTMLElement: dom.HTMLElement, ResizeObserver: dom.ResizeObserver, IS_REACT_ACT_ENVIRONMENT: true,
   });
   globalThis.fetch = (async (input, init) => {
     const url = String(input);

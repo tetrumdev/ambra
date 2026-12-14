@@ -57,9 +57,13 @@
 }
 
 .uiMenu {
+    --menu-inset: 6px;
+    --menu-row-height: 36px;
     opacity: 1;
     box-sizing: border-box;
-    font-size: 0.8rem;
+    overscroll-behavior: contain;
+    scroll-padding-block: var(--menu-inset);
+    font-size: var(--text-small);
     border: var(--border-width) solid var(--border-subtle);
     border-radius: var(--radius-md);
     background: var(--glass-menu);
@@ -68,6 +72,13 @@
     text-align: left;
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
+}
+
+.uiMenuHeading {
+    padding: 6px 10px;
+    color: var(--ink-secondary);
+    font: var(--weight-semibold) var(--text-caption)/1.4 var(--font-sans);
+    text-align: left;
 }
 
 .uiMenuPopup {
@@ -104,15 +115,20 @@
     grid-template-columns: 14px minmax(0, 1fr);
     align-items: center;
     gap: var(--space-2);
-    height: 34px;
-    padding: 0 12px;
+    min-height: var(--menu-row-height);
+    flex-shrink: 0;
+    padding: 6px 10px;
     border: 0;
     border-radius: var(--radius-sm);
     color: var(--ink);
     background: transparent;
     font-family: var(--font-sans);
-    font-size: 0.8rem;
+    font-size: var(--text-small);
     text-align: left;
+}
+
+.uiMenuOption:is([aria-checked="true"], [aria-current="true"]) {
+    font-weight: var(--weight-semibold);
 }
 
 .uiMenuOption:hover:not(:disabled),
@@ -129,6 +145,7 @@
     height: var(--icon-sm);
 }
 
+[role="menuitemradio"][aria-checked="true"] .uiMenuCheck,
 .uiMenuOption[aria-checked="true"] .uiMenuCheck,
 .uiMenuOption[aria-current="true"] .uiMenuCheck {
     background: url("/check.svg") center / contain no-repeat;

@@ -56,7 +56,7 @@
     "network:ios": "bash scripts/build-network.sh ios",
     "network:android": "bash scripts/build-network.sh android",
     "eas-build-post-install": "bash scripts/build-network.sh \"${EAS_BUILD_PLATFORM}\"",
-    "test": "for file in tests/*.test.ts; do bun test \"$file\" || exit 1; done",
+    "test": "bun test --isolate ./tests",
     "typecheck": "tsc --noEmit"
   },
   "private": true,

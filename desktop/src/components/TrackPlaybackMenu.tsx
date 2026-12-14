@@ -3,8 +3,9 @@ import "./TrackMenus.css";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GlobalTrackId } from "../types/music";
-import { menuBounds, trackPlaybackActions, type TrackPlaybackActions } from "../utils/trackMenu";
+import { sizeTrackMenu, trackPlaybackActions, type TrackPlaybackActions } from "../utils/trackMenu";
 import { TrackMenuBackdrop } from "./TrackMenuBackdrop";
+import { moveMenuFocus } from "../design-system/menuNavigation";
 
 type TrackPlaybackMenuProps = TrackPlaybackActions & {
   onClose: () => void;
@@ -33,13 +34,27 @@ export function TrackPlaybackMenu({
     target?.focus({ preventScroll: true });
     return () => { if (previous?.isConnected) previous.focus(); };
   }, []);
-  // Turns left or upward only when its real size would run past the edge of its view.
-  const [flip, setFlip] = useState({ left: false, up: false });
   useLayoutEffect(() => {
     const element = menu.current;
     if (!element) return;
-    const bounds = menuBounds(element);
-    setFlip({ left: xPos + element.offsetWidth > bounds.right, up: yPos + element.offsetHeight > bounds.bottom });
+    const reposition = () => {
+      const bounds = sizeTrackMenu(element);
+      const width = element.offsetWidth;
+      const height = element.offsetHeight;
+      const left = xPos + width > bounds.right;
+      const up = yPos + height > bounds.bottom;
+      element.style.left = Math.max(bounds.left, Math.min(left ? xPos - width : xPos, bounds.right - width)) + "px";
+      element.style.top = Math.max(4, Math.min(up ? yPos - height : yPos, bounds.bottom - height)) + "px";
+      element.style.transformOrigin = (left ? "right" : "left") + (up ? " bottom" : " top");
+    };
+    reposition();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(reposition) : null;
+    observer?.observe(element);
+    window.addEventListener("resize", reposition);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", reposition);
+    };
   }, [xPos, yPos]);
   if (trackId && !isTrackAvailable(trackId, connected)) return null;
   return (
@@ -63,25 +78,7 @@ export function TrackPlaybackMenu({
             onClose();
             return;
           }
-          if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-          event.preventDefault();
-          setKeyboardNavigation(true);
-          const items = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
-          const current = items.indexOf(document.activeElement as HTMLButtonElement);
-          const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
-            : current < 0 ? (event.key === "ArrowUp" ? items.length - 1 : 0)
-            : (current + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-          items[next]?.focus();
-        }}
-        style={{
-          left: xPos,
-          top: yPos,
-          transform: `translate(
-            ${flip.left ? "-100%" : "1%"},
-            ${flip.up ? "-100%" : "1%"}
-          )`,
-          // The scale applies after the flip, so the box's own corner is always the clicked point.
-          transformOrigin: "0 0",
+          if (moveMenuFocus(event)) setKeyboardNavigation(true);
         }}
       >
         {trackPlaybackActions(trackId, playback).map(action => (

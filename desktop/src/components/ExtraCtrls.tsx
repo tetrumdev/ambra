@@ -8,11 +8,11 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
-  type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
 import { AudioControlsMenu } from "./AudioControlsMenu";
+import { moveMenuFocus } from "../design-system/menuNavigation";
 import { ConnectDevices } from "./ConnectDevices";
 import { Segmented } from "./settings/SettingsControls";
 import { useAudioSettings } from "../hooks/AudioSettingsContext";
@@ -729,22 +729,6 @@ export function ExtraCtrls({
     );
   };
 
-  // Up/Down move between devices, as in a native menu.
-  const moveDeviceFocus = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const options = [
-      ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-        ".uiMenuOption:not(:disabled)",
-      ),
-    ];
-    if (options.length === 0) return;
-    event.preventDefault();
-    const current = options.indexOf(
-      document.activeElement as HTMLButtonElement,
-    );
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    options[(current + step + options.length) % options.length]?.focus();
-  };
 
   const closeAudioMenu = () => {
     setAudioMenuOpen(false);
@@ -871,7 +855,7 @@ export function ExtraCtrls({
                 }}
               >
                 <div className="audioStageEditorHeader">
-                  <label className="audioDeviceHeading" htmlFor="audioStageName">
+                  <label className="uiMenuHeading" htmlFor="audioStageName">
                     Stage name
                   </label>
                   {editing.id && editing.id !== GENERAL_STAGE && (
@@ -899,7 +883,7 @@ export function ExtraCtrls({
                 />
                 {editing.id !== GENERAL_STAGE && (
                   <>
-                    <span className="audioDeviceHeading" aria-hidden="true">
+                    <span className="uiMenuHeading" aria-hidden="true">
                       Enabled outputs
                     </span>
                     <div
@@ -943,7 +927,7 @@ export function ExtraCtrls({
                   </>
                 )}
                 <label className="audioStageField">
-                  <span className="audioDeviceHeading">Target loudness</span>
+                  <span className="uiMenuHeading">Target loudness</span>
                   <span className="audioStageLufs">
                     <input
                       className="uiField"
@@ -983,11 +967,13 @@ export function ExtraCtrls({
                   className="audioDeviceList"
                   role={here ? "group" : "radiogroup"}
                   aria-label="Audio output device"
-                  onKeyDown={moveDeviceFocus}
+                  onKeyDown={event => {
+                    if ((event.target as HTMLElement).matches(".uiMenuOption")) moveMenuFocus(event, "button.uiMenuOption");
+                  }}
                 >
                   {here && stages && activeStage && (
                     <>
-                      <span className="audioDeviceHeading" aria-hidden="true">
+                      <span className="uiMenuHeading" aria-hidden="true">
                         Stages
                       </span>
                       <div
@@ -1036,7 +1022,7 @@ export function ExtraCtrls({
                       <hr className="audioStageDivider" />
                     </>
                   )}
-                  <span className="audioDeviceHeading" aria-hidden="true">
+                  <span className="uiMenuHeading" aria-hidden="true">
                     {here ? "Outputs" : "Output"}
                   </span>
                   {isLoadingDevices ? (

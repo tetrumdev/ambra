@@ -57,7 +57,7 @@
         "expo-image-picker",
         {
           "photosPermission": "AMBRA uses a photo you choose as a playlist's cover.",
-          "cameraPermission": false,
+          "cameraPermission": "Ambra scans your server pairing QR code.",
           "microphonePermission": false
         }
       ],

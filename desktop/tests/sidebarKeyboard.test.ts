@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { acceptsPlayPauseShortcut, moveTabFocus } from "../src/utils/keyboard";
+import { installPointerCursor } from "../src/utils/keyboardNav";
 
 const dom = new Window();
 
 beforeAll(() => {
   Object.assign(globalThis, {
+    window: dom,
     document: dom.document,
     Element: dom.Element,
     HTMLElement: dom.HTMLElement,
@@ -33,6 +35,19 @@ function tab(shiftKey = false) {
   expect(event.defaultPrevented).toBe(true);
   return dom.document.activeElement.id;
 }
+
+test("a native dialog retains focus on Cancel after a pointer open", () => {
+  mount('<button id="open">Delete playlist</button><dialog open><button id="cancel">Cancel</button></dialog>');
+  const remove = installPointerCursor();
+  try {
+    const trigger = dom.document.getElementById("open")!;
+    trigger.dispatchEvent(new dom.PointerEvent("pointerdown", { bubbles: true }));
+    dom.document.getElementById("cancel")!.focus();
+    expect(dom.document.activeElement.id).toBe("cancel");
+  } finally {
+    remove();
+  }
+});
 
 test("Tab reaches sidebar buttons and skips closed playlist groups", () => {
   mount(`

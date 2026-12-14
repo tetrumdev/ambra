@@ -1,3 +1,4 @@
+import { moveMenuFocus } from "../design-system/menuNavigation";
 import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isTauri } from "@tauri-apps/api/core";
@@ -1089,6 +1090,8 @@ function SyncMenu({
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
+    const selected = panel.current?.querySelector<HTMLButtonElement>('button[aria-checked="true"]:enabled');
+    (selected ?? panel.current?.querySelector("button:enabled"))?.focus();
     const onPointer = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -1108,6 +1111,7 @@ function SyncMenu({
   }, [open]);
   const choose = (action: () => void) => () => {
     setOpen(false);
+    trigger.current?.focus();
     action();
   };
   return (
@@ -1124,9 +1128,9 @@ function SyncMenu({
         {timed ? "Sync" : "Source"}
       </button>
       {open && (
-        <div ref={panel} className="lyricsSyncPanel uiMenu" role="menu" aria-label="Lyric sync">
+        <div ref={panel} className="lyricsSyncPanel uiMenu" role="menu" aria-label="Lyric sync" onKeyDown={event => moveMenuFocus(event)}>
           <div className="lyricsSources" role="group" aria-label="Lyrics source">
-            <span className="lyricsSourcesLabel">Source</span>
+            <span className="uiMenuHeading">Source</span>
             {([undefined, ...lyricsSources] as const).map((option) => {
               const probe = option && probes[option];
               return (
@@ -1139,6 +1143,7 @@ function SyncMenu({
                   disabled={option !== undefined && typeof probe === "object" && probe.status !== "lyrics"}
                   onClick={choose(() => onSource(option))}
                 >
+                  <span className="uiMenuCheck" aria-hidden="true" />
                   {option ? sourceNames[option] : "Automatic"}
                   <strong>
                     {option ? sourceSummary(probe) : !source && using ? sourceNames[using] : ""}

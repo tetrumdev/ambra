@@ -92,6 +92,7 @@ export type TrackCollectionViewProps = TrackListProps & {
   headerArtwork?: ReactNode;
   content?: ReactNode;
   emptyMessage?: string;
+  emptyAction?: { label: string; onClick: () => void };
   /** After the tracks, such as an album's description. */
   footer?: ReactNode;
   /** One more item after the track count and length, such as an album's audio quality. */
@@ -109,6 +110,16 @@ export type TrackCollectionViewProps = TrackListProps & {
   } | null;
 };
 
+export function EmptyCollection({ message, action }: {
+  message: string;
+  action?: TrackCollectionViewProps["emptyAction"];
+}) {
+  return <div className="collectionEmpty">
+    <p className="uiMessage" role="status">{message}</p>
+    {action && <button type="button" className="uiButton" onClick={action.onClick}>{action.label}</button>}
+  </div>;
+}
+
 export function TrackCollectionView({
   title,
   titleProvider,
@@ -120,6 +131,7 @@ export function TrackCollectionView({
   headerArtwork,
   content,
   emptyMessage,
+  emptyAction,
   footer,
   showPlaybackActions = true,
   collapsibleHeader = false,
@@ -463,7 +475,7 @@ export function TrackCollectionView({
         </div>
       </div>
       {content ?? (isEmpty && emptyMessage
-        ? <p className="collectionEmpty uiMessage">{emptyMessage}</p>
+        ? <EmptyCollection message={emptyMessage} action={emptyAction} />
         : <TrackList {...trackListProps} />)}
       {footer}
     </div>

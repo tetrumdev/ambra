@@ -394,6 +394,7 @@ export function TrackList({
         <TrackCollectionMenu
           trackId=""
           tracks={selectedTracks}
+          songSelection
           playlistOptions={playlistOptions}
           downloads={false}
           onClose={() => setOpenMenu(null)}
@@ -404,13 +405,13 @@ export function TrackList({
             // Played next in reverse, so they come up in the order they're listed.
             { label: "Play Next", icon: "/play-next.svg", onSelect: () => { for (const id of [...selectedIds].reverse()) playNext(id); selection.clear(); } },
             { label: "Add to Queue", icon: "/add-to-queue.svg", onSelect: () => { for (const id of selectedIds) addToQueue(id); selection.clear(); } },
-            ...(removeTracks ? [{ label: removalLabel, icon: "/delete.svg", onSelect: removeSelection }] : []),
+            ...(removeTracks ? [{ label: removalLabel, icon: "/delete.svg", group: "remove" as const, onSelect: removeSelection }] : []),
             ...(addToLibrary && selectedIds.some(id => !savedTrackIds?.has(id)) ? [{
               label: "Add to Library", icon: "/add.svg", onSelect: () => { for (const id of selectedIds) if (!savedTrackIds?.has(id)) addToLibrary(id); selection.clear(); },
             }] : []),
             ...(bindTracks && selectedIds.length >= 2 ? [{ label: "Bind", icon: "/bind.svg", onSelect: bindSelection }] : []),
             ...(unbindTracks && selectionPackaged ? [{ label: "Unbind", icon: "/unbind.svg", onSelect: unbindSelection }] : []),
-            ...(selectedIds.some(isDownloadable) ? [{ label: "Download", icon: "/download.svg", onSelect: () => openDownloadDialog(selectedIds, `${selectedIds.length} songs`) }] : []),
+            ...(selectedIds.some(isDownloadable) ? [{ label: "Download", icon: "/download.svg", group: "download" as const, onSelect: () => openDownloadDialog(selectedIds, `${selectedIds.length} songs`) }] : []),
             { label: "Deselect All", icon: "/no-select.svg", onSelect: selection.clear },
           ]}
         />
@@ -437,7 +438,7 @@ export function TrackList({
             ] : []),
             ...(removeTracks ? [{
               label: removalLabel,
-              icon: "/delete.svg",
+              icon: "/delete.svg", group: "remove" as const,
               whenUnavailable: true,
               onSelect: () => removeTracks([openMenu.trackId]),
             }] : []),
@@ -455,10 +456,10 @@ export function TrackList({
             }] : []),
             // Offered for a missing song too: another service's copy is how it comes back.
             ...(replaceTrack && menuTrack && menuTrack.provider !== "local" ? [{
-              label: "Versions", icon: "/sparkle.svg", whenUnavailable: true,
+              label: "Versions", icon: "/sparkle.svg", group: "details" as const, whenUnavailable: true,
               onSelect: () => showTrackVersions({ track: menuTrack, onReplace: copy => replaceTrack(menuTrack.globalId, copy) }),
             }] : []),
-            ...(openMenu.kind === "collection" ? [{ label: "Credits", icon: "/credits.svg", onSelect: () => showTrackCredits(menuTrack ?? null) }] : []),
+            ...(openMenu.kind === "collection" ? [{ label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menuTrack ?? null) }] : []),
           ]}
         />
       )}

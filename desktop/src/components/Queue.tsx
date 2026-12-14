@@ -211,12 +211,12 @@ function Queue({ open, ...props }: QueueProps & { open: boolean }) {
         playlistOptions={menu.kind === "collection" ? props.playlistOptions : undefined}
         xPos={menu.x} yPos={menu.y} flipY={menu.flipY} alignEnd={menu.alignEnd} actions={menu.kind === "playback" ? [
           { label: "Play from here", icon: "/skip.svg", onSelect: () => playEntry(menu.entry) },
-          { label: menu.entry.historyId ? "Remove from history" : "Remove from queue", icon: "/delete.svg", onSelect: () => removeEntries([menu.entry]) },
+          { label: menu.entry.historyId ? "Remove from history" : "Remove from queue", icon: "/delete.svg", group: "remove" as const, onSelect: () => removeEntries([menu.entry]) },
         ] : [
-          ...(!isTrackAvailable(menu.entry.track) ? [{ label: menu.entry.historyId ? "Remove from history" : "Remove from queue", icon: "/delete.svg", whenUnavailable: true, onSelect: () => removeEntries([menu.entry]) }] : []),
+          ...(!isTrackAvailable(menu.entry.track) ? [{ label: menu.entry.historyId ? "Remove from history" : "Remove from queue", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => removeEntries([menu.entry]) }] : []),
           ...(props.addToLibrary && menu.entry.track.provider !== "local" && !props.savedTrackIds?.has(menu.entry.track.globalId)
             ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => props.addToLibrary!(menu.entry.track) }] : []),
-          { label: "Credits", icon: "/credits.svg", onSelect: () => showTrackCredits(menu.entry.track) },
+          { label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menu.entry.track) },
         ]} />, document.body)}
       <div className="queueView">
         <header className="queueHeader">

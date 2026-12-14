@@ -19,25 +19,25 @@
 
 #trackPlaybackMenu,
 #trackCollectionMenu {
-    /* As wide as the longest action, with no slack after it. */
+    min-width: min(210px, var(--menu-available-width));
     width: max-content;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow-y: auto;
+    overflow-x: hidden;
 }
 
-/* Action lists sit inset with rounded highlights; the playlist chooser keeps its full-bleed rows. */
+/* The chooser insets its list separately from the header and form. */
 #trackPlaybackMenu,
 #trackCollectionMenu:not(:has(.menuBack)) {
-    padding: 6px;
+    padding: var(--menu-inset);
 }
 :is(#trackPlaybackMenu, #trackCollectionMenu:not(:has(.menuBack))) > .menuItem {
-    grid-template-columns: 20px 1fr;
-    height: 34px;
-    min-height: 34px;
-    padding: 0 14px 0 10px;
-    border-radius: calc(var(--radius-md) - 6px);
-    font-size: 14px;
+    grid-template-columns: 20px minmax(0, 1fr);
+    padding: 6px 14px 6px 10px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: var(--text-small);
     font-weight: 450;
     gap: 12px;
 }
@@ -47,40 +47,45 @@
     opacity: 0.62;
     transition: opacity var(--motion-feedback);
 }
-:is(#trackPlaybackMenu, #trackCollectionMenu) .menuItem:is(:hover, :focus-visible, :focus) .menuIcon {
+#trackCollectionMenu .menuItem:is(:hover, :focus) .menuIcon,
+#trackPlaybackMenu[data-navigation="pointer"] .menuItem:hover .menuIcon,
+#trackPlaybackMenu[data-navigation="keyboard"] .menuItem:focus .menuIcon {
     opacity: 1;
 }
 
-/* Playing actions and queueing actions read as separate groups. */
+/* Divide adjacent groups only when both are present. */
 :is(#playNext, [data-action="playNext"]),
-:is(#addToQueue, [data-action="addToQueue"]) + .menuItem {
+:is(#addToQueue, [data-action="addToQueue"]) + .menuItem,
+.menuItem:not([data-group="details"]) + [data-group="details"],
+.menuItem:not([data-group="remove"]) + [data-group="remove"] {
     position: relative;
     margin-top: 11px;
-}
-:is(#playNext, [data-action="playNext"])::before,
-:is(#addToQueue, [data-action="addToQueue"]) + .menuItem::before {
-    content: "";
-    position: absolute;
-    left: 6px;
-    right: 6px;
-    top: -6px;
-    height: 1px;
-    background: var(--menu-separator);
-    pointer-events: none;
+
+    &::before {
+        content: "";
+        position: absolute;
+        left: 6px;
+        right: 6px;
+        top: -6px;
+        height: 1px;
+        background: var(--menu-separator);
+        pointer-events: none;
+    }
 }
 
 .menuItem {
     appearance: none;
     box-sizing: border-box;
     width: 100%;
-    height: 34px;
-    min-height: 34px;
+    flex-shrink: 0;
+    min-height: var(--menu-row-height);
+    border-radius: var(--radius-sm);
     margin: 0;
     padding: 0 12px;
     border: 0;
     color: inherit;
     font: inherit;
-    font-size: 0.8rem;
+    font-size: var(--text-small);
     font-weight: 400;
     line-height: 1.2;
     /* Set here rather than inherited: a menu opened from the now-playing bar renders
@@ -106,8 +111,9 @@
     text-overflow: ellipsis;
 }
 
-.menuItem:hover:not(:disabled),
-.menuItem:focus-visible {
+/* Playback actions use their menu's active input mode below. */
+.menuItem:where(:not(#trackPlaybackMenu *)):hover:not(:disabled),
+.menuItem:where(:not(#trackPlaybackMenu *)):focus-visible {
     background-color: rgb(var(--ink-rgb) / 0.085);
     cursor: default;
 }
@@ -156,8 +162,14 @@
     height: 13px;
 }
 
-#trackCollectionMenu {
-    overflow-y: auto;
+#trackCollectionMenu:not(:has(.menuBack)) > .playlistPickerTrigger {
+    grid-template-columns: 20px minmax(0, 1fr) 10px;
+}
+.playlistPickerTrigger .dropdownChevron {
+    color: var(--ink-secondary);
+}
+.menuItem[data-group="remove"]:enabled:not(:hover, :focus-visible) {
+    color: var(--ink-secondary);
 }
 #trackCollectionMenu > * {
     flex-shrink: 0;
@@ -168,6 +180,8 @@
 }
 .menuBack {
     grid-template-columns: 10px 1fr;
+    min-height: 42px;
+    border-radius: 0;
     font-weight: 600;
     border-bottom: 1px solid var(--border-subtle);
 }
@@ -177,6 +191,8 @@
 
 .playlistMenuList {
     overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--menu-inset);
     min-height: 45px;
     max-height: min(240px, 40vh);
 }
@@ -184,8 +200,14 @@
 .playlistMenuList .menuItem {
     white-space: normal;
     justify-items: stretch;
-    height: auto;
-    padding-block: 12px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    overflow-wrap: anywhere;
+    padding: 8px 10px 8px 28px;
+}
+.playlistMenuList .menuItem img {
+    width: var(--icon-sm);
+    height: var(--icon-sm);
+    filter: invert(var(--icon-invert));
 }
 .playlistMenuList p {
     margin: 0;
@@ -195,11 +217,16 @@
 }
 
 .playlistMenuGroup > summary {
-    padding: 12px 15px 4px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
     color: var(--ink-secondary);
     font-size: var(--text-caption);
     font-weight: 600;
     cursor: default;
+}
+
+.playlistMenuGroup > summary:is(:hover, :focus-visible) {
+    background: var(--surface-hover);
 }
 
 .playlistMenuCreate {
@@ -220,7 +247,8 @@
 }
 .playlistMenuCreate [role="alert"] {
     flex-basis: 100%;
-    color: #ff8a80;
+    color: var(--error-text);
+    overflow-wrap: anywhere;
     font-size: 0.8rem;
     line-height: 1.3;
 }

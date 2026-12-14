@@ -26,6 +26,7 @@
 
 .clickMenuDismiss,
 .clickMenuBackdrop > .devAudioControls {
+    max-width: calc(100vw - 8px);
     pointer-events: auto;
 }
 
@@ -42,16 +43,10 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    width: 260px;
+    width: min(260px, calc(100vw - 32px));
 }
 
-.audioDeviceHeading {
-    padding: 0 8px 4px;
-    text-align: left;
-    color: var(--ink-muted);
-    font-family: var(--font-sans);
-    font-size: 0.7rem;
-}
+
 
 /* With a server, each output has a box of its own, over the check column: ticking it adds the
    output to those playing in step, while the row itself plays there alone. */
@@ -259,7 +254,7 @@
     padding-right: 4px;
 }
 
-.audioStageEditor .audioDeviceHeading {
+.audioStageEditor .uiMenuHeading {
     padding-bottom: 0;
 }
 
@@ -549,16 +544,10 @@
     }
 }
 
-.connectHeading {
-    padding-inline: var(--space-2);
-    margin-bottom: var(--space-1);
-}
-
 .connectDevice {
     grid-template-columns: minmax(0, 1fr) var(--icon-sm);
-    min-height: var(--space-8);
-    height: auto;
-    padding-inline: var(--space-2);
+    min-height: var(--menu-row-height);
+    padding-inline: 10px;
 }
 
 .connectDevice[aria-current="true"] {

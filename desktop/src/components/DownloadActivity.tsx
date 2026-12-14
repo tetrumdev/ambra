@@ -16,6 +16,7 @@ export function DownloadActivity({ tracks = [], hidden = false }: { tracks?: Pic
   const jobs = useDownloadJobs();
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
+  const hideButton = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const observedActive = useRef(new Set<string>());
@@ -25,6 +26,9 @@ export function DownloadActivity({ tracks = [], hidden = false }: { tracks?: Pic
   const trackNames = useMemo(() => new Map(tracks.map(track => [track.globalId, `${track.name} · ${track.artist}`])), [tracks]);
   const visible = jobs.filter(job => !dismissed.has(jobKey(job)) && (!job.finished || observedActive.current.has(jobKey(job))));
   useEscapeToClose(expanded && !hidden && visible.length > 0, () => { setExpanded(false); trigger.current?.focus(); });
+  useEffect(() => {
+    if (expanded) hideButton.current?.focus({ preventScroll: true });
+  }, [expanded]);
   if (hidden || !visible.length) return null;
 
   const active = visible.filter(job => !job.finished);
@@ -39,7 +43,7 @@ export function DownloadActivity({ tracks = [], hidden = false }: { tracks?: Pic
     <section id={id} className="downloadActivityPanel uiMenu" aria-label="Download details" hidden={!expanded}>
       <header>
         <h2>Downloads</h2>
-        <button className="uiButton" type="button" onClick={collapse} aria-label="Collapse downloads">Hide</button>
+        <button ref={hideButton} className="uiButton" type="button" onClick={collapse} aria-label="Collapse downloads">Hide</button>
       </header>
       <ul>
         {visible.map(job => {

@@ -54,7 +54,7 @@ export function SheetHosts() {
   const open = useSyncExternalStore(subscribeSheets, () => picker);
   return <>
     {request && <DownloadSheet key={request.title + request.tracks.length} request={request} onClose={() => setDownloadRequest(null)} />}
-    {open?.kind === "playlist" && <PlaylistPicker key={open.id} tracks={open.tracks} onClose={() => setPicker(null)} />}
+    {open?.kind === "playlist" && <PlaylistPicker key={open.id} tracks={open.tracks} onClose={() => { if (picker === open) setPicker(null); }} />}
     {open?.kind === "credits" && <CreditsSheet key={open.id} request={open} onClose={() => setPicker(null)} />}
   </>;
 }
@@ -161,7 +161,8 @@ export function PlaylistPicker({ tracks, onClose }: { tracks: Track[]; onClose: 
   const add = (work: () => Promise<unknown>, playlist: string) => {
     if (busy) return;
     setBusy(true);
-    void work().then(() => { haptic.success(); showToast(`Added to ${playlist}`); onClose(); })
+    const done = () => { haptic.success(); showToast(`Added to ${playlist}`); onClose(); };
+    void work().then(done)
       .catch(failure => { haptic.error(); showToast(reason(failure, "Couldn't save this playlist."), true); })
       .finally(() => setBusy(false));
   };
@@ -173,12 +174,17 @@ export function PlaylistPicker({ tracks, onClose }: { tracks: Track[]; onClose: 
           <Field value={name} onChangeText={setName} placeholder="New playlist" style={styles.input} accessibilityLabel="New AMBRA playlist name" />
           <Button title="Create" variant="primary" disabled={!name.trim() || busy} onPress={() => add(() => createPlaylist(name, tracks), name.trim())} />
         </View>
+        {busy && <Text accessibilityLiveRegion="polite" style={styles.detail}>Saving…</Text>}
         <Text style={styles.section}>AMBRA</Text>
         {library.playlists.length === 0 && <Text style={styles.detail}>No playlists yet. Create one above.</Text>}
         {library.playlists.map(playlist => {
-          const added = !!single && playlist.trackIds.includes(single.globalId);
-          return <Touchable key={playlist.id} accessibilityRole="button" highlight disabled={added || busy} onPress={() => add(() => addToPlaylist(playlist.id, tracks), playlist.name)} style={styles.option}>
-            <Text style={styles.label} numberOfLines={1}>{playlist.name}{added ? "  ✓" : ""}</Text>
+          const ids = new Set(playlist.trackIds);
+          const added = tracks.length > 0 && tracks.every(track => ids.has(track.globalId));
+          return <Touchable key={playlist.id} accessibilityRole="button"
+            accessibilityLabel={added ? `${playlist.name}, already added` : playlist.name}
+            accessibilityState={{ disabled: added || busy }} highlight disabled={added || busy} onPress={() => add(() => addToPlaylist(playlist.id, tracks), playlist.name)} style={styles.option}>
+            <Text style={styles.label} numberOfLines={2}>{playlist.name}</Text>
+            {added && <Icon name="check" size={14} />}
           </Touchable>;
         })}
         {single && services.map(service => {

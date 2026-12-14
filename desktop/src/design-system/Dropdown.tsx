@@ -4,6 +4,7 @@ import { useEscapeToClose } from "../hooks/useEscapeToClose";
 import { useLens } from "../hooks/useLens";
 import { moveTabFocus } from "../utils/keyboard";
 import { DropdownChevron } from "./DropdownChevron";
+import { moveMenuFocus } from "./menuNavigation";
 import "./controls.css";
 
 export type DropdownOption<Value extends string> = { value: Value; label: string; icon?: string };
@@ -123,20 +124,14 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
         }
         const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";
         if (disabled || (!arrow && (!expanded || (event.key !== "Home" && event.key !== "End")))) return;
-        event.preventDefault();
-        event.stopPropagation();
         if (!expanded) {
+          event.preventDefault();
+          event.stopPropagation();
           instant.current = true;
           setOpen(true);
           return;
         }
-        const items = Array.from(menu.current?.querySelectorAll("button") ?? []);
-        if (!items.length) return;
-        const current = items.indexOf(document.activeElement as HTMLButtonElement);
-        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
-          : current < 0 ? (event.key === "ArrowUp" ? items.length - 1 : 0)
-          : (current + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-        items[next]?.focus();
+        moveMenuFocus(event, ".uiMenuOption");
       }}>
       <button ref={trigger} type="button" className="uiField dropdownTrigger" disabled={disabled}
         aria-label={`${label}: ${selectedLabel}`} aria-haspopup="menu" aria-expanded={expanded}

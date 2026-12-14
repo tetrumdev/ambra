@@ -107,11 +107,12 @@ function Progress({ position, duration, onSeek, disabled }: {
         }}
         onPointerMove={event => { if (dragging !== null) setDragging(at(event)); }}
         onPointerUp={event => {
-          if (dragging === null) return;
+          if (!canSeek || dragging === null) return;
           setDragging(null);
           onSeek(at(event));
         }}
         onPointerCancel={() => setDragging(null)}
+        onLostPointerCapture={() => setDragging(null)}
       >
         <div className="remoteProgressTrack">
           <div className="remoteProgressFill" style={{ transform: `scaleX(${fraction})` }} />
@@ -141,15 +142,23 @@ function Player() {
   const track = currentTrack(view);
   // Shown at once; the server's answer settles it.
   const [wantPlaying, setWantPlaying] = useState<boolean | null>(null);
+  const [commandFailed, setCommandFailed] = useState(false);
+  const latestCommand = useRef(0);
   const [activations, setActivations] = useState({ previous: 0, next: 0 });
   const playing = wantPlaying ?? view?.playing ?? false;
-  const duration = view?.duration || track?.durationSeconds || 0;
+  const duration = track ? view?.duration || track.durationSeconds || 0 : 0;
   const position = usePosition(!!view?.playing && !view.buffering, view?.positionSeconds ?? 0, duration);
   const disabled = !track || !view?.output;
   useEffect(() => setWantPlaying(null), [view?.playing, view?.revision]);
 
   const send = (action: string, details?: Record<string, unknown>) => {
-    void command(action, details).catch(() => setWantPlaying(null));
+    const attempt = ++latestCommand.current;
+    setCommandFailed(false);
+    void command(action, details).catch(() => {
+      if (attempt !== latestCommand.current) return;
+      setWantPlaying(null);
+      setCommandFailed(true);
+    });
   };
 
   return (
@@ -163,9 +172,10 @@ function Player() {
         </div>
         <div className="remoteInfo">
           <h1>{track?.name ?? "Nothing playing"}</h1>
-          <p>{track?.artist ?? (view && !view.output ? "Choose an output in Ambra" : " ")}</p>
+          <p role="status">{view && !view.output ? "Choose an output in Ambra" : track?.artist || " "}</p>
         </div>
         <Progress
+          key={disabled ? "disabled" : track.globalId}
           position={position}
           duration={duration}
           disabled={disabled}
@@ -189,6 +199,7 @@ function Player() {
             send("next");
           }}
         />
+        {commandFailed && <p className="remoteErrorMessage" role="alert">Command failed. Try again.</p>}
       </main>
     </>
   );
@@ -202,13 +213,19 @@ function Pairing({ onPaired }: { onPaired: () => void }) {
     const abort = new AbortController();
     setError(null);
     setPairing(null);
-    void requestPairing()
-      .then(started => {
+    // Let a discarded mount clean up before creating a pairing code on the server.
+    queueMicrotask(async () => {
+      if (abort.signal.aborted) return;
+      try {
+        const started = await requestPairing(abort.signal);
+        if (abort.signal.aborted) return;
         setPairing(started);
-        return awaitPairing(started.requestId, abort.signal);
-      })
-      .then(() => { if (!abort.signal.aborted) onPaired(); })
-      .catch((reason: Error) => { if (!abort.signal.aborted) setError(reason.message); });
+        await awaitPairing(started.requestId, abort.signal);
+        if (!abort.signal.aborted) onPaired();
+      } catch (reason) {
+        if (!abort.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
+      }
+    });
     return () => abort.abort();
   }, [attempt]);
 
@@ -218,13 +235,13 @@ function Pairing({ onPaired }: { onPaired: () => void }) {
       <main className="remotePairing">
         <h1>Pair with Ambra</h1>
         {error ? <>
-          <p>{error}</p>
+          <p role="alert">{error}</p>
           <button type="button" className="uiButton" onClick={() => setAttempt(value => value + 1)}>Try again</button>
         </> : pairing ? <>
           <p>Approve this code on the computer running the server:</p>
-          <div className="remoteCode">{pairing.code}</div>
+          <div className="remoteCode" role="status">{pairing.code}</div>
           <code>ambra approve {pairing.code}</code>
-        </> : <p>Asking the server…</p>}
+        </> : <p role="status">Asking the server…</p>}
       </main>
     </>
   );

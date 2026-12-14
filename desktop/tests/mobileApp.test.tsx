@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, expect, jest, mock, test } from "bun:test";
 import * as React from "react";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -6,7 +6,7 @@ import { Window } from "happy-dom";
 
 const host = (name: string) => ({ children, style }: { children?: ReactNode; style?: React.CSSProperties }) => <div data-host={name} style={style}>{children}</div>;
 mock.module("../../mobile/node_modules/react", () => React);
-mock.module("../../mobile/node_modules/react-native", () => ({ View: host("view") }));
+mock.module("../../mobile/node_modules/react-native", () => ({ View: host("view"), AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 mock.module("../../mobile/node_modules/react-native-gesture-handler", () => ({ GestureHandlerRootView: host("gestures") }));
 mock.module("../../mobile/node_modules/react-native-safe-area-context", () => ({ SafeAreaProvider: host("safe-area") }));
 mock.module("../../mobile/node_modules/expo-status-bar", () => ({ StatusBar: () => null }));
@@ -17,6 +17,17 @@ mock.module("../../mobile/src/theme", () => ({ colors: { black: "#000" } }));
 mock.module("../../mobile/src/Player", () => ({ Player: ({ connectionError, onChangeServer }: { connectionError: string | null; onChangeServer: () => void }) => <main data-player data-connection-error={connectionError ?? ""} style={{ flex: 1 }}><button data-change-server onClick={onChangeServer} /></main> }));
 mock.module("../../mobile/src/Pairing", () => ({ Pairing: ({ initialError, onPaired, onCancel }: { initialError: string | null; onPaired: () => void; onCancel?: () => void }) => <><button data-pairing data-error={initialError ?? ""} onClick={onPaired}>Pair</button>{onCancel && <button data-cancel-server onClick={onCancel}>Cancel</button>}</> }));
 
+mock.module("../../mobile/modules/ambra-network/src", () => ({
+  deviceOnline: () => true, subscribeDevicePath: () => () => {},
+}));
+mock.module("../../mobile/src/downloads", () => ({
+  startPhoneDownloads: async () => {}, refreshServerDownloads: async () => {},
+  followPhoneDownloads: () => () => {}, useDownloads: () => ({ phone: new Map() }),
+}));
+mock.module("../../mobile/src/library", () => ({ refreshLibrary: async () => {} }));
+mock.module("../../mobile/src/sharedState", () => ({ forgetState: () => {} }));
+mock.module("../../mobile/src/offlineSession", () => ({ useOfflineSession: () => {} }));
+
 let audioActive = false;
 const followers: AbortSignal[] = [];
 let restoreSaved: () => Promise<{ address: string | null; paired: boolean }>;
@@ -25,6 +36,7 @@ mock.module("../../mobile/src/client", () => ({
   Unpaired: class extends Error {},
   restore: () => restoreSaved(),
   networkStatus: async () => network,
+  serverAnswering: () => true, wantsOffline: () => false, subscribeReachability: () => () => {},
   follow: (signal: AbortSignal) => { followers.push(signal); return new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true })); },
 }));
 mock.module("../../mobile/src/usePhoneOutput", () => ({ usePhoneOutput: (paired: boolean) => {
@@ -67,14 +79,23 @@ test("P2P errors stay inside the player without inserting a banner that offsets 
   network = { state: "Offline", error: "Peer unreachable" };
   const container = document.createElement("div");
   const root = createRoot(container);
-  await act(async () => root.render(<App />));
-  const player = container.querySelector<HTMLElement>("[data-player]")!;
-  expect(player.dataset.connectionError).toBe("Peer unreachable");
-  expect(player.parentElement?.children.length).toBe(1);
-  expect(container.textContent).not.toContain("Local music");
-  expect(container.textContent).not.toContain("Server");
-  expect(audioActive).toBe(true);
-  await act(async () => root.unmount());
+  jest.useFakeTimers();
+  try {
+    await act(async () => root.render(<App />));
+    expect(container.querySelector<HTMLElement>("[data-player]")?.dataset.connectionError).toBe("");
+    await act(async () => { jest.advanceTimersByTime(7999); });
+    const player = container.querySelector<HTMLElement>("[data-player]")!;
+    expect(player.dataset.connectionError).toBe("");
+    await act(async () => { jest.advanceTimersByTime(1); });
+    expect(player.dataset.connectionError).toBe("Peer unreachable");
+    expect(player.parentElement?.children.length).toBe(1);
+    expect(container.textContent).not.toContain("Local music");
+    expect(container.textContent).not.toContain("Server");
+    expect(audioActive).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    jest.useRealTimers();
+  }
 });
 
 test("failed restoration shows pairing, and successful pairing starts the same player and phone output", async () => {

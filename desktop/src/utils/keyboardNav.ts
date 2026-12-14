@@ -217,7 +217,7 @@ function clearCursorMark() {
 
 // Controls that Space and Enter press. Lists and open popups keep focus, as their own keys move through them.
 const PRESSABLE = "button, summary, a[href], input[type='checkbox'], input[type='radio'], [role='button'], [role='checkbox'], [role='switch'], [role='radio'], [role='tab']";
-const POPUP_CONTROLS = "[role='dialog'] *, [role='menu'] *, [role='listbox'] *";
+const POPUP_CONTROLS = "dialog *, [role='dialog'] *, [role='menu'] *, [role='listbox'] *";
 
 /** The pointer takes over: clicking an item moves the cursor there, without showing it. */
 export function installPointerCursor() {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { useSustained } from "./hooks/useSustained";
 import App from "./App";
 import { AudioSettingsProvider } from "./hooks/AudioSettingsContext";
 import { ClientConnectionContext, type NetworkStatus } from "./hooks/ClientConnectionContext";
@@ -50,6 +51,7 @@ export function Root() {
     const timer = setTimeout(() => setStarting(false), STARTUP_GRACE_MS);
     return () => clearTimeout(timer);
   }, []);
+  const prolongedLoss = useSustained(!!connection?.server && !connected);
   const settling = !!connection?.server && !connected && failedServer !== connection.baseUrl;
   useEffect(() => {
     if (!settling || !connection) return;
@@ -184,7 +186,7 @@ export function Root() {
         awaitingSharedPlayback={!sharedPlayback && reachable && preferSharedPlayback && !modeError} onPlaybackRelease={registerPlaybackRelease} />
     </AudioSettingsProvider></div>
     <StatusNotice notices={[
-      ...(serverConnection?.server && !connected && !settling && !starting
+      ...(serverConnection?.server && prolongedLoss && !settling && !starting
         ? [{ text: `Can't reach ${serverConnection.server.name}. Music on this computer still plays.`, action: { label: "Reconnect", run: reconnect } }] : []),
       ...(modeError ? [{ text: modeError }] : []),
       ...(saveState.error ? [{ text: saveState.error, action: saveState.conflict

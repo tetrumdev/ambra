@@ -333,7 +333,7 @@ export function Sidebar({
           </>}
         </div>
         <div className="sidebarFooter">
-          <button type="button" onClick={beginCreatingPlaylist} id="createPlaylistBtn">Create Playlist</button>
+          <button type="button" onClick={beginCreatingPlaylist} id="createPlaylistBtn" aria-label="Create Playlist">Create Playlist</button>
           <button
             type="button"
             className="sidebarBtn sidebarLibraryButton sidebarSettingsButton"
@@ -348,17 +348,10 @@ export function Sidebar({
       <Dialog
         ref={createDialog}
         className="playlistEditDialog"
-        aria-label="Name playlist"
+        aria-label="Create playlist"
         onDismiss={cancelCreatingPlaylist}
         onKeyDown={(event) => event.stopPropagation()}
       >
-        <button
-          type="button"
-          className="uiDialogClose"
-          onClick={cancelCreatingPlaylist}
-        >
-          Cancel
-        </button>
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -373,25 +366,27 @@ export function Sidebar({
           }}
         >
           <div className="uiDialogContent">
-            <h2>Name playlist</h2>
+            <h2>Create playlist</h2>
             <input className="uiField"
               spellCheck={false}
               autoCorrect="off"
               autoCapitalize="off"
               autoComplete="off"
-              autoFocus
+              data-dialog-focus=""
               aria-label="Playlist name"
               value={newPlaylistName}
               onFocus={(event) => event.currentTarget.select()}
-              onChange={(event) => setNewPlaylistName(event.target.value)}
+              placeholder="Playlist name"
+              onChange={(event) => { setNewPlaylistName(event.target.value); setCreateError(false); }}
             />
             {createError && (
-              <p role="alert">Could not save this change. Please try again.</p>
+              <p role="alert">Couldn’t create the playlist. Try again.</p>
             )}
           </div>
           <div className="playlistEditButtons">
+            <button type="button" className="uiButton" onClick={cancelCreatingPlaylist}>Cancel</button>
             <button className="uiButton uiButtonPrimary" type="submit" disabled={!newPlaylistName.trim()}>
-              Save
+              Create
             </button>
           </div>
         </form>

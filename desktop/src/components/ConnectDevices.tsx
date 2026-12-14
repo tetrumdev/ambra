@@ -1,3 +1,4 @@
+import { moveMenuFocus } from "../design-system/menuNavigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   connectStatus, followConnectStatus, mergeConnectDevices, scanSpotifyReceivers, sendConnectCommand,
@@ -137,8 +138,8 @@ function DeviceControls({ provider, active, linked }: {
   const blocked = (action: string) => updating || !!pending || !!controls?.disallowed.includes(action);
   const volume = controls?.supportsVolume && controls.volumePercent !== null ? volumePreview ?? controls.volumePercent : null;
   return <>
-    <div className="audioDeviceList" role="group" aria-label="Spotify Connect devices">
-      <span className="uiSectionLabel connectHeading">Devices</span>
+    <div className="audioDeviceList" role="group" aria-label="Spotify Connect devices" onKeyDown={event => moveMenuFocus(event)}>
+      <span className="uiMenuHeading">Devices</span>
       {devices.length === 0 && <p className="uiMessage connectMessage">No Spotify devices found.</p>}
       {devices.map(device => (
         <button

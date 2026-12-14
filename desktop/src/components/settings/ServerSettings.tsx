@@ -324,6 +324,7 @@ export function ServerSettings({ active, onManage, children }: { active: boolean
           </div>
         </> : <>
           <p className="settingsMuted">No server connected. Local music, playlists, queues, and settings stay on this device.</p>
+          {!isTauri() && <p className="settingsMuted">Use the desktop app to add a server.</p>}
           <button type="button" className="uiButton uiButtonPrimary" disabled={!isTauri()} onClick={() => setSetup(true)}>Add a server</button>
         </>}
       </div>

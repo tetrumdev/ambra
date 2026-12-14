@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MINI_HEIGHT, NAVIGATION_HEIGHT, playerFrame, playerLayout } from "../../mobile/src/playerGeometry";
+import { MINI_HEIGHT, TAB_BAR_HEIGHT, playerFrame, playerLayout } from "../../mobile/src/playerGeometry";
 
 const phones = [
   { width: 320, height: 568, top: 20, bottom: 0 },
@@ -38,7 +38,9 @@ describe("continuous player geometry", () => {
         expect(f.left + f.artLeft).toBe(18);
         expect(f.artSize).toBe(44);
         expect(f.artTop).toBe((MINI_HEIGHT - f.artSize) / 2);
-        expect(phone.height - f.top - f.height).toBe(phone.bottom + NAVIGATION_HEIGHT + 8);
+        const tabBarTop = phone.height - layout.navigationMargin - TAB_BAR_HEIGHT;
+        expect(layout.navigationMargin).toBe(phone.top === 59 ? 27 : 10);
+        expect(tabBarTop - (f.top + f.height)).toBe(14);
         expect(f.textLeft).toBe(f.artLeft + f.artSize + 12);
         expect(f.textWidth).toBeGreaterThan(0);
       }
@@ -58,7 +60,7 @@ describe("continuous player geometry", () => {
       expect(paused.artLeft + paused.artSize / 2).toBeCloseTo(phone.width / 2);
       expect(paused.artTop + paused.artSize / 2).toBeCloseTo(playing.artTop + playing.artSize / 2);
       expect(paused.textTop).toBeCloseTo(playing.textTop);
-      expect(playing.textTop).toBeCloseTo(playing.artTop + playing.artSize + 40);
+      expect(playing.textTop).toBeCloseTo(playing.artTop + playing.artSize + 24);
       expect(playing.textLeft).toBeCloseTo(30);
       expect(playing.textWidth).toBeCloseTo(phone.width - 60);
       expect(layout.controlsTop).toBeGreaterThan(layout.progressTop + 36);
@@ -83,7 +85,11 @@ describe("continuous player geometry", () => {
           expect(f.textWidth).toBeGreaterThan(0);
           expect(f.textOpacity).toBeGreaterThanOrEqual(0);
           expect(f.textOpacity).toBeLessThanOrEqual(1);
-          if (f.expansion >= 0.22 && f.expansion <= 0.45) expect(f.textOpacity).toBe(0);
+          if (f.expansion >= 0.33 && f.expansion <= 0.35) expect(f.textOpacity).toBe(0);
+          if (step > 0) {
+            const previous = playerFrame(layout, (step - 1) / 100, scale);
+            if (previous.textExpanded !== f.textExpanded) expect([previous.textOpacity, f.textOpacity]).toEqual([0, 0]);
+          }
           if (f.textExpanded && f.textOpacity > 0) expect(f.textTop).toBeGreaterThanOrEqual(f.artTop + f.artSize);
           if (!f.textExpanded) expect(f.textLeft).toBe(66);
         }

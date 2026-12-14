@@ -110,12 +110,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    width: 190px;
-    padding: 8px 6px;
-}
-
-.columnPickerHeading {
-    padding: 0 8px 4px;
-    color: var(--ink-muted);
-    font-size: 0.7rem;
+    width: min(190px, calc(100vw - 8px));
+    overflow-y: auto;
+    padding: var(--menu-inset);
 }

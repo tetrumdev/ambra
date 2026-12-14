@@ -76,10 +76,10 @@ function HomeRow({
     return () => observer.disconnect();
   }, [children, updateScroll]);
   return (
-    <section className="homeSection" aria-label={title} aria-busy={loading || undefined}>
+    <section className="homeSection" data-empty={!hasItems || undefined} aria-label={title} aria-busy={loading || undefined}>
       <div className="homeSectionHeader">
         <h2 className="uiSectionTitle">{title}</h2>
-        {hasItems && (
+        {hasItems && (scroll.left || scroll.right) && (
           <div className="homeRowControls">
             {([-1, 1] as const).map((direction) => (
               <button
@@ -352,7 +352,7 @@ function AmbraHome({ entries, tracks, playlists, error, onAction, onSelectPlayli
       )}
       <HomeRow
         title="Recently played"
-        empty="Play some music to start your listening history."
+        empty="Play a song to start your listening history."
         hasItems={recent.length > 0}
       >
         <SongCards tracks={recent} onAction={onAction} onOpenEntity={onOpenEntity} />
@@ -362,7 +362,7 @@ function AmbraHome({ entries, tracks, playlists, error, onAction, onSelectPlayli
         if (!group.length && (source !== "ambra" || playlists.length)) return null;
         return (
           <HomeRow key={source} title={source === "ambra" ? "Your playlists" : `${recommendationProviders[source]} playlists`}
-            empty="Create a playlist or connect a music service to see your playlists here."
+            empty="Create a playlist in the sidebar or connect a music service."
             hasItems={group.length > 0}>
             {group.map(playlist => {
               const artwork = playlist.trackIds
@@ -393,7 +393,7 @@ function AmbraHome({ entries, tracks, playlists, error, onAction, onSelectPlayli
       })}
       <HomeRow
         title="Haven’t played in a while"
-        empty="Songs you last played over 30 days ago will appear here."
+        empty="Songs return here after 30 days without a play."
         hasItems={older.length > 0}
       >
         <SongCards tracks={older} onAction={onAction} onOpenEntity={onOpenEntity} />

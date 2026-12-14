@@ -47,8 +47,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export type PairingStarted = { requestId: string; code: string };
 
-export async function requestPairing() {
+export async function requestPairing(signal: AbortSignal) {
   return request<PairingStarted>("/api/pair/request", {
+    signal,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ clientId: clientId(), clientName: "iPhone remote" }),
