@@ -66,9 +66,10 @@ test("Search service choices show only icons and retain accessible names", async
   await act(async () => { trigger.click(); });
   const options = [...container.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')];
   expect(options.map(option => [option.textContent, option.getAttribute("aria-label"), option.querySelector("img")?.getAttribute("src")]))
-    .toEqual([["", "All services", "/routed-search.svg"], ["", "Spotify", "/spotify.svg"], ["", "Tidal", "/tidal.svg"], ["", "Qobuz", "/qobuz.svg"]]);
-  expect(options[0].getAttribute("aria-checked")).toBe("true");
-  await act(async () => { options[1].click(); });
+    .toEqual([["", "Spotify", "/spotify.svg"], ["", "Tidal", "/tidal.svg"], ["", "Qobuz", "/qobuz.svg"]]);
+  // The trigger shows the chosen service; the menu offers only the others.
+  expect(trigger.querySelector("img")?.getAttribute("src")).toBe("/routed-search.svg");
+  await act(async () => { options[0].click(); });
   expect(changed).toEqual(["spotify"]);
 });
 

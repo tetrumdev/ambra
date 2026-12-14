@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { AlbumInfo, CatalogAlbum, CatalogArtist, RemoteTrack, ServiceAuthStatus } from "../../desktop/src/api/server";
 import type { ServicePlaylist } from "../../desktop/src/api/playlists";
 import type { Playlist, Track } from "../../desktop/src/types/music";
+import type { ListeningEntry } from "../../desktop/src/utils/listeningStats";
 import { remoteTrack } from "../../desktop/src/utils/remoteTrack";
 import { mergeVisibleTrackOrder } from "../../desktop/src/utils/trackCollectionOrder";
 import { applyServerLibraryDelta } from "../../desktop/src/utils/trackReconcile";
@@ -26,7 +27,7 @@ const HISTORY_KEY = "ambra.listening-history.v1";
 export const MEGA_PLAYLIST_ID = "1255df67-7977-4f0e-8e69-23420d41c563";
 
 export type ServicePlaylists = Record<Service, ServicePlaylist[]>;
-export type HistoryEntry = { track: Track; lastPlayedAt: number; playCount?: number };
+export type HistoryEntry = ListeningEntry;
 export type LibrarySnapshot = {
   tracks: Track[];
   playlists: Playlist[];
@@ -332,15 +333,20 @@ export async function deleteServicePlaylist(provider: Service, playlistId: strin
   await refreshLibrary();
 }
 
-export async function addToLibrary(track: Track) {
-  await request(`/api/library/tracks`, { method: "POST", body: JSON.stringify({ provider: track.provider, providerTrackId: track.providerTrackId }), timeoutMs: 60_000 });
+/** Saves songs to the server's library, in order, after everything already in it. */
+export async function addToLibrary(added: Track | Track[]) {
+  const tracks = Array.isArray(added) ? added : [added];
+  for (const track of tracks) {
+    await request(`/api/library/tracks`, { method: "POST", body: JSON.stringify({ provider: track.provider, providerTrackId: track.providerTrackId }), timeoutMs: 60_000 });
+  }
+  const ids = new Set(tracks.map(track => track.globalId));
   await editState(REMOVED_KEY, raw => {
     const removed = parseJson<string[]>(raw, []);
-    return removed.includes(track.globalId) ? JSON.stringify(removed.filter(id => id !== track.globalId)) : raw;
+    return removed.some(id => ids.has(id)) ? JSON.stringify(removed.filter(id => !ids.has(id))) : raw;
   });
   await editState(ORDER_KEY, raw => {
     const order = parseJson<string[]>(raw, []);
-    return JSON.stringify([...order.filter(id => id !== track.globalId), track.globalId]);
+    return JSON.stringify([...order.filter(id => !ids.has(id)), ...ids]);
   });
   await refreshLibrary();
 }

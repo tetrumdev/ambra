@@ -8,6 +8,58 @@
     overflow: visible;
 }
 
+/* The bar draws its glass and outline as one shape with the service column (SearchBar.tsx),
+   so the box itself only lays out. */
+#searchBar,
+#searchBar:focus-within {
+    border-color: transparent;
+    background: none;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+
+.searchSurface,
+.searchEdge {
+    position: absolute;
+    top: calc(-1 * var(--border-width));
+    left: calc(-1 * var(--border-width));
+    pointer-events: none;
+}
+
+/* Under everything the bar holds: WebKit otherwise composites the glass over the
+   service column's options while the column moves, dimming them until it stops. */
+.searchSurface {
+    z-index: -2;
+    background: var(--glass-control);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    transition: background-color var(--motion-feedback);
+}
+
+.searchEdge {
+    z-index: -1;
+    overflow: visible;
+    fill: none;
+    stroke: var(--border-input);
+    stroke-width: 1px;
+    transition: stroke var(--motion-feedback), filter var(--motion-feedback);
+}
+
+#searchBar:focus-within .searchSurface {
+    background: var(--glass-menu);
+}
+
+#searchBar:has(#input:focus) .searchEdge {
+    stroke: var(--border-hover);
+    filter: drop-shadow(0 0 3.5px rgb(255 255 255 / 0.3));
+}
+
+/* Open, the column covers the page like any menu, so it takes the menus' denser glass. */
+#searchBar:has(.dropdownRail[data-open]) .searchSurface {
+    background: var(--glass-popup);
+}
+
 /* Keep a summoned search available without revealing the surrounding page. */
 #searchBar[data-away] {
     opacity: 0;
@@ -20,7 +72,7 @@
 
 .searchInputControl {
     position: relative;
-    width: 36px;
+    width: 40px;
     height: 40px;
     flex: none;
 }
@@ -31,10 +83,10 @@
 
 .searchExpandButton {
     display: grid;
-    width: 44px;
+    width: 40px;
     height: 40px;
     padding: 0;
-    margin-left: 1px;
+    margin-left: 2px;
     place-items: center;
     border: 0;
     border-radius: 20px 0 0 20px;
@@ -87,19 +139,71 @@
     transform: translateY(-50%);
 }
 
+.searchProviderControl {
+    position: relative;
+}
+
 .searchProviderControl .dropdownTrigger {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 44px;
+    width: 42px;
     min-height: var(--control-regular);
     height: var(--control-regular);
-    padding: 0 9px;
+    /* Centred on the column below, which reaches over the bar's right edge. */
+    padding: 0 4px 0 6px;
     border: none;
-    border-radius: 0 20px 20px 0;
+    border-radius: var(--radius-pill);
     color: var(--ink);
     background-color: transparent;
     font: inherit;
     font-size: var(--text-body);
 }
 
+/* The column of services, as wide as the bar is tall, under the bar's right end. */
+.searchProviderControl .dropdownRail {
+    position: absolute;
+    top: calc(100% + var(--border-width));
+    right: calc(-1 * var(--border-width));
+    width: calc(var(--control-regular) + 2 * var(--border-width));
+    height: 0;
+    overflow: clip;
+}
+
+/* Rows on the bar's 40px pitch, centred under the trigger; the last row's circle is
+   concentric with the column's rounded foot. */
+.searchProviderControl .dropdownMenu {
+    --lens-radius: var(--radius-pill);
+    position: relative;
+    display: grid;
+    justify-content: center;
+    width: 100%;
+    gap: 0;
+    padding: 0;
+    margin-top: calc(-1 * var(--border-width));
+    overflow: visible;
+}
+
+.searchProviderControl .uiMenuOption {
+    grid-template-columns: 1fr;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    margin: 2px 0;
+    padding: 0;
+    border-radius: var(--radius-pill);
+}
+
+.searchProviderControl .dropdownRail:not([data-open]) .dropdownMenu {
+    opacity: 0;
+    translate: 0 -8px;
+}
+
+:root:not([data-reduce-motion], [data-graphics="low"]) .searchProviderControl .dropdownRail:not([data-instant]) {
+    transition: height var(--motion-snappy);
+
+    .dropdownMenu {
+        transition: opacity var(--motion-enter), translate var(--motion-snappy);
+    }
+}

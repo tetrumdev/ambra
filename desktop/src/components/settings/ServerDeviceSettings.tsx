@@ -1,3 +1,4 @@
+import { ServerDisclosure } from "./ServerDisclosure";
 import { useEffect, useState } from "react";
 import { localServerAction, type LocalServerAction, type ServerAdmin } from "../../api/localServer";
 import { ServerActionDialog } from "./ServerActionDialog";
@@ -62,8 +63,7 @@ export function ServerDeviceSettings({ active, disabled, pairedClients, onChange
     catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };
-  return <details className="serverSettingsDisclosure" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Devices <span className="settingsMuted">{pairedClients} paired</span></summary>
+  return <ServerDisclosure title={<>Devices <span className="settingsMuted">{pairedClients} paired</span></>} onOpenChange={setOpen}>
     <SettingRow label="Pair a new device" hint="Scan a QR code or paste the pairing link into Ambra on another device.">
       <button type="button" className="uiButton" disabled={busy || disabled} onClick={() => {
         if (link) setLink(null); else void showLink();
@@ -112,5 +112,5 @@ export function ServerDeviceSettings({ active, disabled, pairedClients, onChange
       confirm: "Revoke access",
       run: () => void act({ type: "revoke", client: confirm.id }, `Access revoked for ${confirm.name}.`),
     }} />}
-  </details>;
+  </ServerDisclosure>;
 }

@@ -209,6 +209,8 @@ export function TrackCollectionView({
     if (geometry.compactActions) geometry.compactActions.inert = !compact;
     // Left halfway between the two, the fainter set fades out once scrolling stops, and back on the next
     // scroll; the full set, once gone, stays gone until scrolling heads back up, rather than flash in and out.
+    // A re-measure with no scroll (the search bar opening over the header) keeps the settled set as it is.
+    if (element.scrollTop === lastScrollTopRef.current && element.hasAttribute("data-playlist-actions-settled")) return;
     const scrollingDown = element.scrollTop > lastScrollTopRef.current;
     lastScrollTopRef.current = element.scrollTop;
     if (!(scrollingDown && element.getAttribute("data-playlist-actions-settled") === "compact")) {

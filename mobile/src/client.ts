@@ -87,6 +87,8 @@ export type Session = {
   track: { title?: string; artist?: string; album?: string; cover?: string } | null;
   stages?: Stage[];
   activeStage?: string;
+  /** The session whose settings this one shares. */
+  settingsFrom?: string | null;
 };
 export const MAIN_SESSION = "main";
 export const GENERAL_STAGE = "general";
@@ -250,6 +252,9 @@ export async function removeSession(id: string) {
   if (id === session) setSession(MAIN_SESSION);
   return left;
 }
+/** Shares another session's settings from now on, or stops sharing with null. */
+export const syncSessionSettings = (id: string, from: string | null) =>
+  request<Session[]>(`/api/sessions/${encodeURIComponent(id)}/settings`, { method: "POST", body: JSON.stringify({ from }) });
 export const setStages = (id: string, stages: Stage[], active?: string) =>
   request<Session[]>(`/api/sessions/${encodeURIComponent(id)}/stages`, { method: "POST", body: JSON.stringify({ stages, active }) });
 

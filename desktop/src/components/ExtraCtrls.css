@@ -72,7 +72,6 @@
     border-radius: 6px;
     background: transparent;
     transform: translateY(-50%);
-    cursor: pointer;
 }
 
 .audioDeviceToggle:hover:not(:disabled),

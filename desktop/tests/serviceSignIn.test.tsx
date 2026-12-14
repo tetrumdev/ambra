@@ -127,8 +127,8 @@ test("Services completes automatic sign-in with optional callback entry availabl
     expect(container.querySelector('[aria-label="Tidal callback URL"]')).not.toBeNull();
     const callbacks = onConnected.mock.calls.length;
     await act(async () => { finish("https://tidal.com/android/login/auth?code=test-code"); });
-    expect(button.textContent).toBe("Connected");
-    expect(button.disabled).toBe(true);
+    // A signed-in account on the selected server can be signed out from here.
+    expect(container.querySelector('[aria-label="Sign out of Tidal"]')).not.toBeNull();
     expect(onConnected.mock.calls.length).toBe(callbacks + 1);
   } finally {
     await act(async () => root.unmount());

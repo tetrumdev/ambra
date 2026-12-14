@@ -1,3 +1,4 @@
+import { ServerDisclosure } from "./ServerDisclosure";
 import { useEffect, useState, type ReactNode } from "react";
 import { localServerAction, type LocalServerConfig, type ServerAdmin } from "../../api/localServer";
 import { SettingRow, Toggle } from "./SettingsControls";
@@ -47,8 +48,7 @@ export function ServerConfiguration({ config, disabled, onSaved, children, admin
     } finally { setBusy(false); }
   };
   const lock = disabled || busy;
-  return <details className="serverSettingsDisclosure">
-    <summary>Configuration</summary>
+  return <ServerDisclosure title="Configuration">
     <form onSubmit={event => { event.preventDefault(); void save(); }}>
       <SettingRow label="Server name" help="The name other Ambra devices see when they find this server.">
         <input className="uiField serverSettingsField" aria-label="Server name" value={draft.name} required disabled={lock}
@@ -75,7 +75,7 @@ export function ServerConfiguration({ config, disabled, onSaved, children, admin
       {feedback && <p className={feedback.error ? "settingsError" : "settingsMuted"} role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
     </form>
     {children}
-  </details>;
+  </ServerDisclosure>;
 }
 
 export function ServerNetworkDiagnostics({ active, running, admin = localServerAction }: { active: boolean; running: boolean; admin?: ServerAdmin }) {
@@ -113,8 +113,7 @@ export function ServerNetworkDiagnostics({ active, running, admin = localServerA
     finally { setLoading(false); }
   };
   const key = network?.publicKey ?? identity;
-  return <details className="serverSettingsDisclosure" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Network diagnostics</summary>
+  return <ServerDisclosure title="Network diagnostics" onOpenChange={setOpen}>
     {!running && <p className="settingsMuted">Start the server to see its listeners and network status.</p>}
     {running && !network && !error && <p className="settingsMuted" role="status">Reading network status…</p>}
     {(key || !running) && <SettingRow label="Public server identity" hint={key && <code>{key}</code>}>
@@ -129,11 +128,10 @@ export function ServerNetworkDiagnostics({ active, running, admin = localServerA
       <SettingRow label="Encrypted listener" hint={network.secureListening ?? "Unavailable"}>{null}</SettingRow>
       <SettingRow label="Connected devices" hint={`${network.authenticatedConnectedDevices} active`}>{null}</SettingRow>
       {(network.lanError || network.discoveryError) && <p className="settingsError" role="alert">{[network.lanError, network.discoveryError].filter(Boolean).join(" · ")}</p>}
-      <details className="serverSettingsDisclosure serverSettingsTechnical">
-        <summary>Technical details</summary>
+      <ServerDisclosure title="Technical details" className="serverSettingsTechnical">
         <pre>{JSON.stringify(network, null, 2)}</pre>
-      </details>
+      </ServerDisclosure>
     </>}
     {error && <p className="settingsError" role="alert">{error}</p>}
-  </details>;
+  </ServerDisclosure>;
 }

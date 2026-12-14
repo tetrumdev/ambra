@@ -1,3 +1,11 @@
+.statsHeader {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--space-4) var(--space-6);
+}
+
 .statsBody {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5,48 +13,16 @@
     padding: 0 var(--workspace-gutter) var(--space-8);
 }
 
-.statsBody > .settingsSegmented,
-.statsTiles,
 .statsWide {
     grid-column: 1 / -1;
 }
 
-.statsTiles {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: var(--space-5);
-}
-
-.statsTile,
 .statsPanel {
     min-width: 0;
     padding: var(--space-5);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
     background: var(--surface-raised);
-}
-
-.statsTile {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.statsTileValue {
-    font-size: 1.75rem;
-    line-height: 1.2;
-    font-variant-numeric: tabular-nums;
-    overflow-wrap: anywhere;
-}
-
-.statsTileLabel,
-.statsTopDetail,
-.statsActivityAxis {
-    color: var(--ink-muted);
-}
-
-.statsTileLabel {
-    font-size: var(--text-control);
 }
 
 .statsPanel h2 {
@@ -57,45 +33,411 @@
     margin: 0;
 }
 
+/* The headline: time listened as one big serif figure, the counts beside it as a quiet ledger. */
+.statsHero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--space-6) var(--space-8);
+    padding: var(--space-2) 0 var(--space-4);
+}
+
+.statsHeroMain {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.statsHeroLabel,
+.statsFigures dt {
+    color: var(--ink-muted);
+    font-size: var(--text-control);
+}
+
+.statsHeroFigure {
+    display: flex;
+    align-items: baseline;
+    gap: 0.3em;
+    margin: 0;
+}
+
+.statsHeroValue {
+    font-family: var(--font-serif);
+    font-size: clamp(3.5rem, 7vw, 5.5rem);
+    font-weight: 500;
+    line-height: 0.95;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums lining-nums;
+}
+
+.statsHeroUnit {
+    font-family: var(--font-serif);
+    font-size: clamp(1.25rem, 2.2vw, 1.75rem);
+    color: var(--ink-secondary);
+}
+
+.statsChange {
+    align-self: flex-start;
+    padding: 3px 10px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-selected);
+    color: var(--ink);
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+}
+
+.statsChange > span {
+    color: var(--ink-muted);
+    font-weight: 400;
+}
+
+.statsChange[data-trend="up"] {
+    color: var(--accent-warm, var(--ink));
+}
+
+.statsFigures {
+    display: flex;
+    margin: 0;
+}
+
+.statsFigures > div {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 96px;
+    padding: 0 var(--space-6);
+    border-left: 1px solid var(--border-subtle);
+}
+
+.statsFigures > div:last-child {
+    padding-right: 0;
+}
+
+.statsFigures dd {
+    margin: 0;
+    font-family: var(--font-serif);
+    font-size: 2rem;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* Activity: one series of columns on a hairline baseline; the readout names the one pointed at. */
+.statsPanelHeader {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-4);
+    margin-bottom: 18px;
+}
+
+.statsPanelHeader h2 {
+    margin: 0;
+}
+
+.statsReadout {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    margin: 0;
+    color: var(--ink-muted);
+    font-size: var(--text-small);
+    font-variant-numeric: tabular-nums;
+}
+
+.statsReadout strong {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+}
+
+.statsReadoutWhen {
+    color: var(--ink-secondary);
+}
+
 .statsActivity {
     display: flex;
     align-items: stretch;
-    gap: 3px;
-    height: 120px;
+    gap: 2px;
+    height: 150px;
+    border-bottom: 1px solid var(--border-subtle);
 }
 
 .statsActivitySlot {
     display: flex;
     flex: 1;
     align-items: flex-end;
+    justify-content: center;
     min-width: 0;
+    cursor: default;
 }
 
 .statsActivityBar {
-    width: 100%;
+    width: min(100%, 18px);
     min-height: 2px;
-    border-radius: 3px 3px 0 0;
-    background: var(--ink-secondary);
+    border-radius: 4px 4px 0 0;
+    background: rgb(var(--ink-rgb) / 0.42);
+    transition: background-color 120ms ease;
 }
 
-.statsActivitySlot:hover .statsActivityBar {
+.statsActivityBar[data-empty] {
+    background: rgb(var(--ink-rgb) / 0.1);
+}
+
+.statsActivitySlot[data-peak] .statsActivityBar,
+.statsActivitySlot[data-pointed] .statsActivityBar {
     background: var(--ink);
+}
+
+.statsActivity:hover .statsActivitySlot[data-peak]:not([data-pointed]) .statsActivityBar {
+    background: rgb(var(--ink-rgb) / 0.42);
 }
 
 .statsActivityAxis {
     display: flex;
     justify-content: space-between;
     margin-top: 8px;
+    color: var(--ink-subtle);
     font-size: var(--text-caption);
 }
 
+/* Spotlights: the period's favourites over a soft glow of their own artwork. */
+.statsSpotlight {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    gap: var(--space-5);
+    min-width: 0;
+    padding: var(--space-5);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+    overflow: hidden;
+}
+
+.statsSpotlightGlow {
+    position: absolute;
+    inset: -40%;
+    z-index: -1;
+    opacity: 0.45;
+    filter: blur(48px) saturate(1.3);
+    pointer-events: none;
+}
+
+.statsSpotlightGlow img {
+    width: 55%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* Eased, so the glow thins out with no edge where it ends. */
+.statsSpotlight::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(90deg,
+        rgb(var(--surface-black-rgb) / 0) 0%,
+        rgb(var(--surface-black-rgb) / 0.08) 25%,
+        rgb(var(--surface-black-rgb) / 0.3) 45%,
+        rgb(var(--surface-black-rgb) / 0.58) 65%,
+        rgb(var(--surface-black-rgb) / 0.78) 82%,
+        rgb(var(--surface-black-rgb) / 0.86) 100%);
+    pointer-events: none;
+}
+
+.statsSpotlightArt {
+    flex: none;
+    width: 112px;
+    height: 112px;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+}
+
+.statsSpotlight[data-round] .statsSpotlightArt {
+    border-radius: 50%;
+}
+
+.statsSpotlightArt img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.statsSpotlightText {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.statsSpotlightText .uiSectionLabel {
+    color: var(--ink-secondary);
+}
+
+.statsSpotlightName {
+    margin: 4px 0 0;
+    overflow: hidden;
+    font-family: var(--font-serif);
+    font-size: 1.75rem;
+    font-weight: 500;
+    line-height: 1.15;
+    letter-spacing: -0.015em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.statsSpotlightDetail {
+    overflow: hidden;
+    color: var(--ink-secondary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.statsSpotlightPlays {
+    color: var(--ink-muted);
+    font-size: var(--text-small);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Top lists: serif ranks, and each row's share of the leader as a hairline under its name. */
 .statsGenres,
-.statsTopList {
-    display: grid;
-    gap: 10px;
+.statsTopList,
+.statsAlbums {
     margin: 0;
     padding: 0;
     list-style: none;
+}
+
+.statsTopList {
+    display: grid;
+    gap: 12px;
+}
+
+.statsTopList li {
+    display: grid;
+    grid-template-columns: 1.6em 44px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+}
+
+.statsTopList li:not(:has(.statsArtwork)) {
+    grid-template-columns: 1.6em minmax(0, 1fr) auto;
+}
+
+.statsRank {
+    color: var(--ink-muted);
+    font-family: var(--font-serif);
+    font-size: 1.25rem;
+    font-variant-numeric: tabular-nums lining-nums;
+    text-align: right;
+}
+
+.statsTopList li:first-child .statsRank {
+    color: var(--ink);
+}
+
+.statsArtwork {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-xs);
+    object-fit: cover;
+}
+
+.statsTopList[data-round] .statsArtwork {
+    border-radius: 50%;
+}
+
+.statsTopName {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.statsTopName > span:not(.statsTopShare),
+.statsAlbumName,
+.statsAlbums .statsTopDetail {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.statsTopDetail {
+    color: var(--ink-muted);
+    font-size: var(--text-small);
+}
+
+.statsTopShare {
+    height: 2px;
+    margin-top: 6px;
+    border-radius: var(--radius-pill);
+    background: rgb(var(--ink-rgb) / 0.08);
+}
+
+.statsTopShare > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: rgb(var(--ink-rgb) / 0.4);
+}
+
+.statsTopPlays,
+.statsGenreShare {
+    color: var(--ink-secondary);
+    font-size: var(--text-small);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+}
+
+/* Top albums as a shelf of covers. */
+.statsAlbums {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: var(--space-5) var(--space-4);
+}
+
+.statsAlbums li {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.statsAlbumArt {
+    position: relative;
+    margin-bottom: 8px;
+    aspect-ratio: 1;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+}
+
+.statsAlbumArt img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.statsAlbumRank {
+    position: absolute;
+    left: 8px;
+    bottom: 6px;
+    color: #ebebeb;
+    font-family: var(--font-serif);
+    font-size: 1.75rem;
+    line-height: 1;
+    text-shadow: 0 1px 12px rgb(0 0 0 / 0.6);
+}
+
+/* Genres: one bar each, by share of time listened. */
+.statsGenres {
+    display: grid;
+    gap: 10px;
 }
 
 .statsGenres li {
@@ -115,7 +457,7 @@
 .statsGenreTrack {
     height: 8px;
     border-radius: var(--radius-pill);
-    background: var(--surface-selected);
+    background: rgb(var(--ink-rgb) / 0.08);
     overflow: hidden;
 }
 
@@ -126,72 +468,9 @@
     background: var(--accent-warm, var(--ink-secondary));
 }
 
-.statsGenreShare,
-.statsTopPlays,
-.statsRank {
-    color: var(--ink-secondary);
-    font-variant-numeric: tabular-nums;
-    text-align: right;
-}
-
-.statsTopList li {
-    position: relative;
-    display: grid;
-    grid-template-columns: 1.5em auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--space-3);
-    padding-bottom: 6px;
-}
-
-.statsTopList li:not(:has(.statsArtwork)) {
-    grid-template-columns: 1.5em minmax(0, 1fr) auto;
-}
-
-.statsArtwork {
-    width: 40px;
-    height: 40px;
-    border-radius: var(--radius-xs);
-    object-fit: cover;
-}
-
-.statsTopName {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-}
-
-.statsTopName > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.statsTopDetail {
-    font-size: var(--text-small);
-}
-
-.statsTopPlays {
-    font-size: var(--text-small);
-    white-space: nowrap;
-}
-
-/* Each row's share of the leader, as a hairline under it. */
-.statsTopBar {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    height: 2px;
-    border-radius: var(--radius-pill);
-    background: var(--border-control);
-}
-
 @media (width < 900px) {
     .statsBody {
         grid-template-columns: minmax(0, 1fr);
-    }
-
-    .statsTiles {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
@@ -200,7 +479,8 @@
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .statsTiles {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+    .statsFigures > div:first-child {
+        padding-left: 0;
+        border-left: 0;
     }
 }

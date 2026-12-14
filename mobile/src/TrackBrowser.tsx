@@ -16,6 +16,7 @@ import { editActions, playbackActions } from "./TrackMenus";
 import { Sheet, SheetFlatList } from "./Sheet";
 import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
 import { Touchable, type Frame, type RowLeave } from "./Touchable";
+import { Icon } from "./Icons";
 import { LeavingRows, TrackRow, ROW_HEIGHT, type Bound } from "./TrackRow";
 import { ReorderRow, arrivedNow, followKeys, movedMany, rowKeys, useReorder, type RowReorder } from "./reorder";
 import type { Swipes } from "./shell/SwipeRow";
@@ -295,9 +296,16 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
       {() => <WhenSettled>{settled => <>
         {/* Above the list and its top fade, so it stays in view however far the queue scrolls.
             Kept once a song plays, even with none played yet, so the first to finish doesn't push the list down. */}
-        {(played.length > 0 || !!now) && <Touchable accessibilityRole="button" accessibilityState={{ expanded: playedOpen, disabled: !played.length }} disabled={!played.length} haptic="tick" onPress={() => setPlayedOpen(open => !open)}>
-          <Text style={[styles.section, styles.playedBar]}>Played  ·  {played.length}  {playedOpen ? "▾" : "▸"}</Text>
-        </Touchable>}
+        {(played.length > 0 || !!now) && <View style={styles.playedBar}>
+          <Touchable accessibilityRole="button" accessibilityLabel={`Played, ${played.length} ${played.length === 1 ? "song" : "songs"}`} accessibilityState={{ expanded: playedOpen, disabled: !played.length }}
+            disabled={!played.length} haptic="tick" scale={0.96} onPress={() => setPlayedOpen(open => !open)} style={styles.playedToggle}>
+            <Icon name="back" size={10} rotation={playedOpen ? 270 : 180} color={colors.secondary} />
+            <Text style={styles.playedLabel}>Played</Text>
+            <Text style={styles.playedCount}>{played.length.toLocaleString()}</Text>
+          </Touchable>
+          {playedOpen && played.some(entry => entry.historyId) && <Touchable accessibilityRole="button" accessibilityLabel="Clear played songs" haptic="warning" scale={0.9}
+            onPress={() => perform(() => changeQueue(queue => ({ ...queue, history: [] })))} style={styles.clear}><Text style={styles.clearLabel}>Clear</Text></Touchable>}
+        </View>}
         <GestureDetector gesture={reorder.scroller}><View style={[styles.list, styles.bleed, { marginBottom: -foot }]} {...reorder.containerProps}
           // Both reorders float their cards in this view.
           ref={node => { reorder.containerProps.ref.current = node; playedReorder.containerProps.ref.current = node; }}
@@ -455,7 +463,10 @@ const styles = StyleSheet.create({
   ghost: { position: "absolute", left: 0, right: 0 },
   unavailable: { height: ROW_HEIGHT, paddingVertical: 0, lineHeight: ROW_HEIGHT },
   // .queueSectionTitle in desktop/src/components/Queue.css.
-  playedBar: { paddingTop: space.sm },
+  playedBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, paddingTop: space.sm },
+  playedToggle: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36, paddingHorizontal: 8 },
+  playedLabel: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600", letterSpacing: 0.7, textTransform: "uppercase" },
+  playedCount: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.caption, fontVariant: ["tabular-nums"] },
   // Clear of the top fade, so the first heading isn't dimmed at rest.
   listTop: { paddingTop: space.sm },
   section: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600", letterSpacing: 0.7, textTransform: "uppercase", paddingHorizontal: 8, paddingTop: 18, paddingBottom: 6 },

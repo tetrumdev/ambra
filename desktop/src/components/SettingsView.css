@@ -1370,33 +1370,66 @@
     border-block-end: 0;
 }
 
-.serverSettingsDisclosure > summary {
+.serverDisclosureSummary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    inline-size: 100%;
+    margin: 0;
+    border: 0;
+    background: none;
+    font-family: inherit;
+    text-align: start;
     min-block-size: 44px;
     padding: var(--space-3) 0;
     box-sizing: border-box;
     color: var(--ink);
     font-size: var(--text-small);
     font-weight: var(--weight-medium);
-    cursor: pointer;
 }
 
-.serverSettingsDisclosure > summary::marker {
+.serverDisclosureSummary .dropdownChevron {
+    margin-inline-start: auto;
     color: var(--ink-muted);
 }
 
-.serverSettingsDisclosure > summary:focus-visible {
+.serverDisclosureSummary:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
     border-radius: var(--radius-sm);
 }
 
-.serverSettingsDisclosure > summary .settingsMuted {
+.serverDisclosureSummary .settingsMuted {
     margin-inline-start: var(--space-2);
     font-weight: 400;
     font-variant-numeric: tabular-nums;
 }
 
-.serverSettingsDisclosure[open] {
+.serverSettingsDisclosure[data-open] > .serverDisclosureSummary .dropdownChevron {
+    transform: rotate(0);
+}
+
+/* Height follows the contents (ServerDisclosure.tsx); the contents themselves never move. */
+.serverDisclosureFrame {
+    height: 0;
+    overflow: clip;
+}
+
+:root:not([data-reduce-motion], [data-graphics="low"]) .serverDisclosureFrame {
+    transition: height var(--motion-smooth);
+
+    > .serverDisclosureBody {
+        transition: opacity var(--motion-enter), translate var(--motion-smooth);
+    }
+}
+
+.serverSettingsDisclosure:not([data-open]) .serverDisclosureBody {
+    opacity: 0;
+    translate: 0 -6px;
+}
+
+.serverDisclosureBody {
+    display: flow-root;
     padding-block-end: var(--space-4);
 }
 
@@ -1463,7 +1496,7 @@
     min-inline-size: 0;
 }
 
-.serverSettingsDisclosure > form + .settingRow {
+.serverDisclosureBody > form + .settingRow {
     margin-block-start: var(--space-3);
 }
 
