@@ -264,6 +264,15 @@
     -webkit-user-drag: none;
 }
 
+/* With nothing playing: the glyph, smaller, on a black tile so it still reads as artwork. */
+#compactArtwork img[src="/ambraIcon.svg"] {
+    box-sizing: border-box;
+    padding: 16%;
+    object-fit: contain;
+    background: #000;
+    filter: none;
+}
+
 #compactArtwork:disabled {
     cursor: default;
 }

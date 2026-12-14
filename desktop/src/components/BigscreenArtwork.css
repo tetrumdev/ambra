@@ -148,6 +148,8 @@
 .albumCoverPlaceholder {
     opacity: 0;
     object-fit: contain;
+    box-sizing: border-box;
+    padding: 9%;
 }
 
 #albumCover[data-empty="true"] .albumCoverImg {

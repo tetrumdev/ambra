@@ -31,7 +31,7 @@ function playable(track: RemoteTrack): Track {
   return {
     globalId: track.id, provider: track.provider, providerTrackId: track.providerTrackId,
     playbackKind: track.playback.kind, audio: `${server}${track.playback.url}`,
-    cover: track.album?.coverUrl ?? "/ambra.png", nativeCover: track.album?.coverUrl ?? null,
+    cover: track.album?.coverUrl ?? "/ambraIcon.svg", nativeCover: track.album?.coverUrl ?? null,
     name: versioned(track.title, track.version), version: track.version,
     album: versioned(track.album?.title ?? "Unknown Album", track.album?.version ?? null),
     albumVersion: track.album?.version ?? null, albumId: track.album?.providerId ?? null,

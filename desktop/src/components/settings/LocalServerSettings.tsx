@@ -1,6 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { downloadLocalServer, localServerAction, localServerOverview, type LocalServerOverview } from "../../api/localServer";
+import { downloadLocalServer, localServerAction, localServerOverview, selectedServerAction, selectedServerConfig, type LocalServerConfig, type LocalServerOverview } from "../../api/localServer";
 import { getServerConnection } from "../../api/serverConnection";
 import { flushServerState } from "../../utils/serverState";
 import { ServerDeviceSettings } from "./ServerDeviceSettings";
@@ -140,5 +140,27 @@ export function LocalServerSettings({ active, local, onConnected, connectionOnly
       {(running || installation?.installed) && <ServerNetworkDiagnostics active={active} running={running} />}
     </>}
     {confirm && active && <ServerActionDialog confirmation={confirm} onDismiss={() => setConfirm(null)} />}
+  </div>;
+}
+
+/** The selected server's configuration, devices and network, managed from this desktop over its paired connection. */
+export function SelectedServerSettings({ active, name }: { active: boolean; name: string }) {
+  const [config, setConfig] = useState<LocalServerConfig | null>(null);
+  const [error, setError] = useState("");
+  const refresh = useCallback(() => selectedServerConfig().then(value => { setConfig(value); setError(""); }, reason => setError(String(reason))), []);
+  useEffect(() => { if (active) void refresh(); }, [active, refresh]);
+  return <div className="settingsGroup">
+    <h2 className="uiSectionLabel">{config?.name ?? name}</h2>
+    {!config && !error && <p className="settingsMuted" role="status">Reading server settings…</p>}
+    {error && <div className="settingsActions">
+      <p className="settingsError" role="alert">{error}</p>
+      <button type="button" className="uiButton" onClick={() => void refresh()}>Retry</button>
+    </div>}
+    {config && <>
+      <ServerConfiguration key={`config-${config.id}`} config={config} disabled={false} onSaved={setConfig} admin={selectedServerAction} />
+      <ServerDeviceSettings key={`devices-${config.id}`} active={active} disabled={false} pairedClients={config.pairedClients}
+        onChanged={() => void refresh()} admin={selectedServerAction} />
+      <ServerNetworkDiagnostics active={active} running admin={selectedServerAction} />
+    </>}
   </div>;
 }

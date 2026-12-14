@@ -429,8 +429,9 @@ pub async fn seek_native_audio(
     let position_seconds = valid_position(position_seconds)?;
     update_status(&player.status, |status| {
         status.current_time = position_seconds;
+        // Only a playing song buffers after a seek; a paused one stays paused.
+        status.buffering = status.is_playing || status.buffering;
         status.is_playing = false;
-        status.buffering = true;
         status.ended = false;
         status.error = None;
     });
@@ -1828,6 +1829,8 @@ impl<O: AudioOutput> PlaybackEngine<O> {
             self.defer_stream(position_seconds);
             update_status(&self.status, |status| {
                 status.current_time = position_seconds;
+                status.is_playing = false;
+                status.buffering = false;
                 status.ended = false;
             });
             return Ok(());
@@ -1858,6 +1861,9 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         self.reset_gain_buffer();
         let duration = lock_status(&self.status).duration;
         self.set_buffering(Some(source.clone()), position_seconds, duration);
+        if !self.desired_playing {
+            update_status(&self.status, |status| status.buffering = false);
+        }
         let timeout = if decoder::is_live_source(&source) { Duration::from_secs(40) } else { AUDIO_PREPARE_TIMEOUT };
         let queued = QueuedSource::prepare_at(source, position_seconds, false)?;
         let prepared = self.await_preparation(&queued, Instant::now() + timeout)?;

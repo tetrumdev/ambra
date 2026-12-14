@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { localServerAction } from "../api/localServer";
+import { localServerAction, selectedServerAction } from "../api/localServer";
 import type { ServiceAuthStatus, StreamingProvider } from "../api/server";
 import { getServerConnection, subscribeServerConnection } from "../api/serverConnection";
 import { localServiceAuth, signInService } from "../utils/serviceSignIn";
@@ -8,7 +8,7 @@ import { markServiceConnected, updateServiceAvailability, useServiceStatus } fro
 import { useClientConnection } from "../hooks/ClientConnectionContext";
 import { Dropdown } from "../design-system/Dropdown";
 import { SpotifyPlaybackSettings } from "./SpotifyPlaybackSettings";
-import { LocalServerSettings, useLocalServer } from "./settings/LocalServerSettings";
+import { LocalServerSettings, SelectedServerSettings, useLocalServer } from "./settings/LocalServerSettings";
 import { ServerActionDialog } from "./settings/ServerActionDialog";
 import { SettingRow } from "./settings/SettingsControls";
 
@@ -101,9 +101,9 @@ export function ServiceSettings({ active, onServiceConnected }: Props) {
     if (signingOut || pending.current) return;
     setSigningOut(provider); setError(""); setMessage("");
     try {
-      const value = await localServerAction<ServiceAuthStatus>({ type: "sign-out", provider });
-      setLocalStatus(value);
-      if (getServerConnection()?.server?.id === config?.id) {
+      const value = await (manageLocal ? localServerAction : selectedServerAction)<ServiceAuthStatus>({ type: "sign-out", provider });
+      if (manageLocal) setLocalStatus(value);
+      if (!manageLocal || getServerConnection()?.server?.id === config?.id) {
         updateServiceAvailability(value); callback.current();
       }
       setMessage(`Signed out of ${names[provider]}.`);
@@ -113,6 +113,7 @@ export function ServiceSettings({ active, onServiceConnected }: Props) {
   const accounts = manageLocal ? localStatus : status;
   return <>
     <LocalServerSettings active={active} local={local} onConnected={onServiceConnected} />
+    {connected && selected && !localSelected && <SelectedServerSettings key={selected.id} active={active} name={selected.name} />}
     <div className="settingsGroup">
       <h2 className="uiSectionLabel">Streaming accounts</h2>
       {separateTargets && <SettingRow label="Account server">
@@ -124,7 +125,7 @@ export function ServiceSettings({ active, onServiceConnected }: Props) {
       {!accountsAvailable && <p className="settingsMuted">Start the local server or connect to a server on another device to use streaming services.</p>}
       {accountsAvailable && providers.map(provider => <SettingRow key={provider} label={names[provider]}
         hint={accounts?.[provider] ? "Connected" : !accounts ? "Checking account…" : "Signed out"}>
-        {accounts?.[provider] && manageLocal
+        {accounts?.[provider] && (manageLocal || connected)
           ? <button type="button" className="uiButton" disabled={Boolean(busy || signingOut)} aria-label={`Sign out of ${names[provider]}`}
             onClick={() => setConfirmSignOut(provider)}>{signingOut === provider ? "Signing out…" : "Sign out"}</button>
           : <button type="button" className={`uiButton${accounts?.[provider] ? "" : " uiButtonPrimary"}`}
@@ -157,10 +158,10 @@ export function ServiceSettings({ active, onServiceConnected }: Props) {
       {(error || (manageLocal && statusError)) && <p className="settingsError" role="alert">{error || statusError}</p>}
     </div>
     {localRunning && <SpotifyPlaybackSettings key={config?.id} active={active} connected local spotifyConnected={Boolean(localStatus?.spotify)} windows={local.overview?.windows} />}
-    {!manageLocal && connected && <SpotifyPlaybackSettings key={`selected-${selected?.id}`} active={active} connected />}
+    {!manageLocal && connected && <SpotifyPlaybackSettings key={`selected-${selected?.id}`} active={active} connected admin={selectedServerAction} spotifyConnected={Boolean(status?.spotify)} />}
     {active && confirmSignOut && <ServerActionDialog onDismiss={() => setConfirmSignOut(null)} confirmation={{
       title: `Sign out of ${names[confirmSignOut]}?`,
-      description: "This removes the account from the server on this computer. Devices using this server will lose access to the service until you sign in again.",
+      description: `This removes the account from ${manageLocal ? "the server on this computer" : selected?.name ?? "the selected server"}. Devices using this server will lose access to the service until you sign in again.`,
       confirm: "Sign out", run: () => void signOut(confirmSignOut),
     }} />}
   </>;

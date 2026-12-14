@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { StreamingProvider } from "./server";
+import { serverBaseUrl } from "./serverConnection";
 
 export type LocalServerConfig = {
   id: string;
@@ -38,3 +39,54 @@ export type LocalServerAction =
 export const localServerOverview = () => invoke<LocalServerOverview>("local_server_overview");
 export const localServerAction = <T = void>(action: LocalServerAction) => invoke<T>("local_server_action", { action });
 export const downloadLocalServer = () => invoke("install_server_command");
+
+/** Runs `localServerAction` or `selectedServerAction`: settings panels work against either server. */
+export type ServerAdmin = <T = void>(action: LocalServerAction) => Promise<T>;
+
+type Route = [method: "GET" | "POST", path: string, body?: unknown, seconds?: number];
+function selectedRoute(action: LocalServerAction | { type: "config" }): Route {
+  switch (action.type) {
+    case "config": return ["GET", "/api/local/config"];
+    case "network": case "identity": return ["GET", "/api/local/network"];
+    case "pairing": return ["GET", "/api/local/pairing"];
+    case "pairing-link": return ["GET", "/api/local/pairing/qr"];
+    case "save-config": return ["POST", "/api/local/config", action.change];
+    case "approve": case "deny": return ["POST", `/api/local/pairing/${action.type}`, { code: action.code }];
+    case "revoke": return ["POST", "/api/local/pairing/revoke", { client: action.client }];
+    case "service-status": return ["GET", "/api/auth/status"];
+    case "sign-in": return ["POST", `/api/auth/${action.provider}/start?browser=true`, undefined, 30];
+    case "complete-sign-in": return ["POST", `/api/auth/${action.provider}/complete`, { callbackUrl: action.callbackUrl, attemptId: action.attemptId }, 45];
+    case "cancel-sign-in": return ["POST", `/api/auth/${action.provider}/cancel`, { attemptId: action.attemptId }];
+    case "sign-out": return ["POST", `/api/auth/${action.provider}/disconnect`, undefined, 30];
+    case "spotify-connect": return ["POST", "/api/local/spotify/connect/authorize", { clientId: action.clientId }, 180];
+    case "spotify-status": return ["GET", "/api/spotify/playback/status"];
+    case "soloist-setup": return ["POST", "/api/local/spotify/playback?waitForInstall=true", { losslessEnabled: true, downloadConsent: true, apiKey: action.apiKey }, 360];
+    case "soloist-disable": return ["POST", "/api/local/spotify/playback", { losslessEnabled: false, downloadConsent: false }, 30];
+    case "soloist-driver": return ["POST", "/api/local/spotify/soloist/driver", undefined, 360];
+    case "soloist-pair": case "soloist-check": case "soloist-reset": case "soloist-sign-out":
+      return ["POST", `/api/local/spotify/soloist/${action.type.slice("soloist-".length)}`, undefined, 30];
+    case "start": case "stop": case "restart":
+      throw new Error("Start, stop and restart the server on the computer running it.");
+  }
+}
+
+async function selectedServerRequest<T>(action: LocalServerAction | { type: "config" }): Promise<T> {
+  const [method, path, body, seconds = 10] = selectedRoute(action);
+  const response = await fetch(`${serverBaseUrl}${path}`, {
+    method, signal: AbortSignal.timeout(seconds * 1000),
+    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  let value: unknown = null;
+  try { value = text ? JSON.parse(text) : null; } catch { /* keep the raw text for the error */ }
+  if (!response.ok) {
+    const message = (value as { error?: unknown } | null)?.error;
+    throw new Error(typeof message === "string" ? message
+      : response.status === 404 ? "This server does not support that control. Update it to the latest build." : text || `HTTP ${response.status}`);
+  }
+  return (action.type === "identity" ? (value as { publicKey: string }).publicKey : value) as T;
+}
+
+/** The same controls as `localServerAction`, sent to the selected server over the paired connection. */
+export const selectedServerAction: ServerAdmin = action => selectedServerRequest(action);
+export const selectedServerConfig = () => selectedServerRequest<LocalServerConfig>({ type: "config" });

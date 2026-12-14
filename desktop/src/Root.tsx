@@ -10,6 +10,7 @@ import { flushServerState, hydrateServerState, installServerStateLifecycle, serv
 import { mark } from "./utils/perf";
 import { useStartupWindow } from "./hooks/useStartupWindow";
 import { refreshServiceAvailability } from "./hooks/useServiceAvailability";
+import { StartupSplash } from "./components/StartupSplash";
 
 const sharedPlaybackKey = "ambra.shared-playback.v1";
 /** How long a connection attempt may take before the server is shown as disconnected. */
@@ -73,7 +74,8 @@ export function Root() {
   const showServerLibrary = reachable || recoveringSharedPlayback;
   // After render: telling subscribed lists during it would update them mid-render.
   useLayoutEffect(() => setServerOnline(reachable));
-  useStartupWindow(ready);
+  // Shown at once, on the startup splash; App says when its restored UI is ready to fade into.
+  useStartupWindow(true);
 
   const applySharedPlayback = useCallback((shared: boolean) => {
     const change = changingMode.current.then(async () => {
@@ -179,8 +181,10 @@ export function Root() {
   const client = useMemo(() => ({ connected, starting, network, sharedPlayback, setSharedPlayback, reconnect }),
     [connected, starting, network, sharedPlayback, setSharedPlayback, reconnect]);
 
-  if (!ready) return <main className="stateStartup" aria-busy="true"><div data-window-drag-region className="stateTitlebar" /><h1>Loading local music…</h1></main>;
-  return <ClientConnectionContext.Provider value={client}>
+  // Kept at the same place in both trees, so the splash isn't remounted when the app arrives.
+  const splash = <StartupSplash />;
+  if (!ready) return <><main className="stateStartup" aria-busy="true"><div data-window-drag-region className="stateTitlebar" /><h1>Loading local music…</h1></main>{splash}</>;
+  return <><ClientConnectionContext.Provider value={client}>
     <div className="appViewport"><AudioSettingsProvider>
       <App key={`${sharedPlayback ? "shared" : "local"}:${playerGeneration}`} localOnly={!showServerLibrary} sharedPlayback={sharedPlayback}
         awaitingSharedPlayback={!sharedPlayback && reachable && preferSharedPlayback && !modeError} onPlaybackRelease={registerPlaybackRelease} />
@@ -193,7 +197,7 @@ export function Root() {
         ? { label: "Reload", run: reloadServerState }
         : { label: "Retry", run: () => void flushServerState().catch(() => {}) } }] : []),
     ]} />
-  </ClientConnectionContext.Provider>;
+  </ClientConnectionContext.Provider>{splash}</>;
 }
 
 type Notice = { text: string; action?: { label: string; run: () => void } };
