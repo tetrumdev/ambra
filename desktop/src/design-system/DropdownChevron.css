@@ -83,17 +83,29 @@
     overflow-wrap: anywhere;
 }
 
+.dropdownMark {
+    width: 26px;
+    height: 26px;
+    margin: -5px;
+}
+
+.dropdownMenu:has(.dropdownMark) {
+    --lens-radius: var(--radius-pill);
+    border-radius: 22px;
+    width: 144px;
+}
+
+.uiMenuOption:has(.dropdownMark) {
+    grid-template-columns: 16px 1fr;
+    gap: var(--space-3);
+    border-radius: var(--radius-pill);
+}
+
 .dropdownIcon {
     width: 32px;
     height: 32px;
     object-fit: contain;
     flex: none;
-}
-
-.dropdownMenu[data-icon-only] .uiMenuOption {
-    grid-template-columns: 1fr;
-    justify-items: center;
-    padding-inline: 4px;
 }
 
 .playlistDropdown[open] > summary .dropdownChevron {

@@ -309,7 +309,7 @@ export function HomeView({ registerScrollElement, onOpenEntity, selectedSource, 
         <h1 className="libraryTitle uiPageTitle">Home</h1>
         <Dropdown label="Recommendation source" className="homeSource" value={source} onChange={onSelectSource}
           options={playlistSources.filter(value => value === "ambra" || connected?.[value])
-            .map(value => ({ value, label: sourceNames[value] }))} />
+            .map(value => ({ value, label: sourceNames[value], icon: value === "ambra" ? "/ambraIcon.svg" : `/${value}.svg` }))} />
       </header>
       {source === "ambra" ? <AmbraHome {...props} onOpenEntity={onOpenEntity} /> : (
         <ProviderHome key={source} provider={source} onOpenEntity={onOpenEntity} />

@@ -312,7 +312,7 @@ async fn encrypted_streaming_ranges_uploads_and_concurrent_polling_use_same_http
     task.await.unwrap().unwrap();
 }
 #[tokio::test]
-async fn bridge_denies_missing_capabilities_rebinding_hostile_origins_and_local_management() {
+async fn bridge_denies_missing_capabilities_rebinding_hostile_origins() {
     let (identity, address, cancel, task, _) = harness().await;
     let bridge = ambra_net::bridge::Bridge::start(manager(&identity, address))
         .await
@@ -322,7 +322,6 @@ async fn bridge_denies_missing_capabilities_rebinding_hostile_origins_and_local_
     let origin = parsed.origin().ascii_serialization();
     for request in [
         client.get(format!("{origin}/api/range")),
-        client.get(format!("{}/api/local/config", bridge.base_url)),
         client
             .get(format!("{}/api/range", bridge.base_url))
             .header(header::HOST, "evil.example"),

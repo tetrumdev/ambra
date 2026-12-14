@@ -26,6 +26,8 @@ import { ReorderRow, moved, useOptimisticOrder, useReorder, type RowReorder } fr
 import { PressShown, TrackRow } from "../TrackRow";
 import { Touchable, type Frame } from "../Touchable";
 import { useTrackMenus } from "../TrackMenus";
+import { artistReleaseSections } from "../../../desktop/src/utils/artistPage";
+import { trackArtistCredits } from "../../../desktop/src/utils/trackArtists";
 import { ListScrollbar, useScrollFrame } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CardArt, CardGrid, CardRow, type Card } from "./Cards";
@@ -277,11 +279,29 @@ export function ArtistScreen({ artist }: { artist: CatalogArtist }) {
   useEffect(() => {
     const abort = new AbortController();
     void artistProfile(artist, abort.signal).then(setProfile).catch(failure => { if (!abort.signal.aborted) setError(reason(failure, "Couldn't load this artist.")); });
-    void artistAlbums(artist, 0, abort.signal).then(page => setAlbums(page.albums)).catch(() => {});
+    // Every release, a page at a time (as desktop's More releases), so each kind gets its own row.
+    void (async () => {
+      let offset: number | null = 0;
+      const found: CatalogAlbum[] = [];
+      for (let page = 0; offset !== null && page < 8; page++) {
+        const next: Awaited<ReturnType<typeof artistAlbums>> = await artistAlbums(artist, offset, abort.signal);
+        found.push(...next.albums);
+        if (!abort.signal.aborted) setAlbums([...found]);
+        offset = next.nextOffset;
+      }
+    })().catch(() => {});
     return () => abort.abort();
   }, [artist]);
   const shown = profile?.artist ?? artist;
   const popular = profile?.popularTracks ?? [];
+  const library = useLibrary();
+  const trackCards = useTrackCards();
+  const sections = useMemo(() => artistReleaseSections(albums), [albums]);
+  // Desktop's Saved songs: this artist's songs in the library.
+  const saved = useMemo(() => {
+    const name = shown.name.toLowerCase();
+    return library.tracks.filter(track => trackArtistCredits(track).some(credit => credit.name.toLowerCase() === name));
+  }, [library.tracks, shown.name]);
   return <TrackListScreen
     title={shown.name}
     subtitle={musicProviderName(shown.provider === "local" ? "tidal" : shown.provider)}
@@ -294,7 +314,8 @@ export function ArtistScreen({ artist }: { artist: CatalogArtist }) {
       {profile?.biography && <Touchable accessibilityRole="button" accessibilityLabel={expanded ? "Show less" : "Read more"} haptic="tick" scale={0.98} onPress={() => setExpanded(value => !value)}>
         <Text style={styles.biography} numberOfLines={expanded ? undefined : 4}>{profile.biography}</Text>
       </Touchable>}
-      {albums.length > 0 && <View style={styles.bleed}><CardRow title="Albums" cards={albums.map(album => albumCard(album, push, run))} /></View>}
+      {sections.map(section => <View key={section.title} style={styles.bleed}><CardRow title={section.title} cards={section.albums.map(album => albumCard(album, push, run))} /></View>)}
+      {saved.length > 0 && <View style={styles.bleed}><CardRow title="In Your Library" cards={trackCards(saved, `artist-saved:${artist.id}`)} /></View>}
       {popular.length > 0 && <Text style={styles.listHeading}>Popular</Text>}
     </>}
   />;
@@ -544,6 +565,9 @@ export function LibraryScreen() {
         {library.error && <Text accessibilityRole="alert" style={styles.error}>{library.error}</Text>}
       </>}
       <Row title="Downloads" detail={songs(phone.size)} icon="download" onPress={() => push({ kind: "downloads" })} />
+      {!offline && <Row title="Listening Stats" detail={library.history.length ? `${songs(library.history.length)} played` : undefined}
+        art={<View style={styles.rowIcon}><View style={styles.statsGlyph}>{[0.45, 1, 0.7].map(height => <View key={height} style={[styles.statsGlyphBar, { height: `${height * 100}%` }]} />)}</View></View>}
+        onPress={() => push({ kind: "stats" })} />}
       {!offline && !directMode && <Row title={importing ? `Importing ${importing.done} of ${importing.total}…` : "Import Music"} icon="add" onPress={() => {
         if (importing) return;
         void importMusic((done, total) => setImporting({ done, total })).then(({ imported, failed }) => {
@@ -613,14 +637,29 @@ const ProviderHome = memo(function ProviderHome({ provider }: { provider: Servic
   </>;
 });
 
+/** Songs as cards: tap plays from there on; hold for the song's menu. */
+function useTrackCards() {
+  const run = useRun();
+  const { openSong } = useTrackMenus();
+  const entriesFor = (tracks: Track[], id: string) => tracks.map((item, index) => ({ globalTrackId: item.globalId, source: { kind: "search" as const, id, entryId: index + 1 } }));
+  return (tracks: Track[], id: string): Card[] => tracks.map((track, index) => ({
+    key: track.globalId, title: track.name, subtitle: track.artist, image: thumbnailArtwork(track),
+    onPress: () => run(() => changeQueue(queue => playEntries(queue, entriesFor(tracks, id).slice(index), tracks), true)),
+    // The same menu as a song held in a playlist, the card turning into that song's row to make room for it.
+    onLongPress: lift => {
+      const view = sessionView();
+      const current = currentTrack(view)?.globalId === track.globalId;
+      openSong(index, entriesFor(tracks, id), tracks, { ...lift, shaded: current, row: <TrackRow track={track} index={index} active={current} playing={current && !!view?.playing} shade={false} onPress={noop} /> });
+    },
+  }));
+}
+
 /** Desktop's home: what you played, your playlists, what to discover; or a service's own home. */
 export function HomeScreen() {
   const library = useLibrary();
   const playlistMenu = usePlaylistMenu();
   const { phone } = useDownloads();
   const { push, bottomInset } = useNavigation();
-  const run = useRun();
-  const { openSong } = useTrackMenus();
   const scroll = useAnimatedValue(0);
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const bar = useScrollFrame();
@@ -652,17 +691,7 @@ export function HomeScreen() {
     void discover(abort.signal).then(setFound).catch(failure => { if (!abort.signal.aborted) setDiscoverError(reason(failure, "Couldn't load recommendations.")); });
     return () => abort.abort();
   }, [offline, library.loadedAt]);
-  const entriesFor = (tracks: Track[], id: string) => tracks.map((item, index) => ({ globalTrackId: item.globalId, source: { kind: "search" as const, id, entryId: index + 1 } }));
-  const trackCards = (tracks: Track[], id: string): Card[] => tracks.map((track, index) => ({
-    key: track.globalId, title: track.name, subtitle: track.artist, image: thumbnailArtwork(track),
-    onPress: () => run(() => changeQueue(queue => playEntries(queue, entriesFor(tracks, id).slice(index), tracks), true)),
-    // The same menu as a song held in a playlist, the card turning into that song's row to make room for it.
-    onLongPress: lift => {
-      const view = sessionView();
-      const current = currentTrack(view)?.globalId === track.globalId;
-      openSong(index, entriesFor(tracks, id), tracks, { ...lift, shaded: current, row: <TrackRow track={track} index={index} active={current} playing={current && !!view?.playing} shade={false} onPress={noop} /> });
-    },
-  }));
+  const trackCards = useTrackCards();
   const ordered = useMemo(() => [...library.history].sort((a, b) => b.lastPlayedAt - a.lastPlayedAt), [library.history]);
   // Desktop's split: the last month, and older songs worth coming back to.
   const [cutoff] = useState(() => Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -723,6 +752,8 @@ const styles = StyleSheet.create({
   playlistTouch: { height: 64 },
   playlistLine: { flexDirection: "row", alignItems: "center", gap: 14, height: 64, paddingHorizontal: 8 },
   row: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 64, paddingHorizontal: 20, paddingVertical: 8 },
+  statsGlyph: { flexDirection: "row", alignItems: "flex-end", gap: 2, height: 14 },
+  statsGlyphBar: { width: 3, borderRadius: 1, backgroundColor: colors.secondary },
   rowIcon: { width: 48, height: 48, borderRadius: radius.md, borderCurve: "continuous", alignItems: "center", justifyContent: "center", backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   rowText: { flex: 1, gap: 3 },
   rowTitle: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.row },

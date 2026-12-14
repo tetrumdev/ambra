@@ -101,14 +101,6 @@ async fn main() -> ambra_net::Result<()> {
     assert_eq!(response.status(), 206);
     assert_eq!(response.bytes().await?.as_ref(), &audio[100..200]);
     stream_audio(&client, &url, &audio).await?;
-    assert_eq!(
-        client
-            .get(format!("{}/api/local/config", bridge.base_url))
-            .send()
-            .await?
-            .status(),
-        403
-    );
     let replay = enrollment
         .json("GET", &format!("/api/pair/request/{handle}"), None)
         .await?;

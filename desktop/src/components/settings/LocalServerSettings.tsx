@@ -1,3 +1,4 @@
+import { ServerDisclosure } from "./ServerDisclosure";
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { downloadLocalServer, localServerAction, localServerOverview, selectedServerAction, selectedServerConfig, type LocalServerConfig, type LocalServerOverview } from "../../api/localServer";
@@ -132,10 +133,9 @@ export function LocalServerSettings({ active, local, onConnected, connectionOnly
     {!connectionOnly && <>
       {config ? <ServerConfiguration key={`config-${config.id}`} config={config} disabled={busy !== null} onSaved={updateConfig}>
         {updateControl}
-      </ServerConfiguration> : updateControl && <details className="serverSettingsDisclosure">
-        <summary>Installation</summary>
+      </ServerConfiguration> : updateControl && <ServerDisclosure title="Installation">
         {updateControl}
-      </details>}
+      </ServerDisclosure>}
       {running && config && <ServerDeviceSettings key={`devices-${config.id}`} active={active} disabled={busy !== null} pairedClients={config.pairedClients} onChanged={() => void refresh()} />}
       {(running || installation?.installed) && <ServerNetworkDiagnostics active={active} running={running} />}
     </>}

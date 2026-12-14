@@ -1,3 +1,4 @@
+import { ServerDisclosure } from "./settings/ServerDisclosure";
 import { useEffect, useState } from "react";
 import { localServerAction, type LocalServerAction, type ServerAdmin } from "../api/localServer";
 import { spotifyPlaybackStatus, type SoloistStatus } from "../api/spotifyPlayback";
@@ -84,8 +85,7 @@ export function SpotifyPlaybackSettings({ active, connected, local = false, admi
     {!status && !statusError && <p className="settingsMuted" role="status">Reading playback status…</p>}
     {statusError && <p className="settingsError" role="alert">{statusError}</p>}
     {control && <>
-      <details className="serverSettingsDisclosure">
-        <summary>Lossless playback</summary>
+      <ServerDisclosure title="Lossless playback">
         <p className="settingsMuted">{spotifyConnected ? "Soloist runs on this server and pairs with the Spotify account connected to Ambra."
           : `Sign in to Spotify on ${local ? "this computer’s" : "this"} server before setting up lossless playback.`}</p>
         {status?.error && <p className="settingsError" role="alert">{status.error.message}</p>}
@@ -138,9 +138,8 @@ export function SpotifyPlaybackSettings({ active, connected, local = false, admi
             })}>Set up driver</button>
           </SettingRow>}
         </>}
-      </details>
-      <details className="serverSettingsDisclosure">
-        <summary>Spotify Connect authorization</summary>
+      </ServerDisclosure>
+      <ServerDisclosure title="Spotify Connect authorization">
         <form onSubmit={event => {
           event.preventDefault();
           void work("Finish Spotify authorization in your browser…", async () => {
@@ -155,7 +154,7 @@ export function SpotifyPlaybackSettings({ active, connected, local = false, admi
           </SettingRow>
           <button type="submit" className="uiButton uiButtonPrimary serverSettingsFooter" disabled={Boolean(busy) || !spotifyConnected || !clientId.trim()}>Authorize Spotify Connect</button>
         </form>
-      </details>
+      </ServerDisclosure>
     </>}
     {busy && <p role="status" className="settingsMuted">{busy}</p>}
     {message && <p role="status" className="settingsMuted">{message}</p>}
