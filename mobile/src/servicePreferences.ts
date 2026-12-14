@@ -1,4 +1,5 @@
 import * as SecureStore from "expo-secure-store";
+import { setPreferredService, type PreferredService } from "../../desktop/src/utils/servicePreference";
 
 export const services = ["tidal", "qobuz", "spotify"] as const;
 export type Service = typeof services[number];
@@ -22,8 +23,11 @@ export function subscribeServicePreferences(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
+const preferredKey = "ambra.mobile.preferred-service.v1";
+
 export function loadServicePreferences() {
-  return loading ??= SecureStore.getItemAsync(key).then(saved => {
+  return loading ??= Promise.all([SecureStore.getItemAsync(key), SecureStore.getItemAsync(preferredKey)]).then(([saved, preferred]) => {
+    if (preferred === "tidal" || preferred === "qobuz" || preferred === "spotify") setPreferredService(preferred);
     enabled = parseServicePreferences(saved);
     for (const listener of listeners) listener();
   }).catch(error => { loading = null; throw error; });
@@ -39,6 +43,12 @@ export function setServiceEnabled(service: Service, value: boolean): Promise<voi
   });
   writing = save;
   return save;
+}
+
+/** Desktop's preferred service for search and albums, kept on this phone. */
+export async function savePreferredService(service: PreferredService) {
+  setPreferredService(service);
+  await (service === "off" ? SecureStore.deleteItemAsync(preferredKey) : SecureStore.setItemAsync(preferredKey, service));
 }
 
 export function serviceAllowed(provider: string, selected: EnabledServices): boolean {

@@ -197,7 +197,7 @@ fn target(request: &Request, state: &BridgeState) -> Option<String> {
         .uri()
         .path()
         .strip_prefix(&format!("/{}/", state.capability))?;
-    if !path.starts_with("api/") || path.starts_with("api/local/") || path == "api/local" {
+    if !path.starts_with("api/") {
         return None;
     }
     let query = request

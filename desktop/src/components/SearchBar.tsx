@@ -21,6 +21,27 @@ const providerIcons: Record<SearchProvider, string> = {
 
 const searchIcon = "/search.svg";
 
+/** How round the bend is where the service column leaves the bar. */
+const BEND = 12;
+
+/**
+ * The bar's outline with the service column hanging from its right end, as one shape so the
+ * column has no seam where it leaves the bar. The column is as wide as the bar is tall, and
+ * its corners grow in with its drop, so at no drop the shape is the plain pill. `inset` pulls
+ * the outline in, so a 1px stroke sits on the edge of the box.
+ */
+function searchShape(width: number, height: number, drop: number, inset: number) {
+  const radius = height / 2 - inset;
+  const left = inset, top = inset, right = width - inset, bottom = height - inset, foot = height + drop - inset;
+  const column = right - 2 * radius;
+  const corner = Math.min(radius, drop / 2), bend = Math.max(0, Math.min(BEND, drop / 2, column - left - radius));
+  return `M${left + radius} ${top}H${right - radius}A${radius} ${radius} 0 0 1 ${right} ${top + radius}`
+    + `V${foot - radius}A${radius} ${radius} 0 0 1 ${right - radius} ${foot}`
+    + `H${column + corner}A${corner} ${corner} 0 0 1 ${column} ${foot - corner}`
+    + `V${bottom + bend}A${bend} ${bend} 0 0 0 ${column - bend} ${bottom}`
+    + `H${left + radius}A${radius} ${radius} 0 0 1 ${left} ${top + radius}A${radius} ${radius} 0 0 1 ${left + radius} ${top}Z`;
+}
+
 /** Asks the bar to expand and take focus: "select" picks the whole query, "end" types on after it. */
 export type SearchFocusRequest = { id: number; caret: "select" | "end" };
 
@@ -54,6 +75,33 @@ export function SearchBar({
 }: SearchBarProps) {
   const [searchExpanded, setSearchExpanded] = useState(Boolean(query));
   const input = useRef<HTMLInputElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  const edge = useRef<SVGSVGElement>(null);
+  // Redrawn whenever the bar or the service column changes size, every frame while either moves.
+  useLayoutEffect(() => {
+    const box = bar.current;
+    const rail = box?.querySelector<HTMLElement>(".dropdownRail");
+    if (!box || !rail || !surface.current || !edge.current) return;
+    const fill = surface.current;
+    const line = edge.current;
+    const draw = () => {
+      const width = box.offsetWidth;
+      const height = box.offsetHeight;
+      const drop = rail.getBoundingClientRect().height;
+      for (const layer of [fill, line]) {
+        layer.style.width = `${width}px`;
+        layer.style.height = `${height + drop}px`;
+      }
+      fill.style.clipPath = `path("${searchShape(width, height, drop, 0)}")`;
+      line.firstElementChild?.setAttribute("d", searchShape(width, height, drop, 0.5));
+    };
+    draw();
+    const resized = new ResizeObserver(draw);
+    resized.observe(box);
+    resized.observe(rail);
+    return () => resized.disconnect();
+  }, []);
   const pendingFocus = useRef<SearchFocusRequest["caret"] | null>(null);
 
   useEffect(() => {
@@ -86,6 +134,7 @@ export function SearchBar({
 
   return (
     <div
+      ref={bar}
       id="searchBar"
       className="uiSearch"
       role="search"
@@ -99,6 +148,8 @@ export function SearchBar({
         onLeave?.();
       }}
     >
+      <div ref={surface} className="searchSurface" aria-hidden="true" />
+      <svg ref={edge} className="searchEdge" aria-hidden="true"><path /></svg>
       <div
         className="searchInputControl"
         data-expanded={searchExpanded ? "true" : undefined}

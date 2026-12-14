@@ -24,6 +24,8 @@ export type Route =
   | { kind: "search" }
   | { kind: "settings" }
   | { kind: "audio" }
+  | { kind: "stats" }
+  | { kind: "spotify" }
   | { kind: "serverAdmin" }
   | { kind: "section"; section: "artists" | "albums" | "tracks" }
   | { kind: "playlist"; id: string; provider?: Service; name: string }

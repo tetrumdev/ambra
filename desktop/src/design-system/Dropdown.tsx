@@ -34,18 +34,15 @@ function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement) {
   menu.style.transformOrigin = opensBelow ? "top right" : "bottom right";
 }
 
-function DropdownMenu({ menu, trigger, id, label, iconOnly, instant, children }: {
+function DropdownMenu({ menu, trigger, id, label, instant, children }: {
   menu: RefObject<HTMLDivElement | null>;
   trigger: RefObject<HTMLButtonElement | null>;
   id: string;
   label: string;
-  iconOnly?: boolean;
   instant: boolean;
   children: ReactNode;
 }) {
   useFadeOutOnUnmount(menu);
-  // The highlight rests on the chosen option and glides to whichever one the pointer or focus is on.
-  const { lens } = useLens('[aria-checked="true"]', ".uiMenuOption", menu);
   useLayoutEffect(() => {
     const button = trigger.current;
     const popup = menu.current;
@@ -63,8 +60,7 @@ function DropdownMenu({ menu, trigger, id, label, iconOnly, instant, children }:
   }, [menu, trigger]);
   return (
     <div ref={menu} id={id} popover="manual" className="dropdownMenu uiMenu uiMenuPopup" role="menu" aria-label={label}
-      data-icon-only={iconOnly || undefined} data-instant={instant || undefined}>
-      <span ref={lens} className="uiLens" aria-hidden="true" />
+      data-instant={instant || undefined}>
       {children}
     </div>
   );
@@ -87,8 +83,14 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
   useEscapeToClose(expanded, close);
 
   useLayoutEffect(() => {
-    if (expanded && trigger.current && menu.current) positionMenu(trigger.current, menu.current);
+    if (!iconOnly && expanded && trigger.current && menu.current) positionMenu(trigger.current, menu.current);
   });
+
+  // An icon-only menu unfolds in place from its trigger, to the height of its options.
+  const rail = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (rail.current && menu.current) rail.current.style.height = `${expanded ? menu.current.offsetHeight : 0}px`;
+  }, [expanded, options.length]);
 
   useLayoutEffect(() => {
     if (!expanded || !menu.current) return;
@@ -113,6 +115,23 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
       document.removeEventListener("focusin", dismissOutside);
     };
   }, [expanded]);
+
+  // The highlight rests on the chosen option and glides to whichever one the pointer or focus is on.
+  const { lens } = useLens('[aria-checked="true"]', ".uiMenuOption", menu);
+  // An icon-only trigger already shows the chosen option, so its menu offers only the others.
+  const items = options.filter(option => !iconOnly || option.value !== value).map(option => (
+    <button key={option.value} type="button" className="uiMenuOption" role="menuitemradio"
+      aria-label={iconOnly ? option.label : undefined} data-tooltip={iconOnly ? option.label : undefined}
+      aria-checked={value === option.value} tabIndex={-1} onClick={() => {
+        close();
+        if (value !== option.value) onChange(option.value);
+      }}>
+      {iconOnly ? <img className="dropdownIcon" src={option.icon} alt="" /> : <>
+        {option.icon ? <img className="dropdownMark" src={option.icon} alt="" /> : <span className="uiMenuCheck" aria-hidden="true" />}
+        <span className="dropdownOptionLabel">{option.label}</span>
+      </>}
+    </button>
+  ));
 
   return (
     <div className={className ? `dropdown ${className}` : "dropdown"} ref={control}
@@ -147,23 +166,24 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
           }
         }}>
         {iconOnly && selected?.icon ? <img className="dropdownIcon" src={selected.icon} alt="" />
-          : <><span className="dropdownValue">{selectedLabel}</span><DropdownChevron /></>}
+          : <>
+            {selected?.icon && <img className="dropdownMark" src={selected.icon} alt="" />}
+            <span className="dropdownValue">{selectedLabel}</span>
+            <DropdownChevron />
+          </>}
       </button>
-      {expanded && (
-        <DropdownMenu menu={menu} trigger={trigger} id={id} label={label} iconOnly={iconOnly} instant={instant.current}>
-          {options.map(option => (
-            <button key={option.value} type="button" className="uiMenuOption" role="menuitemradio"
-              aria-label={iconOnly ? option.label : undefined} data-tooltip={iconOnly ? option.label : undefined}
-              aria-checked={value === option.value} tabIndex={-1} onClick={() => {
-                close();
-                if (value !== option.value) onChange(option.value);
-              }}>
-              {iconOnly ? <img className="dropdownIcon" src={option.icon} alt="" /> : <>
-                <span className="uiMenuCheck" aria-hidden="true" />
-                <span className="dropdownOptionLabel">{option.label}</span>
-              </>}
-            </button>
-          ))}
+      {iconOnly ? (
+        <div ref={rail} className="dropdownRail" inert={!expanded} data-open={expanded || undefined}
+          data-instant={instant.current || undefined}>
+          <div ref={menu} id={id} role="menu" aria-label={label} className="dropdownMenu">
+            <span ref={lens} className="uiLens" aria-hidden="true" />
+            {items}
+          </div>
+        </div>
+      ) : expanded && (
+        <DropdownMenu menu={menu} trigger={trigger} id={id} label={label} instant={instant.current}>
+          <span ref={lens} className="uiLens" aria-hidden="true" />
+          {items}
         </DropdownMenu>
       )}
     </div>

@@ -64,7 +64,6 @@
     color: inherit;
     background: transparent;
     font: inherit;
-    cursor: pointer;
 }
 .entityBylineAction:hover,
 .entityBylineAction:focus-visible {
@@ -106,7 +105,6 @@
     font: inherit;
     text-align: inherit;
     background: transparent;
-    cursor: pointer;
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;

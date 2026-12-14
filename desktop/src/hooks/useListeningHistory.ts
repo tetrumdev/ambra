@@ -7,11 +7,8 @@ import { parseQueueSnapshot } from "../utils/queueStorage";
 import { getServerItem, subscribeServerState } from "../utils/serverState";
 
 const storageKey = "ambra.listening-history.v1";
-/**
- * `playCount` started being kept after listening history did; older entries count one play.
- * `playedAt` (oldest first) came later still, so it can hold fewer plays than `playCount`.
- */
-export type ListeningEntry = { track: Track; lastPlayedAt: number; playCount?: number; playedAt?: number[] };
+import type { ListeningEntry } from "../utils/listeningStats";
+export type { ListeningEntry };
 export type TrackPlayStats = { plays: number; lastPlayedAt: number };
 
 function parseHistory(raw: string): ListeningEntry[] {

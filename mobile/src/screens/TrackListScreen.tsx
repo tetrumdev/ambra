@@ -2,10 +2,13 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { ActivityIndicator, Animated, FlatList, Platform, RefreshControl, StyleSheet, Text, View, useAnimatedValue, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import type { Track } from "../../../desktop/src/types/music";
-import { changeQueue, command, currentTrack, sessionView, thumbnailArtwork, type QueueItem } from "../client";
+import { changeQueue, command, currentTrack, offlineActive, sessionView, thumbnailArtwork, type QueueItem } from "../client";
+import { isDownloadable } from "../downloads";
+import { addToLibrary, inLibrary } from "../library";
+import { openPlaylistPicker } from "../Sheets";
 import { Icon } from "../Icons";
 import { CompactBar, PageHeader, FrontPageScroll, useNavigation, useNowPlaying, useRun } from "../navigation";
-import { playEntries, playlistEntries, shuffledEntries } from "../queueModel";
+import { enqueueEntries, playEntries, playlistEntries, shuffledEntries } from "../queueModel";
 import { serviceAllowed, servicePreferences, subscribeServicePreferences } from "../servicePreferences";
 import { openMenu, type MenuAction } from "../shell/ContextMenu";
 import { colors, fonts, haptic, radius, space, textSize } from "../theme";
@@ -97,6 +100,19 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     return [first, first + pack.length - 1];
   };
   const { openSong, swipes: songSwipes } = useTrackMenus(remove);
+  /** Desktop's collection menu: the songs shown, all at once. Adding to an empty queue starts it. */
+  const wholeActions = (): MenuAction[] => {
+    if (!shown.length) return [];
+    const queueEmpty = !sessionView()?.queue.current;
+    const enqueue = (next: boolean) => run(() => changeQueue(queue => enqueueEntries(queue, entries, shown, next), queueEmpty), next ? "Playing next" : "Added to queue");
+    const unsaved = offlineActive() || source.kind === "library" ? [] : shown.filter(track => isDownloadable(track.globalId) && !inLibrary(track.globalId));
+    return [
+      { label: "Play Next", icon: "playNext", run: () => enqueue(true) },
+      { label: "Add to Queue", icon: "addToQueue", run: () => enqueue(false) },
+      ...(unsaved.length ? [{ label: "Add to Library", short: "Library", icon: "add" as const, run: () => run(() => addToLibrary(unsaved), "Added to library", false) }] : []),
+      ...(!offlineActive() ? [{ label: "Add to Playlist", short: "Playlist", icon: "playlistAdd" as const, run: () => openPlaylistPicker(shown) }] : []),
+    ];
+  };
   const list = useRef<FlatList<Track>>(null);
   // Rows are one height, so the list's whole length is known before they're drawn.
   const [frame, setFrame] = useState({ header: 0, viewport: 0 });
@@ -197,8 +213,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         <Touchable accessibilityRole="button" accessibilityLabel={`Shuffle ${title}`} disabled={!shown.length} haptic="firm" scale={0.93} onPress={() => play(true)} style={styles.shuffle}>
           <Icon name="shuffle" size={18} /><Text style={styles.shuffleLabel}>Shuffle</Text>
         </Touchable>
-        {!!collectionActions?.length && <Touchable accessibilityRole="button" accessibilityLabel={`Options for ${title}`} haptic="select" scale={0.85}
-          onPress={event => openMenu({ anchor: anchorOf(event), title, subtitle, actions: collectionActions })} style={styles.more}>
+        {!!(collectionActions?.length || shown.length) && <Touchable accessibilityRole="button" accessibilityLabel={`Options for ${title}`} haptic="select" scale={0.85}
+          onPress={event => openMenu({ anchor: anchorOf(event), title, subtitle, actions: [...wholeActions(), ...(collectionActions ?? []).map((action, at) => at === 0 && shown.length ? { ...action, section: true } : action)] })} style={styles.more}>
           <Icon name="more" rotation={90} size={18} />
         </Touchable>}
       </View>

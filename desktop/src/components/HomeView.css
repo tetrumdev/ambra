@@ -19,9 +19,22 @@
     margin: 0;
 }
 
-.homeSource {
-    margin-inline-start: auto;
-    min-width: 130px;
+.homeSource .dropdownTrigger {
+    min-height: 32px;
+    gap: var(--space-2);
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--surface-hover);
+    font-weight: var(--weight-medium);
+}
+
+.homeSource .dropdownTrigger:is(:hover, [aria-expanded="true"]) {
+    background: var(--surface-selected);
+}
+
+.homeSource .dropdownChevron {
+    color: var(--ink-secondary);
 }
 
 .homeRetry {
