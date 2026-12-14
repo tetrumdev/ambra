@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { localServerAction, type LocalServerConfig } from "../../api/localServer";
+import { localServerAction, type LocalServerConfig, type ServerAdmin } from "../../api/localServer";
 import { SettingRow, Toggle } from "./SettingsControls";
 
 type NetworkStatus = {
@@ -18,8 +18,9 @@ const networkSwitches = [
   { id: "pwnat", label: "pwnat fallback", help: "Allow a raw ICMP route when the server has a compatible helper." },
 ] as const;
 
-export function ServerConfiguration({ config, disabled, onSaved, children }: {
+export function ServerConfiguration({ config, disabled, onSaved, children, admin = localServerAction }: {
   config: LocalServerConfig;
+  admin?: ServerAdmin;
   disabled: boolean;
   onSaved: (config: LocalServerConfig) => void;
   children?: ReactNode;
@@ -37,7 +38,7 @@ export function ServerConfiguration({ config, disabled, onSaved, children }: {
     try {
       const change = Object.fromEntries(Object.entries(edits).filter(([key, value]) => value !== config[key as keyof typeof edits]));
       if (typeof change.publicEndpoint === "string") change.publicEndpoint = change.publicEndpoint.trim() || null;
-      const saved = await localServerAction<LocalServerConfig>({ type: "save-config", change });
+      const saved = await admin<LocalServerConfig>({ type: "save-config", change });
       setEdits({});
       onSaved(saved);
       setFeedback({ error: false, text: saved.listening && saved.bind !== saved.listening ? "Saved. Restart the server to apply the new listen address." : "Server configuration saved." });
@@ -77,7 +78,7 @@ export function ServerConfiguration({ config, disabled, onSaved, children }: {
   </details>;
 }
 
-export function ServerNetworkDiagnostics({ active, running }: { active: boolean; running: boolean }) {
+export function ServerNetworkDiagnostics({ active, running, admin = localServerAction }: { active: boolean; running: boolean; admin?: ServerAdmin }) {
   const [open, setOpen] = useState(false);
   const [network, setNetwork] = useState<NetworkStatus | null>(null);
   const [identity, setIdentity] = useState("");
@@ -93,7 +94,7 @@ export function ServerNetworkDiagnostics({ active, running }: { active: boolean;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       try {
-        const value = await localServerAction<NetworkStatus>({ type: "network" });
+        const value = await admin<NetworkStatus>({ type: "network" });
         if (!disposed) { setNetwork(value); setError(""); }
       } catch (reason) {
         if (!disposed) setError(String(reason));
@@ -103,11 +104,11 @@ export function ServerNetworkDiagnostics({ active, running }: { active: boolean;
     };
     void refresh();
     return () => { disposed = true; clearTimeout(timer); };
-  }, [active, open, running]);
+  }, [active, open, running, admin]);
   const showIdentity = async () => {
     setLoading(true);
     setError("");
-    try { setIdentity(await localServerAction<string>({ type: "identity" })); }
+    try { setIdentity(await admin<string>({ type: "identity" })); }
     catch (reason) { setError(String(reason)); }
     finally { setLoading(false); }
   };

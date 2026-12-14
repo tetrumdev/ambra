@@ -237,7 +237,7 @@ export function AlbumArtwork({ track, active, layout = "center", resting = false
         />
       ))}
       <img
-        src="/ambra.png"
+        src="/ambraIcon.svg"
         alt="Ambra"
         className="albumCoverPlaceholder"
         aria-hidden={!!track}

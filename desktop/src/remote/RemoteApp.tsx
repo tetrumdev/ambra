@@ -168,7 +168,7 @@ function Player() {
         <div id={COVER_ID} className="remoteCover" data-empty={!track}>
           {track
             ? <img key={track.fullCover ?? track.cover} src={track.fullCover ?? track.cover} alt={`${track.album} album cover`} />
-            : <img src="/remote/ambra.png" alt="Ambra" />}
+            : <img src="/remote/ambraIcon.svg" alt="Ambra" />}
         </div>
         <div className="remoteInfo">
           <h1>{track?.name ?? "Nothing playing"}</h1>

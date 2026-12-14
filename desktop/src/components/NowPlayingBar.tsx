@@ -189,7 +189,7 @@ export function NowPlayingBar({
         {track ? (
           <TrackArtwork track={track} alt="" loading="eager" fetchPriority="high" holdPrevious />
         ) : (
-          <img src="/ambra.png" alt="" />
+          <img src="/ambraIcon.svg" alt="" />
         )}
       </button>
       <SongInfo track={track} onOpenEntity={onOpenEntity} menu={songMenu} />

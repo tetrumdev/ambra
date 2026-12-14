@@ -101,6 +101,7 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
     <View style={styles.card}>
       <Text style={styles.name}>{server}</Text>
       <Text style={styles.detail}>{connection}{directMode ? " · Expo Go" : ""}</Text>
+      {!directMode && <Button title="Server settings" accessibilityLabel="Server settings, devices and pairing code" onPress={() => push({ kind: "serverAdmin" })} style={styles.button} />}
       <Button title="Change server" accessibilityLabel="Connect to a different server" onPress={onChangeServer} style={styles.button} />
     </View>
     {!directMode && <View style={styles.methods}>

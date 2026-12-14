@@ -39,7 +39,7 @@ import { SettingsSidebar } from "./components/SettingsSidebar";
 import { useAudioPlayer } from "./hooks/useAudioPlayer";
 import { useMusicLibrary } from "./hooks/useMusicLibrary";
 import { useListeningHistory } from "./hooks/useListeningHistory";
-import { useStartupWindow } from "./hooks/useStartupWindow";
+import { useStartupSplashDone } from "./components/StartupSplash";
 import { useAudioSettings } from "./hooks/AudioSettingsContext";
 import { useStaleTrackRefresh } from "./hooks/useStaleTrackRefresh";
 import { useTrackSearch } from "./hooks/useTrackSearch";
@@ -503,7 +503,7 @@ function App({
     player.isPlaying,
   );
   const audioSettings = useAudioSettings();
-  useStartupWindow(
+  useStartupSplashDone(
     !library.isRestoring && !audioSettings?.loading && isFullscreen !== null,
   );
   const {

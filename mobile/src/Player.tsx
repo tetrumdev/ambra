@@ -64,6 +64,7 @@ import { QueueSheet } from "./TrackBrowser";
 import { DownloadButton } from "./DownloadButton";
 import { TabPager, ToastHost, headTo, reason, showToast, tabs, type Navigator, type Route, type Tab } from "./navigation";
 import { AudioScreen } from "./AudioScreen";
+import { ServerAdminScreen } from "./ServerAdminScreen";
 import { DownloadProgressScreen } from "./screens/DownloadProgress";
 import { AlbumScreen, ArtistScreen, DownloadsScreen, HomeScreen, LibraryScreen, MixScreen, PlaylistScreen, SectionScreen } from "./screens/Pages";
 import { SheetHosts } from "./Sheets";
@@ -1366,6 +1367,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
       case "downloads": return <DownloadsScreen collection={route.collection} />;
       case "downloadProgress": return <DownloadProgressScreen />;
       case "audio": return <AudioScreen />;
+      case "serverAdmin": return <ServerAdminScreen />;
     }
   }, []);
   return (
