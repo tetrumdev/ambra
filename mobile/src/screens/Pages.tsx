@@ -26,7 +26,7 @@ import { ReorderRow, moved, useOptimisticOrder, useReorder, type RowReorder } fr
 import { PressShown, TrackRow } from "../TrackRow";
 import { Touchable, type Frame } from "../Touchable";
 import { useTrackMenus } from "../TrackMenus";
-import { artistReleaseSections } from "../../../desktop/src/utils/artistPage";
+import { artistReleaseSections } from "../../../desktop/src/utils/artistReleases";
 import { trackArtistCredits } from "../../../desktop/src/utils/trackArtists";
 import { ListScrollbar, useScrollFrame } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
