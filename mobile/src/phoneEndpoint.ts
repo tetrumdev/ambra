@@ -15,7 +15,9 @@ export type PhoneEndpointInfo = { id: string; name: string; ready: boolean; erro
  * listener: Bluetooth and AirPlay speakers add a delay the phone can't measure. Playing in step
  * with other outputs, the phone plays that much earlier.
  */
-const LATENCY_KEY = "ambra.phone.latencyMs";
+// A new key: the old one could hold a delay left over from earlier builds.
+const LATENCY_KEY = "ambra.phone.delayMs";
+void SecureStore.deleteItemAsync("ambra.phone.latencyMs").catch(() => {});
 /** None by default: outputs time themselves from their own clocks. A listener's own setting replaces it. */
 let latencyMs = 0;
 const latencyListeners = new Set<() => void>();
@@ -201,6 +203,7 @@ export function followPhoneOutput() {
       changed,
       serverOffset: syncClockOffset,
       outputLatencyMs: phoneLatencyMs,
+      setOutputLatencyMs: setPhoneLatencyMs,
       systemVolume,
       setSystemVolume,
       transport: (action, details) => {

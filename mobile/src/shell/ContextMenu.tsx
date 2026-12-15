@@ -1,6 +1,6 @@
 import { cloneElement, createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactElement, type ReactNode } from "react";
 import { BlurView } from "expo-blur";
-import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { Easing, FadeInDown, makeMutable, type SharedValue, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
@@ -68,6 +68,7 @@ let nextToken = 1;
 /** Opens a menu sheet over everything (one at a time). */
 export function openMenu(request: MenuRequest) {
   if (!request.actions.length) return;
+  Keyboard.dismiss();
   handedOff.set(0);
   publish({ ...request, id: Date.now() });
 }
@@ -416,7 +417,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
 }
 
 /** Options that keep the song somewhere: shown as their own row of tiles. */
-const keeping: IconName[] = ["add", "playlistAdd", "duplicate"];
+const keeping: IconName[] = ["add", "check", "playlistAdd", "duplicate"];
 /** Options that come after the rest, in a block of their own (below Go to Album and the like). */
 const trailing: IconName[] = ["download"];
 
@@ -468,7 +469,7 @@ function MenuOptions({ actions, close, onRemove }: { actions: MenuAction[]; clos
   const compact = useWindowDimensions().height < COMPACT_BELOW;
   const [removing, setRemoving] = useState(false);
   return (
-    <SheetScrollView style={styles.options} contentContainerStyle={[styles.blocks, compact && styles.blocksCompact]} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
+    <SheetScrollView style={[styles.options, styles.trailRoom]} contentContainerStyle={[styles.blocks, styles.trailRoomContent, compact && styles.blocksCompact]} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
       {/* Each block follows the sheet up a beat behind the last, so the menu settles rather than appears. */}
       {blocks(actions).map((block, index) => <Trailing key={index} index={index} raised={block.kind === "footer"}><Animated.View entering={appear(index)} style={block.kind === "card" ? styles.card : block.kind === "footer" ? styles.footer : styles.tiles}>
         {block.kind === "hero"
@@ -608,6 +609,9 @@ const styles = StyleSheet.create({
   title: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.title, fontWeight: "600" },
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail },
   options: { flexShrink: 1 },
+  // The blocks trail the sheet by up to 40 (useTrail): the list reaches that far into the sheet's bottom padding, so a stretched sheet never clips its last row.
+  trailRoom: { marginBottom: -40 },
+  trailRoomContent: { paddingBottom: 40 },
   blocks: { gap: space.md },
   blocksCompact: { gap: space.sm },
   raised: { zIndex: 2 },

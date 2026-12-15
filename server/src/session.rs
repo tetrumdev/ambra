@@ -151,12 +151,14 @@ struct Follower {
     forwarded: Option<f64>,
     /// Since when it has reported not playing while the group plays.
     stopped_since: Option<Instant>,
+    /// Until when it's left to move on to the next song by itself (`drive_followers`).
+    moving_on_until: Option<Instant>,
 }
 
 impl Follower {
     fn new(output: Output) -> Self {
         let address = output.endpoint_id.clone();
-        Self { output, address, loaded: None, queued_next: None, held: 0, started: 0, failed_at: None, forwarded: None, stopped_since: None }
+        Self { output, address, loaded: None, queued_next: None, held: 0, started: 0, failed_at: None, forwarded: None, stopped_since: None, moving_on_until: None }
     }
 }
 
@@ -190,6 +192,9 @@ const ANCHOR_FORWARD_MS: f64 = 5.0;
 /// A following output that stops on its own this long while the group plays (a stall it didn't
 /// recover from, an interruption, an app that paused itself) joins the group again.
 const FOLLOWER_STOPPED_REJOIN: Duration = Duration::from_secs(3);
+/// A following output this close to the end of the song before is left to move on to the next by
+/// itself (`drive_followers`) for at most this long, rather than loaded again.
+const FOLLOWER_ADVANCE_GRACE: Duration = Duration::from_secs(2);
 /// A follower whose command failed is asked again after this long.
 const FOLLOWER_RETRY: Duration = Duration::from_secs(5);
 /// A paused follower within this of the group's position resumes from its own; one further off
@@ -2302,7 +2307,7 @@ async fn drive_followers(core: &Core, io: &mut OutputOperation<'_>, source: &str
     let followers: Vec<(String, Output)> = core.transport().followers.iter().map(|follower| (follower.address.clone(), follower.output.clone())).collect();
     for (address, output) in followers {
         let endpoint = address.as_str();
-        let Some((status, _, _, instance)) = core.endpoints.status(endpoint).await else {
+        let Some((status, _, sampled_at, instance)) = core.endpoints.status(endpoint).await else {
             // Out of reach: it starts afresh when it's back.
             if let Some(follower) = core.transport().follower(endpoint) {
                 follower.loaded = None;
@@ -2324,6 +2329,23 @@ async fn drive_followers(core: &Core, io: &mut OutputOperation<'_>, source: &str
             let advanced = follower.loaded.as_ref().is_some_and(|loaded| loaded.track_source != source && loaded.generation == generation && loaded.endpoint_instance == instance)
                 && status["currentSource"].as_str() == Some(source)
                 && follower.queued_next.as_ref().is_some_and(|queued| queued.as_deref() == Some(source));
+            // Still in the last moments of the song before, with this one queued: it moves on by
+            // itself in a moment, as the leading output just did. Loading it again now would cut
+            // into the start of this song; its own report of the move is waited for instead.
+            let moving_on = matches!(phase, SyncPhase::Running { .. })
+                && !advanced
+                && follower.loaded.as_ref().is_some_and(|loaded| loaded.track_source != source && loaded.generation == generation && loaded.endpoint_instance == instance
+                    && status["currentSource"].as_str() == Some(loaded.source.as_str()))
+                && follower.queued_next.as_ref().is_some_and(|queued| queued.as_deref() == Some(source))
+                && status["isPlaying"] == true
+                && status["duration"].as_f64().zip(status["currentTime"].as_f64())
+                    .is_some_and(|(duration, at)| duration - at - sampled_at.elapsed().as_secs_f64() < FOLLOWER_ADVANCE_GRACE.as_secs_f64());
+            // Only for so long: one that never moves on is loaded again.
+            if !moving_on {
+                follower.moving_on_until = None;
+            } else if Instant::now() < *follower.moving_on_until.get_or_insert_with(|| Instant::now() + FOLLOWER_ADVANCE_GRACE) {
+                continue;
+            }
             if advanced {
                 if let Some(loaded) = follower.loaded.as_mut() {
                     loaded.source = source.to_owned();
@@ -2388,6 +2410,9 @@ async fn drive_followers(core: &Core, io: &mut OutputOperation<'_>, source: &str
                     call!("seek_native_audio", json!({ "positionSeconds": join.max(0.0), "sync": sync_args(Some(epoch)) }));
                 }
                 call!("sync_native_audio", start_args(epoch, at_ms, position, resync_ms));
+                // Already told this timeline: it isn't forwarded again as if it had moved.
+                follower.forwarded = Some(at_ms - position * 1000.0);
+                if let Some(entry) = core.transport().follower(endpoint) { entry.forwarded = follower.forwarded; }
                 (epoch, epoch)
             }
             SyncPhase::Idle if needs_load => {
@@ -2403,11 +2428,16 @@ async fn drive_followers(core: &Core, io: &mut OutputOperation<'_>, source: &str
         if let SyncPhase::Running { epoch, resync_ms, .. } = phase
             && status["anchorFollowV1"] == true
             && started == epoch
+            // A timeline for this song only reaches an output playing it, never the song before.
+            && status["currentSource"].as_str() == Some(source)
             && let Some((at_ms, position)) = leader_anchor(core, source).await
         {
             let origin = at_ms - position * 1000.0;
             if follower.forwarded.is_none_or(|forwarded| (forwarded - origin).abs() > ANCHOR_FORWARD_MS) {
-                call!("sync_native_audio", start_args(epoch, at_ms, position, resync_ms));
+                // Named with its song: one that reaches an output already past it is left alone there.
+                let mut args = start_args(epoch, at_ms, position, resync_ms);
+                args["source"] = json!(source);
+                call!("sync_native_audio", args);
                 if let Some(follower) = core.transport().follower(endpoint) { follower.forwarded = Some(origin); }
             }
         }
@@ -2471,7 +2501,8 @@ async fn start_together(core: &Core, io: &mut OutputOperation<'_>) -> Result<(),
     let leader = transport.output.as_ref().map(|output| output.endpoint_id.clone());
     for (endpoint, result) in members.iter().zip(results) {
         if result.is_ok() {
-            if let Some(follower) = transport.follower(endpoint) { follower.started = epoch; }
+            // Told this timeline with the start: not forwarded again as if it had moved.
+            if let Some(follower) = transport.follower(endpoint) { follower.started = epoch; follower.forwarded = Some(at_ms - position * 1000.0); }
         } else if Some(endpoint) == leader.as_ref() {
             // The leading output missed its start: it loads again and the group starts anew.
             transport.loaded = None;
