@@ -50,6 +50,8 @@ const KEYS: &[&str] = &[
     "ambra.lyrics-autosync-samples.v1",
     "ambra.lyrics-autosync-noticed.v1",
     "ambra.dsp-presets.v1",
+    // Recent searches, newest first, offered under every device's search bar.
+    "ambra.search-history.v1",
 ];
 /// Keys whose shape the app owns; the server only checks they hold a JSON object or list.
 const OPAQUE_KEYS: &[&str] = &[
@@ -462,7 +464,9 @@ fn validate(key: &str, encoded: &str) -> Result<(), String> {
                     })
                 })
         }
-        "ambra.library-order.v1" | "ambra.removed-library-tracks.v1" => string_list(&value),
+        "ambra.library-order.v1"
+        | "ambra.removed-library-tracks.v1"
+        | "ambra.search-history.v1" => string_list(&value),
         key if OPAQUE_KEYS.contains(&key) => value.is_object() || value.is_array(),
         "ambra.playback.v1" => {
             value.is_object()

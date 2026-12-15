@@ -1,4 +1,6 @@
 #searchBar {
+    --search-field-width: 220px;
+    --search-provider-width: 42px;
     position: absolute;
     /* Keep the same window-edge inset alongside the scrollbar column. */
     inset-inline-end: var(--workspace-control-inset);
@@ -78,7 +80,7 @@
 }
 
 .searchInputControl[data-expanded="true"] {
-    width: 220px;
+    width: var(--search-field-width);
 }
 
 .searchExpandButton {
@@ -147,7 +149,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 42px;
+    width: var(--search-provider-width);
     min-height: var(--control-regular);
     height: var(--control-regular);
     /* Centred on the column below, which reaches over the bar's right edge. */
@@ -206,4 +208,115 @@
     .dropdownMenu {
         transition: opacity var(--motion-enter), translate var(--motion-snappy);
     }
+}
+
+/* The right edge stays put while the field expands and collapses. */
+.searchHistory {
+    position: absolute;
+    top: calc(100% + var(--border-width) + 6px);
+    right: calc(-1 * var(--border-width));
+    box-sizing: content-box;
+    width: calc(var(--search-field-width) + var(--search-provider-width));
+    border: var(--border-width) solid transparent;
+    /* Concentric with the row pills: half a row plus the list's padding. */
+    border-radius: calc(36px / 2 + 4px + var(--border-width));
+    opacity: 0;
+    translate: 0 -10px;
+    pointer-events: none;
+}
+
+/* Stretch only the glass. The list reveals at its natural size inside the moving edge. */
+.searchHistory::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--border-width));
+    border: var(--border-width) solid var(--border-hover);
+    border-radius: inherit;
+    background: var(--glass-menu);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    transform-origin: top;
+    scale: 0.94 0.55;
+}
+
+.searchHistory[data-open] {
+    opacity: 1;
+    translate: 0 0;
+    pointer-events: auto;
+}
+
+.searchHistory[data-open]::before {
+    scale: 1;
+}
+
+/* Leave part of the next row visible when there's more to scroll. */
+.searchHistoryList {
+    --lens-color: var(--surface-hover);
+    clip-path: inset(0 3% 45% round 22px);
+    max-height: calc(5.5 * 36px);
+    padding: 4px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.searchHistory[data-open] .searchHistoryList {
+    clip-path: inset(0 0% 0% round 22px);
+}
+
+.searchHistoryRow {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    align-items: center;
+    height: 36px;
+    padding-left: 6px;
+    border-radius: var(--radius-pill);
+}
+
+.searchHistoryRow:has(.searchHistoryQuery:focus-visible) {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+}
+
+.searchHistoryQuery:focus {
+    outline: none;
+}
+
+.searchHistoryQuery {
+    overflow: hidden;
+    height: 100%;
+    padding: 0 14px 0 5px;
+    border: 0;
+    color: var(--ink);
+    background: transparent;
+    font: inherit;
+    font-size: var(--text-body);
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+:root:not([data-reduce-motion], [data-graphics="low"]) {
+    .searchHistory {
+        --history-motion: var(--motion-panel);
+        --history-delay: 0ms;
+        transition: opacity var(--motion-hover) var(--history-delay),
+            translate var(--history-motion) var(--history-delay);
+    }
+
+    .searchHistory[data-open] {
+        --history-motion: var(--motion-liquid);
+    }
+
+    .searchHistory::before {
+        transition: scale var(--history-motion) var(--history-delay);
+    }
+
+    .searchHistoryList {
+        transition: clip-path var(--history-motion) var(--history-delay);
+    }
+}
+
+:root[data-expressive-motion] .searchHistory[data-open] {
+    /* Let the field expand before the glass drops into place. */
+    --history-delay: var(--motion-hover-duration);
 }
