@@ -43,8 +43,10 @@ private struct Progress: View {
           .font(.system(size: size * 0.48, weight: .bold))
           .foregroundStyle(Color.black)
       } else {
-        Circle().stroke(Color.white.opacity(0.18), lineWidth: size * 0.14)
+        // Inset by half the stroke: a plain stroke spills past the frame and the island clips it.
+        Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: size * 0.14)
         Circle()
+          .inset(by: size * 0.07)
           .trim(from: 0, to: fraction(state))
           .stroke(Color.white, style: StrokeStyle(lineWidth: size * 0.14, lineCap: .round))
           .rotationEffect(.degrees(-90))

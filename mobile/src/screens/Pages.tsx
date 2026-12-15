@@ -19,7 +19,7 @@ import { enqueueEntries, playEntries, shuffledEntries } from "../queueModel";
 import { services, type Service } from "../servicePreferences";
 import { openMenu, type Lifted, type MenuAction } from "../shell/ContextMenu";
 import { Segmented } from "../shell/Segmented";
-import { PromptSheet, openAlbumCredits, openDownloadSheet } from "../Sheets";
+import { openAlbumCredits, openDownloadSheet, openPrompt } from "../Sheets";
 import { artistBiography } from "../../../desktop/src/utils/artistBiography";
 import { colors, fonts, radius, textSize } from "../theme";
 import { ReorderRow, moved, useOptimisticOrder, useReorder, type RowReorder } from "../reorder";
@@ -90,8 +90,6 @@ const artistCard = (artist: CatalogArtist & { trackCount?: number }, push: (rout
   };
 };
 
-type Prompt = { title: string; message?: string; initial?: string; confirmLabel: string; destructive?: boolean; onSubmit(value: string): Promise<unknown> };
-
 /** An AMBRA or service playlist, with desktop's playlist menu (PlaylistActions). */
 export function PlaylistScreen({ id, provider, name }: { id: string; provider?: Service; name: string }) {
   const library = useLibrary();
@@ -102,7 +100,6 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
   const adding = !!pending;
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
-  const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [improving, setImproving] = useState<{ done: number; total: number } | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   /** A cover just chosen, shown until this page closes: Spotify takes a moment to make its copy. */
@@ -140,7 +137,7 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
       .catch(failure => { setPicked(null); showToast(reason(failure, "Couldn't change the cover."), true); });
   };
   const actions: MenuAction[] = offlineActive() ? [] : [
-    ...(editable ? [{ label: "Rename Playlist", icon: "edit" as const, run: () => setPrompt({ title: "Rename playlist", initial: title, confirmLabel: "Save",
+    ...(editable ? [{ label: "Rename Playlist", icon: "edit" as const, run: () => openPrompt({ title: "Rename playlist", initial: title, confirmLabel: "Save",
       onSubmit: value => provider ? renameServicePlaylist(provider, id, value).then(() => setReload(count => count + 1)) : renamePlaylist(id, value) }) }] : []),
     ...(coverable ? [{ label: "Change Cover", icon: "edit" as const, run: () => void pickCover().then(cover => { if (cover) changeCover(cover); })
       .catch(failure => showToast(reason(failure, "Couldn't open your photos."), true)) }] : []),
@@ -159,7 +156,7 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
         .finally(() => setImproving(null));
     } }] : []),
     { label: "Export Playlist", icon: "duplicate", disabled: !tracks.length, run: () => void exportPlaylist(title, tracks).catch(failure => showToast(reason(failure, "Couldn't export this playlist."), true)) },
-    ...(editable ? [{ label: "Delete Playlist", icon: "remove" as const, destructive: true, run: () => setPrompt({ title: "Delete playlist?", message: `Delete “${title}”? This can't be undone.`, confirmLabel: "Delete", destructive: true,
+    ...(editable ? [{ label: "Delete Playlist", icon: "remove" as const, destructive: true, run: () => openPrompt({ title: "Delete playlist?", message: `Delete “${title}”? This can't be undone.`, confirmLabel: "Delete", destructive: true,
       onSubmit: () => (provider ? deleteServicePlaylist(provider, id) : deletePlaylist(id)).then(back) }) }] : []),
   ];
   const remove = !editable || adding ? undefined : {
@@ -188,7 +185,6 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
       onReorder={ambra && !offlineActive() ? ids => reorderPlaylist(id, ids) : undefined}
       header={improving || status ? <Text accessibilityRole="alert" style={styles.status}>{improving ? `Checking ${improving.done} of ${improving.total} songs…` : status}</Text> : undefined}
     />
-    {prompt && <PromptSheet {...prompt} onClose={() => setPrompt(null)} />}
   </>;
 }
 
@@ -504,24 +500,23 @@ type PlaylistTarget = { id: string; name: string; provider?: Service; editable: 
  * download and delete without opening it.
  */
 function usePlaylistMenu() {
-  const [prompt, setPrompt] = useState<Omit<Parameters<typeof PromptSheet>[0], "onClose"> | null>(null);
   const open = (playlist: PlaylistTarget, lifted: Lifted) => {
     if (offlineActive()) return;
     const { id, name, provider, editable } = playlist;
     const ambra = provider ? undefined : librarySnapshot().playlists.find(item => item.id === id);
     const tracks = ambra ? playlistSongs(ambra) : [];
     openMenu({ lifted, title: name, subtitle: provider ? musicProviderName(provider) : "AMBRA playlist", actions: [
-      ...(editable ? [{ label: "Rename Playlist", icon: "edit" as const, run: () => setPrompt({ title: "Rename playlist", initial: name, confirmLabel: "Save",
+      ...(editable ? [{ label: "Rename Playlist", icon: "edit" as const, run: () => openPrompt({ title: "Rename playlist", initial: name, confirmLabel: "Save",
         onSubmit: (value: string) => (provider ? renameServicePlaylist(provider, id, value).then(refreshLibrary) : renamePlaylist(id, value)) }) }] : []),
       ...(ambra ? [
         { label: "Duplicate Playlist", icon: "duplicate" as const, run: () => void duplicatePlaylist(name, tracks).then(() => showToast("Playlist duplicated")).catch(failure => showToast(reason(failure, "Couldn't duplicate this playlist."), true)) },
         { label: "Download Playlist", icon: "download" as const, disabled: !tracks.length, run: () => openDownloadSheet(tracks, name, { id, kind: "playlist" as const }) },
       ] : []),
-      ...(editable ? [{ label: "Delete Playlist", icon: "remove" as const, destructive: true, run: () => setPrompt({ title: "Delete playlist?", message: `Delete “${name}”? This can't be undone.`, confirmLabel: "Delete", destructive: true,
+      ...(editable ? [{ label: "Delete Playlist", icon: "remove" as const, destructive: true, run: () => openPrompt({ title: "Delete playlist?", message: `Delete “${name}”? This can't be undone.`, confirmLabel: "Delete", destructive: true,
         onSubmit: () => (provider ? deleteServicePlaylist(provider, id).then(refreshLibrary) : deletePlaylist(id)) }) }] : []),
     ] });
   };
-  return { open, sheet: prompt && <PromptSheet {...prompt} onClose={() => setPrompt(null)} /> };
+  return { open };
 }
 
 /** Desktop's library overview and sidebar playlists, together on one page. */
@@ -535,7 +530,6 @@ export function LibraryScreen() {
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const bar = useScrollFrame();
   const insets = useSafeAreaInsets();
-  const [prompt, setPrompt] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
   /** A playlist is held up and being dragged: the page doesn't scroll under it. */
@@ -550,7 +544,7 @@ export function LibraryScreen() {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void refreshLibrary().finally(() => setRefreshing(false)); }} tintColor={colors.text} colors={[colors.text]} progressBackgroundColor={colors.raised} />}>
       <PageHeader title="Library" scroll={scroll}
         right={<View style={styles.headerButtons}>
-          {!offline && <RoundButton icon="add" label="New playlist" onPress={() => setPrompt(true)} />}
+          {!offline && <RoundButton icon="add" label="New playlist" onPress={() => openPrompt({ title: "New playlist", initial: "", confirmLabel: "Create", onSubmit: value => createPlaylist(value) })} />}
           <RoundButton icon="settings" label="Settings" onPress={() => push({ kind: "settings" })} />
         </View>} />
       {!offline && <>
@@ -596,8 +590,6 @@ export function LibraryScreen() {
     </FrontPageScroll>
     <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
     <CompactBar title="Library" scroll={scroll} />
-    {prompt && <PromptSheet title="New playlist" initial="" confirmLabel="Create" onSubmit={value => createPlaylist(value)} onClose={() => setPrompt(false)} />}
-    {playlistMenu.sheet}
   </View>;
 }
 
@@ -731,7 +723,6 @@ export function HomeScreen() {
       </FrontPageScroll>
       <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
       <CompactBar title="Home" scroll={scroll} />
-      {playlistMenu.sheet}
     </View>
   );
 }
