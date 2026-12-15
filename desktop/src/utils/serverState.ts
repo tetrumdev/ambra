@@ -25,6 +25,7 @@ export const serverStateKeys = new Set([
   "ambra.lyrics-autosync-samples.v1",
   "ambra.lyrics-autosync-noticed.v1",
   "ambra.dsp-presets.v1",
+  "ambra.search-history.v1",
 ]);
 // Settings and the playing position follow whoever changed them last. For a library or
 // playlist, a change made elsewhere meanwhile is kept, and this device's is set aside.
@@ -32,7 +33,8 @@ const latestWins = new Set([
   "ambra.queue.v1",
   "ambra.playback.v1",
   "ambra.dsp-presets.v1",
-
+  // Losing a search made on two devices at once costs less than a notice about it.
+  "ambra.search-history.v1",
 ]);
 // Seen on the other screens as they're made: lyric timing, so every device's lyrics move
 // together, and settings, which other devices apply as they arrive.

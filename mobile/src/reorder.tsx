@@ -82,7 +82,7 @@ const progress = (value: number) => {
 
 type Controller = {
   /** A row is being held: its lifted card is drawn ahead (unseen), so the lift shows the moment the hold takes. */
-  prepare(index: number): void;
+  prepare(index: number, width: number, view: ComponentRef<typeof View> | null): void;
   /**
    * `row`: where the row sits across the screen. `continued`: the row is already lifted (under
    * its menu), so it doesn't lift again. `view` is the row's own view.
@@ -412,8 +412,23 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     pick: () => {},
   });
   useLayoutEffect(() => {
+    const layoutCard = (width: number, view: ComponentRef<typeof View> | null) => {
+      // The row's side within the list, both measured in the shadow tree so what it misses cancels out.
+      let left = 0;
+      view?.measureInWindow(x => { left = x; });
+      container.current?.measureInWindow(x => { left -= x; });
+      rowLeft.set(left);
+      rowWidth.set(width);
+    };
     controller.current = {
-      prepare(index) { setArmed(index); },
+      prepare(index, width, view) {
+        // Lay out the hidden copy during the glow. A zero-width card can't replace the row on the first frame.
+        if (dragging === null) {
+          layoutCard(width, view);
+          liftedY.set(rowsTop.current + latest.current.rowOffset(index) - scroll.current);
+        }
+        setArmed(index);
+      },
       begin(index, absoluteY, rowTop, row, view, continued = false) {
         // A drop still landing is done at once: a new hold starts from the list as it now is.
         if (dropped.current || flying.current) finish();
@@ -428,12 +443,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         // on views (the app receding behind a sheet), and the card would land off its slot.
         frame.current.top = row.y - (rowsTop.current + latest.current.rowOffset(index) - scroll.current);
         touch.current = { grab: Math.max(0, Math.min(ROW_HEIGHT, rowTop)), y: absoluteY, index };
-        // The row's side within the list, both measured in the shadow tree so what it misses cancels out.
-        let left = 0;
-        view?.measureInWindow(x => { left = x; });
-        container.current?.measureInWindow(x => { left -= x; });
-        rowLeft.set(left);
-        rowWidth.set(row.width);
+        layoutCard(row.width, view);
         // The row steps out once its lifted card is drawn (below), so there's never a frame of neither.
         to.set(index);
         over.current = index;
@@ -625,12 +635,15 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   // The same card the menu lifts (ContextMenu's LiftedRow), so either can take over from the other.
   // Carried quickly, the card draws out along its path a touch, and firms up when it stops.
   const carried = useFluid(liftedY);
+  // Keep visibility on the same fast path as the source row, independent of the card's layout updates.
+  const visibility = useAnimatedStyle(() => {
+    const handed = handedTo.get() > 0 && floatingToken.get() === handedTo.get();
+    // Gone with the row's return, not a render later, so the two never show at once.
+    return { opacity: handed || !carding.get() ? 0 : 1 };
+  });
   const liftedStyle = useAnimatedStyle(() => {
     const l = Math.min(1, Math.max(0, lift.get()));
-    const handed = handedTo.get() > 0 && floatingToken.get() === handedTo.get();
     return {
-      // Gone with the row's return, not a render later, so the two never show at once.
-      opacity: handed || !carding.get() ? 0 : 1,
       transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: (1 + GROW * l) * (settling.get() ? rippleScale(rippleAt.get(), rippleAt.get(), rippleClock.get()) : 1) }, ...morphY(carried.get(), 0.35 * l), ...squash(give.get() * l)],
       shadowOpacity: 0.8 * l,
       elevation: Math.round(20 * l),
@@ -676,7 +689,12 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     onRowsLayout: top => { rowsTop.current = top; },
     scroller,
     scrollsWith: scrolls ? scrollsWith : undefined,
-    overlay: (dragging ?? armed) !== null ? <Animated.View pointerEvents="none" style={[styles.lifted, liftedStyle]}><Animated.View style={[styles.stack, stackStyle]} /><Animated.View style={[styles.card, cardStyle]}>{renderLifted((dragging ?? armed)!)}<Animated.View style={[StyleSheet.absoluteFill, styles.wash, washStyle]} /></Animated.View></Animated.View> : null,
+    overlay: (dragging ?? armed) !== null ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, visibility]}>
+      <Animated.View style={[styles.lifted, liftedStyle]}>
+        <Animated.View style={[styles.stack, stackStyle]} />
+        <Animated.View style={[styles.card, cardStyle]}>{renderLifted((dragging ?? armed)!)}<Animated.View style={[StyleSheet.absoluteFill, styles.wash, washStyle]} /></Animated.View>
+      </Animated.View>
+    </Animated.View> : null,
   };
 }
 
@@ -760,7 +778,7 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
     // Also reached from the row's own press-in, which a quick tap fires on release: too early for a hold.
     if (!down.current || catching.current || touch.current.held || charging.current || Date.now() - began.current < CHARGE_DELAY_MS - 10) return;
     charging.current = true;
-    reorder?.controller.current.prepare(index);
+    reorder?.controller.current.prepare(index, size.current.width, view.current);
     charge.set(withTiming(CHARGE_WAIT, { duration: Math.max(MIN_CHARGE_MS, HOLD_MS - (Date.now() - began.current)), easing: Easing.inOut(Easing.sin) }));
   }, [charge, reorder, index]);
   const clearTimers = () => { for (const timer of timers.current) clearTimeout(timer); timers.current = []; };

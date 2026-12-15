@@ -42,6 +42,8 @@ export const motion = {
   feedback,
   /** Small controls changing shape or place. */
   snappy: spring(0.35, 0.9, "cubic-bezier(0.25, 1, 0.5, 1)"),
+  /** A surface poured out of another, like search history from the bar: it overshoots and wobbles once. */
+  liquid: spring(0.5, 0.62, "cubic-bezier(0.2, 0.9, 0.3, 1.2)"),
   /** A pressed control going down: immediate. */
   pressDown,
 } satisfies Record<string, SpringTiming>;
