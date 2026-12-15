@@ -303,9 +303,7 @@ impl ConnectionManager {
         };
         let (io, pump) = match method {
             Method::Tailcat => {
-                if self.token.read().await.is_none() {
-                    return Err("Tailcat requires an already paired device".into());
-                }
+                // Unpaired devices are admitted only while the owner's pairing window is open.
                 // A timed-out discovery future may leave its shared bootstrap actor alive.
                 // Retire failed native engines before starting the final client transport.
                 self.dht.shutdown().await;

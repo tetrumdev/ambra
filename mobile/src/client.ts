@@ -455,8 +455,10 @@ export async function requestPairing(address: string, name: string, signal?: Abo
   baseUrl = opened.baseUrl;
   const id = await clientId();
   assertConnection(epoch);
+  // Restrictive networks (school wifi) reach the server only through the Tailcat relay, which
+  // starts after the native transports give up (~85s) and may take up to 90s itself.
   return request<PairingStarted>("/api/pair/request", {
-    method: "POST", body: JSON.stringify({ clientId: id, clientName: name.slice(0, 64) }), timeoutMs: 30_000, signal,
+    method: "POST", body: JSON.stringify({ clientId: id, clientName: name.slice(0, 64) }), timeoutMs: 180_000, signal,
   });
 }
 
