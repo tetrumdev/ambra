@@ -57,13 +57,19 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue:
       event.preventDefault();
     };
 
+    const verticalOnly = "#library, #search, #queue, .libraryView, .searchView, #queueList";
     const resetHorizontalScroll = () => {
       document.scrollingElement?.scrollTo({ left: 0 });
-      for (const element of document.querySelectorAll<HTMLElement>(
-        "#library, #search, #queue, .libraryView, .searchView, #queueList",
-      )) {
+      for (const element of document.querySelectorAll<HTMLElement>(verticalOnly)) {
         if (element.scrollLeft !== 0) element.scrollLeft = 0;
       }
+    };
+    // Only the page and the listed areas: other scrollers, such as the lyrics, scroll every frame,
+    // and reading layout there forced a style pass over every lyric letter.
+    const resetScrolled = (event: Event) => {
+      const target = event.target;
+      if (target === document) document.scrollingElement?.scrollTo({ left: 0 });
+      else if (target instanceof HTMLElement && target.matches(verticalOnly) && target.scrollLeft !== 0) target.scrollLeft = 0;
     };
 
     const keepDragVertical = (event: PointerEvent) => {
@@ -72,12 +78,12 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue:
 
     window.addEventListener("contextmenu", disableContextMenu, true);
     window.addEventListener("dragstart", disableNativeDrag, true);
-    window.addEventListener("scroll", resetHorizontalScroll, true);
+    window.addEventListener("scroll", resetScrolled, true);
     window.addEventListener("pointermove", keepDragVertical, true);
     return () => {
       window.removeEventListener("contextmenu", disableContextMenu, true);
       window.removeEventListener("dragstart", disableNativeDrag, true);
-      window.removeEventListener("scroll", resetHorizontalScroll, true);
+      window.removeEventListener("scroll", resetScrolled, true);
       window.removeEventListener("pointermove", keepDragVertical, true);
     };
   }, []);

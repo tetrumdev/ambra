@@ -124,6 +124,11 @@
 .lyricGroup[data-nearby="true"] {
     will-change: transform, opacity, filter;
 }
+/* Off-screen groups jump straight to their look: animating hundreds of them at once, as returning
+   to the current line did, ran on the main thread. */
+.lyricGroup:not([data-nearby="true"]) {
+    transition: none;
+}
 
 .lyricLine {
     display: block;
@@ -162,7 +167,9 @@ button.lyricLine:hover {
     filter: none;
 }
 /* Only keyboard focus lights a line up; a clicked line keeps focus but should fade like the rest. */
-.lyricGroup:has(button:hover),
+/* The group's own :hover, not :has(button:hover): lines slide under the pointer on every scroll,
+   and a hover inside :has() restyled every letter in the group each time. */
+.lyricGroup:has(button):hover,
 .lyricGroup:has(:focus-visible) {
     opacity: 1;
     filter: none;
