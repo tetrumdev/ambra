@@ -611,6 +611,8 @@ function SyncedLyrics({
     const paint = (now: number) => {
       frame = 0;
       if (document.hidden) return;
+      // Read before this frame's style writes: read after them, it forced a style pass over every letter.
+      const browsedScroll = followingRef.current ? 0 : container.scrollTop;
       const frameSeconds = lastFrame ? Math.max(0, (now - lastFrame) / 1000) : 1 / 60;
       const elapsed = Math.min(frameSeconds, 0.1);
       lastFrame = now;
@@ -846,7 +848,7 @@ function SyncedLyrics({
       }
       const snapRipple = reducedMotion || (discontinuity && !lineSeek) || snapScroll;
       if (snapRipple) rippleFocus = focus;
-      const visibleScroll = followingRef.current ? scroll.value : container.scrollTop;
+      const visibleScroll = followingRef.current ? scroll.value : browsedScroll;
       for (const block of layout) {
         const spring = block.ripple;
         if (snapRipple) {

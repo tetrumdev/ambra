@@ -104,11 +104,17 @@ export function useLyricsRest(track: Track | undefined, clock: PlaybackClock, en
       clearTimeout(timer);
       timer = setTimeout(() => setAwake(false), milliseconds);
     };
+    // Measured only when sizes change: reading it on every pointer move forced a style pass over
+    // every lyric letter, which made scrolling the lyrics stutter.
+    let barTop = Infinity;
+    const bar = document.getElementById("bottomInfoBar");
+    const measureBar = new ResizeObserver(() => { barTop = bar?.getBoundingClientRect().top ?? Infinity; });
+    measureBar.observe(document.documentElement);
+    if (bar) measureBar.observe(bar);
     const wake = (event: Event) => {
       // The pointer over the now playing bar is not looking at the stage; the lyrics keep resting.
       // By position: the stage paints over the bar's own box, so the event's target can be the stage.
-      const bar = document.getElementById("bottomInfoBar");
-      if (event instanceof MouseEvent && bar && event.clientY >= bar.getBoundingClientRect().top) return;
+      if (event instanceof MouseEvent && event.clientY >= barTop) return;
       lastActivity.current = performance.now();
       if (!outro) return;
       setAwake(true);
@@ -123,6 +129,7 @@ export function useLyricsRest(track: Track | undefined, clock: PlaybackClock, en
     for (const event of events) window.addEventListener(event, wake, { passive: true });
     return () => {
       clearTimeout(timer);
+      measureBar.disconnect();
       for (const event of events) window.removeEventListener(event, wake);
     };
   }, [enabled, outro]);
