@@ -119,7 +119,7 @@ export function SearchScreen() {
   const withSections = (index: number, song: React.ReactElement) => index !== belowAt || !below.length ? song
     : <View>{song}<View onLayout={event => { belowHeight.current = event.nativeEvent.layout.height; }}>{below}{results.length > LEADING_SONGS && <Text style={styles.songsHeading}>More songs</Text>}</View></View>;
   return <GestureDetector gesture={reorder.scroller}><View style={styles.screen} {...reorder.containerProps}>
-    <FrontPageScroll as={AnimatedFlatList} list={list} scrollEnabled={reorder.listProps.scrollEnabled} data={results} keyExtractor={track => track.globalId} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+    <FrontPageScroll as={AnimatedFlatList} list={list} scrollEnabled={reorder.listProps.scrollEnabled} data={results} keyExtractor={track => track.globalId} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets
       showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange}
       scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true, listener: reorder.listProps.onScroll })}
       contentContainerStyle={{ paddingTop: listTop, paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
