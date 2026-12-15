@@ -33,7 +33,10 @@ export function editActions(track: Track, push: (route: Route) => void, run: Run
   const offline = offlineActive();
   const streaming = isDownloadable(track.globalId);
   return [
-    ...(!offline && streaming && !inLibrary(track.globalId) ? [{ label: "Add to Library", short: "Library", icon: "add" as const, run: () => run(() => addToLibrary(track), "Added to library", false) }] : []),
+    // Shown either way, so the menu keeps the same shape wherever the song is held.
+    ...(!offline && streaming ? [inLibrary(track.globalId)
+      ? { label: "In Library", icon: "check" as const, disabled: true, run: () => undefined }
+      : { label: "Add to Library", short: "Library", icon: "add" as const, run: () => run(() => addToLibrary(track), "Added to library", false) }] : []),
     ...(!offline ? [{ label: "Add to Playlist", short: "Playlist", icon: "playlistAdd" as const, run: () => openPlaylistPicker([track]) }] : []),
     ...(!offline && streaming && track.albumId ? [{ label: "Go to Album", icon: "album" as const, run: () => push({ kind: "album", album: albumForTrack(track) }) }] : []),
     ...(!offline && streaming && track.artists?.[0]?.providerId ? [{ label: "Go to Artist", icon: "artist" as const, run: () => push({ kind: "artist", artist: artistForTrack(track) }) }] : []),

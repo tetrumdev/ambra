@@ -36,6 +36,8 @@ type Host = {
   };
   /** How long sound takes from the player to the ear: the listener's setting for this phone. */
   outputLatencyMs?(): number;
+  /** Sets that, as another device's audio settings do. */
+  setOutputLatencyMs?(ms: number): void;
   /** The system volume (0 to 1), as the phone's buttons set it; without one, the player's own is used. */
   systemVolume?(): number;
   setSystemVolume?(volume: number): void;
@@ -52,6 +54,16 @@ const START_LATENCY_MS = 60;
 const SYNC_CHECK_MS = 200;
 /** Seeks to rejoin the group are at least this far apart, so one can land before the next. */
 const REALIGN_COOLDOWN_MS = 1500;
+/**
+ * A rejoin that holds in step this long worked. One that doesn't (the phone stops or slips off
+ * again: a stall the network can't fill) doubles the wait before the next, up to 16 times: each
+ * rejoin stops, seeks and empties what was buffered, so rejoining every cooldown kept the phone
+ * stopping and starting (a ~1.5 s loop) instead of letting it catch up.
+ */
+const REJOIN_SETTLED_MS = 5000;
+const MAX_REJOIN_BACKOFF = 4;
+/** Timelines this close are one start, told twice (clock conversions on the way move it a little). */
+const SAME_START_MS = 20;
 /** How far ahead an exact rejoin is first planned, before it's learned. */
 const DEFAULT_PREPARE_MS = 300;
 /** Learned per seek: how long a seek takes to take effect. */
@@ -68,6 +80,12 @@ type Sync = {
   /** When the rate last changed. */
   rateAt: number;
   startTimer: ReturnType<typeof setTimeout> | null;
+  /** Counts starts, so one that was started again since doesn't act when it settles. */
+  starts: number;
+  /** Rejoins in a row that didn't hold. */
+  rejoins: number;
+  /** Since when it has played in step without a break; a rejoin holds once this lasts. */
+  inStepSince: number | null;
 };
 
 /**
@@ -129,7 +147,8 @@ export class PhonePlayback {
   /** Held for a group's start: load or seek in place, paused, and say when ready. */
   private hold(epoch: number) {
     this.clearSync();
-    this.sync = { epoch, anchor: null, ready: false, trim: new SyncTrim(), rate: 1, rateAt: 0, startTimer: null };
+    this.sync = { epoch, anchor: null, ready: false, trim: new SyncTrim(), rate: 1, rateAt: 0, startTimer: null, starts: 0, rejoins: 0, inStepSince: null };
+    this.realignedAt = -Infinity;
     // About to play with the group: shown as playing, not paused.
     this.intendedPlaying = true;
   }
@@ -138,6 +157,9 @@ export class PhonePlayback {
     if (this.sync?.epoch !== epoch || this.sync.anchor) return;
     const player = this.player;
     player?.pause();
+    // The pitch-keeping speed change set now, while paused: the first nudge in step with the group
+    // would otherwise set it while playing, which rebuilds the player's audio (a dropout).
+    player?.setPlaybackRate?.(1, "high");
     // Ready only once in place and prepared, so the group's start is a start and nothing more.
     if (player && this.host.exactStart) {
       await this.host.exactStart.prepare(player, player.currentTime).catch(() => {});
@@ -163,18 +185,27 @@ export class PhonePlayback {
     const position = Number(args.positionSeconds);
     const atServerMs = Number(args.atServerMs);
     if (!sync || sync.epoch !== epoch || !Number.isFinite(position) || !Number.isFinite(atServerMs)) return;
+    // A timeline for a song this phone already left (or hasn't reached) isn't this song's.
+    if (typeof args.source === "string" && !this.same(this.source, args.source)) return;
     const offset = (this.host.serverOffset?.() ?? null);
     const sent = Number(args.sentAtServerMs);
     // Before the clocks are compared, when the server sent it stands for now.
     const atMs = offset !== null ? atServerMs - offset : performance.now() + (Number.isFinite(sent) ? atServerMs - sent : 0);
     // Already playing with the group: the leading output's timeline moved (a song change), so
-    // only the timeline changes; the checks below bring the phone onto it.
-    if (sync.anchor && !sync.startTimer && this.player?.playing) {
+    // only the timeline changes; the checks below bring the phone onto it. The same for a start
+    // still under way that is told its own timeline again (the server passes on the leading
+    // output's): starting a second time would stop and restart the phone, cutting into the song.
+    const moved = sync.anchor ? Math.abs(atMs - position * 1000 - (sync.anchor.atMs - sync.anchor.position * 1000)) : Infinity;
+    if (sync.anchor && (sync.startTimer ? moved < SAME_START_MS : this.player?.playing)) {
       sync.anchor = { atMs, position };
-      sync.trim.reset();
+      // A start under way stays; otherwise the timeline moved (a song change).
+      if (sync.startTimer) sync.trim.reset(); else this.newTimeline(sync);
       this.host.changed();
       return;
     }
+    if (sync.startTimer) clearTimeout(sync.startTimer);
+    sync.startTimer = null;
+    const start = ++sync.starts;
     sync.anchor = { atMs, position };
     sync.ready = false;
     sync.trim.reset();
@@ -184,7 +215,7 @@ export class PhonePlayback {
     // play() goes out early by the time sound takes to start and to reach the ear.
     const wait = atMs - latency - START_LATENCY_MS - performance.now();
     const begin = () => {
-      if (this.sync !== sync || this.player !== player) return;
+      if (this.sync !== sync || this.player !== player || sync.starts !== start) return;
       sync.startTimer = null;
       this.intendedPlaying = true;
       this.ended = false;
@@ -199,7 +230,7 @@ export class PhonePlayback {
       const ahead = atMs - latency - performance.now();
       sync.startTimer = setTimeout(begin, Math.max(0, ahead) + 1000);
       void exact.startAt(player, position, hostTime(exact, atMs - latency), 1).then(started => {
-        if (this.sync !== sync || this.player !== player || !sync.startTimer) return;
+        if (this.sync !== sync || this.player !== player || sync.starts !== start || !sync.startTimer) return;
         clearTimeout(sync.startTimer);
         sync.startTimer = setTimeout(begin, Math.max(0, started.startsInMs) + 30);
       }).catch(() => {});
@@ -219,6 +250,11 @@ export class PhonePlayback {
   private async realign(player: PhonePlayer, sync: Sync) {
     if (!sync.anchor || this.realigning) return;
     this.realigning = true;
+    // Moved on since (another song, another start): what this rejoin learns no longer applies.
+    const start = sync.starts;
+    const current = () => this.sync === sync && this.player === player && sync.starts === start;
+    // Starts again at normal speed, which the trim then knows.
+    if (sync.rate !== 1) { sync.rate = 1; player.setPlaybackRate?.(1, "high"); }
     try {
       const latency = (this.host.outputLatencyMs?.() ?? 0);
       const exact = this.host.exactStart;
@@ -227,9 +263,11 @@ export class PhonePlayback {
         // that lands where the group is, instead of a seek that resumes a few hundred ms behind.
         const at = performance.now() + this.prepareMs;
         const started = await exact.startAt(player, Math.max(0, positionAt(sync.anchor, at + latency)), hostTime(exact, at), 1);
+        if (!current()) return;
         this.prepareMs = Math.min(800, Math.max(120, this.prepareMs * 0.7 + (started.prepareMs + 60) * 0.3));
         // Measured only once it plays again.
         await new Promise(resolve => setTimeout(resolve, Math.max(0, started.startsInMs) + 100));
+        if (!current()) return;
         this.progress = null;
         sync.trim.reset();
         return;
@@ -237,6 +275,7 @@ export class PhonePlayback {
       const target = positionAt(sync.anchor, performance.now() + this.seekLatencyMs + latency);
       const asked = performance.now();
       await player.seekTo(Math.max(0, target), 0, 0);
+      if (!current()) return;
       this.progress = null;
       // Learn how long seeks really take here, so the next one lands closer.
       const took = performance.now() - asked;
@@ -249,6 +288,24 @@ export class PhonePlayback {
     }
   }
 
+  /**
+   * The timeline moved on to another song: a start or rejoin still under way for the last one
+   * is dropped, and the new song isn't held back by rejoins that failed on the old one.
+   */
+  private newTimeline(sync: Sync) {
+    sync.trim.reset();
+    sync.starts++;
+    if (sync.startTimer) { clearTimeout(sync.startTimer); sync.startTimer = null; }
+    sync.rejoins = 0;
+    sync.inStepSince = null;
+    this.realignedAt = -Infinity;
+  }
+
+  /** Whether a rejoin may go ahead: a cooldown after the last, longer after each that didn't hold. */
+  private mayRejoin(sync: Sync, now: number) {
+    return now - this.realignedAt >= REALIGN_COOLDOWN_MS * 2 ** Math.min(sync.rejoins, MAX_REJOIN_BACKOFF);
+  }
+
   /** Compares what the phone plays with the group's timeline and corrects it. */
   private keepInStep() {
     const sync = this.sync;
@@ -257,8 +314,10 @@ export class PhonePlayback {
     // Stopped without being asked while the group plays: start again and rejoin it.
     if (!player.playing) {
       const now = performance.now();
-      if (this.intendedPlaying && !this.ended && this.native?.isLoaded && !this.native.isBuffering && now - this.realignedAt >= REALIGN_COOLDOWN_MS) {
+      sync.inStepSince = null;
+      if (this.intendedPlaying && !this.ended && this.native?.isLoaded && !this.native.isBuffering && this.mayRejoin(sync, now)) {
         this.realignedAt = now;
+        sync.rejoins++;
         if (!this.host.exactStart) player.play();
         void this.realign(player, sync);
       }
@@ -273,19 +332,23 @@ export class PhonePlayback {
     const advancing = !!last && now - last.at < SYNC_CHECK_MS * 3 && time - last.time > (now - last.at) / 1000 * 0.5;
     if (!advancing || !this.native?.isLoaded || this.native.isBuffering) {
       sync.trim.reset();
+      sync.inStepSince = null;
       return;
     }
     const latency = (this.host.outputLatencyMs?.() ?? 0);
     // What reaches the ear now is what the player played `latency` ago.
     const error = time - latency / 1000 - positionAt(sync.anchor, now);
     if (Math.abs(error) > REALIGN_ABOVE) {
+      sync.inStepSince = null;
       // A seek needs a moment to settle and show where it landed.
-      if (now - this.realignedAt < REALIGN_COOLDOWN_MS) return;
+      if (!this.mayRejoin(sync, now)) return;
       this.realignedAt = now;
-      if (sync.rate !== 1) { sync.rate = 1; player.setPlaybackRate?.(1, "high"); }
+      sync.rejoins++;
       void this.realign(player, sync);
       return;
     }
+    sync.inStepSince ??= now;
+    if (now - sync.inStepSince >= REJOIN_SETTLED_MS) sync.rejoins = 0;
     sync.trim.observe(error, now);
     const rate = sync.trim.rate();
     // Back to normal speed at once; otherwise only every so often, and only for a real change.
@@ -407,7 +470,7 @@ export class PhonePlayback {
     if (sync?.anchor) {
       // The timeline runs on unbroken; only the song under it changed.
       sync.anchor = carriedOver(sync.anchor, this.native?.duration || status.duration || 0);
-      sync.trim.reset();
+      this.newTimeline(sync);
     }
     this.queued = null;
     this.next = null;
@@ -488,7 +551,7 @@ export class PhonePlayback {
         const sync = this.sync;
         if (sync?.anchor) {
           sync.anchor = carriedOver(sync.anchor, player.duration || status.duration || status.currentTime);
-          sync.trim.reset();
+          this.newTimeline(sync);
           // Loading took the phone off the timeline: it rejoins as soon as the next song plays.
           void this.load(next, 0, true, true).then(() => { if (this.sync === sync && this.player) void this.realign(this.player, sync); }).catch(() => {});
           return;
@@ -573,6 +636,8 @@ export class PhonePlayback {
       const metadata = this.host.metadata();
       player.setActiveForLockScreen(true, metadata, { showSeekForward: false, showSeekBackward: false, showNextTrack: true, showPreviousTrack: true });
       this.metadataSignature = JSON.stringify(metadata);
+      // In a group: set while not yet playing, as when held for a start.
+      if (keepSync && sync) player.setPlaybackRate?.(1, "high");
       if (autoplay) player.play();
     } catch (reason) {
       if (!controller.signal.aborted) {
@@ -683,6 +748,13 @@ export class PhonePlayback {
         return null;
       case "native_audio_volume": return this.currentVolume();
       case "native_audio_settings": return { version: 1, selectedOutputId: PHONE_DEVICE_ID, presets: [], normalization: "off", normalizationTargetLufs: -18, outputs: [{ id: PHONE_DEVICE_ID, name: "Phone", enabled: true, volume: this.currentVolume(), exclusiveMode: false, resyncDelayMs: 0, latencyMs: (this.host.outputLatencyMs?.() ?? 0), presetId: null }] };
+      case "set_output_settings": {
+        // Only the delay is the phone's to change; it has no presets, modes or other outputs.
+        const change = (args.change ?? {}) as Record<string, unknown>;
+        if (typeof change.latencyMs !== "number" || !Number.isFinite(change.latencyMs) || !this.host.setOutputLatencyMs) throw new Error("This audio setting isn't available on the phone.");
+        this.host.setOutputLatencyMs(change.latencyMs);
+        return null;
+      }
       default: throw new Error("This audio setting isn't available on the phone.");
     }
   }

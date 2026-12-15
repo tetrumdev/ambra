@@ -600,6 +600,8 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     runOnJS: true,
     enabled: scrolls,
     manualActivation: true,
+    // One finger never recognizes, so a single-finger swipe isn't held waiting on activation (that blocked the sheet's drag).
+    minPointers: 2,
     cancelsJSResponder: false,
     onTouchesDown: event => {
       const point = event.changedTouches[0];

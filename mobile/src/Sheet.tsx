@@ -129,7 +129,7 @@ export function SheetFlatList<T>(props: ComponentProps<typeof FlatList<T>>) {
  * it can scroll back up (see useSheetScroll). Children get `close` so a choice can dismiss it in the
  * same motion.
  */
-export function Sheet({ label, onClose, grip, children, tall = false, behind, reserve = 0, recede = true, origin: from }: {
+export function Sheet({ label, onClose, grip, children, tall = false, behind, dock, reserve = 0, recede = true, origin: from }: {
   label: string;
   onClose: () => void;
   /** Header content beside the handle, also a place to drag the sheet from. */
@@ -139,6 +139,8 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
   tall?: boolean;
   /** Drawn over the dimmed app, under the sheet, moving with it (a held song lifted above its menu). */
   behind?: (motion: SheetMotion) => ReactNode;
+  /** Floats on its own just above the keyboard while it's up (a field being typed in); the sheet then stays put under the keyboard. */
+  dock?: (close: () => void) => ReactNode;
   /** Room kept clear above the sheet, for what `behind` floats there. */
   reserve?: number;
   /** Push the app back a step while open. Off where something floats in place over the app. */
@@ -286,9 +288,10 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
   // A text field on the sheet raises the keyboard: the sheet rides up on it, in step with it,
   // rather than staying under it (a new playlist's name field showed only the keyboard).
   const keyboard = useAnimatedKeyboard();
+  const rides = !dock;
   // Dragged away, the sheet travels from where the finger left it to fully hidden.
   const top = useDerivedValue(() => (height.get() + OVERDRAW) * (1 - shown.get()) + drag.get() * shown.get()
-    - Math.max(0, keyboard.height.get() - insets.bottom));
+    - (rides ? Math.max(0, keyboard.height.get() - insets.bottom) : 0));
   // Rising, falling or dragged, the sheet's edge gives with its motion and settles when it stops.
   const speed = useFluid(top);
   const sheetStyle = useAnimatedStyle(() => {
@@ -304,6 +307,7 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
       ],
     };
   });
+  const dockStyle = useAnimatedStyle(() => ({ opacity: keyboard.height.get() > 0 ? 1 : 0, transform: [{ translateY: -keyboard.height.get() }] }));
   const lag = useLag(top);
   const bodyStyle = useAnimatedStyle(() => ({ transform: [{ translateY: Math.max(-40, Math.min(40, lag.get() * TRAIL)) }] }));
   const materialStyle = useAnimatedStyle(() => {
@@ -339,6 +343,8 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, re
       </Animated.View>
       {behind?.(sheetMotion)}
       {sheet()}
+      {/* eslint-disable-next-line react-hooks/refs -- `close` only runs from events, as with `children` */}
+      {dock && <Animated.View style={[styles.dock, dockStyle]}>{dock(close)}</Animated.View>}
       {origin && <Animated.View pointerEvents="none" style={[styles.rim, { left: origin.x - RIM_SIZE / 2, top: origin.y - RIM_SIZE / 2 }, rimStyle]}>
           <Svg width={RIM_SIZE} height={RIM_SIZE}>
             <Defs>
@@ -390,6 +396,7 @@ const styles = StyleSheet.create({
     elevation: 24,
   },
   rim: { position: "absolute", width: RIM_SIZE, height: RIM_SIZE },
+  dock: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: space.lg, paddingVertical: space.sm, backgroundColor: glass.solid, borderTopWidth: StyleSheet.hairlineWidth, borderColor: fill.edge },
   material: { borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, overflow: "hidden" },
   // Sizes as the ScrollView alone would: grows into room it's given, shrinks under a capped sheet.
   scrollArea: { flexGrow: 1, flexShrink: 1 },

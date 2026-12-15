@@ -693,7 +693,11 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     "worklet";
     pull.set(withSpring(0, springs.release));
     const flicked = dragStart.get() > 0.99 && event.velocityY < -FLICK_FOR_QUEUE.velocity && pull.get() > FLICK_FOR_QUEUE.pulled;
-    if ((dragPulling.get() || flicked) && !event.canceled) { dragPulling.set(false); scheduleOnRN(pullQueue); return; }
+    if ((dragPulling.get() || flicked) && !event.canceled) {
+      // A flick opens it without ever arming, so it gets the arming's tap here: no queue opens unfelt.
+      if (!dragPulling.get()) scheduleOnRN(firm);
+      dragPulling.set(false); scheduleOnRN(pullQueue); return;
+    }
     const wasOpen = expandedUI.get();
     const projected = expansion.get() - event.velocityY / travel * 0.18;
     const moved = Math.abs(event.translationY) > threshold;

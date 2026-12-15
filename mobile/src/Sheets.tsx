@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Keyboard, StyleSheet, Text, View } from "react-native";
 import type { AlbumInfo, CatalogAlbum } from "../../desktop/src/api/server";
 import type { Track } from "../../desktop/src/types/music";
 import { trackRanges } from "../../desktop/src/utils/trackCredits";
@@ -157,24 +157,29 @@ function DownloadSheet({ request, onClose }: { request: DownloadRequest; onClose
 export function PlaylistPicker({ tracks, onClose }: { tracks: Track[]; onClose: () => void }) {
   const library = useLibrary();
   const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-  const add = (work: () => Promise<unknown>, playlist: string) => {
-    if (busy) return;
-    setBusy(true);
-    const done = () => { haptic.success(); showToast(`Added to ${playlist}`); onClose(); };
-    void work().then(done)
-      .catch(failure => { haptic.error(); showToast(reason(failure, "Couldn't save this playlist."), true); })
-      .finally(() => setBusy(false));
+  /** Naming a new playlist: its field leaves the sheet for just above the keyboard. */
+  const [naming, setNaming] = useState(false);
+  // Shown as done at once; the save follows, and only a failure says anything more.
+  const add = (close: () => void, work: () => Promise<unknown>, playlist: string) => {
+    Keyboard.dismiss();
+    haptic.success();
+    showToast(`Added to ${playlist}`);
+    close();
+    void work().catch(failure => { haptic.error(); showToast(reason(failure, "Couldn't save this playlist."), true); });
   };
   const single = tracks.length === 1 ? tracks[0] : null;
+  const create = (close: () => void) => { if (name.trim()) add(close, () => createPlaylist(name, tracks), name.trim()); };
   return (
-    <Sheet label="Add to Playlist" tall onClose={onClose} grip={<View style={styles.heading}><Text style={styles.title}>Add to Playlist</Text></View>}>
-      {() => <SheetScrollView scrollsToTop={false} style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps="handled">
-        <View style={styles.create}>
-          <Field value={name} onChangeText={setName} placeholder="New playlist" style={styles.input} accessibilityLabel="New AMBRA playlist name" />
-          <Button title="Create" variant="primary" disabled={!name.trim() || busy} onPress={() => add(() => createPlaylist(name, tracks), name.trim())} />
-        </View>
-        {busy && <Text accessibilityLiveRegion="polite" style={styles.detail}>Saving…</Text>}
+    <Sheet label="Add to Playlist" tall onClose={onClose} grip={<View style={styles.heading}><Text style={styles.title}>Add to Playlist</Text></View>}
+      dock={naming ? close => <View style={styles.create}>
+        <Field autoFocus value={name} onChangeText={setName} onBlur={() => setNaming(false)} onSubmitEditing={() => create(close)} returnKeyType="done" placeholder="New playlist" style={styles.input} accessibilityLabel="New AMBRA playlist name" />
+        <Button title="Create" variant="primary" disabled={!name.trim()} onPress={() => create(close)} />
+      </View> : undefined}>
+      {close => <SheetScrollView scrollsToTop={false} style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps="handled">
+        <Touchable accessibilityRole="button" highlight onPress={() => setNaming(true)} style={styles.option}>
+          <Icon name="add" size={16} />
+          <Text style={styles.label} numberOfLines={1}>New Playlist</Text>
+        </Touchable>
         <Text style={styles.section}>AMBRA</Text>
         {library.playlists.length === 0 && <Text style={styles.detail}>No playlists yet. Create one above.</Text>}
         {library.playlists.map(playlist => {
@@ -182,7 +187,7 @@ export function PlaylistPicker({ tracks, onClose }: { tracks: Track[]; onClose: 
           const added = tracks.length > 0 && tracks.every(track => ids.has(track.globalId));
           return <Touchable key={playlist.id} accessibilityRole="button"
             accessibilityLabel={added ? `${playlist.name}, already added` : playlist.name}
-            accessibilityState={{ disabled: added || busy }} highlight disabled={added || busy} onPress={() => add(() => addToPlaylist(playlist.id, tracks), playlist.name)} style={styles.option}>
+            accessibilityState={{ disabled: added }} highlight disabled={added} onPress={() => add(close, () => addToPlaylist(playlist.id, tracks), playlist.name)} style={styles.option}>
             <Text style={styles.label} numberOfLines={2}>{playlist.name}</Text>
             {added && <Icon name="check" size={14} />}
           </Touchable>;
@@ -192,7 +197,7 @@ export function PlaylistPicker({ tracks, onClose }: { tracks: Track[]; onClose: 
           if (!editable.length || single.provider !== service) return null;
           return <View key={service}>
             <Text style={styles.section}>{musicProviderName(service)}</Text>
-            {editable.map(playlist => <Touchable key={playlist.id} accessibilityRole="button" highlight disabled={busy} onPress={() => add(() => addToServicePlaylist(service, playlist.id, single), playlist.name)} style={styles.option}>
+            {editable.map(playlist => <Touchable key={playlist.id} accessibilityRole="button" highlight onPress={() => add(close, () => addToServicePlaylist(service, playlist.id, single), playlist.name)} style={styles.option}>
               <Text style={styles.label} numberOfLines={1}>{playlist.name}</Text>
             </Touchable>)}
           </View>;
