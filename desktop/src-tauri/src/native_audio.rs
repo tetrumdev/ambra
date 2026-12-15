@@ -702,10 +702,13 @@ struct UnheardHandoff {
     previous_end: f64,
 }
 
-fn publish_handoff(status: &Arc<Mutex<PlaybackStatus>>, event_app: Option<&AppHandle>, handoff: UnheardHandoff) {
+/// `anchor` is the group's timeline carried over to the song, published in the same update: a
+/// report pairing the new song with the old timeline, or the reverse, misleads outputs following this one.
+fn publish_handoff(status: &Arc<Mutex<PlaybackStatus>>, event_app: Option<&AppHandle>, handoff: UnheardHandoff, anchor: Option<Anchor>) {
     let UnheardHandoff { source, audio_quality, duration, .. } = handoff;
     update_status(status, |status| {
         status.current_source = Some(source.clone());
+        status.sync_anchor = anchor;
         status.current_time = 0.0;
         status.audio_quality = Some(audio_quality);
         status.duration = duration;
@@ -1422,9 +1425,11 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         let ready = self.output.is_some();
         let epoch = self.sync.as_ref().map(|sync| sync.epoch);
         let configured = self.audio_settings.selected().resync_delay_ms;
-        // The group's start also leaves room for another app playing this one's sound late.
-        let rerouted = reroute::delay().as_millis().min(u128::from(u32::MAX)) as u32;
-        let resync = if self.fresh_output { configured } else { 0 } + rerouted;
+        // The group's start also leaves room for the way to the ear (the device, the speaker delay
+        // set for it, another app playing this one's sound late): the first sample goes out that
+        // much before the start, and without the room the start of the song was dropped as late.
+        let hearing = self.hearing_latency().as_millis().min(u128::from(u32::MAX)) as u32;
+        let resync = if self.fresh_output { configured } else { 0 }.saturating_add(hearing);
         update_status(&self.status, |status| {
             status.is_playing = false;
             status.buffering = true;
@@ -1819,7 +1824,8 @@ impl<O: AudioOutput> PlaybackEngine<O> {
     fn seek(&mut self, position_seconds: f64) -> Result<(), String> {
         // A seek moves within the song now loaded, so a handoff still being heard is done.
         if let Some(handoff) = self.unheard_handoff.take() {
-            publish_handoff(&self.status, self.event_app.as_ref().filter(|_| self.persist), handoff);
+            publish_handoff(&self.status, self.event_app.as_ref().filter(|_| self.persist), handoff, self.sync.as_ref().and_then(|sync| sync.anchor));
+            self.publish_sync();
         }
         // Held for a synced start: the seek prepares to play from there.
         if self.sync.as_ref().is_some_and(|sync| sync.anchor.is_none()) && self.current_source.is_some() {
@@ -2182,7 +2188,8 @@ impl<O: AudioOutput> PlaybackEngine<O> {
                 _ => None,
             };
             if previous_time.is_none() && let Some(handoff) = self.unheard_handoff.take() {
-                publish_handoff(&self.status, self.event_app.as_ref().filter(|_| self.persist), handoff);
+                publish_handoff(&self.status, self.event_app.as_ref().filter(|_| self.persist), handoff, self.sync.as_ref().and_then(|sync| sync.anchor));
+                self.publish_sync();
             }
             // What's heard, not what left the queue: Bluetooth headphones play a few hundred
             // milliseconds later, and lyrics here and on other devices follow this position.
@@ -2344,12 +2351,16 @@ impl<O: AudioOutput> PlaybackEngine<O> {
                 status.is_playing = is_playing;
                 status.buffering = self.desired_playing && !is_playing;
             });
+            // The timeline carried over to it is published with it, once heard: paired with the
+            // song still playing, it would send outputs following this one to the wrong song.
             self.unheard_handoff = Some(UnheardHandoff { source, audio_quality, duration, previous_end });
-            self.publish_sync();
             return Ok(());
         }
+        let anchor = self.sync.as_ref().and_then(|sync| sync.anchor);
         update_status(&self.status, |status| {
             status.current_source = Some(source);
+            // With its song, in one update (`publish_handoff`).
+            status.sync_anchor = anchor;
             status.current_time = 0.0;
             status.audio_quality = Some(audio_quality);
             status.duration = duration;

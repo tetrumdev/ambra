@@ -14,6 +14,9 @@ public class AmbraSyncModule: Module {
   private static let bufferedAhead = 4.0
   /// Not waited for longer than this; a slow connection then starts with what it has.
   private static let bufferWaitLimit = 8.0
+  /// The latest start asked of each player (main queue only): an earlier one still preparing
+  /// gives way rather than start the player over it.
+  private var latestStart: [ObjectIdentifier: Int] = [:]
 
   public func definition() -> ModuleDefinition {
     Name("AmbraSync")
@@ -36,9 +39,18 @@ public class AmbraSyncModule: Module {
       let av = player.ref
       let clock = CMClockGetHostTimeClock()
       let asked = CMClockGetTime(clock)
+      let key = ObjectIdentifier(av)
+      let request = (self.latestStart[key] ?? 0) + 1
+      self.latestStart[key] = request
+      // The song it was asked for: a gapless move on to the next song while preparing ends it too.
+      let item = av.currentItem
       // Already past, the start goes that much further into the song too.
       let target = CMTime(seconds: atHostMs / 1000, preferredTimescale: Self.nanos)
       let start = {
+        guard self.latestStart[key] == request, av.currentItem === item else {
+          promise.reject("ERR_SUPERSEDED", "A newer start replaced this one.")
+          return
+        }
         // AVPlayer throws on a synchronized start without a song in it.
         guard av.currentItem?.status == .readyToPlay else {
           promise.reject("ERR_NOT_READY", "The song isn't ready to start in step.")

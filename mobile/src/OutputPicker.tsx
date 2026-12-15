@@ -2,10 +2,13 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import {
-  GENERAL_STAGE, MAIN_SESSION, command, createSession, currentSession, endpoints, offlineActive, playingOutputs, removeSession, renameSession, sessions, setSession, setStages,
+  GENERAL_STAGE, MAIN_SESSION, command, createSession, endpointRequest, currentSession, endpoints, offlineActive, playingOutputs, removeSession, renameSession, sessions, setSession, setStages,
   type Endpoint, type Output, type Session, type SessionView, type Stage,
 } from "./client";
+import { MAX_OUTPUT_LATENCY_MS } from "../../desktop/src/utils/audioLimits";
+import type { AudioSettings } from "../../desktop/src/utils/audioSettings";
 import { Icon } from "./Icons";
+import { showToast } from "./navigation";
 import { phoneEndpointInfo, phoneLatencyMs, setPhoneLatencyMs, subscribePhoneEndpoint, subscribePhoneLatency } from "./phoneEndpoint";
 import { PHONE_DEVICE_ID } from "./phonePlayback";
 import { hideSystemVolumeOverlay, setSystemVolume } from "../modules/ambra-activity/src";
@@ -198,7 +201,7 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
             </View>
             {((on && !row.offline) || (row.phone && setSystemVolume)) && <VolumeSlider value={level} label={`${row.output.deviceName} volume`} onChange={value => setVolume(row.output, value)} />}
             {row.phone && setSystemVolume && <SystemVolumeOverlayHidden />}
-            {on && row.phone && playing.length > 1 && <PhoneDelay />}
+            {on && !row.offline && playing.length > 1 && (row.phone ? <PhoneDelay /> : <OutputDelay output={row.output} />)}
           </View>;
         })}
         {loading && !rows.length && <ActivityIndicator color={colors.muted} style={styles.loading} />}
@@ -209,20 +212,45 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
 }
 
 /**
- * How late this phone's sound reaches the ear beyond what it can tell (Bluetooth, AirPlay):
- * raise it until the phone lines up with the other outputs.
+ * How late an output's sound reaches the ear beyond what it can tell (Bluetooth, AirPlay):
+ * raise it until the output lines up with the others.
  */
-function PhoneDelay() {
-  const delay = useSyncExternalStore(subscribePhoneLatency, phoneLatencyMs);
-  const step = (by: number) => { haptic.tick(); setPhoneLatencyMs(delay + by); };
+function Delay({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  const step = (by: number) => { haptic.tick(); onChange(value + by); };
   return <View style={styles.delay}>
     <View style={styles.delayText}>
       <Text style={styles.delayLabel}>Speaker delay</Text>
     </View>
     <Touchable accessibilityRole="button" accessibilityLabel="Less delay" haptic={null} scale={0.85} onPress={() => step(-10)} onLongPress={() => step(-50)} style={styles.delayButton}><Text style={styles.delaySign}>−</Text></Touchable>
-    <Text accessibilityLiveRegion="polite" style={styles.delayValue}>{delay} ms</Text>
+    <Text accessibilityLiveRegion="polite" style={styles.delayValue}>{value} ms</Text>
     <Touchable accessibilityRole="button" accessibilityLabel="More delay" haptic={null} scale={0.85} onPress={() => step(10)} onLongPress={() => step(50)} style={styles.delayButton}><Text style={styles.delaySign}>+</Text></Touchable>
   </View>;
+}
+
+function PhoneDelay() {
+  return <Delay value={useSyncExternalStore(subscribePhoneLatency, phoneLatencyMs)} onChange={setPhoneLatencyMs} />;
+}
+
+/** Another device's output: its sync latency, kept on that device as its own settings set it. */
+function OutputDelay({ output }: { output: Output }) {
+  const [delay, setDelay] = useState<number | null>(null);
+  const call = <T,>(name: string, args: Record<string, unknown> = {}) =>
+    endpointRequest<T>(output.endpointId, "command", { method: "POST", body: JSON.stringify({ command: name, args }) });
+  useEffect(() => {
+    let live = true;
+    void call<AudioSettings>("native_audio_settings")
+      .then(settings => { if (live) setDelay(settings.outputs.find(item => item.id === output.deviceId)?.latencyMs ?? 0); })
+      .catch(() => {});
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `call` is rebuilt each render from the same output
+  }, [output.endpointId, output.deviceId]);
+  if (delay === null) return null;
+  return <Delay value={delay} onChange={next => {
+    const value = Math.round(Math.min(MAX_OUTPUT_LATENCY_MS, Math.max(0, next)));
+    setDelay(value);
+    void call("set_output_settings", { outputId: output.deviceId, change: { latencyMs: value } })
+      .catch(failure => { haptic.error(); showToast(message(failure, `${output.deviceName} didn't take that delay.`), true); });
+  }} />;
 }
 
 /** A section's title, with New and Edit for the one selected. */
