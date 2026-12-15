@@ -46,16 +46,23 @@ export const openAlbumCredits = (album: CatalogAlbum, info: AlbumInfo) => setPic
   credits: info.credits.map(group => ({ role: group.role, names: group.contributors.map(contributor => contributor.tracks.length
     ? `${contributor.name} (${contributor.tracks.length === 1 ? "Track" : "Tracks"} ${trackRanges(contributor.tracks)})` : contributor.name) })),
 }) });
+type PromptRequest = Omit<Parameters<typeof PromptSheet>[0], "onClose">;
+let prompt: (PromptRequest & { id: number }) | null = null;
+const setPrompt = (next: PromptRequest | null) => { prompt = next && { ...next, id: Date.now() }; for (const listener of downloadListeners) listener(); };
+/** A rename, new-playlist or delete prompt, over the player and tab bar like the other sheets. */
+export const openPrompt = (request: PromptRequest) => setPrompt(request);
 const subscribeSheets = (listener: () => void) => { downloadListeners.add(listener); return () => { downloadListeners.delete(listener); }; };
 
-/** Sheets any menu can open: Download (`desktop/src/components/DownloadDialog.tsx`), Add to Playlist, Credits. */
+/** Sheets any menu can open: Download (`desktop/src/components/DownloadDialog.tsx`), Add to Playlist, Credits, prompts. */
 export function SheetHosts() {
   const request = useSyncExternalStore(subscribeSheets, () => downloadRequest);
   const open = useSyncExternalStore(subscribeSheets, () => picker);
+  const asked = useSyncExternalStore(subscribeSheets, () => prompt);
   return <>
     {request && <DownloadSheet key={request.title + request.tracks.length} request={request} onClose={() => setDownloadRequest(null)} />}
     {open?.kind === "playlist" && <PlaylistPicker key={open.id} tracks={open.tracks} onClose={() => { if (picker === open) setPicker(null); }} />}
     {open?.kind === "credits" && <CreditsSheet key={open.id} request={open} onClose={() => setPicker(null)} />}
+    {asked && <PromptSheet key={asked.id} {...asked} onClose={() => { if (prompt === asked) setPrompt(null); }} />}
   </>;
 }
 

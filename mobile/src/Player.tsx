@@ -13,7 +13,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { AppState, BackHandler, Platform, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from "react-native";
+import { AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from "react-native";
 import { BlurTargetView, BlurView } from "expo-blur";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
@@ -29,6 +29,7 @@ import Animated, {
   withSpring,
   withTiming,
   Easing,
+  useAnimatedKeyboard,
   type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -533,6 +534,8 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   // made every one of them set itself up again on each of the player's renders.
   const layout = useMemo(() => playerLayout(width, height, insets.top, insets.bottom), [width, height, insets.top, insets.bottom]);
   const [expanded, setExpanded] = useState(startExpanded);
+  // The open player has no field to type in; the keyboard Search raised would cover its controls.
+  useEffect(() => { if (expanded) Keyboard.dismiss(); }, [expanded]);
   /**
    * Open and come to rest. Heavy or abrupt changes (the swirl's animation, unmounting the mini
    * player's glass) wait for this rather than `expanded`, which flips as the motion starts.
@@ -1344,6 +1347,12 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     ? (view && !hasOutput ? "Choose an output below" : " ")
     : outputName ?? "Choose an output"));
   const dockHeight = layout.miniBottom + MINI_HEIGHT + 8;
+  // Typing (Search, a filter), the tab bar and slim player ride just above the keyboard, sitting 8 over it
+  // instead of their usual corner margin; opening the player brings it back down to fill the screen.
+  const keyboard = useAnimatedKeyboard();
+  const keyboardLiftStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -Math.max(0, keyboard.height.get() - layout.navigationMargin + 8) * (1 - frame.get().expansion) }],
+  }));
   const miniBlur = <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={55} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" />;
   const coverMenu = (anchor?: { x: number; y: number }) => {
     if (!track) return;
@@ -1387,6 +1396,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
           </BlurTargetView>
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, shadeStyle]} />
         </Animated.View>
+        <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, keyboardLiftStyle]}>
         {/* Outside the app as it steps back, so it doesn't shrink into a box with it. */}
         <Animated.View pointerEvents={expanded ? "none" : "box-none"} style={[styles.dock, { height: dockHeight }, dockStyle]}>
           <DockMask pointerEvents="none" style={StyleSheet.absoluteFill} maskElement={
@@ -1504,6 +1514,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
               </Animated.View>
             </GestureDetector>
           </Animated.View>
+        </Animated.View>
         </Animated.View>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.recedeDim, recedeDimStyle]} />
       </Animated.View>
