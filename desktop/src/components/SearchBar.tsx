@@ -4,6 +4,12 @@ import { isUnmodifiedKey } from "../utils/keyboard";
 import type { SearchProvider, StreamingProvider } from "../api/server";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Dropdown } from "../design-system/Dropdown";
+import { moveMenuFocus } from "../design-system/menuNavigation";
+import { useLens } from "../hooks/useLens";
+import { motion } from "../utils/motion";
+import { reducedMotion } from "../utils/reducedMotion";
+import { lowGraphics } from "../utils/graphicsTier";
+import { forgetSearch, rememberSearch, useSearchHistory } from "../utils/searchHistory";
 
 const providerNames: Record<SearchProvider, string> = {
   all: "All services",
@@ -59,6 +65,8 @@ type SearchBarProps = {
   summoned?: boolean;
   /** Focus left the bar for somewhere else on the page. */
   onLeave?: () => void;
+  /** Over the open player, where the screen spans the window; the bar glides when this changes. */
+  overPlayer?: boolean;
 };
 
 export function SearchBar({
@@ -72,12 +80,45 @@ export function SearchBar({
   away,
   summoned = false,
   onLeave,
+  overPlayer = false,
 }: SearchBarProps) {
   const [searchExpanded, setSearchExpanded] = useState(Boolean(query));
   const input = useRef<HTMLInputElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const edge = useRef<SVGSVGElement>(null);
+  // Where the bar stood before the player opened or closed, read before the screen resizes under it.
+  const placedFor = useRef(overPlayer);
+  const glideFrom = useRef<number | null>(null);
+  if (placedFor.current !== overPlayer) {
+    placedFor.current = overPlayer;
+    const box = bar.current;
+    glideFrom.current = box && !box.hasAttribute("data-away") ? box.getBoundingClientRect().left : null;
+  }
+  useLayoutEffect(() => {
+    const from = glideFrom.current;
+    glideFrom.current = null;
+    const box = bar.current;
+    if (from === null || !box || reducedMotion() || lowGraphics()) return;
+    // After the whole commit, before paint: the playback sidebar mounts later in the tree and sets its width then.
+    queueMicrotask(() => {
+      if (box.hasAttribute("data-away")) return;
+      const distance = from - box.getBoundingClientRect().left;
+      if (Math.abs(distance) < 1) return;
+      // The screen clips its overflow, and the glide starts over the sidebar beside it.
+      const screen = box.parentElement;
+      screen?.style.setProperty("overflow", "visible");
+      const path = { translate: [`${distance}px 0`, "0 0"] };
+      const glide = box.animate(path, motion.smooth);
+      // The sidebar that pushed the bar over slides in with it, edge to edge.
+      if (!overPlayer) for (const follower of document.querySelectorAll("#playbackSidebar, .appScrollbar"))
+        follower.animate(path, motion.smooth);
+      glide.finished.catch(() => {}).finally(() => {
+        if (!box.getAnimations().some(animation => animation !== glide && animation.playState === "running"))
+          screen?.style.removeProperty("overflow");
+      });
+    });
+  }, [overPlayer]);
   // Redrawn whenever the bar or the service column changes size, every frame while either moves.
   useLayoutEffect(() => {
     const box = bar.current;
@@ -103,6 +144,16 @@ export function SearchBar({
     return () => resized.disconnect();
   }, []);
   const pendingFocus = useRef<SearchFocusRequest["caret"] | null>(null);
+
+  // Keep history open when keyboard focus moves from the field into the list.
+  const history = useSearchHistory();
+  const [historyFocus, setHistoryFocus] = useState(false);
+  const { group: historyList, lens } = useLens<HTMLDivElement>(".searchHistoryRow:focus-within", ".searchHistoryRow");
+  const historyOpen = searchExpanded && historyFocus && !query && history.length > 0 && away === undefined;
+  const pickSearch = (entry: string) => {
+    input.current?.focus();
+    onQueryChange(entry);
+  };
 
   useEffect(() => {
     if (query) setSearchExpanded(true);
@@ -141,9 +192,13 @@ export function SearchBar({
       data-away={away}
       data-summoned={summoned || undefined}
       inert={away !== undefined}
+      onFocus={(event) => setHistoryFocus(event.target === input.current || Boolean(historyList.current?.contains(event.target)))}
       onBlur={(event) => {
         const nextTarget = event.relatedTarget;
         if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return;
+        setHistoryFocus(false);
+        // Leaving the bar for the page keeps the search; the window losing focus doesn't.
+        if (document.hasFocus()) rememberSearch(query);
         if (!query) setSearchExpanded(false);
         onLeave?.();
       }}
@@ -171,7 +226,10 @@ export function SearchBar({
               onChange={(event) => onQueryChange(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return;
-                if (isUnmodifiedKey(event, "Enter")) {
+                if (isUnmodifiedKey(event, "ArrowDown") && historyOpen) {
+                  event.preventDefault();
+                  historyList.current?.querySelector<HTMLButtonElement>(".searchHistoryQuery")?.focus();
+                } else if (isUnmodifiedKey(event, "Enter")) {
                   event.preventDefault();
                   onConfirm();
                   event.currentTarget.blur();
@@ -216,6 +274,41 @@ export function SearchBar({
       <Dropdown label="Search service" className="searchProviderControl" iconOnly value={provider} disabled={away !== undefined}
         options={options.map(value => ({ value, label: providerNames[value], icon: providerIcons[value] }))}
         onChange={onProviderChange} />
+      <div className="searchHistory" data-open={historyOpen || undefined} inert={!historyOpen}
+        // Keeps focus in the field, so a click picks or removes a search and typing carries on.
+        onPointerDown={(event) => event.preventDefault()}
+        onKeyDown={(event) => {
+          const first = historyList.current?.querySelector(".searchHistoryQuery");
+          if (isUnmodifiedKey(event, "Escape") || (isUnmodifiedKey(event, "ArrowUp") && event.target === first)) {
+            event.preventDefault();
+            event.stopPropagation();
+            input.current?.focus();
+          } else moveMenuFocus(event, ".searchHistoryQuery");
+        }}>
+        <div ref={historyList} className="searchHistoryList uiLensGroup" role="list" aria-label="Recent searches">
+          <span ref={lens} className="uiLens" aria-hidden="true" />
+          {history.map((entry, index) => (
+            <div key={index} className="searchHistoryRow" role="listitem">
+              <IconButton className="searchHistoryForget" icon="/x.svg" label={`Remove ${entry} from recent searches`}
+                tabIndex={-1} onClick={() => forgetSearch(entry)} />
+              <button className="searchHistoryQuery" type="button" tabIndex={-1} onClick={() => pickSearch(entry)}
+                onKeyDown={(event) => {
+                  if (!isUnmodifiedKey(event, "Delete") && !isUnmodifiedKey(event, "Backspace")) return;
+                  event.preventDefault();
+                  // Rows are keyed by place, so focus stays on this one as the next search moves into it;
+                  // the last row goes, so focus steps back first.
+                  if (index === history.length - 1) {
+                    const rows = historyList.current?.querySelectorAll<HTMLButtonElement>(".searchHistoryQuery");
+                    (rows?.[index - 1] ?? input.current)?.focus();
+                  }
+                  forgetSearch(entry);
+                }}>
+                {entry}
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

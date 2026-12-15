@@ -101,13 +101,6 @@ export function PlaybackSidebar({
 const MIN_SIDEBAR_WIDTH = 320;
 const MAX_SIDEBAR_WIDTH = 520;
 
-/** The width SidebarResize gives the sidebar, as CSS, for layouts that keep its place while it's unmounted. */
-export function playbackSidebarWidthCss(preferredWidth: number | null) {
-  const min = `min(${MIN_SIDEBAR_WIDTH}px, 100vw)`;
-  const preferred = preferredWidth === null ? "min(380px, 28vw)" : `${preferredWidth}px`;
-  return `clamp(${min}, ${preferred}, max(${min}, min(${MAX_SIDEBAR_WIDTH}px, 100vw - 500px)))`;
-}
-
 const ROW_HEIGHT = 64;
 const VIRTUALIZE_AFTER_ROWS = 120;
 

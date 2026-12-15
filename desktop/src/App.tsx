@@ -19,7 +19,7 @@ import { LibraryView } from "./components/LibraryView";
 import { HomeView, type RecommendationSource } from "./components/HomeView";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarResize } from "./components/SidebarResize";
-import { PlaybackSidebar, playbackSidebarWidthCss } from "./components/PlaybackSidebar";
+import { PlaybackSidebar } from "./components/PlaybackSidebar";
 import { BigscreenQueue } from "./components/Queue";
 import { AppScrollbar } from "./components/AppScrollbar";
 import { ScrollbarOverlay } from "./components/ScrollbarOverlay";
@@ -57,7 +57,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type CSSProperties,
 } from "react";
 import {
   getServerConnection,
@@ -519,7 +518,6 @@ function App({
     serverTab,
     setServerTab,
     sidebarView,
-    librarySidebarOpen,
     setPlaybackSidebarView,
     closePlaybackSidebar,
     sidebarWidth,
@@ -1150,10 +1148,6 @@ function App({
               }
               data-hidden={isPlayerView || undefined}
               inert={isPlayerView && searchSummon !== "on"}
-              // The sidebar is unmounted behind the player; keep its width so summoned search stays put.
-              style={isPlayerView && librarySidebarOpen
-                ? ({ "--playback-sidebar-width": playbackSidebarWidthCss(sidebarWidth) } as CSSProperties)
-                : undefined}
             >
               {/* On every screen; where a screen has no search of its own it waits hidden until summoned. */}
               {!localOnly && (
@@ -1178,6 +1172,7 @@ function App({
                         : "page"
                   }
                   summoned={!hasSearchPage && searchSummon === "on"}
+                  overPlayer={isPlayerView}
                   onLeave={dismissSearch}
                 />
               )}
