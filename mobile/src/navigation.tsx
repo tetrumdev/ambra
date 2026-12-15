@@ -4,7 +4,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { Animated as RNAnimated, BackHandler, Platform, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, { FadeIn, FadeOut, useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
+import Animated, { FadeOut,ZoomIn, ZoomInDown,useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import type { CatalogAlbum, CatalogArtist, RecommendationMix } from "../../desktop/src/api/server";
@@ -530,8 +530,10 @@ export function ToastHost({ bottom }: { bottom: number }) {
   const current = useSyncExternalStore(listener => { toastListeners.add(listener); return () => { toastListeners.delete(listener); }; }, () => toast);
   if (!current) return null;
   return (
-    <Animated.View key={current.id} entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} pointerEvents="none" style={[styles.toast, { bottom }]}>
+    // Springs up from the mini player with a check popping in, so a tap that missed is noticed by its absence.
+    <Animated.View key={current.id} entering={ZoomInDown.springify().damping(springs.bouncy.damping).stiffness(springs.bouncy.stiffness).mass(springs.bouncy.mass)} exiting={FadeOut.duration(160)} pointerEvents="none" style={[styles.toast, { bottom }]}>
       {Platform.OS === "ios" && <BlurView tint="dark" intensity={40} style={StyleSheet.absoluteFill} />}
+      {!current.error && <Animated.View entering={ZoomIn.delay(120).springify().damping(14).stiffness(320)}><Icon name="check" size={14} /></Animated.View>}
       <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.toastText, current.error && { color: colors.error }]}>{current.text}</Text>
     </Animated.View>
   );
@@ -598,6 +600,6 @@ const styles = StyleSheet.create({
   compactFill: { position: "absolute", left: 0, right: 0, top: 0 },
   maskFill: { position: "absolute", left: 0, right: 0, top: 0, backgroundColor: "#000" },
   compactTitle: { position: "absolute", left: 60, right: 60, textAlign: "center", color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, lineHeight: 22, fontWeight: "600" },
-  toast: { position: "absolute", alignSelf: "center", backgroundColor: glass.panel, borderColor: glass.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 10, maxWidth: "90%", overflow: "hidden" },
-  toastText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", textAlign: "center" },
+  toast: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: glass.panel, borderColor: glass.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 10, maxWidth: "90%", overflow: "hidden" },
+  toastText: { flexShrink: 1, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", textAlign: "center" },
 });
