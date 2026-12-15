@@ -130,7 +130,7 @@ impl Network {
         Arc::new(move |key| network.upgrade().is_some_and(|n| n.is_paired_key(key)))
     }
 
-    /// HyperDHT answers paired devices, plus new ones while the owner is pairing.
+    /// HyperDHT and Tailcat answer paired devices, plus new ones while the owner is pairing.
     pub fn admit_remote(self: &Arc<Self>) -> ambra_net::gate::Admit {
         let network = Arc::downgrade(self);
         Arc::new(move |key| {

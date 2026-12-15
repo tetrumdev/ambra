@@ -257,7 +257,7 @@ pub async fn run(
                             network.identity.clone(),
                             crate::storage::data_path("tailcat-identity.json"),
                             app.clone(),
-                            network.admit_public(),
+                            network.admit_remote(),
                             network.tailcat_state.clone(),
                             tailcat_desired.1.clone(),
                             stop.clone(),
