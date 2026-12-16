@@ -19,6 +19,9 @@ type DropdownProps<Value extends string> = {
   iconOnly?: boolean;
 };
 
+// Allow brief excursions across the menu edge before returning to the selected row.
+const HIGHLIGHT_RETURN_DELAY_MS = 180;
+
 function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement) {
   const gap = 6;
   const edge = 12;
@@ -117,7 +120,7 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
   }, [expanded]);
 
   // The highlight rests on the chosen option and glides to whichever one the pointer or focus is on.
-  const { lens } = useLens('[aria-checked="true"]', ".uiMenuOption", menu);
+  const { lens } = useLens('[aria-checked="true"]', ".uiMenuOption", menu, HIGHLIGHT_RETURN_DELAY_MS);
   // An icon-only trigger already shows the chosen option, so its menu offers only the others.
   const items = options.filter(option => !iconOnly || option.value !== value).map(option => (
     <button key={option.value} type="button" className="uiMenuOption" role="menuitemradio"

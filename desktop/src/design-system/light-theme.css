@@ -100,8 +100,7 @@
             background: var(--error-surface);
         }
 
-        .dspWarning,
-        .serverNotice {
+        .dspWarning {
             border-color: #b08343;
             background: #faf0df;
             color: #775016;
@@ -140,8 +139,7 @@
             background: var(--surface-selected);
         }
 
-        .settingsSaveBar,
-        .serverOffer {
+        .settingsSaveBar {
             background: var(--glass-menu);
         }
     }

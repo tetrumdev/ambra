@@ -34,6 +34,8 @@ const ROW_INSET = 12 + 10;
 const ROW_ART = 48;
 const ROW_ART_AT = 8;
 const ROW_ART_RADIUS = 6;
+/** Where a row's words start: past its thumbnail and the gap after it (TrackRow's `space.md`). */
+const ROW_TEXT_AT = ROW_ART_AT + ROW_ART + space.md;
 /** A lifted item is frosted glass over the dimmed app on iOS (the sheet's material, more see-through); Android keeps it solid. */
 const FROSTED = Platform.OS === "ios";
 const LIFT_FILL = FROSTED ? 0.55 : 1;
@@ -214,6 +216,9 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
     else if (before !== null && now < before) held.set(withTiming(0, { duration: 160 }));
   });
   const lift = useDerivedValue(() => Math.max(rise.get(), held.get()));
+  /** A held card opens its menu as it starts popping up: its copy finishes the pop, on the same spring, rather than starting full size. */
+  const pickup = useSharedValue(art && frame.raised ? 0 : 1);
+  useEffect(() => { if (pickup.get() < 1) pickup.set(withSpring(1, springs.lift)); }, [pickup]);
   /**
    * The last stretch of the sheet's travel sets the row down in its slot; the rest carries it
    * there. Going down it's the rise reversed: carried back still on its card, then set down, so
@@ -326,7 +331,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
         width: lerp(frame.width + 2 * STICKER_PAD, rowWidth),
         height: lerp(frame.height + 2 * STICKER_PAD, ROW_HEIGHT),
         borderRadius: lerp(artRadius + STICKER_PAD, radius.md),
-        transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * l) * (1 - SET_DOWN_SINK * (frame.sink?.get() ?? 0)) }, ...morphY(speed.get(), 0.35 * l), ...squash(give.get() * l)],
+        transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * l * pickup.get()) * (1 - SET_DOWN_SINK * (frame.sink?.get() ?? 0)) }, ...morphY(speed.get(), 0.35 * l), ...squash(give.get() * l)],
         shadowOpacity: 0.8 * l,
         elevation: Math.round(20 * l),
         backgroundColor: `rgba(18, 18, 18, ${Math.round(1000 * l * LIFT_FILL) / 1000})`,
@@ -342,7 +347,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
       width: frame.width - (art ? 0 : 20 * l),
       borderRadius: art ? 0 : radius.md * l,
       // Matches the carried row (reorder.tsx GROW and shadow), so either can take over from the other.
-      transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * l) * (1 - SET_DOWN_SINK * (frame.sink?.get() ?? 0)) * (ripple && (holding.get() > 0 || tail.get()) ? rippleScale(0, 0, ripple.clock.get()) : 1) }, ...morphY(speed.get(), 0.35 * l), ...squash(give.get() * l)],
+      transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * l * pickup.get()) * (1 - SET_DOWN_SINK * (frame.sink?.get() ?? 0)) * (ripple && (holding.get() > 0 || tail.get()) ? rippleScale(0, 0, ripple.clock.get()) : 1) }, ...morphY(speed.get(), 0.35 * l), ...squash(give.get() * l)],
       shadowOpacity: art ? 0 : 0.8 * l,
       elevation: art ? 0 : Math.round(20 * l),
       // The card's fill sets down with it, so the row it hands back to never pops out of a box.
@@ -376,13 +381,23 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
     const c = Math.min(1, Math.max(0, t));
     return c * c * (3 - 2 * c);
   };
-  // The caption hangs under the art wherever it is, and fades early; the row comes in once the box is nearly its own shape.
+  /**
+   * How far the row's words have come in (0 to 1), read off the shrinking art itself: they cross
+   * over from the caption as the art's edge clears the row's text, so there's always one label
+   * and never words crowding the art.
+   */
+  const words = useDerivedValue(() => {
+    const m = shape.get();
+    const edge = STICKER_PAD + (ROW_ART_AT - STICKER_PAD) * m + artHeight + (ROW_ART - artHeight) * m;
+    return smooth((ROW_TEXT_AT - edge + space.sm) / (space.sm + space.md));
+  });
+  // The caption hangs under the art wherever it is, handing over to the row's words.
   const captionCopy = useAnimatedStyle(() => {
     const m = shape.get();
     const at = STICKER_PAD + (ROW_ART_AT - STICKER_PAD) * m;
-    return { left: at, top: at + artHeight + (ROW_ART - artHeight) * m, opacity: 1 - smooth(m / 0.35) };
+    return { left: at, top: at + artHeight + (ROW_ART - artHeight) * m, opacity: 1 - words.get() };
   });
-  const rowCopy = useAnimatedStyle(() => ({ opacity: smooth((shape.get() - 0.6) / 0.35) }));
+  const rowCopy = useAnimatedStyle(() => ({ opacity: words.get() }));
   const wash = useAnimatedStyle(() => ({ opacity: up.get() }));
   // The frost comes and goes with the lift, so the item is plain again by the time it's back in its spot.
   const frost = useAnimatedStyle(() => ({ opacity: up.get() }));
@@ -565,7 +580,7 @@ function MenuTile({ action, wide, compact, onPress }: { action: MenuAction; wide
       style={[styles.tile, wide && styles.tileWide, compact && styles.tileCompact]}
     >
       <Icon name={action.icon} size={MENU_ICON} color={colors.text} optical />
-      <Text style={styles.tileLabel} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{action.short ?? action.label}</Text>
+      <Text style={styles.tileLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{action.short ?? action.label}</Text>
     </Touchable>
   );
 }
@@ -598,6 +613,8 @@ function MenuItem({ action, rule, compact, onPress }: { action: MenuAction; rule
 const MENU_ICON = 22;
 /** Room either side of an option's content. */
 const INSET = 18;
+/** Between an option's icon and its name, alike in tiles, rows and the Remove pill. */
+const ICON_GAP = space.md;
 /** Screens shorter than this (every iPhone but the tallest) get the slimmer menu. */
 const COMPACT_BELOW = 860;
 
@@ -620,7 +637,7 @@ const styles = StyleSheet.create({
   footer: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.sm },
   footerCard: { flex: 1 },
   removeAnchor: { flex: 1, alignSelf: "stretch", justifyContent: "center" },
-  pill: { flexDirection: "row", alignItems: "center", gap: 14, height: 56, paddingHorizontal: INSET, borderRadius: radius.lg + 2, borderCurve: "continuous", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
+  pill: { flexDirection: "row", alignItems: "center", gap: ICON_GAP, height: 56, paddingHorizontal: INSET, borderRadius: radius.lg + 2, borderCurve: "continuous", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
   pillCompact: { height: 48 },
   pillOpen: { backgroundColor: fill.faint },
   pillLabel: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "500" },
@@ -635,13 +652,14 @@ const styles = StyleSheet.create({
   heroLabel: { color: colors.base, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "600" },
   // Raised a tone above the sheet, with a hairline edge catching the light along the top: surfaces
   // that sit on the sheet rather than shapes printed on it.
-  tile: { flexBasis: "47%", flexGrow: 1, minHeight: 60, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: INSET, borderRadius: radius.lg + 2, borderCurve: "continuous", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
+  // Inset on the icon's side only: a name runs nearly to the edge, so "Add to Queue" stays on one line on a 375 pt phone.
+  tile: { flexBasis: "47%", flexGrow: 1, minHeight: 60, flexDirection: "row", alignItems: "center", gap: ICON_GAP, paddingLeft: INSET, paddingRight: space.xs, borderRadius: radius.lg + 2, borderCurve: "continuous", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
   tileWide: { flexBasis: "100%" },
   tileCompact: { minHeight: 50 },
   tileLabel: { flex: 1, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "500" },
   card: { borderRadius: radius.lg + 2, borderCurve: "continuous", overflow: "hidden", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
   // Icon and name sit where the tiles' do, so every block lines up down the sheet.
-  item: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 56, paddingHorizontal: INSET },
+  item: { flexDirection: "row", alignItems: "center", gap: ICON_GAP, minHeight: 56, paddingHorizontal: INSET },
   itemCompact: { minHeight: 48 },
   // Inset the same from both sides, so it sits centred in the card.
   rule: { position: "absolute", top: 0, left: INSET, right: INSET, height: StyleSheet.hairlineWidth, backgroundColor: fill.hairline },

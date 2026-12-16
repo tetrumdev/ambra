@@ -67,13 +67,15 @@ export function playerFrame(layout: PlayerLayout, expansion: number, pausedScale
   const artLeft = mix(10, mix(layout.coverLeft + inset, 30, l), lead);
   const artTop = mix(10, mix(layout.coverTop + inset, layout.coverTop, l), lead);
   const slotBottom = mix(10 + MINI_ART_SIZE, layout.coverTop + layout.coverSize, lead);
-  // Change text placement and typography only while invisible, instead of orbiting the artwork.
-  const textExpanded = p >= 0.35;
-  const textHeader = textExpanded && l >= 0.5;
-  const textLeft = textExpanded ? (textHeader ? 100 : 30) : 66;
-  const textTop = textExpanded ? (textHeader ? layout.coverTop + 7 : slotBottom + TITLE_GAP * p) : 14;
-  const modeOpacity = l < 0.5 ? 1 - smooth(l / 0.4) : smooth((l - 0.6) / 0.4);
-  const textOpacity = textExpanded ? smooth((p - 0.35) / 0.35) * modeOpacity : 1 - smooth(p / 0.33);
+  // Each placement has its own copy of the text, held at its own place, so their crossfades
+  // overlap and the card is never left with only the artwork: the small player's line rides the
+  // artwork's right edge out as the open player's title rises in under it.
+  // The two cross at about 0.84 each, so one is always readable.
+  const open = smooth((p - 0.12) / 0.2);
+  const header = smooth((l - 0.3) / 0.4);
+  const textLeft = [artLeft + artSize + 12, 30, 100];
+  const textTop = [artTop + 4, slotBottom + mix(8, TITLE_GAP, p), layout.coverTop + 7];
+  const textOpacity = [1 - smooth((p - 0.22) / 0.2), open * (1 - header), open * header];
   return {
     expansion: p,
     left: mix(8, 0, p),
@@ -87,9 +89,6 @@ export function playerFrame(layout: PlayerLayout, expansion: number, pausedScale
     artRadius: mix(6, mix(15, 8, l), lead),
     textLeft,
     textTop,
-    textExpanded,
-    textHeader,
     textOpacity,
-    textWidth: Math.max(1, width - textLeft - (textExpanded ? 30 : 96)),
   };
 }

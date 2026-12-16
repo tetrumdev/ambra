@@ -64,6 +64,13 @@
     --lens-radius: var(--radius-sm);
 }
 
+/* Match the popup over the page background even when lower rows overlap artwork. */
+.dropdownMenu.uiMenuPopup {
+    background: color-mix(in srgb, var(--glass-panel-steady) 78%, var(--surface-black));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+
 /* The lens behind the chosen or pointed-at option is its highlight (hooks/useLens.ts). */
 .dropdownMenu .uiMenuOption:is(:hover, :focus-visible):not(:disabled) {
     background: transparent;
