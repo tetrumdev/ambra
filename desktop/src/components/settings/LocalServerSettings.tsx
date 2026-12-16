@@ -3,11 +3,12 @@ import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { downloadLocalServer, localServerAction, localServerOverview, selectedServerAction, selectedServerConfig, type LocalServerConfig, type LocalServerOverview } from "../../api/localServer";
 import { getServerConnection } from "../../api/serverConnection";
+import { useClientConnection } from "../../hooks/ClientConnectionContext";
 import { flushServerState } from "../../utils/serverState";
 import { ServerDeviceSettings } from "./ServerDeviceSettings";
 import { ServerConfiguration, ServerNetworkDiagnostics } from "./ServerNetworkSettings";
 import { ServerActionDialog, type ServerConfirmation } from "./ServerActionDialog";
-import { JoinFlow } from "./ServerSettings";
+import { applyConnection } from "./ServerSettings";
 import { SettingRow } from "./SettingsControls";
 
 export function useLocalServer(active: boolean) {
@@ -53,12 +54,6 @@ const completed: Record<Lifecycle, string> = {
   download: "The server is installed and ready to start.", update: "Server update installed.",
 };
 
-function pairingAddress(listening: string) {
-  if (listening.startsWith("0.0.0.0:")) return listening.replace("0.0.0.0", "127.0.0.1");
-  if (listening.startsWith("[::]:")) return listening.replace("[::]", "[::1]");
-  return listening;
-}
-
 export function LocalServerSettings({ active, local, onConnected, connectionOnly = false }: {
   active: boolean;
   local: ReturnType<typeof useLocalServer>;
@@ -66,17 +61,28 @@ export function LocalServerSettings({ active, local, onConnected, connectionOnly
   connectionOnly?: boolean;
 }) {
   const { overview, refresh, updateConfig } = local;
+  const { setSharedPlayback } = useClientConnection();
   const config = overview?.config;
   const installation = overview?.installation;
   const running = Boolean(config?.listening);
-  const [busy, setBusy] = useState<Lifecycle | null>(null);
+  const [busy, setBusy] = useState<Lifecycle | "connect" | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<ServerConfirmation | null>(null);
-  const [joining, setJoining] = useState(false);
   if (!isTauri()) return null;
   const selected = getServerConnection()?.server?.id === config?.id && Boolean(config);
   const restartNeeded = running && config?.bind !== config?.listening;
+  const connect = async () => {
+    if (busy) return;
+    setBusy("connect");
+    setMessage("");
+    setError("");
+    try {
+      await applyConnection("connect_local_desktop", setSharedPlayback);
+      onConnected();
+    } catch (reason) { setError(String(reason)); }
+    finally { await refresh(); setBusy(null); }
+  };
   const lifecycle = async (action: Lifecycle) => {
     if (busy) return;
     setBusy(action);
@@ -120,16 +126,14 @@ export function LocalServerSettings({ active, local, onConnected, connectionOnly
         {local.error && <button type="button" className="uiButton" onClick={() => void refresh()}>Retry</button>}
       </div>
     </SettingRow>
-    {busy && <p className="settingsMuted" role="status">{working[busy]}</p>}
+    {busy && busy !== "connect" && <p className="settingsMuted" role="status">{working[busy]}</p>}
     {!busy && message && <p className="settingsMuted" role="status">{message}</p>}
     {!busy && !message && restartNeeded && <p className="settingsMuted">Restart to listen on {config?.bind}.</p>}
     {overview && !installation?.available && !installation?.installed && !running && <p className="settingsMuted">A server download is unavailable for this platform.</p>}
     {(error || local.error || overview?.configurationError) && <p className="settingsError" role="alert">{error || local.error || overview?.configurationError}</p>}
-    {running && !selected && config?.listening && <SettingRow label="Use this server for playback" hint="Pair this desktop with the server on this computer.">
-      <button type="button" className="uiButton" disabled={joining || busy !== null} onClick={() => setJoining(true)}>Connect this desktop</button>
+    {running && !selected && <SettingRow label="Use this server for playback">
+      <button type="button" className="uiButton" disabled={busy !== null} aria-busy={busy === "connect"} onClick={() => void connect()}>{busy === "connect" ? "Connecting…" : "Connect this desktop"}</button>
     </SettingRow>}
-    {active && joining && running && !selected && config?.listening && <JoinFlow server={{ name: config.name, address: pairingAddress(config.listening) }}
-      approveLocally onCancel={() => setJoining(false)} onConnected={() => { setJoining(false); onConnected(); }} />}
     {!connectionOnly && <>
       {config ? <ServerConfiguration key={`config-${config.id}`} config={config} disabled={busy !== null} onSaved={updateConfig}>
         {updateControl}

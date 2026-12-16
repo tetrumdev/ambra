@@ -24,7 +24,7 @@ mock.module("@tauri-apps/api/core", () => ({ ...tauriCore, isTauri: () => true, 
   if (command === "set_connection_method") { connectionMethod = args?.method ?? null; methodSelections.push(connectionMethod); }
   if (command === "network_connection_status") return { state: networkState, error: networkState === "Offline" ? "Server unavailable" : null };
   if (command === "poll_pairing") return pairingStatus;
-  if (command === "join_server") { paired = true; bridge = targetBridge; identity = targetIdentity; }
+  if (command === "join_server" || command === "connect_local_desktop") { paired = true; bridge = targetBridge; identity = targetIdentity; }
   if (command === "leave_server") { paired = false; bridge = "http://127.0.0.1:9"; }
   if (command === "saved_servers") return [];
   if (command === "discover_servers") return [{ id: "independent", name: "Independent server", address: "music.local", version: "1" }];
@@ -116,6 +116,45 @@ test("Server settings opens optional setup, discovers external servers and accep
   expect(localStorage.getItem("ambra.playlists.v1")).toBe("keep local playlists");
   await act(async () => root.unmount());
 });
+
+test("Connect this desktop selects the local server in one step and can retry a failure", async () => {
+  const { LocalServerSettings } = await import("../src/components/settings/LocalServerSettings");
+  const { connectToServer, getServerConnection } = await import("../src/api/serverConnection");
+  paired = false;
+  await connectToServer();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const onConnected = mock(() => {});
+  const local = {
+    overview: {
+      config: { id: "home", name: "Home", listening: "0.0.0.0:38147", bind: "0.0.0.0:38147", discovery: true, p2p: true, tailcat: true, pwnat: false, publicEndpoint: null, pairedClients: 0, path: "server.json" },
+      installation: { installed: true, available: true, path: "ambra" }, configurationError: null, windows: false,
+    },
+    error: "", refresh: async () => {}, updateConfig: () => {},
+  };
+  const connect = () => [...container.querySelectorAll("button")].find(button => button.textContent === "Connect this desktop")!;
+  const from = calls.length;
+  try {
+    await act(async () => root.render(<LocalServerSettings active local={local} onConnected={onConnected} connectionOnly />));
+    commandFailure = "connect_local_desktop";
+    await act(async () => connect().click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Connection failed safely");
+    expect(getServerConnection()?.server).toBeNull();
+    expect(connect().disabled).toBe(false);
+
+    commandFailure = null;
+    await act(async () => connect().click());
+    expect(onConnected).toHaveBeenCalledTimes(1);
+    expect(getServerConnection()?.server?.id).toBe("home");
+    expect(calls.slice(from).filter(command => command === "connect_local_desktop")).toHaveLength(2);
+    expect(calls.slice(from)).not.toContain("start_pairing");
+    expect(container.textContent).not.toContain("Approve this desktop");
+  } finally {
+    commandFailure = null;
+    await act(async () => root.unmount());
+  }
+});
+
 test("Server tab shows current transport separately from selection and keeps client connection actions", async () => {
   paired = true;
   const { connectToServer } = await import("../src/api/serverConnection"); await connectToServer();

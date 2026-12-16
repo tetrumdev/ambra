@@ -80,29 +80,40 @@ impl Identity {
                 file.sync_all()?;
                 Ok(identity)
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let metadata = fs::symlink_metadata(path)?;
-                if !metadata.is_file() {
-                    return Err("Identity must be a regular file".into());
-                }
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    if metadata.permissions().mode() & 0o077 != 0 {
-                        return Err("Identity permissions must be 0600".into());
-                    }
-                }
-                let mut seed = Zeroizing::new([0; 32]);
-                let mut file = fs::File::open(path)?;
-                file.read_exact(seed.as_mut())?;
-                if file.read(&mut [0])? != 0 {
-                    return Err(
-                        "Corrupt identity; restore its backup instead of rotating it".into(),
-                    );
-                }
-                Ok(Self { seed })
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Self::load(path),
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// Read an existing identity without creating or changing it.
+    pub fn load(path: &Path) -> Result<Self> {
+        if !fs::symlink_metadata(path)?.is_file() {
+            return Err("Identity must be a regular file".into());
+        }
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let mut file = options.open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err("Identity must be a regular file".into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o077 != 0 {
+                return Err("Identity permissions must be 0600".into());
+            }
+        }
+        let mut seed = Zeroizing::new([0; 32]);
+        file.read_exact(seed.as_mut())?;
+        if file.read(&mut [0])? != 0 {
+            return Err("Corrupt identity; restore its backup instead of rotating it".into());
+        }
+        Ok(Self { seed })
     }
 }

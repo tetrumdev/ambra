@@ -1,6 +1,67 @@
 use crate::{PublicKey, Result};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use std::{net::SocketAddr, time::Duration};
+
+pub const LOCAL_DESKTOP_PATH: &str = "/api/pair/local-desktop";
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalDesktopRequest {
+    pub client_id: String,
+    pub client_name: String,
+    pub client_key: PublicKey,
+    #[serde(default)]
+    pub existing_token: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalDesktopReply {
+    pub id: String,
+    pub name: String,
+    pub token: String,
+}
+
+/// Use the owner identity for this one exchange. Playback uses the desktop's own identity.
+pub async fn enroll_local_desktop(
+    address: SocketAddr,
+    owner: &crate::Identity,
+    request: &LocalDesktopRequest,
+) -> Result<LocalDesktopReply> {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode, header},
+    };
+
+    if !address.ip().to_canonical().is_loopback() {
+        return Err("Desktop enrollment requires a loopback address".into());
+    }
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let (io, pump) = crate::lan::connect(address, owner.public_key(), owner).await?;
+        let connection = crate::transport::HttpConnection::new(io, pump).await?;
+        let response = connection
+            .request(
+                Request::post(LOCAL_DESKTOP_PATH)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(serde_json::to_vec(request)?))?,
+            )
+            .await?;
+        match response.status() {
+            StatusCode::OK => Ok(serde_json::from_slice(
+                &to_bytes(Body::new(response.into_body()), 16 * 1024).await?,
+            )?),
+            StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND => {
+                Err("Update Ambra Server and restart it before connecting this desktop".into())
+            }
+            status => {
+                Err(format!("The local server could not connect this desktop ({status})").into())
+            }
+        }
+    })
+    .await
+    .map_err(|_| "The local server took too long to connect this desktop")?
+}
 
 /// Public bootstrap information, never an administrative or device credential.
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -8,12 +8,14 @@
 use std::{
     collections::HashMap,
     net::SocketAddr,
+    path::PathBuf,
     sync::{Arc, RwLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use ambra_net::pairing::{LOCAL_DESKTOP_PATH, LocalDesktopReply, LocalDesktopRequest};
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -45,6 +47,7 @@ struct PendingPairing {
 
 pub struct Network {
     pub config: RwLock<ServerConfig>,
+    config_path: PathBuf,
     pub identity: ambra_net::Identity,
     pub secure_listening: RwLock<Option<SocketAddr>>,
     pub dht_status: ambra_net::hyperdht::SharedStatus,
@@ -84,6 +87,7 @@ impl Network {
     pub fn with_identity(config: ServerConfig, identity: ambra_net::Identity) -> SharedNetwork {
         Arc::new(Self {
             config: RwLock::new(config),
+            config_path: ServerConfig::path(),
             identity,
             secure_listening: RwLock::new(None),
             dht_status: Arc::new(RwLock::new(Default::default())),
@@ -164,7 +168,7 @@ impl Network {
             .map_err(|_| "Server settings are unavailable")?;
         let mut next = config.clone();
         change(&mut next)?;
-        next.save()?;
+        next.save_to(&self.config_path)?;
         *config = next.clone();
         if let Ok(mut sessions) = self.authenticated_sessions.write() {
             sessions.retain(|id, (_, session)| {
@@ -192,13 +196,14 @@ fn error(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({ "error": message.into() }))).into_response()
 }
 
-/// Routes open to unpaired devices: what this server is, and asking to pair with it.
+/// Server discovery and enrollment routes, including enrollment before a device has a token.
 pub fn public_router<S: Clone + Send + Sync + 'static>(network: SharedNetwork) -> Router<S> {
     Router::new()
         .route("/api/server/info", get(info))
         .route("/api/network/session", get(authenticated_session))
         .route("/api/pair/request", post(request_pairing))
         .route("/api/pair/request/{request_id}", get(pairing_status))
+        .route(LOCAL_DESKTOP_PATH, post(enroll_local_desktop))
         .with_state(network)
 }
 
@@ -278,6 +283,59 @@ struct PairingRequest {
 
 fn valid_client_field(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control)
+}
+
+async fn enroll_local_desktop(
+    State(network): State<SharedNetwork>,
+    remote: Option<Extension<ambra_net::transport::RemotePeer>>,
+    Json(request): Json<LocalDesktopRequest>,
+) -> Response {
+    // The server's private key is readable by its OS account. Noise proves possession of
+    // that key, and the socket peer address independently limits enrollment to this machine.
+    if !remote.is_some_and(|Extension(peer)| {
+        peer.address.ip().to_canonical().is_loopback()
+            && peer.public_key == network.identity.public_key()
+    }) {
+        return error(
+            StatusCode::FORBIDDEN,
+            "Local desktop enrollment requires the server owner's identity",
+        );
+    }
+    if !valid_client_field(&request.client_id, 64) || !valid_client_field(&request.client_name, 64)
+    {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "A client ID and name of at most 64 characters are required",
+        );
+    }
+    let existing_token = request.existing_token.filter(|token| {
+        network.config.read().is_ok_and(|config| {
+            config.client_for_token(token).is_some_and(|client| {
+                client.public_key == Some(request.client_key) && client.id == request.client_id
+            })
+        })
+    });
+    let token = match existing_token.map_or_else(
+        || {
+            grant_device(
+                &network,
+                &request.client_id,
+                request.client_name.trim(),
+                Some(request.client_key),
+            )
+        },
+        Ok,
+    ) {
+        Ok(token) => token,
+        Err(response) => return response,
+    };
+    let info = server_info(&network);
+    Json(LocalDesktopReply {
+        id: info.id,
+        name: info.name,
+        token,
+    })
+    .into_response()
 }
 
 fn expire(pending: &mut HashMap<String, PendingPairing>) {
@@ -459,27 +517,41 @@ async fn approve(State(network): State<SharedNetwork>, Json(body): Json<CodeBody
 
 /// Lets the waiting device in: saves it as paired and hands its token to its next status check.
 fn grant(network: &SharedNetwork, pairing: &mut PendingPairing) -> Result<(), Response> {
-    let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random_bytes::<32>());
-    let client = PairedClient {
-        id: pairing.client_id.clone(),
-        name: pairing.client_name.clone(),
-        token_sha256: token_hash(&token),
-        paired_at_ms: now_ms(),
-        public_key: pairing.client_key,
-    };
-    let saved = network.update(|config| {
-        // Pairing again replaces the device's old token.
-        config
-            .paired_clients
-            .retain(|existing| existing.id != client.id);
-        config.paired_clients.push(client.clone());
-        Ok(())
-    });
-    if let Err(message) = saved {
-        return Err(error(StatusCode::INTERNAL_SERVER_ERROR, message));
-    }
+    let token = grant_device(
+        network,
+        &pairing.client_id,
+        &pairing.client_name,
+        pairing.client_key,
+    )?;
     pairing.token = Some(token);
     Ok(())
+}
+
+fn grant_device(
+    network: &Network,
+    client_id: &str,
+    client_name: &str,
+    client_key: Option<ambra_net::PublicKey>,
+) -> Result<String, Response> {
+    let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random_bytes::<32>());
+    let client = PairedClient {
+        id: client_id.to_owned(),
+        name: client_name.to_owned(),
+        token_sha256: token_hash(&token),
+        paired_at_ms: now_ms(),
+        public_key: client_key,
+    };
+    network
+        .update(|config| {
+            // Pairing again replaces the device's old token.
+            config
+                .paired_clients
+                .retain(|existing| existing.id != client.id);
+            config.paired_clients.push(client);
+            Ok(())
+        })
+        .map_err(error_response)?;
+    Ok(token)
 }
 
 async fn deny(State(network): State<SharedNetwork>, Json(body): Json<CodeBody>) -> Response {
@@ -761,6 +833,117 @@ fn error_response(message: String) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn desktop_enrollment_requires_the_owner_over_encrypted_loopback() {
+        use axum::{body::Body, extract::ConnectInfo, http::Request, middleware};
+        use tower::ServiceExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut network = Network::new(ServerConfig::load_default_for_tests());
+        Arc::get_mut(&mut network).unwrap().config_path = directory.path().join("server.json");
+        let desktop = ambra_net::Identity::generate().unwrap();
+        let paired_device = ambra_net::Identity::generate().unwrap();
+        let owner = network.identity.clone();
+        let mut request = LocalDesktopRequest {
+            client_id: "desktop".into(),
+            client_name: "Desktop".into(),
+            client_key: desktop.public_key(),
+            existing_token: None,
+        };
+        network
+            .config
+            .write()
+            .unwrap()
+            .paired_clients
+            .push(PairedClient {
+                id: "remote".into(),
+                name: "Paired remote".into(),
+                token_sha256: token_hash("existing"),
+                paired_at_ms: 0,
+                public_key: Some(paired_device.public_key()),
+            });
+        let app = public_router::<()>(network.clone()).layer(middleware::from_fn_with_state(
+            crate::access::AccessPolicy::from_env(network.clone()),
+            crate::access::enforce,
+        ));
+        let make_request = |address: SocketAddr, key| {
+            let mut call = Request::post(LOCAL_DESKTOP_PATH)
+                .header("host", "localhost")
+                .header("content-type", "application/json")
+                .header(ambra_net::API_VERSION_HEADER, ambra_net::API_VERSION)
+                .header("authorization", "Bearer existing")
+                .body(Body::from(serde_json::to_vec(&request).unwrap()))
+                .unwrap();
+            call.extensions_mut().insert(ConnectInfo(address));
+            if let Some(public_key) = key {
+                call.extensions_mut()
+                    .insert(ambra_net::transport::RemotePeer {
+                        public_key,
+                        address,
+                        session: Default::default(),
+                    });
+            }
+            call
+        };
+        let loopback = "127.0.0.1:1234".parse().unwrap();
+        let lan = "192.168.1.20:1234".parse().unwrap();
+        for (address, key) in [
+            (loopback, None),
+            (loopback, Some(paired_device.public_key())),
+            (lan, Some(owner.public_key())),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(make_request(address, key))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+
+        let listener = ambra_net::lan::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let server = tokio::spawn(ambra_net::lan::serve(
+            listener,
+            owner.clone(),
+            app,
+            network.admit_public(),
+            cancel.clone(),
+        ));
+        let reply = ambra_net::pairing::enroll_local_desktop(address, &owner, &request)
+            .await
+            .unwrap();
+        assert_eq!(reply.id, server_info(&network).id);
+        assert_eq!(
+            network
+                .paired_client_id(&reply.token, Some(desktop.public_key()))
+                .as_deref(),
+            Some("desktop")
+        );
+        assert!(
+            network
+                .paired_client_id(&reply.token, Some(owner.public_key()))
+                .is_none()
+        );
+        let saved: ServerConfig =
+            serde_json::from_slice(&std::fs::read(&network.config_path).unwrap()).unwrap();
+        assert_eq!(
+            saved.client_for_token(&reply.token).unwrap().public_key,
+            Some(desktop.public_key())
+        );
+        request.existing_token = Some(reply.token.clone());
+        let reconnect = ambra_net::pairing::enroll_local_desktop(address, &owner, &request)
+            .await
+            .unwrap();
+        assert_eq!(reconnect.token, reply.token);
+        assert!(network.pending.lock().await.is_empty());
+        cancel.cancel();
+        server.await.unwrap().unwrap();
+    }
+
     #[test]
     fn internet_paths_admit_paired_keys_and_dht_pairing_only_while_open() {
         let device = ambra_net::Identity::generate().unwrap().public_key();

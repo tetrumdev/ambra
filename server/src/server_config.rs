@@ -1,7 +1,12 @@
 //! The server's own settings: where it listens, what it calls itself on the network, and
 //! which clients have been paired. Only a hash of each client's token is kept.
 
-use std::{fs, io::Write, net::SocketAddr, path::PathBuf};
+use std::{
+    fs,
+    io::Write,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -127,9 +132,13 @@ impl ServerConfig {
     }
 
     pub fn save(&self) -> Result<(), String> {
+        self.save_to(&Self::path())
+    }
+
+    pub(crate) fn save_to(&self, path: &Path) -> Result<(), String> {
         self.validate()?;
         let bytes = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
-        write_private(&Self::path(), &bytes)
+        write_private(path, &bytes)
     }
 
     pub fn address(&self) -> SocketAddr {
