@@ -1,3 +1,10 @@
+/* Slider bar thickness, typed so it can transition: the webview won't animate a slider track's own height. */
+@property --track-height {
+    syntax: "<length>";
+    inherits: true;
+    initial-value: 6px;
+}
+
 /* Frequent hover changes are brief, and keyboard highlights update immediately. */
 :where(:root:not([data-keyboard-nav], [data-reduce-motion], [data-graphics="low"])) :where(
     .libraryItem,
