@@ -15,6 +15,27 @@ pub struct Taste {
     pub genres: BTreeMap<i64, f64>,
     pub listened: BTreeMap<i64, f64>,
     pub saved_artists: BTreeSet<i64>,
+    /// Play weight per writing system of listened artist names, normalized so the largest is 1.
+    pub scripts: BTreeMap<&'static str, f64>,
+}
+
+/// Writing system of a name's first letter: a cheap language/scene signal the CC0 data lacks.
+pub fn script(name: &str) -> Option<&'static str> {
+    let c = name.chars().find(|c| c.is_alphabetic())? as u32;
+    Some(match c {
+        0..0x250 | 0x1e00..0x1f00 => "latin",
+        0x370..0x400 | 0x1f00..0x2000 => "greek",
+        0x400..0x530 => "cyrillic",
+        0x530..0x590 => "armenian",
+        0x590..0x600 => "hebrew",
+        0x600..0x800 => "arabic",
+        0x900..0xe00 => "indic",
+        0xe00..0xe80 => "thai",
+        0x10a0..0x1100 => "georgian",
+        0x1100..0x1200 | 0x3130..0x3190 | 0xac00..0xd7b0 => "hangul",
+        0x3040..0x3100 | 0x3400..0xa000 => "cjk",
+        _ => "other",
+    })
 }
 
 fn artists(track: &Value) -> Vec<(&str, &str, Option<&str>)> {
@@ -58,7 +79,10 @@ impl Taste {
             let share = 1.0 / credits.len().max(1) as f64;
             let mut matched_artist = false;
             for (name, identity, mbid) in credits {
-                if let Some(id) = db.identify(
+                if let Some(script) = script(name) {
+                    *taste.scripts.entry(script).or_default() += plays * share * recency;
+                }
+                if let Some(id) = db.identify_listened(
                     name,
                     mbid,
                     track["provider"].as_str().unwrap_or(""),
@@ -94,7 +118,7 @@ impl Taste {
         }
         for track in saved["tracks"].as_array().into_iter().flatten() {
             for (name, identity, mbid) in artists(track) {
-                if let Some(id) = db.identify(
+                if let Some(id) = db.identify_listened(
                     name,
                     mbid,
                     track["provider"].as_str().unwrap_or(""),
@@ -103,6 +127,10 @@ impl Taste {
                     taste.saved_artists.insert(id);
                 }
             }
+        }
+        let top_script = taste.scripts.values().copied().fold(0.0, f64::max);
+        for weight in taste.scripts.values_mut() {
+            *weight /= top_script;
         }
         let mut preferences = preferences
             .into_iter()
