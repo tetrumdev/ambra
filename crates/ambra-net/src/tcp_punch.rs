@@ -7,6 +7,7 @@ use crate::{Identity, PublicKey, Result, transport};
 use serde::{Deserialize, Serialize};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::{
+    collections::HashSet,
     future::Future,
     net::{Ipv4Addr, SocketAddr},
     sync::{Arc, Mutex},
@@ -133,22 +134,17 @@ impl Config {
         address: SocketAddr,
         interface: Option<&if_addrs::Interface>,
     ) -> Result<Socket> {
-        let socket = if address.port() == 443
-            && !self
-                .pool
-                .lock()
-                .map_err(|_| "TCP pool unavailable")?
-                .is_empty()
-        {
-            let socket = self
-                .pool
-                .lock()
-                .map_err(|_| "TCP pool unavailable")?
-                .pop()
-                .ok_or("TCP socket pool exhausted")?;
-            if socket.local_addr()?.as_socket() != Some(address) {
-                return Err("Inherited TCP binding does not match native interface".into());
-            }
+        let inherited = if address.port() == 443 {
+            let mut pool = self.pool.lock().map_err(|_| "TCP pool unavailable")?;
+            pool.iter()
+                .position(|socket| {
+                    socket.local_addr().ok().and_then(|a| a.as_socket()) == Some(address)
+                })
+                .map(|index| pool.swap_remove(index))
+        } else {
+            None
+        };
+        let socket = if let Some(socket) = inherited {
             socket
         } else {
             let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
@@ -233,7 +229,7 @@ impl Endpoint {
         {
             let result = tokio::time::timeout(
                 Duration::from_secs(7),
-                Self::gather_on(config.clone(), interface),
+                Self::gather_on(config.clone(), Some(interface)),
             )
             .await;
             match result {
@@ -242,17 +238,24 @@ impl Endpoint {
                 Err(_) => errors.push("TCP STUN timed out".into()),
             }
         }
+        // A full-tunnel VPN can refuse interface-scoped sockets. As a last resort,
+        // let the OS choose the route, then reuse the source address TCP selected.
+        // Explicit port configurations stay scoped to the requested native binding.
+        if config.port == 0 {
+            match tokio::time::timeout(Duration::from_secs(7), Self::gather_on(config, None)).await
+            {
+                Ok(Ok(endpoint)) => return Ok(endpoint),
+                Ok(Err(error)) => errors.push(format!("system route: {error}")),
+                Err(_) => errors.push("TCP STUN timed out on the system route".into()),
+            }
+        }
         Err(format!("No reusable native TCP candidate: {}", errors.join("; ")).into())
     }
-    async fn gather_on(config: Config, interface: if_addrs::Interface) -> Result<Self> {
-        let socket = config.socket(
-            SocketAddr::new(interface.ip(), config.port),
-            Some(&interface),
-        )?;
-        let local = socket
-            .local_addr()?
-            .as_socket()
-            .ok_or("No local TCP address")?;
+    async fn gather_on(config: Config, interface: Option<if_addrs::Interface>) -> Result<Self> {
+        let bind_ip = interface
+            .as_ref()
+            .map_or(Ipv4Addr::UNSPECIFIED.into(), |i| i.ip());
+        let socket = config.socket(SocketAddr::new(bind_ip, config.port), interface.as_ref())?;
         let addresses = tokio::net::lookup_host(("stun.nextcloud.com", 443)).await?;
         let remote = addresses
             .into_iter()
@@ -261,6 +264,7 @@ impl Endpoint {
         let mut control = TcpSocket::from_std_stream(socket.into())
             .connect(remote)
             .await?;
+        let local = control.local_addr()?;
         let mut transaction = [0; 12];
         getrandom::fill(&mut transaction).map_err(|e| std::io::Error::other(e.to_string()))?;
         let mut request = [0u8; 20];
@@ -284,10 +288,13 @@ impl Endpoint {
             tcp_type: TcpType::SimultaneousOpen,
         };
         candidate.validate()?;
-        let socket = config.socket(local, Some(&interface))?;
+        let socket = config.socket(local, interface.as_ref())?;
         socket.listen(8)?;
         let listener = TcpListener::from_std(socket.into())?;
-        tracing::info!(%local, candidate = %address, interface = %interface.name, stun_peer = %remote, "Native TCP candidate gathered; mapping reuse is not guaranteed across destinations");
+        let path = interface
+            .as_ref()
+            .map_or("system route", |i| i.name.as_str());
+        tracing::info!(%local, candidate = %address, interface = %path, stun_peer = %remote, "TCP candidate gathered; mapping reuse is not guaranteed across destinations");
         let mut candidates = vec![candidate];
         if matches!(local.ip(), std::net::IpAddr::V4(ip) if crate::portmap::is_public(ip))
             && local != address
@@ -301,7 +308,7 @@ impl Endpoint {
         Ok(Self {
             candidates,
             local,
-            interface: Some(interface),
+            interface,
             listener,
             _stun: Some(control),
             config,
@@ -317,7 +324,7 @@ impl Endpoint {
     ) -> Result<T>
     where
         T: Send + 'static,
-        F: Fn(TcpStream) -> Fut,
+        F: Fn(TcpStream) -> Fut + Clone + Send + 'static,
         Fut: Future<Output = Result<T>> + Send + 'static,
     {
         if candidates.is_empty() || candidates.len() > 4 {
@@ -341,18 +348,18 @@ impl Endpoint {
     ) -> Result<T>
     where
         T: Send + 'static,
-        F: Fn(TcpStream) -> Fut,
+        F: Fn(TcpStream) -> Fut + Clone + Send + 'static,
         Fut: Future<Output = Result<T>> + Send + 'static,
     {
-        let mut tasks: JoinSet<Result<T>> = JoinSet::new();
-        let mut connecting: JoinSet<
-            std::result::Result<std::io::Result<TcpStream>, tokio::time::error::Elapsed>,
-        > = JoinSet::new();
+        let mut incoming: JoinSet<Result<T>> = JoinSet::new();
+        let mut outgoing = JoinSet::new();
+        let mut active = HashSet::new();
         let deadline = tokio::time::sleep(Duration::from_secs(24));
         tokio::pin!(deadline);
-        let mut tick = tokio::time::interval(Duration::from_secs(4));
+        let mut tick = tokio::time::interval(Duration::from_millis(1500));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut dials = 0;
+        let mut next_candidate = 0;
         let mut accepted = 0;
         let mut last_error = "No peer socket answered".to_owned();
         loop {
@@ -360,39 +367,80 @@ impl Endpoint {
                 biased;
                 _ = cancel.cancelled() => return Err("TCP punching cancelled".into()),
                 _ = &mut deadline => return Err(format!("Direct TCP punching failed: {last_error}").into()),
-                Some(joined) = tasks.join_next(), if !tasks.is_empty() => match joined {
+                Some(joined) = incoming.join_next(), if !incoming.is_empty() => match joined {
                     Ok(Ok(value)) => return Ok(value),
                     Ok(Err(error)) if transport::authentication_failed(&error) => return Err(error),
                     Ok(Err(error)) => { last_error = error.to_string(); tracing::debug!(%last_error, "TCP candidate authentication failed"); }
                     Err(_) => {}
                 },
-                Some(result) = connecting.join_next(), if !connecting.is_empty() => {
-                    if let Ok(Ok(Ok(raw))) = result {
-                        let _ = raw.set_nodelay(true);
-                        tracing::info!(local = %raw.local_addr()?, peer = %raw.peer_addr()?, "TCP punch active socket; authenticating peer");
-                        let auth = authenticate(raw);
-                        tasks.spawn(async move { tokio::time::timeout(Duration::from_secs(8), auth).await? });
+                Some(joined) = outgoing.join_next(), if !outgoing.is_empty() => {
+                    let (address, result) = joined?;
+                    active.remove(&address);
+                    match result {
+                        Ok(value) => return Ok(value),
+                        Err(error) if transport::authentication_failed(&error) => return Err(error),
+                        Err(error) => {
+                            last_error = error.to_string();
+                            tracing::debug!(%last_error, "TCP active candidate failed");
+                        }
                     }
                 }
-                result = self.listener.accept(), if accepted < 16 && tasks.len() + connecting.len() < 8 => {
+                result = self.listener.accept(), if accepted < 16 && incoming.len() + outgoing.len() < 8 => {
                     let (raw, address) = result?;
                     if !candidates.iter().any(|c| c.ip() == address.ip()) { continue; }
                     accepted += 1;
-                    let _ = raw.set_nodelay(true);
                     tracing::info!(local = %self.local, peer = %address, "TCP punch accepted; not yet authenticated");
-                    let auth = authenticate(raw);
-                    tasks.spawn(async move { tokio::time::timeout(Duration::from_secs(8), auth).await? });
+                    incoming.spawn(authenticate_candidate(raw, authenticate.clone()));
                 }
-                _ = tick.tick(), if dials < 6 && tasks.len() + connecting.len() < 8 => {
-                    let address = candidates[dials % candidates.len()];
+                _ = tick.tick(), if dials < 6 && incoming.len() + outgoing.len() < 8 => {
+                    // A pending connect or handshake owns this local/remote tuple.
+                    // Retrying the same tuple while it is in use can disrupt the working socket.
+                    let Some(index) = (0..candidates.len())
+                        .map(|offset| (next_candidate + offset) % candidates.len())
+                        .find(|&index| !active.contains(&candidates[index])) else { continue; };
+                    let address = candidates[index];
+                    next_candidate = (index + 1) % candidates.len();
                     dials += 1;
-                    let socket = self.config.socket(self.local, self.interface.as_ref())?;
-                    let connect = TcpSocket::from_std_stream(socket.into()).connect(address);
-                    connecting.spawn(async move { tokio::time::timeout(Duration::from_secs(7), connect).await });
+                    let socket = match self.config.socket(self.local, self.interface.as_ref()) {
+                        Ok(socket) => socket,
+                        Err(error) => {
+                            // An accepted peer can still succeed after an active bind fails.
+                            last_error = error.to_string();
+                            continue;
+                        }
+                    };
+                    active.insert(address);
+                    let authenticate = authenticate.clone();
+                    outgoing.spawn(async move {
+                        let result = async move {
+                            let connect = TcpSocket::from_std_stream(socket.into()).connect(address);
+                            let raw = tokio::time::timeout(Duration::from_secs(7), connect).await??;
+                            tracing::info!(local = %raw.local_addr()?, peer = %address, "TCP punch active socket; authenticating peer");
+                            authenticate_candidate(raw, authenticate).await
+                        }.await;
+                        (address, result)
+                    });
                 }
             }
         }
     }
+}
+
+async fn authenticate_candidate<T, F, Fut>(raw: TcpStream, authenticate: F) -> Result<T>
+where
+    F: FnOnce(TcpStream) -> Fut,
+    Fut: Future<Output = Result<T>>,
+{
+    let _ = raw.set_nodelay(true);
+    // A failed handshake can leave the same source/destination tuple in TIME_WAIT.
+    // Reset provisional sockets on close, and restore the normal close on winners.
+    let socket = socket2::SockRef::from(&raw).try_clone()?;
+    socket.set_linger(Some(Duration::ZERO))?;
+    let result = tokio::time::timeout(Duration::from_secs(8), authenticate(raw)).await?;
+    if result.is_ok() {
+        socket.set_linger(None)?;
+    }
+    result
 }
 
 fn parse_stun(packet: &[u8], transaction: &[u8; 12]) -> Result<SocketAddr> {
@@ -722,7 +770,7 @@ mod tests {
         let server_task = tokio::spawn(async move {
             let replay = Arc::new(crate::gate::Replay::default());
             let (io, peer, pump) = server
-                .punch_addresses(&[client_address], &stop, |raw| {
+                .punch_addresses(&[client_address], &stop, move |raw| {
                     assert_eq!(raw.local_addr().unwrap().port(), server_address.port());
                     secure_server(
                         raw,
@@ -769,7 +817,7 @@ mod tests {
         });
         let (mut io, pump) = tokio::time::timeout(
             Duration::from_secs(12),
-            client.punch_addresses(&[server_address], &cancel, |raw| {
+            client.punch_addresses(&[server_address], &cancel, move |raw| {
                 assert_eq!(raw.local_addr().unwrap().port(), client_address.port());
                 secure_client(raw, client_identity.clone(), server_key)
             }),
@@ -837,6 +885,68 @@ mod tests {
                 .to_string()
                 .contains("cancelled")
         );
+    }
+    #[tokio::test]
+    async fn a_failed_active_bind_does_not_discard_the_listener() {
+        let mut endpoint = local();
+        let listening = endpoint.listener.local_addr().unwrap();
+        // The Wi-Fi address can disappear before a new outbound socket is bound.
+        // The listener may still accept a peer that was already on its way.
+        endpoint.local = "192.0.2.1:0".parse().unwrap();
+        let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addresses = [peer.local_addr().unwrap()];
+        let cancel = CancellationToken::new();
+        let operation = endpoint.punch_addresses(&addresses, &cancel, |mut raw| async move {
+            Ok(raw.read_u8().await?)
+        });
+        tokio::pin!(operation);
+        tokio::select! {
+            result = &mut operation => panic!("Listener was discarded: {result:?}"),
+            _ = tokio::time::sleep(Duration::from_millis(30)) => {}
+        }
+        let mut remote = TcpStream::connect(listening).await.unwrap();
+        remote.write_u8(42).await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), operation)
+                .await
+                .unwrap()
+                .unwrap(),
+            42
+        );
+    }
+    #[tokio::test]
+    async fn provisional_tcp_resets_on_failure_and_restores_graceful_close_on_success() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).await.unwrap();
+        let (mut peer, _) = listener.accept().await.unwrap();
+        let failed = authenticate_candidate(client, |raw| async move {
+            assert_eq!(
+                socket2::SockRef::from(&raw).linger().unwrap(),
+                Some(Duration::ZERO)
+            );
+            Err::<TcpStream, _>("handshake failed".into())
+        })
+        .await;
+        assert!(failed.is_err());
+        let error = tokio::time::timeout(Duration::from_secs(2), peer.read_u8())
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+
+        let client = TcpStream::connect(addr).await.unwrap();
+        let (mut peer, _) = listener.accept().await.unwrap();
+        let client = authenticate_candidate(client, |raw| async { Ok(raw) })
+            .await
+            .unwrap();
+        assert_eq!(socket2::SockRef::from(&client).linger().unwrap(), None);
+        drop(client);
+        let error = tokio::time::timeout(Duration::from_secs(2), peer.read_u8())
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
     }
     #[tokio::test]
     async fn unpaired_knock_gets_no_noise_bytes_even_on_an_expected_source_socket() {
