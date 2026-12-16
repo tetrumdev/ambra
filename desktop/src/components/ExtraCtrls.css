@@ -325,30 +325,34 @@
     -webkit-appearance: none;
     background: transparent;
     cursor: default;
+    --track-height: 6px;
+    transition: --track-height var(--motion-feedback);
 }
 
+/* Styled like the song progress bar: no handle, a one-pixel soft edge, and it swells while pressed. */
 .volumeSlider::-webkit-slider-runnable-track {
-    height: 4px;
+    height: var(--track-height);
     border-radius: var(--radius-pill);
-    background: linear-gradient(
-        to right,
-        var(--ink) 0%,
-        var(--ink) var(--volume),
-        rgb(var(--slider-rail-rgb) / 0.45) var(--volume),
-        rgb(var(--slider-rail-rgb) / 0.45) 100%
-    );
+    background:
+        linear-gradient(to right, var(--ink) calc(var(--volume) - 0.5px), transparent calc(var(--volume) + 0.5px)),
+        rgb(var(--slider-rail-rgb) / 0.45);
+}
+
+.volumeSlider:enabled:active {
+    --track-height: 10px;
+}
+
+:root[data-reduce-motion] .volumeSlider {
+    transition: none;
 }
 
 .volumeSlider::-webkit-slider-thumb {
-    width: 8px;
-    height: 8px;
-    margin-top: -2px;
+    width: 0;
+    height: 16px;
+    margin-top: -5px;
     appearance: none;
     -webkit-appearance: none;
-    border: 0;
-    border-radius: 50%;
-    background: var(--ink);
-    /*box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);*/
+    border: none;
 }
 
 .volumePercentage {

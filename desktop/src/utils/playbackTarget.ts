@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { serverBaseUrl, serverConnectionSignal, subscribeServerConnection, getServerConnection } from "../api/serverConnection";
 import type { NativeAudioDevice } from "./audioSettings";
 
@@ -25,11 +25,15 @@ export async function invokeOn<T>(on: EndpointRef, command: string, args?: Recor
 }
 
 /** The computers using this server with their outputs, while `active`; this one too unless `othersOnly`. */
-export function useEndpoints(active: boolean, othersOnly = false) {
+export function useEndpoints(active: boolean, othersOnly = false, live = true) {
   const [endpoints, setEndpoints] = useState<RemoteEndpoint[]>([]);
+  const known = useRef(new Map<string, { endpoint: RemoteEndpoint; missingSince?: number }>());
   const connection = useSyncExternalStore(subscribeServerConnection, getServerConnection);
   useEffect(() => {
     setEndpoints([]);
+    known.current.clear();
+  }, [active, othersOnly, connection]);
+  useEffect(() => {
     if (!active || !connection?.server) return;
     let disposed = false;
     let running = false;
@@ -41,15 +45,28 @@ export function useEndpoints(active: boolean, othersOnly = false) {
         const response = await fetch(`${serverBaseUrl}/api/endpoints`, { cache: "no-store", signal: AbortSignal.any([abort.signal, serverConnectionSignal(), AbortSignal.timeout(5000)]) });
         if (!response.ok) return;
         const list = await response.json() as (Omit<RemoteEndpoint, "syncs"> & { status?: { syncV1?: boolean } | null })[];
-        const next = list.filter(endpoint => (endpoint.availableDevices ?? endpoint.devices).length > 0 && !(othersOnly && endpoint.id === connection.clientId))
+        const next: RemoteEndpoint[] = list.filter(endpoint => (endpoint.availableDevices ?? endpoint.devices).length > 0 && !(othersOnly && endpoint.id === connection.clientId))
           .map(({ id, name, devices, availableDevices, selectedDeviceId, status }) => ({ id, name, devices, availableDevices, selectedDeviceId, syncs: status?.syncV1 === true }));
-        if (!disposed) setEndpoints(current => JSON.stringify(current) === JSON.stringify(next) ? current : next);
+        if (disposed) return;
+        // A phone can miss a few polls while reconnecting. Explicit changes to a
+        // present endpoint (including disabling an output) still apply immediately.
+        const now = performance.now();
+        const present = new Set(next.map(endpoint => endpoint.id));
+        for (const endpoint of next) known.current.set(endpoint.id, { endpoint });
+        for (const [id, entry] of known.current) {
+          if (present.has(id)) continue;
+          entry.missingSince ??= now;
+          if (now - entry.missingSince >= 3000) known.current.delete(id);
+          else next.push(entry.endpoint);
+        }
+        setEndpoints(current => JSON.stringify(current) === JSON.stringify(next) ? current : next);
       } catch { /* Offline: keep the last list until the server answers. */ }
       finally { running = false; }
     };
     void refresh();
-    const timer = setInterval(() => void refresh(), 1000);
+    // Preload before the first open and keep the list while switching poll rates.
+    const timer = setInterval(() => void refresh(), live ? 1000 : 10000);
     return () => { disposed = true; abort.abort(); clearInterval(timer); };
-  }, [active, othersOnly, connection]);
+  }, [active, othersOnly, connection, live]);
   return endpoints;
 }

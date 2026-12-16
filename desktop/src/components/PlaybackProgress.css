@@ -71,6 +71,8 @@
     appearance: none;
     -webkit-appearance: none;
     background: transparent;
+    --track-height: 6px;
+    transition: --track-height var(--motion-feedback);
     /*filter: drop-shadow(0 0 8px rgba(0, 0, 0, 0.4));*/
 }
 
@@ -81,9 +83,8 @@
 }
 
 #progressBar::-webkit-slider-runnable-track {
-    height: 6px;
+    height: var(--track-height);
     border-radius: var(--radius-pill);
-    transition: height var(--motion-feedback);
     /* The new song's bar over the last ones', which wipe off as a new song starts (one layer
        per wipe in flight, PlaybackProgress.tsx), their trailing edges fading rather than cut off. */
     background:
@@ -124,12 +125,11 @@
 
 /* Pressed or dragged, the bar swells under the pointer. It grows rather than scales, so its
    ends stay round and its edge stays one pixel soft. */
-#progressBar:enabled:active::-webkit-slider-runnable-track {
-    height: 10px;
-    transition: height var(--motion-press-down);
+#progressBar:enabled:active {
+    --track-height: 10px;
 }
 
-:root[data-reduce-motion] #progressBar::-webkit-slider-runnable-track {
+:root[data-reduce-motion] #progressBar {
     transition: none;
 }
 
