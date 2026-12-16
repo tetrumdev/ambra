@@ -185,9 +185,11 @@ mapping while a separate reused-port listener and outgoing sockets prepare.
 There is no UDP STUN or router mapping operation in this module.
 
 Both peers publish their fresh candidates before readiness/start coordination.
-The server schedules opening about 1200 ms ahead. Each side listens and actively
-dials from the observed local port, with up to six paced dials, seven-second TCP
-connect deadlines, eight-second authentication deadlines, at most eight concurrent
+The server schedules opening about 1200 ms ahead and publishes start messages
+while the TCP setup proceeds. Each side listens and actively dials from the
+observed local port, with up to six paced dials, one active dial per peer address
+through authentication, seven-second TCP connect deadlines, eight-second
+authentication deadlines, at most eight concurrent
 socket tasks, and a 24-second punch window. At most 16 candidate-source accepts
 enter authentication. Source IP filtering is an optimization; identity proof is
 mandatory. Mapping stability across different destinations is **not** assumed or
@@ -203,16 +205,30 @@ SYN proxy or unrelated HTTP endpoint from qualifying as a successful candidate.
 
 If both active opens succeed, two independent sockets can exist. Only the client
 nominates a successful Noise socket, using a small versioned marker inside Noise
-and a one-byte acknowledgment before HTTP/2 starts. Other handshake tasks are
-dropped. This avoids peers selecting opposite TCP sockets and is transport
-negotiation, not a second application/music protocol.
+and a one-byte acknowledgment before HTTP/2 starts. Other candidates remain
+eligible until one receives that acknowledgment, so both peers use the same
+socket for HTTP/2. A failed provisional socket closes with a TCP reset so its
+address and port pair can be retried. A nominated socket closes normally.
 
 ## TCP/443 and optional privileges
+
+In a December 16 school Wi-Fi test between two Macs, the updated TCP/443
+listener with WARP disconnected completed six fresh authenticated connections.
+Five took 2.5–4.1 seconds, and one recovered from a reset in 22.2 seconds.
+A separate connection verified a 90-second 24-bit/192 kHz stereo WAV and seek
+ranges at 5.99 MiB/s. Both Macs used Wi-Fi for the data connection. The
+ephemeral-port attempts still timed out. With WARP connected, candidate
+gathering through the system route succeeded and the peer connection timed out.
 
 Normal mode uses an ephemeral source/listener port on both devices. It requires
 no helper. That mode failed in two completed cross-network trials during this
 session. TCP/443 on the home side succeeded. The Mac always used an unprivileged
 source port; its full application never needed root.
+
+With a full-tunnel VPN active, the OS may refuse a socket explicitly bound to
+Wi-Fi. After native candidate gathering fails, the default ephemeral-port mode
+can try the system route and reuse the source address chosen by TCP. That route
+can use the existing VPN. Peer admission and Noise authentication still apply.
 
 `scripts/tcp-punch-bind.py` is an **explicit opt-in, one-shot launcher**. Through
 sudo, it prebinds 128 IPv4 TCP/443 sockets at an operator-specified native address,
