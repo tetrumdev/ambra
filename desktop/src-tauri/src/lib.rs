@@ -1183,6 +1183,7 @@ pub fn run() {
             server_link::leave_server,
             server_link::set_server_link_decided,
             server_link::join_server,
+            server_link::connect_local_desktop,
             server_link::cancel_pairing,
             server_link::saved_servers,
             server_link::connect_saved_server,

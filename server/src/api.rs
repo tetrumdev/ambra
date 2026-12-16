@@ -259,7 +259,7 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         Some(address) => crate::server_config::parse_bind(&address)?,
         None => config.address(),
     };
-    let identity = ambra_net::Identity::load_or_create(&crate::storage::config_path("network-identity.key"))?;
+    let identity = ambra_net::Identity::load_or_create(&crate::storage::config_path(crate::server_paths::NETWORK_IDENTITY_FILE))?;
     // Derive a stable Spotify ID without sending Ambra's network public key to Spotify.
     let spotify_device_id = {
         use sha2::{Digest, Sha256};
