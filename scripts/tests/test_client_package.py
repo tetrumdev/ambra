@@ -9,7 +9,7 @@ import zipfile
 SCANNER = Path(__file__).resolve().parents[1] / "check-client-package.py"
 COMPONENTS = ("ambra-server.exe", "soloist.exe", "VBCABLE_Setup_x64.exe",
               "vbaudio_cable64_win10.sys", "vbaudio_cable64_win10.cat", "vbMmeCable64_win10.inf")
-SERVER_BINARY = b"fixture binary with /api/local/spotify/soloist/pair route"
+SERVER_BINARY = b"fixture binary answering That device hasn't reported its playback yet"
 
 
 class ClientPackageTests(unittest.TestCase):
