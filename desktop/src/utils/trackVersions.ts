@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 import type { Track } from "../types/music";
 
-/** The song whose Versions dialog is open, and how a chosen copy takes its place. */
-export type ShownTrackVersions = { track: Track; onReplace: (copy: Track) => void };
+/** The song whose Versions dialog is open, and how a chosen copy takes its place; without one, it plays. */
+export type ShownTrackVersions = { track: Track; onReplace?: (copy: Track) => void };
 
 let shown: ShownTrackVersions | null = null;
 const listeners = new Set<() => void>();

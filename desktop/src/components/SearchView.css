@@ -187,6 +187,7 @@
 }
 
 .searchResult:hover:not(:has(.entityLink:hover, .trackPlayButton:hover, .searchResultMenuButton:hover)) .searchResultTitle,
+.searchResult[data-menu-open] .searchResultTitle,
 .searchResultTitle:focus-visible {
     text-decoration: underline;
     text-underline-offset: 2px;

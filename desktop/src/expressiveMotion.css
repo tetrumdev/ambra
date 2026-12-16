@@ -3,7 +3,7 @@
     .libraryItem, .menuItem, .uiMenuOption, .selectionActionMenu button, .selectionDeleteButton,
     .lyricsSyncNudges button, .lyricsMessage button, .playbackError button, .sidebarBtn,
     .sidebarPlaylistGroup > summary, #createPlaylistBtn, .homeRowControls button, .columnSortButton,
-    .librarySectionButton, .artistTextAction, .uiDialogClose, .trackPlayButton, .homePlay,
+    .librarySectionButton, .artistTextAction, .uiDialogClose, .trackPlayButton,
     .homeShade, .sidebarSettingsButton img
 ) {
     transition: background-color 240ms var(--motion-enter-ease), border-color 240ms var(--motion-enter-ease),
@@ -17,7 +17,7 @@
     .librarySectionButton, .artistTextAction, .uiDialogClose, .trackPlayButton
 ):hover,
 :where(:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]))
-:where(.homeCard:hover .homePlay, .homeCard:hover .homeShade, .sidebarSettingsButton:hover img) {
+:where(.homeCard:hover .homeShade, .sidebarSettingsButton:hover img) {
     transition-duration: var(--motion-hover-duration);
     transition-timing-function: var(--motion-hover-ease);
 }

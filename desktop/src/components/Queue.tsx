@@ -208,6 +208,7 @@ function Queue({ open, ...props }: QueueProps & { open: boolean }) {
   return (
     <PerfProfiler id="queue">
       {open && menu && createPortal(<TrackCollectionMenu key={`${menu.entry.id}:${menu.kind}`} trackId={menu.entry.track.globalId} onClose={() => setMenu(null)}
+        track={menu.kind === "playback" ? undefined : menu.entry.track}
         playlistOptions={menu.kind === "collection" ? props.playlistOptions : undefined}
         xPos={menu.x} yPos={menu.y} flipY={menu.flipY} alignEnd={menu.alignEnd} actions={menu.kind === "playback" ? [
           { label: "Play from here", icon: "/skip.svg", onSelect: () => playEntry(menu.entry) },

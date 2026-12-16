@@ -16,7 +16,6 @@ import {
 } from "../utils/trackMenu";
 import { showTrackCredits } from "../utils/trackCredits";
 import { isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
-import { showTrackVersions } from "../utils/trackVersions";
 import { TrackArtwork } from "./TrackArtwork";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { ArtistLinks } from "./ArtistLinks";
@@ -426,6 +425,8 @@ export function TrackList({
           flipY={openMenu.flipY}
           alignEnd={openMenu.alignEnd}
           returnFocusTo={openMenu.returnFocusTo}
+          track={menuTrack}
+          replaceTrack={replaceTrack && menuTrack ? copy => replaceTrack(menuTrack.globalId, copy) : undefined}
           actions={[
             ...(openMenu.kind === "combined" && menuTrack && isTrackAvailable(menuTrack, connected) ? [
               ...(menuTrack.globalId === nowPlaying.trackId && nowPlaying.isPlaying ? [pauseTrackAction(nowPlaying.togglePlayback)] : []),
@@ -453,11 +454,6 @@ export function TrackList({
             }] : []),
             ...(onOpenEntity && menuTrack && isTrackAvailable(menuTrack, connected) && hiddenColumns.includes("album") ? [{
               label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuTrack), revealTrack: { trackId: menuTrack.globalId } }),
-            }] : []),
-            // Offered for a missing song too: another service's copy is how it comes back.
-            ...(replaceTrack && menuTrack && menuTrack.provider !== "local" ? [{
-              label: "Versions", icon: "/sparkle.svg", group: "details" as const, whenUnavailable: true,
-              onSelect: () => showTrackVersions({ track: menuTrack, onReplace: copy => replaceTrack(menuTrack.globalId, copy) }),
             }] : []),
             ...(openMenu.kind === "collection" ? [{ label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menuTrack ?? null) }] : []),
           ]}

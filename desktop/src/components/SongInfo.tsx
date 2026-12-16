@@ -76,6 +76,7 @@ export function SongInfo({ track, onOpenEntity, menu }: SongInfoProps) {
       {track && menu && position && createPortal(
         <TrackCollectionMenu
           trackId={track.globalId}
+          track={track}
           playlistOptions={menu.playlistOptions}
           actions={actions}
           xPos={position.x}

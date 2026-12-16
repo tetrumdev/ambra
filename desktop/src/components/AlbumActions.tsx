@@ -12,10 +12,11 @@ type AlbumActionsProps = {
   onAddTracks: (tracks: Track[]) => void;
   playlistOptions?: PlaylistMenuOptions;
   className?: string;
+  onVersions?: () => void;
 };
 
 /** An album's three-dots menu beside Play, like a playlist's. */
-export function AlbumActions({ title, tracks, savedTrackIds, onAction, onAddTracks, playlistOptions, className = "libraryMoreBtn" }: AlbumActionsProps) {
+export function AlbumActions({ title, tracks, savedTrackIds, onAction, onAddTracks, playlistOptions, className = "libraryMoreBtn", onVersions }: AlbumActionsProps) {
   const [menu, setMenu] = useState<{ x: number; y: number; flipY: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const empty = !tracks.length;
@@ -43,6 +44,7 @@ export function AlbumActions({ title, tracks, savedTrackIds, onAction, onAddTrac
           savedTrackIds={savedTrackIds}
           onAction={onAction}
           onAddTracks={onAddTracks}
+          onVersions={onVersions}
           playlistOptions={playlistOptions}
           xPos={menu.x}
           yPos={menu.y}

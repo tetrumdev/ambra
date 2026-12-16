@@ -160,39 +160,7 @@
     opacity: 0;
 }
 
-/* Covers the artwork but lets clicks through to it, except on the play button. */
-.homePlay {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline: 0;
-    aspect-ratio: 1;
-    display: grid;
-    place-items: center;
-    opacity: 0;
-    pointer-events: none;
-}
-
-.homePlayButton {
-    display: grid;
-    place-items: center;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    pointer-events: auto;
-}
-
-.homePlayButton:disabled {
-    pointer-events: none;
-}
-
-.homePlay img {
-    width: 28px;
-    height: 28px;
-}
-
-.homeCardButton:focus-visible .homeShade,
-.homeCardButton:focus-visible ~ .homePlay,
-.homePlay:focus-within {
+.homeCardButton:focus-visible .homeShade {
     opacity: 1;
 }
 
@@ -213,6 +181,7 @@
 }
 
 .homeCard:hover .homeCardOptions:not(:disabled),
+.homeCard[data-menu-open] .homeCardOptions:not(:disabled),
 .homeCardOptions:focus-visible,
 .homeCardOptions[aria-expanded="true"] {
     opacity: 1;
@@ -231,6 +200,7 @@
 }
 
 .homeCardButton:hover .homeCardTitle,
+.homeCard[data-menu-open] .homeCardTitle,
 .homeCardButton:focus-visible .homeCardTitle {
     text-decoration: underline;
     text-underline-offset: 3px;

@@ -197,6 +197,30 @@
     text-decoration: underline;
 }
 
+.uiDialogX {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+}
+
+.uiDialogX img {
+    width: 0.85rem;
+    height: 0.85rem;
+    opacity: 0.65;
+}
+
+.uiDialogX:is(:hover, :focus-visible) img {
+    opacity: 1;
+}
+
 .uiDialogContent {
     display: flex;
     flex-direction: column;

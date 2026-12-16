@@ -47,25 +47,25 @@
     cursor: default;
 }
 
-/* Versions read like the app's other lists: cover, title, then service and quality, with
-   the same dividers and hover as track rows. */
+/* Versions read like the app's menus: borderless rows that highlight on hover, the open copy
+   tinted. Cover, title, then service and quality on one line. */
 .albumVersionList {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     list-style: none;
     padding: 0;
-    margin: 0;
-    border-top: 1px solid var(--border-control);
-}
-.albumVersionList li {
-    border-bottom: 1px solid var(--border-control);
+    margin: var(--space-1) calc(-1 * var(--space-2)) 0;
 }
 .albumVersion {
     display: grid;
-    grid-template-columns: 48px minmax(0, 1fr) auto;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--space-3);
     width: 100%;
-    padding: var(--space-2) var(--space-1);
+    padding: var(--space-2);
     border: 0;
+    border-radius: var(--radius-sm);
     color: var(--ink);
     background: transparent;
     font: inherit;
@@ -80,8 +80,8 @@
     background-color: var(--surface-selection);
 }
 .albumVersionCover {
-    width: 48px;
-    height: 48px;
+    width: 44px;
+    height: 44px;
     border-radius: var(--radius-xs);
     object-fit: cover;
     background: var(--surface-field);
@@ -118,10 +118,18 @@
     align-items: center;
     gap: var(--space-2);
     min-width: 0;
+    white-space: nowrap;
+}
+.albumVersionDetails > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.albumVersionDetails {
     color: var(--ink-muted);
     font-size: var(--text-caption);
 }
 .albumVersionDetails .providerIcon {
+    flex: none;
     font-size: 14px;
 }
 .albumVersionState {
@@ -144,25 +152,4 @@
     margin-bottom: 0;
 }
 
-.aboutDialogClose {
-    position: absolute;
-    top: 14px;
-    right: 14px;
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-}
 
-.aboutDialogClose img {
-    width: 0.85rem;
-    height: 0.85rem;
-    opacity: 0.65;
-}
-
-.aboutDialogClose:is(:hover, :focus-visible) img {
-    opacity: 1;
-}

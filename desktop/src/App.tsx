@@ -964,6 +964,10 @@ function App({
     if (track.provider !== "local")
       void library.addTrack(track.provider, track.providerTrackId);
   });
+  const homeSongMenu = useMemo(
+    () => ({ playlistOptions, savedTrackIds: libraryTrackIds, addToLibrary: addEntityTrack }),
+    [playlistOptions, libraryTrackIds, addEntityTrack],
+  );
   // One at a time, so the songs land in the library in album order.
   const addEntityTracks = useStableCallback(async (tracks: Track[]) => {
     for (const track of tracks)
@@ -1365,6 +1369,7 @@ function App({
                   error={listeningHistory.error}
                   onAction={onEntityAction}
                   onSelectPlaylist={selectPlaylist}
+                  songMenu={homeSongMenu}
                   onOpenEntity={openEntity}
                   selectedSource={recommendationSource}
                   onSelectSource={setRecommendationSource}
@@ -1523,7 +1528,7 @@ function App({
         <TrackCreditsDialog
           onOpenArtist={(artist) => openEntity({ kind: "artist", artist })}
         />
-        <TrackVersionsDialog />
+        <TrackVersionsDialog onPlay={copy => onEntityAction("standalone", [copy], copy.globalId)} />
         <NowPlayingBar
           onOpenEntity={openEntity}
           songMenu={currentSongMenu}

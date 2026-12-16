@@ -1,4 +1,4 @@
-import { Dialog } from "../design-system/Dialog";
+import { Dialog, DialogCloseButton } from "../design-system/Dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadTrackCredits, type CatalogArtist, type TrackCredits } from "../api/server";
 import type { Track } from "../types/music";
@@ -47,7 +47,7 @@ export function TrackCreditsDialog({ onOpenArtist }: { onOpenArtist: (artist: Ca
       onDismiss={() => showTrackCredits(null)}
       onKeyDown={event => event.stopPropagation()}
     >
-      <button type="button" className="uiDialogClose" onClick={() => showTrackCredits(null)}>Close</button>
+      <DialogCloseButton onClick={() => showTrackCredits(null)} />
       <div className="uiDialogContent">
         <div>
           <h2>{track?.name}</h2>
