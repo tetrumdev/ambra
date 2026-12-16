@@ -16,7 +16,6 @@ export type SoloistStatus = {
   capture: { available: boolean; reason: string };
   captureFormat: { codec: string; sampleFormat: string; sampleRate: number; channels: number };
   sourceFormatVerified: false;
-  forwardingEnabled: boolean;
   automaticUpdatesSupported: boolean;
   preferredQuality: "high" | "lossless";
   effectiveRenderer: SpotifyPlaybackBackend | null;

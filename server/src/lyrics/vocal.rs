@@ -156,11 +156,6 @@ pub fn refine(lyrics: &mut LyricsResponse, power: &[f64]) -> bool {
         }
         previous.estimated_end_limit = line.start_ms;
         fit_line_end(previous);
-        for line in [previous, line] {
-            if !line.words.is_empty() {
-                line.words = line.segments.clone();
-            }
-        }
     }
     for line in &mut lyrics.lines {
         let Some(limit) = line.estimated_end_limit.filter(|_| has_detail(line)) else { continue };
@@ -185,9 +180,6 @@ pub fn refine(lyrics: &mut LyricsResponse, power: &[f64]) -> bool {
         };
         line.segments[last].end_ms = Some(end.clamp(start + MIN_WORD_MS as u64, limit.max(start + MIN_WORD_MS as u64)));
         fit_line_end(line);
-        if !line.words.is_empty() {
-            line.words = line.segments.clone();
-        }
     }
     // Words a source timed only by their starts run on to the next word, across any breath
     // between them; a word followed by a pause ends where its singing stops.
@@ -195,7 +187,6 @@ pub fn refine(lyrics: &mut LyricsResponse, power: &[f64]) -> bool {
         if !has_detail(line) {
             continue;
         }
-        let mut changed = false;
         for index in 0..line.segments.len().saturating_sub(1) {
             let segment = &line.segments[index];
             let (Some(start), Some(end)) = (segment.start_ms, segment.end_ms) else { continue };
@@ -228,10 +219,6 @@ pub fn refine(lyrics: &mut LyricsResponse, power: &[f64]) -> bool {
             } else {
                 line.segments[index].end_ms = Some(at(silent_from).clamp(start + MIN_WORD_MS as u64, end));
             }
-            changed = true;
-        }
-        if changed && !line.words.is_empty() {
-            line.words = line.segments.clone();
         }
     }
     if lyrics.has_word_sync {
@@ -280,7 +267,6 @@ pub fn refine(lyrics: &mut LyricsResponse, power: &[f64]) -> bool {
                 })
                 .collect();
             fit_line_end(line);
-            line.words = if has_detail(line) { line.segments.clone() } else { Vec::new() };
         }
     }
     true

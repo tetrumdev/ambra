@@ -4,7 +4,7 @@ import { letterMotion, letterVisuals } from "../src/utils/lyricsMotion";
 import { lyricBlocks, lyricSeekSeconds, lyricWords, focusBlock } from "../../mobile/src/lyricsModel";
 
 const segment = (text: string, startMs: number | null, endMs: number | null): LyricSegment => ({ text, startMs, endMs, granularity: "word", singer: null });
-const line = (text: string, startMs: number | null, endMs: number | null): LyricLine => ({ text, startMs, endMs, segments: [segment(text, startMs, endMs)], words: [], singer: null, translations: [], romanization: [], backgroundVocals: [], key: null });
+const line = (text: string, startMs: number | null, endMs: number | null): LyricLine => ({ text, startMs, endMs, segments: [segment(text, startMs, endMs)], singer: null, translations: [], romanization: [], backgroundVocals: [], key: null });
 const lyrics = (lines: LyricLine[], extra: Partial<TrackLyrics> = {}): TrackLyrics => ({ status: "lyrics", instrumental: false, sync: "word", hasWordSync: true, plainLyrics: null, lines, source: "amll", originalFormat: "ttml", offsetMs: 250, language: "en", singers: [], failedProviders: [], ...extra });
 
 describe("mobile lyrics", () => {

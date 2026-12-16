@@ -274,6 +274,10 @@ impl HttpConnection {
         request.headers_mut().remove(hyper::header::HOST);
         request.headers_mut().remove(hyper::header::CONNECTION);
         request.headers_mut().remove(hyper::header::UPGRADE);
+        request.headers_mut().insert(
+            crate::API_VERSION_HEADER,
+            hyper::header::HeaderValue::from_static(crate::API_VERSION),
+        );
         Ok(self.sender.clone().send_request(request).await?)
     }
 }

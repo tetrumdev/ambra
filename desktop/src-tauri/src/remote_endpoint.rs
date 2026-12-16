@@ -379,7 +379,7 @@ fn local_source(base_url: &str, token: Option<&str>, source: &str) -> String {
         .map(str::to_owned)
         .collect::<Vec<_>>();
     if let Some(token) = token {
-        parameters.push(format!("access_token={}", urlencoding(token)));
+        parameters.push(format!("access_token={}.{}", ambra_net::API_VERSION, urlencoding(token)));
     }
     if parameters.is_empty() {
         format!("{base_url}{path}")
@@ -787,7 +787,7 @@ mod tests {
         let sent = "http://127.0.0.1:38147/api/providers/qobuz/tracks/1/stream?q=27&access_token=theirs";
         assert_eq!(
             local_source("http://10.0.0.5:38147", Some("mine/+"), sent),
-            "http://10.0.0.5:38147/api/providers/qobuz/tracks/1/stream?q=27&access_token=mine%2F%2B"
+            "http://10.0.0.5:38147/api/providers/qobuz/tracks/1/stream?q=27&access_token=2.mine%2F%2B"
         );
         assert_eq!(local_source("http://10.0.0.5:38147", Some("t"), r"C:\Music\song.flac"), r"C:\Music\song.flac");
     }
@@ -799,6 +799,6 @@ mod tests {
 
     #[test]
     fn permanent_library_paths_resolve_on_the_outputs_own_connection() {
-        assert_eq!(local_source("http://10.0.0.5:38147", Some("mine"), "/api/music/local/files/abc.flac"), "http://10.0.0.5:38147/api/music/local/files/abc.flac?access_token=mine");
+        assert_eq!(local_source("http://10.0.0.5:38147", Some("mine"), "/api/music/local/files/abc.flac"), "http://10.0.0.5:38147/api/music/local/files/abc.flac?access_token=2.mine");
     }
 }

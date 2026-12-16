@@ -9,7 +9,7 @@
 //!   loopback address and names a loopback host, so a DNS-rebinding page that reaches the
 //!   port under its own host name is not mistaken for the local app;
 //! * any other device must be paired and send its token, as `Authorization: Bearer …` or,
-//!   for media elements that can't set headers, an `access_token` query parameter. Paired
+//!   for media elements that can't set headers, a version-prefixed `access_token`. Paired
 //!   devices on the encrypted transport may also administer the server, except stopping it.
 //!   Unpaired devices may only ask what the server is and ask to pair.
 
@@ -23,6 +23,7 @@ use axum::{
 };
 
 use crate::network::SharedNetwork;
+use ambra_net::{API_VERSION, API_VERSION_HEADER};
 
 /// The app's own webview origins: macOS/Linux, Windows (WebView2), and the Vite dev server.
 const APP_ORIGINS: &[&str] = &[
@@ -36,8 +37,13 @@ const APP_ORIGINS: &[&str] = &[
 /// encrypted transport (never plain-HTTP LAN clients, whose token anyone on the network can read).
 pub const LOCAL_ONLY_PREFIX: &str = "/api/local/";
 const STOP_PATH: &str = "/api/local/stop";
-const PUBLIC_PATHS: &[&str] = &["/api/health", "/api/server/info", "/api/pair/request", crate::remote::PATH];
-pub const TOKEN_PARAMETER: &str = "access_token";
+const UNVERSIONED_PATHS: &[&str] = &["/api/health", "/api/server/info", crate::remote::PATH];
+const PAIRING_PATH: &str = "/api/pair/request";
+const TOKEN_PARAMETER: &str = "access_token";
+
+pub fn media_query(token: &str) -> String {
+    format!("?{TOKEN_PARAMETER}={API_VERSION}.{}", urlencoding::encode(token))
+}
 
 /// A validated paired-device credential, for media manifests whose child requests
 /// cannot inherit the original request's authorization header or query string.
@@ -129,10 +135,8 @@ fn same_origin(origin: &[u8], host: Option<&HeaderValue>) -> bool {
     host.is_some_and(|host| origin.strip_prefix(b"http://") == Some(host.as_bytes()))
 }
 
-fn public_path(path: &str) -> bool {
-    PUBLIC_PATHS
-        .iter()
-        .any(|public| path == *public || path.strip_prefix(public).is_some_and(|rest| rest.starts_with('/')))
+fn path_matches(path: &str, prefix: &str) -> bool {
+    path == prefix || path.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Sign-in is open to paired apps on any transport; other provider administration is admin-only.
@@ -141,38 +145,43 @@ fn browser_sign_in_path(path: &str) -> bool {
         Some(("tidal" | "qobuz" | "spotify", "start" | "complete" | "cancel")))
 }
 
-/// The token from the header or query, and the URI without the query parameter, so handlers
-/// that parse their own query never see it.
-fn take_token(request: &Request) -> (Option<String>, Option<Uri>) {
+/// The token, API version, and URI without transport parameters.
+fn request_credentials(request: &Request, lan_http: bool) -> (Option<String>, bool, Option<Uri>) {
     let header = request
         .headers()
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .map(|token| token.trim().to_owned());
+    let mut current = request.headers().get(API_VERSION_HEADER).is_some_and(|value| value == API_VERSION);
     let uri = request.uri();
     let Some(query) = uri.query() else {
-        return (header, None);
+        return (header, current, None);
     };
     let mut token = None;
+    let mut stripped = false;
     let kept = query
         .split('&')
-        .filter(|pair| match pair.strip_prefix(TOKEN_PARAMETER).and_then(|rest| rest.strip_prefix('=')) {
-            Some(value) => {
-                token = urlencoding::decode(value).ok().map(|value| value.into_owned());
+        .filter(|pair| match pair.split_once('=') {
+            Some((TOKEN_PARAMETER, value)) => {
+                if let Some((API_VERSION, credential)) = value.split_once('.') {
+                    token = urlencoding::decode(credential).ok().map(|value| value.into_owned());
+                    current |= lan_http && matches!(*request.method(), Method::GET | Method::HEAD);
+                }
+                stripped = true;
                 false
             }
-            None => true,
+            _ => true,
         })
         .collect::<Vec<_>>()
         .join("&");
-    if token.is_none() {
-        return (header, None);
+    if !stripped {
+        return (header, current, None);
     }
     let path_and_query = if kept.is_empty() { uri.path().to_owned() } else { format!("{}?{kept}", uri.path()) };
     let mut parts = uri.clone().into_parts();
     parts.path_and_query = path_and_query.parse().ok();
-    (header.or(token), Uri::from_parts(parts).ok())
+    (header.or(token), current, Uri::from_parts(parts).ok())
 }
 
 pub async fn enforce(State(policy): State<AccessPolicy>, mut request: Request, next: Next) -> Response {
@@ -197,13 +206,24 @@ pub async fn enforce(State(policy): State<AccessPolicy>, mut request: Request, n
     }
     // Preflights carry no credentials; CORS answers them, and the real request is checked.
     if local { request.extensions_mut().insert(Caller { client_id: None }); }
-    if local || request.method() == Method::OPTIONS || public_path(&path) {
+    if local || request.method() == Method::OPTIONS || UNVERSIONED_PATHS.iter().any(|prefix| path_matches(&path, prefix)) {
         return next.run(request).await;
     }
     if remote_peer.is_none() && !lan_http {
-        return (StatusCode::UPGRADE_REQUIRED, "Use Ambra native encrypted networking; legacy remote clients must pair again").into_response();
+        return (StatusCode::FORBIDDEN, "Use Ambra native encrypted networking").into_response();
     }
-    let (token, stripped) = take_token(&request);
+    let (token, current, stripped) = request_credentials(&request, lan_http);
+    if !current {
+        return (StatusCode::UPGRADE_REQUIRED, axum::Json(serde_json::json!({
+            "error": "Update Ambra on both devices to use the same server API version"
+        }))).into_response();
+    }
+    if let Some(uri) = stripped {
+        *request.uri_mut() = uri;
+    }
+    if path_matches(&path, PAIRING_PATH) {
+        return next.run(request).await;
+    }
     let authenticated = token.and_then(|token| {
         policy.network.paired_client_id(&token, remote_peer.as_ref().map(|peer| peer.public_key))
             .map(|client_id| (token, client_id))
@@ -229,9 +249,6 @@ pub async fn enforce(State(policy): State<AccessPolicy>, mut request: Request, n
     // Native bridges authenticate child media requests; never put the device bearer in a manifest,
     // except for plain-HTTP LAN clients, whose players can't add it to segment requests themselves.
     if lan_http { request.extensions_mut().insert(MediaAccessToken(token)); }
-    if let Some(uri) = stripped {
-        *request.uri_mut() = uri;
-    }
     next.run(request).await
 }
 
@@ -272,15 +289,12 @@ mod tests {
     }
 
     #[test]
-    fn public_paths_match_whole_segments() {
-        assert!(public_path("/api/pair/request"));
-        assert!(public_path("/api/pair/request/abc"));
-        assert!(public_path("/api/server/info"));
-        assert!(!public_path("/api/pair/requests"));
-        assert!(!public_path("/api/state"));
-        assert!(public_path("/remote"));
-        assert!(public_path("/remote/assets/index.js"));
-        assert!(!public_path("/remoteness"));
+    fn path_prefixes_match_whole_segments() {
+        assert!(path_matches("/api/pair/request", PAIRING_PATH));
+        assert!(path_matches("/api/pair/request/abc", PAIRING_PATH));
+        assert!(!path_matches("/api/pair/requests", PAIRING_PATH));
+        assert!(path_matches("/remote/assets/index.js", crate::remote::PATH));
+        assert!(!path_matches("/remoteness", crate::remote::PATH));
     }
 
     #[test]
@@ -295,12 +309,23 @@ mod tests {
     #[test]
     fn the_query_token_is_read_and_removed() {
         let request = Request::builder()
-            .uri("/api/artwork/thumbnail?url=x&access_token=abc%2Bd&size=3")
+            .uri(format!("/api/artwork/thumbnail?url=x&access_token={API_VERSION}.abc%2Bd&size=3"))
             .body(axum::body::Body::empty())
             .unwrap();
-        let (token, uri) = take_token(&request);
+        let (token, current, uri) = request_credentials(&request, true);
+        assert!(current);
+        assert!(!request_credentials(&request, false).1);
         assert_eq!(token.as_deref(), Some("abc+d"));
         assert_eq!(uri.unwrap().to_string(), "/api/artwork/thumbnail?url=x&size=3");
+        for old_token in ["abc%2Bd", "1.abc%2Bd"] {
+            let request = Request::builder()
+                .uri(format!("/api/artwork/thumbnail?access_token={old_token}"))
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let (token, current, _) = request_credentials(&request, true);
+            assert!(!current);
+            assert!(token.is_none());
+        }
     }
 
     #[tokio::test]
@@ -325,8 +350,9 @@ mod tests {
         });
         let client = reqwest::Client::new();
         for query in [false, true] {
-            let url = format!("http://{address}/protected{}", if query { "?access_token=test%2Btoken" } else { "" });
-            let mut request = client.get(url).header(HOST, "paired-device");
+            let suffix = if query { media_query("test+token") } else { String::new() };
+            let url = format!("http://{address}/protected{suffix}");
+            let mut request = client.get(url).header(HOST, "paired-device").header(API_VERSION_HEADER, API_VERSION);
             if !query { request = request.bearer_auth("test+token"); }
             let response = request.send().await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
@@ -335,9 +361,9 @@ mod tests {
             assert_eq!(body["client_id"], "phone");
             assert_eq!(body["uri"], "/protected");
         }
-        for suffix in ["", "?access_token=wrong"] {
+        for suffix in [String::new(), media_query("wrong")] {
             let response = client.get(format!("http://{address}/protected{suffix}"))
-                .header(HOST, "paired-device").send().await.unwrap();
+                .header(HOST, "paired-device").header(API_VERSION_HEADER, API_VERSION).send().await.unwrap();
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         }
         server.abort();
@@ -364,16 +390,33 @@ mod tests {
         let app = Router::new().route("/api/local/config", get(|| async { "admin" }))
             .route("/api/local/stop", get(|| async { "stop" }))
             .route("/api/music", get(|| async { "audio" }))
+            .route("/api/pair/request", get(|| async { "pair" }))
+            .route("/api/server/info", get(|| async { "info" }))
             .route("/api/auth/tidal/start", axum::routing::post(|| async { "provider admin" }))
             .route("/api/auth/tidal/disconnect", axum::routing::post(|| async { "provider sign-out" }))
             .layer(middleware::from_fn_with_state(AccessPolicy::from_env(network.clone()), enforce));
         let request = |path: &str, peer_key: Option<ambra_net::PublicKey>, token: &str| {
             let mut request = Request::builder().method(if path.starts_with("/api/auth/") { "POST" } else { "GET" }).uri(path).header(HOST, "localhost").header(AUTHORIZATION, format!("Bearer {token}"))
-                .header("x-forwarded-for", "127.0.0.1").header("x-ambra-local", "true").body(Body::empty()).unwrap();
+                .header("x-forwarded-for", "127.0.0.1").header("x-ambra-local", "true")
+                .header(API_VERSION_HEADER, API_VERSION).body(Body::empty()).unwrap();
             request.extensions_mut().insert(ConnectInfo::<SocketAddr>("127.0.0.1:1234".parse().unwrap()));
             if let Some(key) = peer_key { request.extensions_mut().insert(ambra_net::transport::RemotePeer { public_key: key, address: "127.0.0.1:1234".parse().unwrap(), session: std::sync::Arc::new(ambra_net::transport::Session::default()) }); }
             request
         };
+        for path in ["/api/music", "/api/pair/request"] {
+            for version in [None, Some("1"), Some("3")] {
+                let mut stale = request(path, Some(device_key), "valid");
+                stale.headers_mut().remove(API_VERSION_HEADER);
+                if let Some(version) = version {
+                    stale.headers_mut().insert(API_VERSION_HEADER, HeaderValue::from_static(version));
+                }
+                assert_eq!(app.clone().oneshot(stale).await.unwrap().status(), StatusCode::UPGRADE_REQUIRED);
+            }
+        }
+        let mut info = request("/api/server/info", Some(device_key), "");
+        info.headers_mut().remove(API_VERSION_HEADER);
+        assert_eq!(app.clone().oneshot(info).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(app.clone().oneshot(request("/api/pair/request", Some(device_key), "")).await.unwrap().status(), StatusCode::OK);
         assert_eq!(app.clone().oneshot(request("/api/auth/tidal/start", Some(device_key), "valid")).await.unwrap().status(), StatusCode::OK);
         assert_eq!(app.clone().oneshot(request("/api/auth/tidal/start", Some(device_key), "wrong")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(app.clone().oneshot(request("/api/auth/tidal/disconnect", Some(device_key), "valid")).await.unwrap().status(), StatusCode::OK);
@@ -422,6 +465,7 @@ mod session_reconnect_tests {
         let new = Arc::new(Session::default());
         let request = |session: Arc<Session>, token: &str, public_key| {
             let mut request = Request::builder().uri("/api/music").header(AUTHORIZATION, format!("Bearer {token}"))
+                .header(API_VERSION_HEADER, API_VERSION)
                 .body(Body::empty()).unwrap();
             request.extensions_mut().insert(RemotePeer { public_key, address: "192.0.2.2:1234".parse().unwrap(), session });
             request

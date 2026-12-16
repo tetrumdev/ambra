@@ -105,11 +105,7 @@ ambra spotify soloist disable     # Disable lossless and revoke future download 
 ```
 
 There is no manual Soloist executable path, binary install, refresh, quality, or backend command/API.
-Legacy settings import the configured executable into managed storage when validation
-succeeds. The original executable remains untouched. Old backend selection migrates to
-lossless enablement, but **never** grants download consent. Keys, sessions, playlists,
-and listening history remain in their existing stores. Failed imports retain their
-migration path and diagnostic for retry. A compatible previous managed build can be
+A compatible previous managed build can be
 restored automatically; expired builds cannot become usable through rollback.
 
 ## Binary lifecycle and security
@@ -237,7 +233,7 @@ to redistribute Soloist or forward Spotify PCM.
 ## Verification
 
 Account-free tests cover automatic quality, stream pinning, controlled fallback, history,
-consent/migration, archive validation, expiry/exit 10, compatibility, rollback, process
+consent, archive validation, expiry/exit 10, compatibility, rollback, process
 ownership, authorization, and bounded PCM. Native macOS callback tests cover conversion,
 channel layouts, alignment, and overflow. Windows PCM conversion tests also run on macOS.
 Windows backend, CLI, installer integration, and test code are cross-checked for compilation;

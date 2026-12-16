@@ -94,9 +94,9 @@ pub fn installed(root: &Path) -> Option<PathBuf> {
     Manifest::load(root).ok()?.path(root)
 }
 
-/// Imports a previously configured native executable without modifying the old installation.
-/// This does not grant consent for future network access.
-pub async fn migrate(root: &Path, source: &Path) -> Result<(PathBuf, binary::Build), Error> {
+/// Installs a local executable fixture through the validation and promotion path.
+#[cfg(test)]
+pub async fn install_fixture(root: &Path, source: &Path) -> Result<(PathBuf, binary::Build), Error> {
     private_directory(root)?;
     let _lease = lock(root)?;
     clean_staging(root)?;
@@ -119,7 +119,7 @@ pub async fn migrate(root: &Path, source: &Path) -> Result<(PathBuf, binary::Bui
     if copied_build.version != build.version
         || copied_build.build_timestamp != build.build_timestamp
     {
-        return Err(failure("Soloist executable changed during migration"));
+        return Err(failure("Soloist executable changed during installation"));
     }
     let mut manifest = Manifest::load(root)?;
     let path = promote(root, &destination, &build, None, &mut manifest)?;
@@ -871,13 +871,13 @@ int main(int argc, char **argv) {{
     }
     #[cfg(unix)]
     #[tokio::test]
-    async fn migration_preserves_source_pairing_and_requires_no_network_consent() {
+    async fn installing_a_fixture_preserves_the_source_and_pairing() {
         let root = root();
         let install = root.0.join("managed");
         let source = native(&root.0, "legacy", "1.3.7.349", DAY, 0, true);
         let pairing = root.0.join("session-key");
         std::fs::write(&pairing, b"opaque-session-key").unwrap();
-        let (path, _) = migrate(&install, &source).await.unwrap();
+        let (path, _) = install_fixture(&install, &source).await.unwrap();
         assert!(source.exists());
         assert!(path.exists());
         assert_ne!(source, path);
@@ -923,7 +923,7 @@ int main(int argc, char **argv) {{
             ("exit10", "1.3.7.349", DAY, 10, true, ErrorCode::Expired),
         ] {
             let source = native(&root.0, name, version, age, exit, flags);
-            assert_eq!(migrate(&install, &source).await.unwrap_err().code, code);
+            assert_eq!(install_fixture(&install, &source).await.unwrap_err().code, code);
             assert!(installed(&install).is_none());
             assert!(source.exists());
         }
@@ -935,8 +935,8 @@ int main(int argc, char **argv) {{
         let install = root.0.join("managed");
         let first = native(&root.0, "first", "1.3.7.348", 2 * DAY, 0, true);
         let second = native(&root.0, "second", "1.3.10.20", DAY, 0, true);
-        let (old, _) = migrate(&install, &first).await.unwrap();
-        let (new, _) = migrate(&install, &second).await.unwrap();
+        let (old, _) = install_fixture(&install, &first).await.unwrap();
+        let (new, _) = install_fixture(&install, &second).await.unwrap();
         std::fs::write(&new, b"corrupt").unwrap();
         assert_eq!(
             maintain(&install, true, false).await.unwrap().unwrap().0,

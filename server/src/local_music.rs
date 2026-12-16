@@ -41,21 +41,19 @@ struct Library {
     index: std::sync::Mutex<Option<Arc<Index>>>,
     index_uses: AtomicU64,
     events: Events,
-    state: Arc<crate::user_state::UserState>,
 }
 
 pub fn router<S: Clone + Send + Sync + 'static>(
-    state: Arc<crate::user_state::UserState>,
     events: Events,
 ) -> Router<S> {
-    routes(Arc::new(Library::new(crate::storage::data_path("local-music"), state, events)))
+    routes(Arc::new(Library::new(crate::storage::data_path("local-music"), events)))
 }
 
 impl Library {
-    fn new(root: PathBuf, state: Arc<crate::user_state::UserState>, events: Events) -> Self {
+    fn new(root: PathBuf, events: Events) -> Self {
         let changes = Journal::default();
         events.send_modify(|versions| versions.local = changes.cursor());
-        Self { root, changes: Mutex::new(changes), index: std::sync::Mutex::default(), index_uses: AtomicU64::new(0), events, state }
+        Self { root, changes: Mutex::new(changes), index: std::sync::Mutex::default(), index_uses: AtomicU64::new(0), events }
     }
 
     fn cached_index(&self) -> std::sync::MutexGuard<'_, Option<Arc<Index>>> {
@@ -222,7 +220,6 @@ async fn add(State(library): State<Arc<Library>>, request: Request) -> Response 
             return error(StatusCode::BAD_REQUEST, "Upload the artwork first");
         }
     }
-    let legacy = track["legacyId"].as_str().filter(|id| id.starts_with("local:")).map(str::to_owned);
     let id = format!("local:{}", file.split('.').next().unwrap());
     track["globalId"] = json!(id);
     track["provider"] = json!("local");
@@ -233,7 +230,7 @@ async fn add(State(library): State<Arc<Library>>, request: Request) -> Response 
     track["cover"] = json!(cover.as_deref().unwrap_or("/white.svg"));
     track["fullCover"] = track["cover"].clone();
     track["nativeCover"] = json!(cover);
-    for key in ["file", "artwork", "legacyId"] { track.as_object_mut().unwrap().remove(key); }
+    for key in ["file", "artwork"] { track.as_object_mut().unwrap().remove(key); }
     if !crate::user_state::track(&track) {
         return error(StatusCode::BAD_REQUEST, "Invalid track metadata");
     }
@@ -275,11 +272,6 @@ async fn add(State(library): State<Arc<Library>>, request: Request) -> Response 
     };
     if !matches!(commit.await, Ok(Ok(()))) {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the local library");
-    }
-    if let Some(legacy) = legacy {
-        if let Err(message) = library.state.migrate_local_track(legacy, track.clone()).await {
-            return error(StatusCode::INTERNAL_SERVER_ERROR, message);
-        }
     }
     Json(track).into_response()
 }
@@ -373,7 +365,6 @@ mod tests {
     use super::*;
 
     async fn harness(root: PathBuf) -> (String, tokio::task::JoinHandle<()>) {
-        let state = Arc::new(crate::user_state::UserState::at(root.join("state.json")));
         let mut config = crate::server_config::ServerConfig::load_default_for_tests();
         config.paired_clients.push(crate::server_config::PairedClient {
             id: "test-device".into(), name: "Laptop".into(),
@@ -381,7 +372,7 @@ mod tests {
         });
         let policy = crate::access::AccessPolicy::from_env(crate::network::Network::new(config));
         // With no ConnectInfo these requests take the paired-device path, even on loopback.
-        let app: Router = routes(Arc::new(Library::new(root, state, Events::default())))
+        let app: Router = routes(Arc::new(Library::new(root, Events::default())))
             .layer(axum::middleware::from_fn_with_state(policy, crate::access::enforce))
             .layer(axum::Extension(ambra_net::transport::RemotePeer { public_key: ambra_net::Identity::generate().unwrap().public_key(), address: "192.0.2.2:1".parse().unwrap(), session: std::sync::Arc::new(ambra_net::transport::Session::default()) }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -397,6 +388,7 @@ mod tests {
     fn paired_client() -> reqwest::Client {
         let mut headers = HeaderMap::new();
         headers.insert(header::AUTHORIZATION, "Bearer test-token".parse().unwrap());
+        headers.insert(ambra_net::API_VERSION_HEADER, ambra_net::API_VERSION.parse().unwrap());
         reqwest::Client::builder().default_headers(headers).build().unwrap()
     }
 
@@ -471,9 +463,11 @@ mod tests {
         let response = other_device.get(&url).header(header::RANGE, "bytes=200000-").send().await.unwrap();
         assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
         assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes */200000");
-        let unpaired = reqwest::Client::new();
+        let mut headers = HeaderMap::new();
+        headers.insert(ambra_net::API_VERSION_HEADER, ambra_net::API_VERSION.parse().unwrap());
+        let unpaired = reqwest::Client::builder().default_headers(headers).build().unwrap();
         assert_eq!(unpaired.get(&url).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(unpaired.get(format!("{url}?access_token=test-token")).send().await.unwrap().status(), StatusCode::OK);
+        assert_eq!(unpaired.get(format!("{url}{}", crate::access::media_query("test-token"))).send().await.unwrap().status(), StatusCode::OK);
         server.abort();
         let (base, server) = harness(root.clone()).await;
         let recovered: Value = other_device.get(format!("{base}/api/music/local/tracks"))
@@ -629,7 +623,11 @@ mod tests {
             assert_eq!(palette.colors.len(), 4);
             assert_eq!(palette.weights.len(), 4);
             images.push(palette);
-            assert_eq!(reqwest::get(format!("{url}/palette")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+            let unpaired = reqwest::Client::new()
+                .get(format!("{url}/palette"))
+                .header(ambra_net::API_VERSION_HEADER, ambra_net::API_VERSION)
+                .send().await.unwrap();
+            assert_eq!(unpaired.status(), StatusCode::UNAUTHORIZED);
         }
         assert_ne!(images[0].colors, images[1].colors);
         let missing = format!("{base}/api/music/local/files/{}.png/palette", "0".repeat(64));

@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -31,37 +29,19 @@ impl Quality {
     }
 }
 
-/// Server-owned consent. Legacy paths are read only to import existing installations.
+/// Server-owned consent.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Config {
     pub lossless_enabled: bool,
     pub download_consent: bool,
-    #[serde(alias = "executable", skip_serializing_if = "Option::is_none")]
-    pub migration_executable: Option<PathBuf>,
 }
 
 impl Config {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         match std::fs::read(path) {
-            Ok(bytes) => {
-                let mut value: serde_json::Value =
-                    serde_json::from_slice(&bytes).map_err(|_| {
-                        "Invalid Soloist settings; repair spotify-playback.json".to_owned()
-                    })?;
-                if let Some(fields) = value.as_object_mut() {
-                    if let Some(backend) = fields.remove("backend") {
-                        fields
-                            .entry("losslessEnabled")
-                            .or_insert(serde_json::json!(backend == "soloist"));
-                    }
-                    for old in ["quality", "updateChecks", "fallback"] {
-                        fields.remove(old);
-                    }
-                }
-                serde_json::from_value(value)
-                    .map_err(|_| "Invalid Soloist settings; repair spotify-playback.json".into())
-            }
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|_| "Invalid Soloist settings; repair spotify-playback.json".into()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(_) => Err("Could not read Soloist settings".into()),
         }

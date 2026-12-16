@@ -76,7 +76,7 @@ struct QueuedCommand {
 
 struct Endpoint {
     name: String,
-    instance_id: Option<String>,
+    instance_id: String,
     departed: bool,
     devices: Value,
     selected_device_id: Value,
@@ -106,7 +106,7 @@ pub struct Endpoints {
 }
 
 /// The endpoint, its report, its instance and when the report was sampled.
-pub type ReportHook = Box<dyn Fn(&str, &Value, &Option<String>, Instant) + Send + Sync>;
+pub type ReportHook = Box<dyn Fn(&str, &Value, &str, Instant) + Send + Sync>;
 
 struct WaitingCommand {
     endpoint_id: String,
@@ -189,7 +189,7 @@ async fn list(State(endpoints): State<Shared>) -> Json<Vec<EndpointView>> {
 struct Presence {
     name: String,
     /// Changes when the output app restarts, even if its persistent device ID is unchanged.
-    instance_id: Option<String>,
+    instance_id: String,
     /// Sent when they change or every few seconds; kept from the last report otherwise.
     devices: Option<Value>,
     selected_device_id: Option<Value>,
@@ -228,13 +228,13 @@ async fn presence(State(shared): State<Shared>, Extension(caller): Extension<Cal
     if !speaks_for(&caller, &endpoint_id) {
         return not_this_device();
     }
-    if !valid_id(&endpoint_id) || report.name.trim().is_empty() || report.name.chars().count() > 64 {
-        return error(StatusCode::BAD_REQUEST, "An endpoint needs an ID and a name");
+    if !valid_id(&endpoint_id) || !valid_id(&report.instance_id) || report.name.trim().is_empty() || report.name.chars().count() > 64 {
+        return error(StatusCode::BAD_REQUEST, "An endpoint needs an ID, instance ID and name");
     }
     let mut endpoints = shared.endpoints.lock().await;
     let endpoint = endpoints.entry(endpoint_id.clone()).or_insert_with(|| Endpoint {
         name: String::new(),
-        instance_id: None,
+        instance_id: report.instance_id.clone(),
         departed: false,
         devices: json!([]),
         selected_device_id: Value::Null,
@@ -247,20 +247,18 @@ async fn presence(State(shared): State<Shared>, Extension(caller): Extension<Cal
         queue: VecDeque::new(),
         work: Arc::new(Notify::new()),
     });
-    if endpoint.departed && (report.instance_id.is_none() || report.instance_id == endpoint.instance_id) {
+    if endpoint.departed && report.instance_id == endpoint.instance_id {
         return error(StatusCode::CONFLICT, "This output instance has departed");
     }
     if !endpoint.online() { endpoint.arrived = Instant::now(); }
     endpoint.departed = false;
     endpoint.name = report.name.trim().to_owned();
-    if let Some(instance) = report.instance_id {
-        if endpoint.instance_id.as_ref().is_some_and(|previous| previous != &instance) {
-            endpoint.arrived = Instant::now();
-            endpoint.queue.clear();
-            endpoint.clock_samples.clear();
-            shared.waiting.lock().unwrap_or_else(|p| p.into_inner()).retain(|_, waiting| waiting.endpoint_id != endpoint_id);
-        }
-        endpoint.instance_id = Some(instance);
+    if endpoint.instance_id != report.instance_id {
+        endpoint.arrived = Instant::now();
+        endpoint.queue.clear();
+        endpoint.clock_samples.clear();
+        shared.waiting.lock().unwrap_or_else(|p| p.into_inner()).retain(|_, waiting| waiting.endpoint_id != endpoint_id);
+        endpoint.instance_id = report.instance_id;
     }
     endpoint.seen = Instant::now();
     if let Some(devices) = report.devices.filter(Value::is_array) {
@@ -298,7 +296,7 @@ async fn departure(State(shared): State<Shared>, Extension(caller): Extension<Ca
     }
     let mut endpoints = shared.endpoints.lock().await;
     if let Some(endpoint) = endpoints.get_mut(&endpoint_id)
-        && endpoint.instance_id.as_deref() == Some(report.instance_id.as_str())
+        && endpoint.instance_id == report.instance_id
     {
         endpoint.departed = true;
         endpoint.queue.clear();
@@ -452,7 +450,7 @@ impl Endpoints {
 
     /// The endpoint's latest playback report, when it came and when it was sampled, while it's online.
     /// For an `output_address`, that output's own player's report.
-    pub async fn status(&self, address: &str) -> Option<(Value, Instant, Instant, Option<String>)> {
+    pub async fn status(&self, address: &str) -> Option<(Value, Instant, Instant, String)> {
         let (endpoint_id, device) = split_address(address);
         let endpoints = self.endpoints.lock().await;
         let endpoint = endpoints.get(endpoint_id).filter(|endpoint| endpoint.online())?;
@@ -546,13 +544,13 @@ mod tests {
     }
 
     fn report(status: Value) -> Json<Presence> {
-        Json(Presence { name: "Desk".into(), instance_id: None, devices: Some(json!([{ "id": "d1", "name": "Speakers" }])), selected_device_id: None, status: Some(status), latency_ms: None, sampled_at_ms: None })
+        Json(Presence { name: "Desk".into(), instance_id: "first".into(), devices: Some(json!([{ "id": "d1", "name": "Speakers" }])), selected_device_id: None, status: Some(status), latency_ms: None, sampled_at_ms: None })
     }
 
     #[tokio::test]
     async fn departure_withdraws_output_and_rejects_late_presence_and_commands() {
         let endpoints = Shared::default();
-        let first = || Json(Presence { instance_id: Some("first".into()), ..report(json!({})).0 });
+        let first = || Json(Presence { instance_id: "first".into(), ..report(json!({})).0 });
         presence(State(endpoints.clone()), local(), Path("pc-1".into()), first()).await;
         let call = tokio::spawn({ let endpoints = endpoints.clone(); async move {
             endpoints.call("pc-1", "load_native_audio", json!({})).await
@@ -571,15 +569,15 @@ mod tests {
     #[tokio::test]
     async fn departure_is_owned_by_the_paired_client_and_current_instance() {
         let endpoints = Shared::default();
-        presence(State(endpoints.clone()), local(), Path("pc-1".into()), Json(Presence { instance_id: Some("first".into()), ..report(json!({})).0 })).await;
+        presence(State(endpoints.clone()), local(), Path("pc-1".into()), Json(Presence { instance_id: "first".into(), ..report(json!({})).0 })).await;
         let stranger = Extension(Caller { client_id: Some("pc-2".into()) });
         assert_eq!(departure(State(endpoints.clone()), stranger, Path("pc-1".into()), Json(Departure { instance_id: "first".into() })).await.status(), StatusCode::FORBIDDEN);
         assert!(endpoints.online("pc-1").await);
         departure(State(endpoints.clone()), local(), Path("pc-1".into()), Json(Departure { instance_id: "first".into() })).await;
-        presence(State(endpoints.clone()), local(), Path("pc-1".into()), Json(Presence { instance_id: Some("second".into()), ..report(json!({})).0 })).await;
+        presence(State(endpoints.clone()), local(), Path("pc-1".into()), Json(Presence { instance_id: "second".into(), ..report(json!({})).0 })).await;
         departure(State(endpoints.clone()), local(), Path("pc-1".into()), Json(Departure { instance_id: "first".into() })).await;
         assert!(endpoints.online("pc-1").await);
-        assert_eq!(endpoints.status("pc-1").await.unwrap().3.as_deref(), Some("second"));
+        assert_eq!(endpoints.status("pc-1").await.unwrap().3, "second");
     }
 
     #[tokio::test]
@@ -612,13 +610,13 @@ mod tests {
     #[tokio::test]
     async fn output_restart_invalidates_waiters_before_the_command_timeout() {
         let endpoints = Shared::default();
-        let mut first = report(json!({})); first.instance_id = Some("first".into());
+        let mut first = report(json!({})); first.instance_id = "first".into();
         presence(State(endpoints.clone()), local(), Path("pc-1".into()), first).await;
         let call = tokio::spawn({ let endpoints = endpoints.clone(); async move {
             endpoints.call("pc-1", "load_native_audio", json!({"source":"/api/test"})).await
         }});
         tokio::task::yield_now().await;
-        let mut second = report(json!({})); second.instance_id = Some("second".into());
+        let mut second = report(json!({})); second.instance_id = "second".into();
         presence(State(endpoints.clone()), local(), Path("pc-1".into()), second).await;
         assert!(tokio::time::timeout(Duration::from_millis(100), call).await.unwrap().unwrap().is_err());
         assert!(endpoints.waiting.lock().unwrap().is_empty());

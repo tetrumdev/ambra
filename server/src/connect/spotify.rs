@@ -332,7 +332,6 @@ impl Connect {
         };
         tokio::pin!(refresh_token);
         let mut registered = false;
-        let mut cleared_previous = false;
         let mut web_only = false;
         let registration_deadline = tokio::time::sleep(Duration::from_secs(25));
         tokio::pin!(registration_deadline);
@@ -354,12 +353,6 @@ impl Connect {
                 connection_id = connection_ids.next() => {
                     let Some(Ok(connection_id)) = connection_id else { break Some("Spotify Connect disconnected"); };
                     session.set_connection_id(&connection_id);
-                    if !cleared_previous {
-                        cleared_previous = true;
-                        // Older servers registered this same identity as a playback device.
-                        let _ = tokio::time::timeout(Duration::from_secs(2),
-                            session.spclient().delete_connect_state_request()).await;
-                    }
                     if let Some(cluster) = fetch_cluster(&session, PutStateReason::NEW_DEVICE).await {
                         registered = true;
                         self.cluster(device_id, &cluster);

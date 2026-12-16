@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { withMediaAccess, withoutMediaAccess } from "../utils/serverApiVersion";
 
 /**
  * The current optional server and the token a paired device sends.
@@ -57,21 +58,12 @@ export function subscribeServerConnection(listener: () => void) {
 }
 export const serverConnectionSignal = () => requests.signal;
 
-const TOKEN_PARAMETER = "access_token";
 // A server URL as saved in JSON: plain http, an explicit port, and an /api/ path.
 const SAVED_SERVER_URL = /http:\/\/[^/"\\\s]+:\d+(?:\/[a-f0-9]{64})?\/api\/[^"\\\s]*/g;
-const TOKEN_IN_QUERY = /([?&])access_token=[^&#"\\]*&?/;
-
-function withoutToken(url: string) {
-  return url.replace(TOKEN_IN_QUERY, (_, separator: string) => separator).replace(/[?&](?=#|$)/, "");
-}
 
 function withToken(url: string) {
-  const bare = withoutToken(url);
-  if (!token) return bare;
-  const hash = bare.indexOf("#");
-  const [path, fragment] = hash < 0 ? [bare, ""] : [bare.slice(0, hash), bare.slice(hash)];
-  return `${path}${path.includes("?") ? "&" : "?"}${TOKEN_PARAMETER}=${encodeURIComponent(token)}${fragment}`;
+  const bare = withoutMediaAccess(url);
+  return token ? withMediaAccess(bare, token) : bare;
 }
 
 /** `url` on this run's server, carrying the token where media elements need it. */
@@ -97,7 +89,7 @@ export function fromStorage<T extends string | null>(text: T): T {
 
 /** Text to save: server URLs keep their address but lose the token. */
 export function forStorage(text: string) {
-  return text.replace(SAVED_SERVER_URL, url => withoutToken(url).replace(/\/[a-f0-9]{64}(?=\/api\/)/, ""));
+  return text.replace(SAVED_SERVER_URL, url => withoutMediaAccess(url).replace(/\/[a-f0-9]{64}(?=\/api\/)/, ""));
 }
 
 let fetchWrapped = false;

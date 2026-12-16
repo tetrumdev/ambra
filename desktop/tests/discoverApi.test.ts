@@ -20,7 +20,7 @@ test("Discover uses connected server and existing playable track conversion", as
     return Response.json({ tracks: [remote], reasons: { "tidal:42": "Because you listen to shoegaze" }, status: "ready", generatedAt: 1000, refreshAfterMs: null });
   }) as typeof fetch;
   const value = await loadDiscover(new AbortController().signal);
-  expect(value.tracks[0].audio).toBe("http://paired-server:38147/api/providers/tidal/tracks/42/manifest.mpd?access_token=paired-token");
+  expect(value.tracks[0].audio).toBe("http://paired-server:38147/api/providers/tidal/tracks/42/manifest.mpd?access_token=2.paired-token");
   expect(value.tracks[0]).toMatchObject({ globalId: "tidal:42", artist: "Artist", name: "Song", album: "Album", playbackKind: "dash", cover: remote.album!.coverUrl });
 });
 
@@ -28,8 +28,8 @@ test("local discoveries rebase media onto connected server", async () => {
   setServerForTesting("http://paired-server:38147", "paired-token");
   globalThis.fetch = (async () => Response.json({ tracks: [{ globalId: "local:a", provider: "local", audio: "/api/music/local/files/a.flac", cover: "/api/music/local/files/a.jpg" }], status: "ready" })) as typeof fetch;
   const value = await loadDiscover(new AbortController().signal);
-  expect(value.tracks[0].audio).toBe("http://paired-server:38147/api/music/local/files/a.flac?access_token=paired-token");
-  expect(value.tracks[0].cover).toBe("http://paired-server:38147/api/music/local/files/a.jpg?access_token=paired-token");
+  expect(value.tracks[0].audio).toBe("http://paired-server:38147/api/music/local/files/a.flac?access_token=2.paired-token");
+  expect(value.tracks[0].cover).toBe("http://paired-server:38147/api/music/local/files/a.jpg?access_token=2.paired-token");
 });
 
 test("outages are surfaced without inventing recommendations", async () => {

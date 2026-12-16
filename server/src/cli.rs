@@ -103,7 +103,7 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
         ["network", "status"] => {
             match local("GET", "/api/local/network", None).await {
                 Ok(status) => pretty(status),
-                Err(error) if not_running(&error) => Ok(error),
+                Err(error) if error == NOT_RUNNING => Ok(error),
                 Err(error) => Err(error),
             }
         }
@@ -474,10 +474,6 @@ async fn local(method: &str, path: &str, body: Option<Value>) -> Result<Value, S
     })?;
     let status = response.status();
     let value = response.json::<Value>().await.unwrap_or(Value::Null);
-    // A route this server doesn't have; a handler's own 404 ("no device has that code") says why.
-    if status == reqwest::StatusCode::NOT_FOUND && value["error"].as_str().is_none() {
-        return Err(OLDER_SERVER.into());
-    }
     if status.is_success() {
         Ok(value)
     } else {
@@ -489,14 +485,6 @@ async fn local(method: &str, path: &str, body: Option<Value>) -> Result<Value, S
 
 const NOT_RUNNING: &str =
     "The Ambra server isn't running on this machine. Start it with `ambra start`.";
-const OLDER_SERVER: &str =
-    "The Ambra server running on this machine is an older version; restart it to use this command.";
-
-/// No server here holds the settings in memory, so the file can be edited directly.
-fn not_running(error: &str) -> bool {
-    error == NOT_RUNNING || error == OLDER_SERVER
-}
-
 async fn status() -> Result<String, String> {
     match local("GET", "/api/local/config", None).await {
         Ok(config) => {
@@ -537,7 +525,7 @@ async fn status() -> Result<String, String> {
             }
             Ok(lines.join("\n"))
         }
-        Err(error) if not_running(&error) => Ok(error),
+        Err(error) if error == NOT_RUNNING => Ok(error),
         Err(error) => Err(error),
     }
 }
@@ -545,8 +533,8 @@ async fn status() -> Result<String, String> {
 async fn config_show() -> Result<String, String> {
     let config = match local("GET", "/api/local/config", None).await {
         Ok(config) => config,
-        Err(error) if not_running(&error) => {
-            let config = ServerConfig::load();
+        Err(error) if error == NOT_RUNNING => {
+            let config = ServerConfig::load()?;
             json!({
                 "name": config.name, "bind": config.bind, "listening": null, "discovery": config.discovery, "p2p": config.p2p,
                 "tailcat": config.tailcat, "pwnat": config.pwnat, "publicEndpoint": config.public_endpoint,
@@ -583,8 +571,8 @@ async fn config_set(change: Value) -> Result<String, String> {
     let restart = change.get("bind").is_some();
     match local("POST", "/api/local/config", Some(change.clone())).await {
         Ok(_) => {}
-        Err(error) if not_running(&error) => {
-            let mut config = ServerConfig::load();
+        Err(error) if error == NOT_RUNNING => {
+            let mut config = ServerConfig::load()?;
             if let Some(bind) = change["bind"].as_str() {
                 config.bind = parse_bind(bind)?.to_string();
             }
