@@ -2,6 +2,8 @@
 
 Desktop and mobile clients use the same Rust connection manager to join an independent Ambra Server. A remote session is ready after the client verifies the server's pinned Noise identity and the server authorizes the device. Pairing requires server-owner approval. A joined client reconnects to the selected server when the path changes.
 
+The server requires the current Ambra API version for remote pairing and device requests. Update the server and clients together. Health checks, discovery, and administration on the server machine are available independently of the device API version.
+
 For server installation, pairing, and output selection, see [shared playback](../cross-device-playback.md) and the [mobile guide](../../mobile/README.md).
 
 ## Connection selection

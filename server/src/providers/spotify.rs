@@ -280,7 +280,6 @@ impl SpotifyProvider {
 
         let track_metadata = crate::metadata_store::MetadataStore::open(
             &crate::storage::cache_path("spotify-metadata.sqlite"),
-            Some(&track_metadata_cache_path()),
             "the Spotify song cache",
         );
         println!("Spotify logged in as {}", session.username());
@@ -1138,10 +1137,6 @@ fn spotify_oauth_refresh_path() -> PathBuf {
 }
 
 /// Where every song's details were kept, in one file, before `metadata_store`.
-fn track_metadata_cache_path() -> PathBuf {
-    crate::storage::cache_path("spotify-metadata-cache.json")
-}
-
 fn load_spotify_refresh_token(path: &Path) -> Option<String> {
     let encoded = fs::read(path).ok()?;
     let saved = serde_json::from_slice::<SavedSpotifyOAuth>(&encoded).ok()?;

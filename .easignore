@@ -2,7 +2,6 @@
 /*
 !/.easignore
 !/package.json
-!/bun.lock
 !/mobile
 !/crates
 !/vendor

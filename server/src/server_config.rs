@@ -89,24 +89,13 @@ impl ServerConfig {
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, String> {
-        let mut config: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        // Old versions accepted reserved hints. Discard only that hint, never
-        // the server identity or paired devices when upgrading their settings.
-        if config
-            .public_endpoint
-            .is_some_and(|endpoint| ambra_net::pwnat::validate_endpoint(endpoint).is_err())
-        {
-            eprintln!(
-                "Ignoring invalid legacy pwnat endpoint; retaining server settings and paired devices"
-            );
-            config.public_endpoint = None;
-        }
+        let config: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         config.validate()?;
         Ok(config)
     }
 
-    /// Reading settings from desktop must preserve damaged files for recovery.
-    pub(crate) fn load_for_management() -> Result<Self, String> {
+    /// Load the saved settings, or create them on first start. Invalid files can be repaired in place.
+    pub(crate) fn load() -> Result<Self, String> {
         let path = Self::path();
         match fs::read(&path) {
             Ok(bytes) => Self::decode(&bytes)
@@ -118,27 +107,6 @@ impl ServerConfig {
             }
             Err(error) => Err(format!("Could not read settings in {}: {error}", path.display())),
         }
-    }
-
-    /// The saved settings, or new ones (saved straight away so the ID stays put).
-    pub fn load() -> Self {
-        let path = Self::path();
-        match fs::read(&path) {
-            Ok(bytes) => match Self::decode(&bytes) {
-                Ok(config) => return config,
-                Err(_) => eprintln!(
-                    "Ignoring invalid server settings in {}; starting from defaults",
-                    path.display()
-                ),
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => eprintln!("Could not read server settings: {error}"),
-        }
-        let config = Self::new();
-        if let Err(error) = config.save() {
-            eprintln!("Could not save server settings: {error}");
-        }
-        config
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -286,23 +254,6 @@ mod tests {
         }
         config.public_endpoint = Some("8.8.8.8:38149".parse().unwrap());
         assert!(config.validate().is_ok());
-    }
-
-    #[test]
-    fn invalid_legacy_endpoint_does_not_reset_identity_or_pairing() {
-        let mut config = ServerConfig::new();
-        config.public_endpoint = Some("203.0.113.10:38149".parse().unwrap());
-        config.paired_clients.push(PairedClient {
-            id: "existing".into(),
-            name: "Device".into(),
-            token_sha256: token_hash("existing-token"),
-            paired_at_ms: 1,
-            public_key: None,
-        });
-        let restored = ServerConfig::decode(&serde_json::to_vec(&config).unwrap()).unwrap();
-        assert_eq!(restored.id, config.id);
-        assert_eq!(restored.paired_clients, config.paired_clients);
-        assert_eq!(restored.public_endpoint, None);
     }
 
     #[test]

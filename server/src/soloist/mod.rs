@@ -289,8 +289,6 @@ pub struct Status {
     pub capture: capture::Capability,
     pub capture_format: crate::live_pcm::Format,
     pub source_format_verified: bool,
-    /// Retained for client compatibility; all server builds support Soloist forwarding.
-    pub forwarding_enabled: bool,
     pub automatic_updates_supported: bool,
     pub update_checks: bool,
     pub downloads_url: &'static str,
@@ -530,7 +528,6 @@ impl Manager {
             capture,
             capture_format: Default::default(),
             source_format_verified: false,
-            forwarding_enabled: true,
             automatic_updates_supported: true,
             update_checks: config.lossless_enabled && config.download_consent,
             downloads_url: binary::DOWNLOADS,
@@ -612,28 +609,7 @@ impl Manager {
         self.refresh_installation().await;
     }
     async fn refresh_installation(&self) {
-        let mut config = self.config();
-        // Import the old configured executable once. Never grant network consent implicitly.
-        if let Some(source) = &config.migration_executable {
-            match updater::migrate(&self.paths.install, source).await {
-                Ok(_) => {
-                    let _operation = self.operation.lock().await;
-                    let mut current = self.config();
-                    if current.migration_executable == config.migration_executable {
-                        current.migration_executable = None;
-                        if let Err(error) = current.save(&self.paths.settings) {
-                            self.health.write().unwrap().2 = Some(Error::storage(error));
-                            return;
-                        }
-                        *self.config.write().unwrap() = current.clone();
-                    }
-                    config = current;
-                }
-                Err(error) => {
-                    self.health.write().unwrap().2 = Some(error);
-                }
-            }
-        }
+        let config = self.config();
         self.inspect_installed().await;
         let old = updater::installed(&self.paths.install);
         if config.lossless_enabled && config.download_consent {

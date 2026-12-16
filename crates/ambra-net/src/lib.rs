@@ -17,5 +17,10 @@ pub mod tcp_punch;
 pub mod transport;
 pub use identity::{Identity, PublicKey};
 pub use manager::{ConnectionManager, ConnectionState, SelectedServer};
+
+/// Version of the Ambra HTTP API carried by the native transports.
+pub const API_VERSION: &str = "2";
+pub const API_VERSION_HEADER: &str = "x-ambra-api-version";
+
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;

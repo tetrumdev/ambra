@@ -14,11 +14,12 @@ const respond = (value: unknown) => new Response(JSON.stringify(value), { header
 
 function serverAt(host: string, key = KEY) {
   const asked: string[] = [];
-  globalThis.fetch = (async (url: string | URL | Request) => {
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     const address = new URL(String(url));
     asked.push(`${address.host}${address.pathname}`);
     if (address.host !== host) throw new Error("unreachable");
     if (address.pathname === "/api/server/info") return respond({ service: "ambra", publicKey: key });
+    expect(new Headers(init?.headers).get("x-ambra-api-version")).toBe("2");
     return respond({ requestId: "r1", code: "123456" });
   }) as unknown as typeof fetch;
   return asked;

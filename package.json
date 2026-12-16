@@ -8,8 +8,5 @@
     "release": "./scripts/release.sh",
     "search:bench": "bun bench/run.ts",
     "search:report": "bun bench/report.ts"
-  },
-  "dependencies": {
-    "dashjs": "^5.2.1"
   }
 }

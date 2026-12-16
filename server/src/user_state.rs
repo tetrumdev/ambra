@@ -136,58 +136,6 @@ impl UserState {
         self.path.parent().expect("listening state has a directory")
     }
 
-    /// Retains playlist membership, queue entries and history when a host's old path-based
-    /// local track is first copied into the server library.
-    pub async fn migrate_local_track(self: &std::sync::Arc<Self>, legacy: String, track: Value) -> Result<(), String> {
-        fn replace(value: &mut Value, legacy: &str, track: &Value) -> bool {
-            if value.get("globalId").and_then(Value::as_str) == Some(legacy) {
-                *value = track.clone();
-                return true;
-            }
-            if value.as_str() == Some(legacy) {
-                *value = track["globalId"].clone();
-                return true;
-            }
-            let mut changed = false;
-            match value {
-                Value::Object(fields) => { for child in fields.values_mut() { changed |= replace(child, legacy, track); } }
-                Value::Array(items) => { for child in items { changed |= replace(child, legacy, track); } }
-                _ => {}
-            }
-            changed
-        }
-        for key in ["ambra.playlists.v1", "ambra.queue.v1", "ambra.listening-history.v1", "ambra.library-order.v1", "ambra.removed-library-tracks.v1"] {
-            let (legacy, track) = (legacy.clone(), track.clone());
-            self.update(key, move |saved| {
-                let Some(saved) = saved else { return Ok((None, ())) };
-                if !saved.contains(&serde_json::to_string(&legacy).map_err(|e| e.to_string())?) { return Ok((Some(saved.to_owned()), ())) }
-                let mut value: Value = serde_json::from_str(saved).map_err(|error| error.to_string())?;
-                if replace(&mut value, &legacy, &track) {
-                    if key == "ambra.listening-history.v1" {
-                        let mut merged: Vec<Value> = Vec::new();
-                        for entry in value["entries"].as_array().into_iter().flatten() {
-                            if let Some(existing) = merged.iter_mut().find(|existing| existing["track"]["globalId"] == entry["track"]["globalId"]) {
-                                existing["playCount"] = json!(existing["playCount"].as_u64().unwrap_or(1) + entry["playCount"].as_u64().unwrap_or(1));
-                                existing["lastPlayedAt"] = json!(existing["lastPlayedAt"].as_u64().unwrap_or(0).max(entry["lastPlayedAt"].as_u64().unwrap_or(0)));
-                                let mut played_at: Vec<u64> = [&existing["playedAt"], &entry["playedAt"]].into_iter()
-                                    .filter_map(Value::as_array).flatten().filter_map(Value::as_u64).collect();
-                                played_at.sort_unstable();
-                                existing["playedAt"] = json!(played_at);
-                            } else { merged.push(entry.clone()); }
-                        }
-                        merged.sort_by_key(|entry| std::cmp::Reverse(entry["lastPlayedAt"].as_u64().unwrap_or(0)));
-                        value["entries"] = json!(merged);
-                    }
-                    if key == "ambra.queue.v1" {
-                        value["revision"] = json!(value["revision"].as_u64().unwrap_or(0) + 1);
-                    }
-                    Ok((Some(value.to_string()), ()))
-                } else { Ok((Some(saved.to_owned()), ())) }
-            }).await?;
-        }
-        Ok(())
-    }
-
     pub fn new() -> Self {
         Self::at(crate::storage::data_path("user-state.v1.json"))
     }
@@ -644,6 +592,9 @@ async fn write(
 /// Applies a client's write to the state, replacing the file before the copy in memory.
 /// Returns the receipt: the new revision and what other clients changed meanwhile.
 fn apply(state: &UserState, saved: &mut Snapshot, patch: Patch) -> Result<Value, Refused> {
+    if patch.changes.keys().any(|key| private_key(key)) || patch.changes.contains_key("ambra.queue.v1") {
+        return Err(Refused::Status(StatusCode::BAD_REQUEST, "Change the queue through /api/session/queue".into()));
+    }
     let receipt = |saved: &Snapshot| json!({ "revision": saved.revision, "changes": saved.changes_since(patch.revision, &patch.changes) });
     let identical = patch
         .changes
@@ -672,13 +623,8 @@ fn apply(state: &UserState, saved: &mut Snapshot, patch: Patch) -> Result<Value,
         let changes = saved.changes_since(oldest, &Changes::new());
         return Err(Refused::Conflict(conflicts, changes, saved.revision));
     }
-    // Revision zero is uninitialized. Even an empty migration claims it,
-    // preventing another device's old local state from being imported later.
-    if identical && saved.revision != 0 {
+    if identical {
         return Ok(receipt(saved));
-    }
-    if patch.changes.keys().any(|key| private_key(key)) || saved.revision != 0 && patch.changes.contains_key("ambra.queue.v1") {
-        return Err(Refused::Status(StatusCode::BAD_REQUEST, "Change the queue through /api/session/queue".into()));
     }
     let next_revision = saved.revision.checked_add(1).ok_or_else(|| {
         Refused::Status(StatusCode::INTERNAL_SERVER_ERROR, "Listening-state revision overflow".into())
@@ -828,41 +774,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn importing_a_windows_file_retains_playlist_membership_and_queue_history() {
-        let state = state();
-        let legacy = r"local:C:\Users\Listener\Music\Ambra\song.flac";
-        let old = json!({ "globalId": legacy, "providerTrackId": "old.flac", "audio": "asset://old.flac", "cover": "", "name": "Song", "album": "Album", "artist": "Artist", "provider": "local", "playbackKind": "direct", "durationSeconds": 20, "artists": [], "albumArtists": [] });
-        let mut imported = old.clone();
-        imported["globalId"] = json!("local:content-hash");
-        imported["audio"] = json!("/api/music/local/files/content-hash.flac");
-        state.update("ambra.playlists.v1", {
-            let old = old.clone();
-            move |_| Ok((Some(json!({ "version": 1, "playlists": [{ "id": "mix", "name": "Mix", "trackIds": [legacy], "packages": [] }], "tracks": [old] }).to_string()), ()))
-        }).await.unwrap();
-        state.update("ambra.library-order.v1", move |_| Ok((Some(json!([legacy]).to_string()), ()))).await.unwrap();
-        state.update("ambra.queue.v1", {
-            let old = old.clone();
-            move |_| Ok((Some(json!({ "version": 1, "revision": 4, "current": { "globalTrackId": legacy, "source": { "kind": "library", "id": "library", "entryId": 1 }, "shufflePackageId": null }, "upcoming": [], "history": [], "tracks": [old] }).to_string()), ()))
-        }).await.unwrap();
-        state.update("ambra.listening-history.v1", move |_| Ok((Some(json!({ "version": 1, "entries": [{ "track": old, "lastPlayedAt": 1, "playCount": 2 }] }).to_string()), ()))).await.unwrap();
-        state.migrate_local_track(legacy.into(), imported.clone()).await.unwrap();
-        let playlists: Value = serde_json::from_str(&state.value("ambra.playlists.v1").await.unwrap().unwrap()).unwrap();
-        assert_eq!(playlists["playlists"][0]["trackIds"][0], imported["globalId"]);
-        assert_eq!(playlists["tracks"][0], imported);
-        assert_eq!(state.value("ambra.library-order.v1").await.unwrap().unwrap(), json!(["local:content-hash"]).to_string());
-        let queue: Value = serde_json::from_str(&state.value("ambra.queue.v1").await.unwrap().unwrap()).unwrap();
-        assert_eq!(queue["current"]["globalTrackId"], imported["globalId"]);
-        assert_eq!(queue["revision"], 5);
-        // Repeated imports do not rewrite the state or count a play.
-        let revision = *state.revision.borrow();
-        state.migrate_local_track(legacy.into(), imported).await.unwrap();
-        assert_eq!(*state.revision.borrow(), revision);
-        let history: Value = serde_json::from_str(&state.value("ambra.listening-history.v1").await.unwrap().unwrap()).unwrap();
-        assert_eq!(history["entries"][0]["playCount"], 2);
-        assert_eq!(history["entries"][0]["track"]["globalId"], "local:content-hash");
-    }
-
-    #[tokio::test]
     async fn every_acknowledged_write_is_on_disk_for_the_next_start() {
         let state = state();
         save(&state, 0, ORDER, json!(["a"])).await;
@@ -955,12 +866,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn queue_writes_after_initial_migration_belong_to_the_core() {
+    async fn queue_writes_belong_to_the_core_even_on_a_new_server() {
         let state = state();
         let queue = json!({ "version": 1, "current": null, "upcoming": [], "history": [], "tracks": [] });
-        assert_eq!(save(&state, 0, "ambra.queue.v1", queue.clone()).await.0, StatusCode::OK);
-        let mut changed = queue;
-        changed["revision"] = json!(10);
-        assert_eq!(save(&state, 1, "ambra.queue.v1", changed).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(save(&state, 0, "ambra.queue.v1", queue).await.0, StatusCode::BAD_REQUEST);
     }
 }

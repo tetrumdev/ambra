@@ -81,7 +81,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             unsafe {
                 windows::Win32::Media::timeBeginPeriod(1);
             }
-            storage::migrate_legacy();
             return_unused_memory_periodically();
             if tray && cfg!(target_os = "windows") {
                 let server = tokio::spawn(async move {

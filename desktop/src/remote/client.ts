@@ -2,6 +2,7 @@ import { connectFromBrowser, fromStorage, serverBaseUrl } from "../api/serverCon
 import type { CoreView } from "../api/core";
 import type { Track } from "../types/music";
 import { applyQueuePatch, queuePatchApplies, type QueuePatch } from "../utils/queuePatch";
+import { serverApiHeaders } from "../utils/serverApiVersion";
 
 /**
  * The phone remote's line to the server it was served from: pairing, following the core's
@@ -34,7 +35,9 @@ function clientId() {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${serverBaseUrl}${path}`, init);
+  const headers = new Headers(init?.headers);
+  for (const [name, value] of Object.entries(serverApiHeaders)) headers.set(name, value);
+  const response = await fetch(`${serverBaseUrl}${path}`, { ...init, headers });
   if (response.status === 401) {
     localStorage.removeItem(TOKEN_KEY);
     connect();

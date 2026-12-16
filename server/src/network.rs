@@ -587,7 +587,7 @@ pub(crate) fn offline_config(change: Option<ConfigChange>) -> Result<String, Str
     // A stopped server can be configured before the first start. Holding the same
     // lock as the server prevents this write from racing with startup or shutdown.
     let _lock = crate::server_process::lock().map_err(|error| error.to_string())?;
-    let mut config = ServerConfig::load_for_management()?;
+    let mut config = ServerConfig::load()?;
     if let Some(change) = change {
         change.apply(&mut config)?;
         config.save()?;
@@ -609,11 +609,7 @@ pub(crate) struct ConfigChange {
     pwnat: Option<bool>,
     tailcat: Option<bool>,
     tailcat_derp_map_url: Option<String>,
-    #[serde(
-        default,
-        alias = "public_endpoint",
-        deserialize_with = "endpoint_change"
-    )]
+    #[serde(default, deserialize_with = "endpoint_change")]
     public_endpoint: Option<Option<SocketAddr>>,
 }
 

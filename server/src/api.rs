@@ -254,7 +254,7 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         vocal_timing: Arc::new(vocal_timing::VocalTiming::open()),
     };
 
-    let config = crate::server_config::ServerConfig::load();
+    let config = crate::server_config::ServerConfig::load().map_err(io::Error::other)?;
     let address = match env::var("AMBRA_SERVER_ADDRESS").ok().or(bind) {
         Some(address) => crate::server_config::parse_bind(&address)?,
         None => config.address(),
@@ -271,7 +271,10 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::list(access.origin_values()))
         .allow_methods([Method::GET, Method::HEAD, Method::POST, Method::PUT])
-        .allow_headers([RANGE, CONTENT_TYPE, AUTHORIZATION])
+        .allow_headers([
+            RANGE, CONTENT_TYPE, AUTHORIZATION,
+            axum::http::HeaderName::from_static(ambra_net::API_VERSION_HEADER),
+        ])
         .expose_headers([CONTENT_LENGTH, CONTENT_RANGE, ACCEPT_RANGES, CONTENT_TYPE])
         .allow_private_network(true);
 
@@ -291,7 +294,7 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         .route("/api/local/spotify/connect/authorize", post(spotify_connect_authorize))
         .merge(crate::impulses::router())
         .merge(crate::remote::router())
-        .merge(crate::local_music::router(user_state.clone(), library_events))
+        .merge(crate::local_music::router(library_events))
         .merge(crate::user_state::router(user_state.clone()))
         .merge(downloads::routes())
         .merge(vocal_timing::routes())
@@ -357,9 +360,6 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         .route("/api/artwork/thumbnail", get(artwork_thumbnail))
         .route("/api/artwork/palette", get(artwork_palette))
         .route("/api/library/albums", post(add_album))
-        .route("/api/library/tidal-albums", post(add_tidal_album))
-        .route("/api/library/qobuz-albums", post(add_qobuz_album))
-        .route("/api/library/spotify-albums", post(add_spotify_album))
         .route(
             "/api/providers/{provider}/tracks/{track_id}/stream",
             get(stream_track),
@@ -699,10 +699,7 @@ fn stage_login<T>(slot: &mut Option<PendingLogin<T>>, login: T, url: String, cal
 fn take_login<T>(slot: &mut Option<PendingLogin<T>>, caller: &crate::access::Caller, request: &CompleteAuthRequest) -> Result<T, ApiError> {
     let pending = slot.as_ref().ok_or_else(|| ApiError::bad_request("Start service sign-in before completing it"))?;
     pending.check(&caller.client_id, request.attempt_id.as_deref()).map_err(ApiError::bad_request)?;
-    // Legacy server CLI callbacks may be bare codes. Browser attempts must match the actual redirect.
-    if request.attempt_id.is_some() || caller.client_id.is_some() {
-        pending.validate_callback(&request.callback_url).map_err(ApiError::bad_request)?;
-    }
+    pending.validate_callback(&request.callback_url).map_err(ApiError::bad_request)?;
     Ok(slot.take().unwrap().login)
 }
 
@@ -1675,33 +1672,6 @@ async fn add_album(
     ))
 }
 
-async fn add_tidal_album(
-    State(state): State<AppState>,
-    Json(request): Json<AddAlbumRequest>,
-) -> Result<Json<LibraryResponse>, ApiError> {
-    let album_id = tidal_album_id(&request.url)
-        .ok_or_else(|| ApiError::bad_request("Invalid Tidal album link"))?;
-    import_album(&state, MusicProvider::Tidal, album_id).await
-}
-
-async fn add_qobuz_album(
-    State(state): State<AppState>,
-    Json(request): Json<AddAlbumRequest>,
-) -> Result<Json<LibraryResponse>, ApiError> {
-    let album_id = qobuz_album_id(&request.url)
-        .ok_or_else(|| ApiError::bad_request("Invalid Qobuz album link"))?;
-    import_album(&state, MusicProvider::Qobuz, album_id).await
-}
-
-async fn add_spotify_album(
-    State(state): State<AppState>,
-    Json(request): Json<AddAlbumRequest>,
-) -> Result<Json<LibraryResponse>, ApiError> {
-    let album_id = spotify_album_id(&request.url)
-        .ok_or_else(|| ApiError::bad_request("Invalid Spotify album link"))?;
-    import_album(&state, MusicProvider::Spotify, album_id).await
-}
-
 #[derive(Deserialize)]
 struct CatalogPageRequest {
     #[serde(default)]
@@ -2145,17 +2115,11 @@ fn library_entries_path() -> PathBuf {
     crate::storage::data_path("streaming-library.json")
 }
 
-fn legacy_library_track_ids_path() -> PathBuf {
-    crate::storage::data_path("library-track-ids.json")
-}
-
 fn load_library_entries() -> Vec<LibraryEntry> {
     let path = library_entries_path();
     let encoded = match fs::read(&path) {
         Ok(encoded) => encoded,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return load_legacy_tidal_entries();
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
         Err(error) => {
             eprintln!("Could not read streaming library cache: {error}");
             return Vec::new();
@@ -2166,19 +2130,6 @@ fn load_library_entries() -> Vec<LibraryEntry> {
         eprintln!("Could not decode streaming library cache: {error}");
         Vec::new()
     })
-}
-
-fn load_legacy_tidal_entries() -> Vec<LibraryEntry> {
-    fs::read(legacy_library_track_ids_path())
-        .ok()
-        .and_then(|encoded| serde_json::from_slice::<Vec<String>>(&encoded).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|provider_track_id| LibraryEntry {
-            provider: MusicProvider::Tidal,
-            provider_track_id,
-        })
-        .collect()
 }
 
 fn save_library_entries(entries: &[LibraryEntry]) -> io::Result<()> {
@@ -2475,6 +2426,7 @@ fn requested_byte_range(
 async fn dash_manifest(
     State(state): State<AppState>,
     Path((provider, track_id)): Path<(String, String)>,
+    access: Option<Extension<crate::access::MediaAccessToken>>,
 ) -> Result<Response, ApiError> {
     ensure_tidal_provider(&provider)?;
 
@@ -2498,13 +2450,16 @@ async fn dash_manifest(
         )));
     };
 
+    let authentication = access.map_or_else(String::new, |Extension(token)| {
+        crate::access::media_query(&token.0)
+    });
     let manifest = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" profiles="urn:mpeg:dash:profile:isoff-live:2011" mediaPresentationDuration="PT{track_duration_seconds}S" minBufferTime="PT2S">
   <Period duration="PT{track_duration_seconds}S">
     <AdaptationSet contentType="audio" mimeType="{mime_type}" segmentAlignment="true" startWithSAP="1">
       <Representation id="audio" bandwidth="{}" codecs="{codecs}">
-        <SegmentTemplate timescale="{timescale}" duration="{segment_duration}" startNumber="{start_number}" initialization="dash/init" media="dash/$Number$" />
+        <SegmentTemplate timescale="{timescale}" duration="{segment_duration}" startNumber="{start_number}" initialization="dash/init{authentication}" media="dash/$Number${authentication}" />
       </Representation>
     </AdaptationSet>
   </Period>
@@ -2526,7 +2481,7 @@ async fn hls_manifest(
     access: Option<Extension<crate::access::MediaAccessToken>>,
 ) -> Result<Response, ApiError> {
     if provider == "qobuz" {
-        let query = access.as_ref().map_or_else(String::new, |Extension(token)| format!("?{}={}", crate::access::TOKEN_PARAMETER, urlencoding::encode(&token.0)));
+        let query = access.as_ref().map_or_else(String::new, |Extension(token)| crate::access::media_query(&token.0));
         return qobuz_hls::playlist(&state, &track_id, &query).await;
     }
     ensure_tidal_provider(&provider)?;
@@ -2588,9 +2543,7 @@ fn hls_playlist_body(
     let nominal_duration = f64::from(segment_duration) / f64::from(timescale);
     let target_duration = nominal_duration.ceil().max(1.0) as u64;
     let mut remaining = track_duration_seconds;
-    let authentication = access_token.map_or_else(String::new, |token| {
-        format!("?{}={}", crate::access::TOKEN_PARAMETER, urlencoding::encode(token))
-    });
+    let authentication = access_token.map_or_else(String::new, crate::access::media_query);
     let mut playlist = format!(
         "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{target_duration}\n#EXT-X-MEDIA-SEQUENCE:{start_number}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"dash/init{authentication}\"\n"
     );
@@ -3414,9 +3367,9 @@ mod tests {
     #[test]
     fn native_hls_authenticates_initialization_and_every_segment() {
         let playlist = hls_playlist_body(44_100, 176_128, 1, 2, 8.0, Some("phone+token&value")).unwrap();
-        assert!(playlist.contains("#EXT-X-MAP:URI=\"dash/init?access_token=phone%2Btoken%26value\""));
-        assert!(playlist.contains("\ndash/1?access_token=phone%2Btoken%26value\n"));
-        assert!(playlist.contains("\ndash/2?access_token=phone%2Btoken%26value\n"));
+        assert!(playlist.contains("#EXT-X-MAP:URI=\"dash/init?access_token=2.phone%2Btoken%26value\""));
+        assert!(playlist.contains("\ndash/1?access_token=2.phone%2Btoken%26value\n"));
+        assert!(playlist.contains("\ndash/2?access_token=2.phone%2Btoken%26value\n"));
     }
 }
 

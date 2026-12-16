@@ -20,7 +20,6 @@ test("a cached song's lyrics are one object, however often they are read", async
           { text: "Hold ", startMs: 0, endMs: 1000, granularity: "word", singer: null },
           { text: "this", startMs: 1000, endMs: 2000, granularity: "word", singer: null },
         ],
-        words: [],
       }],
     });
   }) as typeof fetch;

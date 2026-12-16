@@ -17,8 +17,6 @@ export type LyricLine = {
   startMs: number | null;
   endMs: number | null;
   segments: LyricSegment[];
-  /** Legacy response alias. Renderers use segments. */
-  words: LyricSegment[];
   singer: string | null;
   translations: LyricAnnotation[];
   romanization: LyricAnnotation[];
@@ -79,7 +77,7 @@ export function parseTrackLyrics(value: unknown): TrackLyrics {
       && (value.startMs === null || value.endMs === null || value.endMs >= value.startMs)
       && Array.isArray(value.segments) && value.segments.every(segment)
       && value.segments.map(item => (item as LyricSegment).text).join("") === value.text
-      && Array.isArray(value.words) && optionalText(value.singer) && optionalText(value.key)
+      && optionalText(value.singer) && optionalText(value.key)
       && Array.isArray(value.translations) && value.translations.every(annotation)
       && Array.isArray(value.romanization) && value.romanization.every(annotation)
       && Array.isArray(value.backgroundVocals) && value.backgroundVocals.every(item => line(item, depth + 1));

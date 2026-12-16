@@ -7,6 +7,7 @@ import { SessionClock } from "./sessionClock";
 import { artworkPalettePath, parseArtworkPalette } from "../../desktop/src/utils/artworkPalette";
 import { applyQueuePatch, queuePatchApplies, type QueuePatch } from "../../desktop/src/utils/queuePatch";
 import { readJsonLines } from "../../desktop/src/utils/jsonLines";
+import { serverApiHeaders, withMediaAccess, withoutMediaAccess } from "../../desktop/src/utils/serverApiVersion";
 
 /**
  * The remote's line to the Ambra server: pairing, following the core's session
@@ -276,9 +277,9 @@ export async function clientId() {
 
 /** A URL on the selected server's capability-protected native bridge. */
 export function serverUrl(path: string) {
-  if (!directToken) return `${baseUrl}${path}`;
+  const url = `${baseUrl}${path}`;
   // Media elements can't send headers; the server also takes the token as a query parameter.
-  return `${baseUrl}${path}${path.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(directToken)}`;
+  return directToken ? withMediaAccess(url, directToken) : url;
 }
 
 /**
@@ -299,17 +300,16 @@ export function thumbnailArtwork(track: Track | null | undefined) {
 
 // Saved queues hold server URLs as the saving computer knew them (desktop/src/api/serverConnection.ts).
 const SAVED_SERVER_URL = /http:\/\/[^/"\\\s]+:\d+(?:\/[a-f0-9]{64})?(\/api\/[^"\\\s]*)/g;
-const TOKEN_IN_QUERY = /([?&])access_token=[^&#"\\]*&?/;
 /** Saved text with its server URLs moved onto this phone's bridge. */
 export function rebased(text: string) {
   return text
-    .replace(SAVED_SERVER_URL, (_, path: string) => serverUrl(path.replace(TOKEN_IN_QUERY, "$1").replace(/[?&]$/, "")))
+    .replace(SAVED_SERVER_URL, (_, path: string) => serverUrl(withoutMediaAccess(path)))
     .replace(/"(\/api\/music\/local\/files\/[^"\\\s]+)/g, (_, path: string) => `"${serverUrl(path)}`);
 }
 
 /** Text for shared state: bridge URLs lose this phone's capability and token, as desktop saves them. */
 export function forSharing(text: string) {
-  return text.replace(SAVED_SERVER_URL, url => url.replace(TOKEN_IN_QUERY, "$1").replace(/[?&]$/, "").replace(/\/[a-f0-9]{64}(?=\/api\/)/, ""));
+  return text.replace(SAVED_SERVER_URL, url => withoutMediaAccess(url).replace(/\/[a-f0-9]{64}(?=\/api\/)/, ""));
 }
 
 /** The current server address, which changes when the phone moves between networks. */
@@ -399,7 +399,11 @@ async function send<T>(path: string, init: RequestInit & { timeoutMs?: number } 
     const response = await fetch(`${baseUrl}${path}`, {
       ...init,
       signal: timeout.signal,
-      headers: { ...(init.body ? { "Content-Type": "application/json" } : {}), ...(directToken ? { Authorization: `Bearer ${directToken}` } : {}) },
+      headers: {
+        ...(init.body ? { "Content-Type": "application/json" } : {}),
+        ...(directMode ? serverApiHeaders : {}),
+        ...(directToken ? { Authorization: `Bearer ${directToken}` } : {}),
+      },
     });
     assertConnection(epoch);
     heard(response.status);
@@ -464,8 +468,7 @@ export async function requestPairing(address: string, name: string, signal?: Abo
 
 /** A failed status in words; the server's own text, when it sends some, says more. */
 function serverRefusal(status: number) {
-  // 426: this server only accepts Ambra's encrypted connection, which Expo Go can't make.
-  if (status === 426) return "The server only accepts encrypted connections now. Pair this phone again.";
+  if (status === 426) return "Update Ambra on both devices to use the same server API version.";
   return status >= 500 ? `The server ran into a problem (${status}). Try again.` : `The server turned this down (${status}).`;
 }
 
@@ -838,7 +841,7 @@ async function followStream(stop: AbortSignal): Promise<boolean> {
     const known = view ? `queue=${view.queueRevision}&patches=1` : "patches=1";
     const response = await fetch(`${baseUrl}${inSession(`/api/session/stream?${known}`)}`, {
       signal: silence.signal,
-      headers: directToken ? { Authorization: `Bearer ${directToken}` } : {},
+      headers: { ...(directMode ? serverApiHeaders : {}), ...(directToken ? { Authorization: `Bearer ${directToken}` } : {}) },
     });
     assertConnection(epoch);
     heard(response.status);
@@ -1118,7 +1121,7 @@ export function changeQueue(change: (queue: QueueSnapshot, revision: number) => 
           method: "POST",
           // Media URLs carry only an ephemeral bridge capability, removed from shared state.
           body: JSON.stringify({ base: current.queueRevision, queue, ...(play ? { playTrackId: queue.current?.globalTrackId } : {}) })
-            .replace(SAVED_SERVER_URL, url => url.replace(TOKEN_IN_QUERY, "$1").replace(/[?&]$/, "").replace(/\/[a-f0-9]{64}(?=\/api\/)/, "")),
+            .replace(SAVED_SERVER_URL, url => withoutMediaAccess(url).replace(/\/[a-f0-9]{64}(?=\/api\/)/, "")),
         }));
         return;
       } catch (error) {
