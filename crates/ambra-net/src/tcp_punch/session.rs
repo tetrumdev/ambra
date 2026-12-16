@@ -106,17 +106,23 @@ pub async fn connect_with(
             }
         };
         start_at(at).await?;
-        let punch = endpoint.punch(&remote, &cancel, |raw| {
-            secure_client(raw, identity.clone(), server)
-        });
-        tokio::pin!(punch);
-        let (mut io, pump) = loop {
-            tokio::select! {
-                result = &mut punch => break result?,
-                _ = retry.tick() => { let _ = signaling.send(&binding, &session, 0, Message::Ready {}).await; }
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(4), nominate(&mut io)).await??;
+        let nominated = Arc::new(tokio::sync::Mutex::new(false));
+        let (io, pump) = endpoint
+            .punch(&remote, &cancel, move |raw| {
+                let identity = identity.clone();
+                let nominated = nominated.clone();
+                async move {
+                    let (mut io, pump) = secure_client(raw, identity, server).await?;
+                    let mut nominated = nominated.lock().await;
+                    if *nominated {
+                        return Err("A TCP candidate has already been nominated".into());
+                    }
+                    tokio::time::timeout(Duration::from_secs(4), nominate(&mut io)).await??;
+                    *nominated = true;
+                    Ok((io, pump))
+                }
+            })
+            .await?;
         tracing::info!(
             elapsed_ms = started.elapsed().as_millis(),
             "Nostr coordinated native TCP peer authenticated; application data is direct"
@@ -165,34 +171,45 @@ async fn answer(
             }
         }
         let at_ms = now_ms() + 1200;
-        signaling
-            .send(
-                &binding,
-                &offer.session,
-                offer.attempt,
-                Message::Start { at_ms },
-            )
-            .await?;
-        start_at(at_ms).await?;
         let identity = signaling.identity().clone();
         let expected = offer.sender;
-        let punch = endpoint.punch(&remote, &cancel, |raw| {
-            secure_server(
-                raw,
-                identity.clone(),
-                expected,
-                admit.clone(),
-                replay.clone(),
-            )
-        });
-        tokio::pin!(punch);
-        loop {
-            tokio::select! {
-                result = &mut punch => return result,
-                _ = retry.tick(), if now_ms() < at_ms + 8_000 => {
-                    let _ = signaling.send(&binding, &offer.session, offer.attempt, Message::Start { at_ms }).await;
+        let punch = async {
+            start_at(at_ms).await?;
+            endpoint
+                .punch(&remote, &cancel, move |raw| {
+                    secure_server(
+                        raw,
+                        identity.clone(),
+                        expected,
+                        admit.clone(),
+                        replay.clone(),
+                    )
+                })
+                .await
+        };
+        let publish_start = async {
+            retry.reset_immediately();
+            let _ = tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    retry.tick().await;
+                    let _ = signaling
+                        .send(
+                            &binding,
+                            &offer.session,
+                            offer.attempt,
+                            Message::Start { at_ms },
+                        )
+                        .await;
                 }
-            }
+            })
+            .await;
+        };
+        tokio::pin!(punch);
+        // Relay acknowledgments can arrive after the scheduled TCP start. Keep
+        // listening and dialing while the signed start messages are in flight.
+        tokio::select! {
+            result = &mut punch => result,
+            () = publish_start => punch.await,
         }
     };
     let result = tokio::select! {
