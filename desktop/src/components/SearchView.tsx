@@ -15,9 +15,10 @@ import type { GlobalTrackId, Track } from "../types/music";
 import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
+import { AlbumVersionsDialog } from "./AlbumDialogs";
 import {
   SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
-  pauseTrackAction, trackPlaybackActions,
+  pauseTrackAction, trackPlaybackActions, useMenuHighlight,
 } from "../utils/trackMenu";
 import { showTrackCredits } from "../utils/trackCredits";
 import { ArtworkImage } from "./ArtworkImage";
@@ -77,6 +78,8 @@ type SearchResultProps = {
   track: Track;
   variant: "featured" | "grid";
   combinedMenu: boolean;
+  /** Its menu is open or just closed: keep it looking hovered. */
+  menuOpen: boolean;
   playTrack: (trackId: GlobalTrackId) => void;
   openActions: (event: React.MouseEvent, trackId: GlobalTrackId) => void;
   openCollectionMenu: (
@@ -193,6 +196,7 @@ function SearchResult({
   track,
   variant,
   combinedMenu,
+  menuOpen,
   onOpenEntity,
   playTrack,
   openActions,
@@ -212,6 +216,7 @@ function SearchResult({
     <div
       className="searchResult"
       data-now-playing={state}
+      data-menu-open={menuOpen || undefined}
       aria-current={state ? "true" : undefined}
       data-unavailable={!available ? "true" : undefined}
       data-variant={variant}
@@ -297,6 +302,8 @@ export function SearchView({
   const combinedMenu = useContext(SongContextMenu);
   const nowPlaying = useNowPlaying();
   const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
+  // Kept after closing, so the dialog still shows its album while it fades.
+  const [versions, setVersions] = useState<{ album: CatalogAlbum; open: boolean } | null>(null);
   useEffect(() => setOpenMenu(null), [query, provider, combinedMenu]);
   const root = useRef<HTMLDivElement | null>(null);
   const attachRoot = useCallback((element: HTMLDivElement | null) => {
@@ -321,6 +328,7 @@ export function SearchView({
   );
   useResultGlide(root, [shownTracks, shownArtists, shownAlbums]);
   const [featuredTrack, ...remainingTracks] = shownTracks;
+  const litTrackId = useMenuHighlight(openMenu && "trackId" in openMenu ? openMenu.trackId : null);
   const menuTrack = openMenu && "trackId" in openMenu ? shownTracks.find(track => track.globalId === openMenu.trackId) : undefined;
   const sectionStyle = (category: typeof order[number]) => ({ order: order.indexOf(category), gridColumn: order[0] === category ? "1 / -1" : undefined });
   const count = shownTracks.length + shownArtists.length + shownAlbums.length;
@@ -418,6 +426,7 @@ export function SearchView({
           onAction={onAlbumAction}
           onAddTracks={addTracksToLibrary}
           playlistOptions={playlistOptions}
+          onVersions={() => setVersions({ album: openMenu.album, open: true })}
           xPos={openMenu.x}
           yPos={openMenu.y}
           flipY={openMenu.flipY}
@@ -428,6 +437,7 @@ export function SearchView({
       {(openMenu?.kind === "collection" || openMenu?.kind === "combined") && (
         <TrackCollectionMenu
           trackId={openMenu.trackId}
+          track={menuTrack}
           playlistOptions={playlistOptions}
           onClose={() => setOpenMenu(null)}
           xPos={openMenu.x}
@@ -444,6 +454,12 @@ export function SearchView({
             ...(openMenu.kind === "collection" ? [{ label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menuTrack ?? null) }] : []),
           ]}
         />
+      )}
+
+      {versions && (
+        <AlbumVersionsDialog album={versions.album} open={versions.open}
+          onClose={() => setVersions({ ...versions, open: false })}
+          onSelect={version => onOpenEntity({ kind: "album", album: version })} />
       )}
 
       <div className="libraryHeader searchResultsHeader">
@@ -480,6 +496,7 @@ export function SearchView({
               track={featuredTrack}
               variant="featured"
               combinedMenu={combinedMenu}
+              menuOpen={litTrackId === featuredTrack.globalId}
               playTrack={playStandalone}
               openActions={openActions}
               openCollectionMenu={openCollectionMenu}
@@ -495,6 +512,7 @@ export function SearchView({
                   track={track}
                   variant="grid"
                   combinedMenu={combinedMenu}
+                  menuOpen={litTrackId === track.globalId}
                   playTrack={playStandalone}
                   openActions={openActions}
                   openCollectionMenu={openCollectionMenu}

@@ -96,7 +96,7 @@ test("song menus put playlist and download actions before details and removals",
     }}
     actions={[
       { label: "Remove from Playlist", group: "remove", icon: "/delete.svg", onSelect: noop },
-      { label: "Versions", group: "details", icon: "/sparkle.svg", onSelect: noop },
+      { label: "Versions", group: "details", icon: "/versions.svg", onSelect: noop },
       { label: "Credits", group: "details", icon: "/credits.svg", onSelect: noop },
       { label: "Download", group: "download", icon: "/download.svg", onSelect: noop },
       { label: "Remove from Server Downloads", group: "remove", icon: "/delete.svg", onSelect: noop },

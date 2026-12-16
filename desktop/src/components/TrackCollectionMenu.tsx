@@ -6,6 +6,7 @@ import type { Playlist, Track } from "../types/music";
 import { DropdownChevron } from "../design-system/DropdownChevron";
 import { moveMenuFocus } from "../design-system/menuNavigation";
 import { TrackMenuBackdrop } from "./TrackMenuBackdrop";
+import { showTrackVersions } from "../utils/trackVersions";
 import { sizeTrackMenu } from "../utils/trackMenu";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { isDownloadable, isDownloadedOnServer, offlineSource, openDownloadDialog, removeLocalDownloads, removeServerDownloads } from "../utils/offlineDownloads";
@@ -57,13 +58,24 @@ type TrackCollectionMenuProps = {
   alignEnd?: boolean;
   /** False for a playback-only menu whose song's other menu already offers downloads. */
   downloads?: boolean;
+  /** The menu's song, which offers its Versions. */
+  track?: Track;
+  /** Puts a chosen version in the song's place; without it, choosing a version plays it. */
+  replaceTrack?: (copy: Track) => void;
 };
 
-export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, songSelection, playlistOptions, placement = "below", flipY, tracks, startWithPlaylistPicker = false, returnFocusTo, downloads = true, alignEnd = false }: TrackCollectionMenuProps) {
+export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, songSelection, playlistOptions, placement = "below", flipY, tracks, startWithPlaylistPicker = false, returnFocusTo, downloads = true, alignEnd = false, track, replaceTrack }: TrackCollectionMenuProps) {
   const collection = tracks !== undefined;
   const connected = useServiceAvailability();
   const available = collection || isTrackAvailable(trackId, connected);
   if (!available) { actions = actions.filter(action => action.whenUnavailable); playlistOptions = undefined; }
+  // Offered for a missing song where it can be replaced: another service's copy is how it comes back.
+  if (track && track.provider !== "local" && (available || replaceTrack)) {
+    actions = [{
+      label: "Versions", icon: "/versions.svg", group: "details" as const, whenUnavailable: true,
+      onSelect: () => showTrackVersions({ track, onReplace: replaceTrack }),
+    }, ...actions];
+  }
   // Every song's edit menu offers a download; collection menus (no song) bring their own.
   if (downloads && available && trackId && isDownloadable(trackId)) {
     actions = [...actions, { label: "Download", icon: "/download.svg", group: "download" as const, onSelect: () => openDownloadDialog([trackId], "this song") }];

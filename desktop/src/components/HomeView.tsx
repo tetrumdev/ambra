@@ -22,13 +22,15 @@ import { TrackArtwork } from "./TrackArtwork";
 import { TrackTitleLink } from "./TrackTitleLink";
 import { PlaylistCover } from "./PlaylistCover";
 import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
-import { SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition } from "../utils/trackMenu";
+import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
+import { showTrackCredits } from "../utils/trackCredits";
+import { SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition, useMenuHighlight } from "../utils/trackMenu";
 import { isTrackAvailable, useServiceAvailability, useServiceStatus } from "../hooks/useServiceAvailability";
 import type { EntityAction } from "./EntityView";
 import "./HomeView.css";
 import { useDiscover } from "../hooks/useDiscover";
 import { useRecommendationRequest } from "../hooks/useRecommendationRequest";
-import type { BrowseEntity } from "../utils/browse";
+import { albumForTrack, type BrowseEntity } from "../utils/browse";
 import { reducedMotion } from "../utils/reducedMotion";
 
 const monthMs = 30 * 24 * 60 * 60 * 1000;
@@ -114,27 +116,40 @@ function HomeRow({
 type OnAction = (action: EntityAction, tracks: Track[], id?: string) => void;
 
 /** Like song rows elsewhere: the play button plays; the cover opens playback options, or plays on double-click with combined menus. */
+/** What a song card's options menu needs beyond playback. */
+type SongMenuOptions = {
+  playlistOptions: PlaylistMenuOptions;
+  savedTrackIds: ReadonlySet<string>;
+  addToLibrary: (track: Track) => void;
+};
+
+type CardMenu =
+  | { kind: "playback"; id: string; x: number; y: number; openedWithKeyboard: boolean }
+  | { kind: "collection"; id: string; x: number; y: number; flipY: number; returnFocusTo: HTMLElement };
+
 function SongCards({
   tracks,
   onAction,
   onOpenEntity,
+  songMenu,
 }: {
   tracks: Track[];
   onAction: OnAction;
   onOpenEntity: (entity: BrowseEntity) => void;
+  songMenu: SongMenuOptions;
 }) {
   const connected = useServiceAvailability();
   const combinedMenu = useContext(SongContextMenu);
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number; openedWithKeyboard: boolean } | null>(
-    null,
-  );
+  const [menu, setMenu] = useState<CardMenu | null>(null);
+  const lit = useMenuHighlight(menu?.id);
+  const menuTrack = menu && tracks.find(track => track.globalId === menu.id);
   useEffect(() => setMenu(null), [combinedMenu]);
   return (
     <>
       {tracks.map((track) => (
-        <li className="homeCard" key={track.globalId} data-unavailable={!isTrackAvailable(track, connected) ? "true" : undefined}
+        <li className="homeCard" key={track.globalId} data-menu-open={lit === track.globalId || undefined} data-unavailable={!isTrackAvailable(track, connected) ? "true" : undefined}
           onContextMenu={combinedMenu && isTrackAvailable(track, connected) ? event =>
-            setMenu({ id: track.globalId, ...songMenuPosition(event), openedWithKeyboard: false }) : undefined}>
+            setMenu({ kind: "playback", id: track.globalId, ...songMenuPosition(event), openedWithKeyboard: false }) : undefined}>
           <button
             className="homeCardButton"
             disabled={!isTrackAvailable(track, connected)}
@@ -145,7 +160,7 @@ function SongCards({
               const keyboard = isKeyboardMenuClick(event);
               if (combinedMenu && !keyboard) return;
               const { x, y } = songMenuPosition(event);
-              setMenu({ id: track.globalId, x, y, openedWithKeyboard: keyboard });
+              setMenu({ kind: "playback", id: track.globalId, x, y, openedWithKeyboard: keyboard });
             }}
             onDoubleClick={combinedMenu
               ? event => playSongOnDoubleClick(event, () => onAction("play", tracks, track.globalId))
@@ -156,14 +171,6 @@ function SongCards({
               <span className="homeShade" aria-hidden="true" />
             </div>
           </button>
-          {/* A sibling, not inside the cover: a button cannot hold another button. */}
-          <span className="homePlay">
-            <button type="button" className="homePlayButton" disabled={!isTrackAvailable(track, connected)}
-              aria-label={`Play ${track.name} by ${track.artist}`}
-              onClick={() => onAction("play", tracks, track.globalId)}>
-              <img src="/play.svg" alt="" aria-hidden="true" />
-            </button>
-          </span>
           <button
             className="homeCardOptions"
             disabled={!isTrackAvailable(track, connected)}
@@ -174,10 +181,12 @@ function SongCards({
             onClick={(event) => {
               const bounds = event.currentTarget.getBoundingClientRect();
               setMenu({
+                kind: "collection",
                 id: track.globalId,
-                openedWithKeyboard: isKeyboardMenuClick(event),
-                x: bounds.left,
-                y: bounds.bottom,
+                x: bounds.right,
+                y: bounds.bottom + 4,
+                flipY: bounds.top - 4,
+                returnFocusTo: event.currentTarget,
               });
             }}
           >
@@ -190,7 +199,7 @@ function SongCards({
         </li>
       ))}
       {/* Portaled: a list can only hold items, and the row scrolls and clips. */}
-      {menu &&
+      {menu?.kind === "playback" &&
         createPortal(
           <TrackPlaybackMenu
             onClose={() => setMenu(null)}
@@ -207,6 +216,27 @@ function SongCards({
               )
             }
             playNext={(id) => onAction("next", tracks, id)}
+          />,
+          document.body,
+        )}
+      {menu?.kind === "collection" && menuTrack &&
+        createPortal(
+          <TrackCollectionMenu
+            trackId={menuTrack.globalId}
+            track={menuTrack}
+            playlistOptions={songMenu.playlistOptions}
+            onClose={() => setMenu(null)}
+            xPos={menu.x}
+            yPos={menu.y}
+            flipY={menu.flipY}
+            alignEnd
+            returnFocusTo={menu.returnFocusTo}
+            actions={[
+              ...(menuTrack.provider !== "local" && !songMenu.savedTrackIds.has(menuTrack.globalId)
+                ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => songMenu.addToLibrary(menuTrack) }] : []),
+              { label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuTrack), revealTrack: { trackId: menuTrack.globalId } }) },
+              { label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menuTrack) },
+            ]}
           />,
           document.body,
         )}
@@ -307,6 +337,7 @@ type AmbraHomeProps = {
   error: string | null;
   onAction: OnAction;
   onSelectPlaylist: (id: string) => void;
+  songMenu: SongMenuOptions;
 };
 
 export function HomeView({ registerScrollElement, onOpenEntity, selectedSource, onSelectSource, ...props }: AmbraHomeProps & {
@@ -336,7 +367,7 @@ export function HomeView({ registerScrollElement, onOpenEntity, selectedSource, 
   );
 }
 
-function AmbraHome({ entries, tracks, libraryTracks, playlists, error, onAction, onSelectPlaylist, onOpenEntity }: AmbraHomeProps & {
+function AmbraHome({ entries, tracks, libraryTracks, playlists, error, onAction, onSelectPlaylist, onOpenEntity, songMenu }: AmbraHomeProps & {
   onOpenEntity: (entity: BrowseEntity) => void;
 }) {
   const discover = useDiscover(entries);
@@ -377,7 +408,7 @@ function AmbraHome({ entries, tracks, libraryTracks, playlists, error, onAction,
         empty="Play a song to start your listening history."
         hasItems={recent.length > 0}
       >
-        <SongCards tracks={recent} onAction={onAction} onOpenEntity={onOpenEntity} />
+        <SongCards tracks={recent} onAction={onAction} onOpenEntity={onOpenEntity} songMenu={songMenu} />
       </HomeRow>
       {playlistSources.map(source => {
         const group = playlists.filter(playlist => (playlist.provider ?? "ambra") === source);
@@ -418,7 +449,7 @@ function AmbraHome({ entries, tracks, libraryTracks, playlists, error, onAction,
         empty="Saved songs return here after 30 days without a play."
         hasItems={older.length > 0}
       >
-        <SongCards tracks={older} onAction={onAction} onOpenEntity={onOpenEntity} />
+        <SongCards tracks={older} onAction={onAction} onOpenEntity={onOpenEntity} songMenu={songMenu} />
       </HomeRow>
       <HomeRow
         title="Discover"
@@ -426,7 +457,7 @@ function AmbraHome({ entries, tracks, libraryTracks, playlists, error, onAction,
         hasItems={discover.tracks.length > 0}
         loading={discover.loading}
       >
-        <SongCards tracks={discover.tracks} onAction={onAction} onOpenEntity={onOpenEntity} />
+        <SongCards tracks={discover.tracks} onAction={onAction} onOpenEntity={onOpenEntity} songMenu={songMenu} />
       </HomeRow>
     </>
   );

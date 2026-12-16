@@ -53,7 +53,7 @@ async function mount(combinedMenu = false, playlists: Playlist[] = [], entries: 
   function Harness() {
     const [source, setSource] = useState<RecommendationSource>("ambra");
     return <SongContextMenu.Provider value={combinedMenu}><HomeView entries={entries} tracks={[]} libraryTracks={libraryTracks} playlists={playlists} error={null}
-      onAction={(action, tracks, id) => actions.push([action, tracks, id])} onSelectPlaylist={() => {}} onOpenEntity={() => {}}
+      onAction={(action, tracks, id) => actions.push([action, tracks, id])} onSelectPlaylist={() => {}} onOpenEntity={() => {}} songMenu={{ playlistOptions: undefined as never, savedTrackIds: new Set<string>(), addToLibrary: () => {} }}
       selectedSource={source} onSelectSource={setSource} registerScrollElement={() => {}} /></SongContextMenu.Provider>;
   }
   await render(<Harness />);
@@ -126,7 +126,7 @@ test("Haven't played in a while lists only saved songs", async () => {
   expect(names.sort()).toEqual(["Library song", "Playlist song"]);
 });
 
-test("Home artwork opens playback options on a single click; only the play button plays", async () => {
+test("Home artwork opens playback options on a single click and never plays", async () => {
   next = { ...next, tracks: [track], status: "ready" };
   await mount();
   const click = (selector: string) => act(async () => {
@@ -137,9 +137,10 @@ test("Home artwork opens playback options on a single click; only the play butto
   expect(actions).toEqual([]);
   expect(document.querySelector("#trackPlaybackMenu")).not.toBeNull();
   await act(async () => document.querySelector<HTMLElement>("#trackMenuBackdrop")?.click());
-  await click("button.homePlayButton");
-  expect(actions.map(([action, tracks, id]) => [action, tracks.map(song => song.globalId), id]))
-    .toEqual([["play", [track.globalId], track.globalId]]);
+  await click("button.homeCardOptions");
+  expect(actions).toEqual([]);
+  expect(document.querySelector("#trackPlaybackMenu")).toBeNull();
+  expect(document.querySelector("#trackCollectionMenu")?.textContent).toContain("Go to Album");
 });
 
 test("combined song menus use the shared popup on right-click and preserve cover playback", async () => {
@@ -459,7 +460,7 @@ test("daily mix artwork loads independently and uses only the selected provider"
   let qobuzSignal: AbortSignal | null | undefined;
   const opened: unknown[] = [];
   const view = (source: RecommendationSource) => <HomeView entries={[]} tracks={[]} libraryTracks={[]} playlists={[]} error={null}
-    onAction={() => {}} onSelectPlaylist={() => {}} onOpenEntity={entity => opened.push(entity)}
+    onAction={() => {}} onSelectPlaylist={() => {}} onOpenEntity={entity => opened.push(entity)} songMenu={{ playlistOptions: undefined as never, savedTrackIds: new Set<string>(), addToLibrary: () => {} }}
     selectedSource={source} onSelectSource={() => {}} registerScrollElement={() => {}} />;
   const card = () => container.querySelector<HTMLButtonElement>(".homeCardButton")!;
   globalThis.fetch = ((url, options) => {

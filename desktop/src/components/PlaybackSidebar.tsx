@@ -332,7 +332,7 @@ function SidebarTracks({
         : <TrackPlaybackMenu trackId={menuEntry.track.globalId} xPos={menu.x} yPos={menu.y} onClose={() => setMenu(null)}
             openedWithKeyboard={menu.keyboard} playStandalone={() => recentAction("standalone")}
             playNext={() => recentAction("next")} addToQueue={() => recentAction("queue")} />)}
-      {(menu?.kind === "collection" || menu?.kind === "combined") && menuEntry && menuCanOpen && <TrackCollectionMenu trackId={menuEntry.track.globalId}
+      {(menu?.kind === "collection" || menu?.kind === "combined") && menuEntry && menuCanOpen && <TrackCollectionMenu trackId={menuEntry.track.globalId} track={menuEntry.track}
         xPos={menu.x} yPos={menu.y} flipY={menu.flipY} alignEnd={menu.alignEnd} onClose={closeMenu}
         playlistOptions={menuAvailable ? playlistOptions : undefined}
         actions={menuAvailable ? [
