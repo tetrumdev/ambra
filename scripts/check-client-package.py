@@ -7,8 +7,9 @@ import zipfile
 
 blocked_names = ("ambra-server", "soloist", "vbcable", "vbaudio_cable", "vbmmecable")
 ambra_names = ("ambra", "ambra.exe")
-# The desktop executable shares the CLI's name on Windows. Only the server has this route.
-server_route = b"/api/local/spotify/soloist/pair"
+# The desktop executable shares the CLI's name on Windows. Only the server answers with this
+# message; route paths don't work as a marker, since the desktop calls server routes to manage it.
+server_route = b"That device hasn't reported its playback yet"
 root = Path(sys.argv[1]).resolve()
 if not root.exists():
     raise SystemExit(f"Package output missing: {root}")
