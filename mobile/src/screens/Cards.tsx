@@ -10,7 +10,7 @@ import { ListScrollbar, useScrollFrame } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fonts, space, textSize } from "../theme";
 import { LiftHold, STICKER_PAD, type Lifted } from "../shell/ContextMenu";
-import { MENU_DELAY_MS, ShapeHighlight, raiseOrder, useHoldCharge } from "../reorder";
+import { ShapeHighlight, raiseOrder, useHoldCharge } from "../reorder";
 import { HOLD_MS, Touchable } from "../Touchable";
 import { Icon, type IconName } from "../Icons";
 import { claimTouch, noClaim, type TouchClaim } from "../shell/touches";
@@ -52,10 +52,11 @@ export function CardArt({ image, images, size, round = false, label, icon, fill 
 }
 
 function CardView({ card, width, moving }: { card: Card; width: number; moving?: () => boolean }) {
-  const caption = <>
-    <Text numberOfLines={1} style={[styles.title, card.round && styles.centered]}>{card.title}</Text>
+  // Always as tall as a two-line title and its subtitle, so a row's (or grid's) cards stay aligned however their titles wrap.
+  const caption = <View style={styles.caption}>
+    <Text numberOfLines={2} style={[styles.title, card.round && styles.centered]}>{card.title}</Text>
     {card.subtitle && <Text numberOfLines={1} style={[styles.subtitle, card.round && styles.centered]}>{card.subtitle}</Text>}
-  </>;
+  </View>;
   const art = { height: width, radius: card.round ? width / 2 : Math.max(8, width / 14),
     cover: <CardArt image={card.image} images={card.images} size={width} round={card.round} label={card.title} icon={card.icon} fill />, caption };
   const body = <>
@@ -68,13 +69,6 @@ function CardView({ card, width, moving }: { card: Card; width: number; moving?:
   // The whole card's height (art and caption), for the sticker its hold highlight becomes.
   const [height, setHeight] = useState(width);
   const { onLongPress } = card;
-  // Held, it pops up and waits the beat a row waits for a drag before its menu opens (letting go opens it at once).
-  const menuWait = useRef<{ timer: ReturnType<typeof setTimeout>; open: () => void } | null>(null);
-  const openNow = () => { const wait = menuWait.current; if (!wait) return; clearTimeout(wait.timer); wait.open(); };
-  const cancelWait = () => { if (menuWait.current) clearTimeout(menuWait.current.timer); menuWait.current = null; };
-  useEffect(() => cancelWait, []);
-  /** The finger is still on the card: the hold's measuring is async, and may land after it lets go. */
-  const down = useRef(false);
   /** This touch's finger (see touches.ts): a second finger, or two landing together, never lifts the card. */
   const claim = useRef<TouchClaim>(noClaim);
   useEffect(() => () => claim.current.release(), []);
@@ -82,13 +76,12 @@ function CardView({ card, width, moving }: { card: Card; width: number; moving?:
     ...hold.handlers,
     onTouchStart: (event: GestureResponderEvent) => {
       claim.current.release();
-      claim.current = claimTouch(event.nativeEvent.pageX, event.nativeEvent.pageY, () => { hold.handlers.onTouchCancel(); cancelWait(); });
+      claim.current = claimTouch(event.nativeEvent.pageX, event.nativeEvent.pageY, hold.handlers.onTouchCancel);
       if (!claim.current.ok) return;
-      down.current = true;
       hold.handlers.onTouchStart(event);
     },
-    onTouchEnd: () => { claim.current.release(); down.current = false; hold.handlers.onTouchEnd(); openNow(); },
-    onTouchCancel: () => { claim.current.release(); down.current = false; hold.handlers.onTouchCancel(); cancelWait(); },
+    onTouchEnd: () => { claim.current.release(); hold.handlers.onTouchEnd(); },
+    onTouchCancel: () => { claim.current.release(); hold.handlers.onTouchCancel(); },
   } : null;
   // Once it's held, the finger is the card's: moving it scrolls neither the row nor the page behind the menu.
   // The touch itself stays with the card's Touchable, whose hold opens the menu.
@@ -98,11 +91,9 @@ function CardView({ card, width, moving }: { card: Card; width: number; moving?:
     <Reanimated.View {...handlers} onLayout={event => setHeight(event.nativeEvent.layout.height)} style={[{ width }, hold.lift]}>
     <LiftHold style={{ width }} charge={hold.charge} holdRef={lifter} allow={() => claim.current.ok}
       behind={<View pointerEvents="none" style={styles.sticker}><ShapeHighlight charge={hold.charge} width={width + STICKER_PAD * 2} height={height + STICKER_PAD * 2} corner={art.radius + STICKER_PAD} reach={CARD_REACH} /></View>} art={art} copy={() => <View style={{ width }}>{body}</View>} onHold={onLongPress && (lift => {
+        // A card is never dragged, so its menu opens the moment the hold takes: the copy picks up where its pop starts.
         hold.held();
-        cancelWait();
-        const open = () => { menuWait.current = null; onLongPress(lift); };
-        if (!down.current) { open(); return; }
-        menuWait.current = { timer: setTimeout(open, MENU_DELAY_MS), open };
+        onLongPress(lift);
       })}>
       <Touchable accessibilityRole="button" accessibilityLabel={[card.title, card.subtitle].filter(Boolean).join(", ")} scale={0.94} haptic="select"
         onPress={card.onPress} style={{ width }} liftShape={art} liftShadow={false} sinkOnHold={false}>
@@ -119,6 +110,8 @@ const CARD = 144;
 const CARD_REACH = 24;
 const HOLD_ROOM = STICKER_PAD + CARD_REACH;
 const GAP = 14;
+const TITLE_LINE = 18;
+const SUBTITLE_LINE = 16;
 
 /**
  * A titled, sideways-scrolling row, as desktop's home sections. It snaps card by card, and a
@@ -194,8 +187,9 @@ const styles = StyleSheet.create({
   mosaic: { flexDirection: "row", flexWrap: "wrap" },
   fill: { width: "100%", height: "100%" },
   tile: { width: "50%", height: "50%" },
-  title: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.small, fontWeight: "500", marginTop: 8 },
-  subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.caption, marginTop: 3 },
+  caption: { minHeight: 8 + 2 * TITLE_LINE + 3 + SUBTITLE_LINE },
+  title: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: TITLE_LINE, fontWeight: "500", marginTop: 8 },
+  subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: SUBTITLE_LINE, marginTop: 3 },
   centered: { textAlign: "center" },
   empty: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: 20, paddingHorizontal: 20 },
 });

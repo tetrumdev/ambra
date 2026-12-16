@@ -296,7 +296,7 @@ export function SettingsView({
     </section>
 
     <section id="settings-panel-server" role="region" aria-labelledby="settings-tab-server" hidden={tab !== "server"}>
-      <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Server</h1></header>
+      <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">{visibleServerTab === "connection" ? "Connection" : "Server settings"}</h1></header>
       <div className="settingsServerPanel" id="settings-server-panel-connection" role="region"
         aria-label="Connection" hidden={visibleServerTab !== "connection"}>
         <ServerSettings active={connectionActive} onManage={connected ? () => {

@@ -1103,12 +1103,6 @@
     letter-spacing: 0.08em;
 }
 
-.uiField.serverJoinCommand {
-    width: 26ch;
-    max-width: 100%;
-    font-family: var(--font-mono);
-}
-
 .serverPair {
     display: flex;
     flex-wrap: wrap;
@@ -1136,132 +1130,73 @@
     font-size: var(--text-caption);
 }
 
-.serverNotice {
-    max-width: 640px;
-    margin: 0 0 20px;
-    padding: 10px 14px;
-    border: 1px solid #cf9d62;
-    border-radius: var(--radius-sm);
-    background: #382818;
-    font-size: var(--text-control);
-}
-
-.settingsView input.serverNameInput,
 .settingsView input.serverAddressInput {
     width: 220px;
 }
 
 .settingsChip[data-state="away"] {
-    border-color: #cf9d62;
-    color: #f1d6a2;
+    border-color: var(--warning-indicator);
+    color: var(--warning-indicator);
 }
 
-/* The first-run offer floats over the app until it's answered. */
-.serverOffer {
-    position: fixed;
-    right: 24px;
-    bottom: calc(var(--player-height, 100px) + 16px);
-    z-index: 10001;
-    width: min(420px, calc(100vw - 48px));
-    box-sizing: border-box;
-    padding: 16px 18px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: rgba(29, 29, 29, 0.92);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
-    font-size: 0.9rem;
+/* The current server, on the same card as an output. */
+.serverCard {
+    max-width: 680px;
 }
 
-.serverOffer > p {
-    margin: 0 0 12px;
+.serverCard > :last-child {
+    border-bottom: 0;
 }
 
-.serverOffer .serverJoin {
-    padding: 0;
+.serverCard > p {
+    margin: var(--space-3) 0;
 }
 
-/* Before any server answers: the settings page's type and controls, on cards. */
-.serverSetup {
+.serverCardTitle {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--settings-item-gap);
-    width: 100%;
-    max-width: 600px;
-    max-height: 100%;
-    overflow-y: auto;
-    box-sizing: border-box;
-    text-align: left;
+    gap: 2px;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
-.serverSetup > h2 {
-    margin: 0;
-}
-
-.serverSetupHeader {
-    margin-bottom: 18px;
-}
-
-.serverSetup .settingsTitle {
-    font-size: 2.6rem;
-}
-
-.serverSetupHeader p.settingsMuted {
-    max-width: 520px;
-    margin-top: 12px;
-    font-size: 0.95rem;
-}
-
-.serverSetupCard {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 14px 24px;
-    padding: 20px 22px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: var(--surface-raised);
-}
-
-/* Everything but the heading and its button takes the card's full width. */
-.serverSetupCard > :not(.serverSetupCardText, .uiButton) {
-    grid-column: 1 / -1;
-}
-
-.serverSetupCardText h2 {
-    margin: 0 0 4px;
+.serverCardTitle strong {
     color: var(--ink);
-    font-size: 1.05rem;
+    font-size: 1rem;
     font-weight: 600;
 }
 
-.serverSetupTerminal {
+.serverCardTitle span {
+    color: var(--ink-muted);
+    font-size: var(--text-control);
+}
+
+/* A section label with its one action at the far end. */
+.serverGroupHeading {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    padding-top: 14px;
-    border-top: 1px solid var(--border-subtle);
+    align-items: baseline;
+    justify-content: space-between;
 }
 
-.serverSetupTerminal .settingsLink {
+.serverGroupHeading .settingsLink {
     padding: 0;
-    text-decoration: underline;
-    text-underline-offset: 4px;
+    letter-spacing: normal;
+    text-transform: none;
 }
 
-.serverSetupFind .serverJoin {
-    padding: 0;
+/* Adding a server: the page's own groups, under a way back. */
+.serverSetup {
+    display: flex;
+    flex-direction: column;
+    gap: var(--settings-section-gap);
 }
 
-/* "Search again" sits beside the card's heading; the rows above it need no closing line. */
-.serverSetupFind > .settingsActions {
-    grid-row: 1;
-    grid-column: 2;
+.serverSetup > p {
+    margin-top: calc(var(--space-4) - var(--settings-section-gap));
 }
 
-.serverSetupFind .settingRow:has(+ .settingsActions) {
-    border-bottom: 0;
+.serverSetupBack {
+    align-self: flex-start;
+    margin-inline-start: -2px;
 }
 
 /* Soloist uses the existing Services controls and stays within that panel. */
