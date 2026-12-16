@@ -22,7 +22,7 @@ import { TrackArtwork } from "./TrackArtwork";
 import { TrackTitleLink } from "./TrackTitleLink";
 import { PlaylistCover } from "./PlaylistCover";
 import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
-import { SongContextMenu, isKeyboardMenuClick, songMenuPosition } from "../utils/trackMenu";
+import { SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition } from "../utils/trackMenu";
 import { isTrackAvailable, useServiceAvailability, useServiceStatus } from "../hooks/useServiceAvailability";
 import type { EntityAction } from "./EntityView";
 import "./HomeView.css";
@@ -113,7 +113,7 @@ function HomeRow({
 
 type OnAction = (action: EntityAction, tracks: Track[], id?: string) => void;
 
-/** The cover plays the song. The menu offers other playback and queue actions. */
+/** Like song rows elsewhere: the play button plays; the cover opens playback options, or plays on double-click with combined menus. */
 function SongCards({
   tracks,
   onAction,
@@ -139,15 +139,31 @@ function SongCards({
             className="homeCardButton"
             disabled={!isTrackAvailable(track, connected)}
             type="button"
-            aria-label={`Play ${track.name} by ${track.artist}`}
-            onClick={event => { if (event.detail <= 1) onAction("play", tracks, track.globalId); }}
+            aria-haspopup="menu"
+            aria-label={`Playback options for ${track.name} by ${track.artist}`}
+            onClick={event => {
+              const keyboard = isKeyboardMenuClick(event);
+              if (combinedMenu && !keyboard) return;
+              const { x, y } = songMenuPosition(event);
+              setMenu({ id: track.globalId, x, y, openedWithKeyboard: keyboard });
+            }}
+            onDoubleClick={combinedMenu
+              ? event => playSongOnDoubleClick(event, () => onAction("play", tracks, track.globalId))
+              : undefined}
           >
             <div className="homeArtwork">
               <TrackArtwork track={track} alt="" />
               <span className="homeShade" aria-hidden="true" />
-              <span className="homePlay" aria-hidden="true"><img src="/play.svg" alt="" /></span>
             </div>
           </button>
+          {/* A sibling, not inside the cover: a button cannot hold another button. */}
+          <span className="homePlay">
+            <button type="button" className="homePlayButton" disabled={!isTrackAvailable(track, connected)}
+              aria-label={`Play ${track.name} by ${track.artist}`}
+              onClick={() => onAction("play", tracks, track.globalId)}>
+              <img src="/play.svg" alt="" aria-hidden="true" />
+            </button>
+          </span>
           <button
             className="homeCardOptions"
             disabled={!isTrackAvailable(track, connected)}
@@ -285,6 +301,8 @@ function ProviderHome({ provider, onOpenEntity }: {
 type AmbraHomeProps = {
   entries: ListeningEntry[];
   tracks: Track[];
+  /** Saved library songs; with playlist songs, the only ones "Haven't played in a while" offers. */
+  libraryTracks: Track[];
   playlists: Playlist[];
   error: string | null;
   onAction: OnAction;
@@ -318,7 +336,7 @@ export function HomeView({ registerScrollElement, onOpenEntity, selectedSource, 
   );
 }
 
-function AmbraHome({ entries, tracks, playlists, error, onAction, onSelectPlaylist, onOpenEntity }: AmbraHomeProps & {
+function AmbraHome({ entries, tracks, libraryTracks, playlists, error, onAction, onSelectPlaylist, onOpenEntity }: AmbraHomeProps & {
   onOpenEntity: (entity: BrowseEntity) => void;
 }) {
   const discover = useDiscover(entries);
@@ -337,8 +355,12 @@ function AmbraHome({ entries, tracks, playlists, error, onAction, onSelectPlayli
     .filter((entry) => entry.lastPlayedAt > cutoff)
     .slice(0, rowLimit)
     .map(resolve);
+  const saved = useMemo(
+    () => new Set([...libraryTracks.map(track => track.globalId), ...playlists.flatMap(playlist => playlist.trackIds)]),
+    [libraryTracks, playlists],
+  );
   const older = ordered
-    .filter((entry) => entry.lastPlayedAt <= cutoff)
+    .filter((entry) => entry.lastPlayedAt <= cutoff && saved.has(entry.track.globalId))
     .reverse()
     .slice(0, rowLimit)
     .map(resolve);
@@ -393,7 +415,7 @@ function AmbraHome({ entries, tracks, playlists, error, onAction, onSelectPlayli
       })}
       <HomeRow
         title="Haven’t played in a while"
-        empty="Songs return here after 30 days without a play."
+        empty="Saved songs return here after 30 days without a play."
         hasItems={older.length > 0}
       >
         <SongCards tracks={older} onAction={onAction} onOpenEntity={onOpenEntity} />

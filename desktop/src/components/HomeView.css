@@ -160,12 +160,29 @@
     opacity: 0;
 }
 
+/* Covers the artwork but lets clicks through to it, except on the play button. */
 .homePlay {
     position: absolute;
-    inset: 0;
+    inset-block-start: 0;
+    inset-inline: 0;
+    aspect-ratio: 1;
     display: grid;
     place-items: center;
     opacity: 0;
+    pointer-events: none;
+}
+
+.homePlayButton {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    pointer-events: auto;
+}
+
+.homePlayButton:disabled {
+    pointer-events: none;
 }
 
 .homePlay img {
@@ -173,7 +190,9 @@
     height: 28px;
 }
 
-.homeCardButton:focus-visible :is(.homePlay, .homeShade) {
+.homeCardButton:focus-visible .homeShade,
+.homeCardButton:focus-visible ~ .homePlay,
+.homePlay:focus-within {
     opacity: 1;
 }
 

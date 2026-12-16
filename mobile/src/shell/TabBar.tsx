@@ -2,9 +2,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { BlurView } from "expo-blur";
 import { Platform, StyleSheet, View } from "react-native";
 import { GestureDetector, usePanGesture, useTapGesture, useExclusiveGestures } from "react-native-gesture-handler";
-import Animated, { interpolateColor, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
+import Animated, { useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import { colors, fonts, glass, haptic, springs, textSize } from "../theme";
+import { colors, glass, haptic, springs } from "../theme";
+import { Icon, type IconName } from "../Icons";
+import type { Tab } from "../navigation";
 import { TAB_BAR_HEIGHT } from "../playerGeometry";
 import { morph, useFluid } from "./fluid";
 
@@ -25,15 +27,17 @@ const PAGE_SHARE = 0.3;
 /** Taking hold of the pages somewhere other than where they are: they glide to the finger, a little quicker than a tab switch. */
 const CATCH = { damping: 34, stiffness: 520, mass: 0.6 };
 const LET_GO = { damping: 16, stiffness: 260, mass: 0.6 };
+const ICONS: Record<Tab, IconName> = { Home: "home", Library: "library", Search: "searchTab" };
+const ICON_SIZE = 20;
 
 /**
- * The tabs as words on a bar, with a lens behind the chosen one. The lens follows the pages as
+ * The tabs as icons on a bar, with a lens behind the chosen one. The lens follows the pages as
  * they're swiped and stretches toward where it's going, like a drop of liquid pulled along.
  * Drag along the bar to scrub through tabs (a tick at each); tap one to jump; tap the chosen
  * one again to go back to its first page.
  */
 export function TabBar({ labels, index, page, heading, reserve, onSelect, onReselect }: {
-  labels: string[];
+  labels: Tab[];
   index: number;
   page: SharedValue<number>;
   /** The tab the pages are heading to: the tab bar's own taps set it, and so does anything else that moves the pages. */
@@ -194,15 +198,13 @@ export function TabBar({ labels, index, page, heading, reserve, onSelect, onRese
   );
 }
 
-function Label({ label, at, page, selected }: { label: string; at: number; page: SharedValue<number>; selected: boolean }) {
-  const style = useAnimatedStyle(() => {
-    const near = Math.max(0, 1 - Math.abs(page.get() - at));
-    // Colour only: a label scaled even slightly went coarse when the app behind a sheet was transformed.
-    return { color: interpolateColor(near, [0, 1], [colors.muted, colors.text]) };
-  });
+function Label({ label, at, page, selected }: { label: Tab; at: number; page: SharedValue<number>; selected: boolean }) {
+  // A tint can't be animated, so the chosen colour fades in over the muted one.
+  const style = useAnimatedStyle(() => ({ opacity: Math.max(0, 1 - Math.abs(page.get() - at)) }));
   return (
     <View accessible accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }} style={styles.slot}>
-      <Animated.Text style={[styles.label, selected && styles.selected, style]}>{label}</Animated.Text>
+      <Icon name={ICONS[label]} size={ICON_SIZE} color={colors.muted} />
+      <Animated.View style={[styles.lit, style]}><Icon name={ICONS[label]} size={ICON_SIZE} color={colors.text} /></Animated.View>
     </View>
   );
 }
@@ -213,6 +215,5 @@ const styles = StyleSheet.create({
   body: { ...StyleSheet.absoluteFill, borderRadius: HEIGHT / 2, borderCurve: "continuous", backgroundColor: glass.dock, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border, overflow: "hidden" },
   lens: { position: "absolute", left: 0, top: INSET, borderRadius: HEIGHT, borderCurve: "continuous", backgroundColor: glass.lens },
   slot: { flex: 1, alignItems: "center", justifyContent: "center" },
-  label: { fontFamily: fonts.sans, fontSize: textSize.small, fontWeight: "500" },
-  selected: { fontWeight: "600" },
+  lit: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
 });
