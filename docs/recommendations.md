@@ -155,6 +155,8 @@ or user state.
 3. Use up to 128 strongest artist seeds. Distribute each seed's weight across
    its explicit genres, divided by the square root of its genre count. Retain
    all recognized played artists for discovery penalties, including non-seeds.
+   Listening history matches a name that is unique among retained artists even
+   when MusicBrainz knows an unretained homonym; catalog resolution stays strict.
 4. If an artist cannot be matched safely, existing track/album genre names can
    supply fallback signals. Normalize and deduplicate those names, accept only
    known genre aliases, and apply the same repetition/recency normalization.
@@ -166,7 +168,13 @@ or user state.
 6. Query artists attached to these genres. Specificity multiplies contributions
    by `ln(1 + artist_count / genre_artist_count)`. Broad genres therefore carry
    less information. Shared genre combinations add **0.18** per additional
-   matching genre, capped at four additional genres.
+   matching genre, capped at four additional genres. Each candidate's total is
+   divided by the square root of its own genre count (cosine-style length
+   normalization), so artists with many broad tags cannot outrank close matches.
+   Candidates whose canonical name uses a writing system the listener never
+   plays keep only **10%** weight, rising with that script's share of listening
+   (`0.1 + 0.9 * sqrt(share / top_share)`). This stops same-genre scenes in other
+   languages from dominating.
 7. New artists retain weight 1. Saved playlist artists receive **0.25**.
    Already-played artists receive **0.15 / (1 + artist_preference)**. Existing
    streaming library track IDs and played/saved recordings are excluded during

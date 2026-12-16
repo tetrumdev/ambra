@@ -29,6 +29,10 @@ const assets = {
   playlistAdd: require("../../desktop/public/playlist-add.svg"),
   /** A plain chevron for going back (desktop's back is the skip mark, which reads as "previous song" here). */
   back: require("../assets/chevron.svg"),
+  /** The tab bar's own drawings, drawn at the download icon's line weight for their size there. */
+  home: require("../assets/tab-home.svg"),
+  library: require("../assets/tab-library.svg"),
+  searchTab: require("../assets/tab-search.svg"),
   sparkle: require("../../desktop/public/sparkle.svg"),
   artist: require("../../desktop/public/artist.svg"),
   volumeMid: require("../../desktop/public/volume-mid.svg"),
@@ -50,7 +54,7 @@ export const iconAsset = (name: IconName): number => assets[name];
 const pack = new Set<IconName>([
   "playNext", "addToQueue", "remove", "output", "search", "settings", "download", "add", "album", "credits",
   "edit", "duplicate", "playlistAdd", "sparkle", "volumeMid", "volumeMuted", "shuffle", "queue", "lyrics",
-  "lyricsFill", "close", "tidal", "qobuz", "spotify",
+  "lyricsFill", "close", "tidal", "qobuz", "spotify", "home", "library", "searchTab",
 ]);
 export const PACK_SCALE = 1.6;
 

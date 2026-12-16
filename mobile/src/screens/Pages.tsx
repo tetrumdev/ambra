@@ -688,7 +688,9 @@ export function HomeScreen() {
   // Desktop's split: the last month, and older songs worth coming back to.
   const [cutoff] = useState(() => Date.now() - 30 * 24 * 60 * 60 * 1000);
   const recent = useMemo(() => ordered.filter(entry => entry.lastPlayedAt > cutoff).slice(0, 20).map(entry => entry.track), [ordered, cutoff]);
-  const older = useMemo(() => ordered.filter(entry => entry.lastPlayedAt <= cutoff).reverse().slice(0, 20).map(entry => entry.track), [ordered, cutoff]);
+  // Only saved songs: one played once and never kept is not worth coming back to.
+  const saved = useMemo(() => new Set([...library.tracks.map(track => track.globalId), ...library.playlistTracks.keys()]), [library.tracks, library.playlistTracks]);
+  const older = useMemo(() => ordered.filter(entry => entry.lastPlayedAt <= cutoff && saved.has(entry.track.globalId)).reverse().slice(0, 20).map(entry => entry.track), [ordered, cutoff, saved]);
   const downloaded = useMemo(() => [...phone.values()].map(phoneTrack), [phone]);
   const covers = (trackIds: string[]) => trackIds.map(id => library.playlistTracks.get(id)).map(track => thumbnailArtwork(track)).filter((url): url is string => !!url).slice(0, 4);
   return (

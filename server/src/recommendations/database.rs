@@ -127,6 +127,29 @@ impl Database {
         provider: &str,
         provider_id: &str,
     ) -> rusqlite::Result<Option<i64>> {
+        self.identify_with(name, mbid, provider, provider_id, false)
+    }
+
+    /// Listening only shapes taste, so a name unique among retained artists counts even when
+    /// MusicBrainz knows an unretained homonym. Catalog matching keeps the strict `identify`.
+    pub fn identify_listened(
+        &self,
+        name: &str,
+        mbid: Option<&str>,
+        provider: &str,
+        provider_id: &str,
+    ) -> rusqlite::Result<Option<i64>> {
+        self.identify_with(name, mbid, provider, provider_id, true)
+    }
+
+    fn identify_with(
+        &self,
+        name: &str,
+        mbid: Option<&str>,
+        provider: &str,
+        provider_id: &str,
+        allow_collisions: bool,
+    ) -> rusqlite::Result<Option<i64>> {
         if let Some(mbid) = mbid {
             // An explicit identifier never falls back to a potentially different same-name artist.
             let Ok(mbid) = uuid::Uuid::parse_str(mbid) else {
@@ -146,7 +169,11 @@ impl Database {
                 return Ok((ids.len() == 1).then_some(ids[0]));
             }
         }
-        let ids = self.connection.prepare_cached("SELECT artist_id FROM artist_aliases WHERE normalized_name=?1 AND NOT EXISTS (SELECT 1 FROM ambiguous_artist_names WHERE normalized_name=?1) LIMIT 2")?
+        let ids = self.connection.prepare_cached(if allow_collisions {
+            "SELECT artist_id FROM artist_aliases WHERE normalized_name=?1 LIMIT 2"
+        } else {
+            "SELECT artist_id FROM artist_aliases WHERE normalized_name=?1 AND NOT EXISTS (SELECT 1 FROM ambiguous_artist_names WHERE normalized_name=?1) LIMIT 2"
+        })?
             .query_map([normalize(name)], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         if ids.len() != 1 {
             return Ok(None);
@@ -170,6 +197,13 @@ impl Database {
             .prepare_cached("SELECT genre_id FROM artist_genres WHERE artist_id=?")?
             .query_map([artist], |r| r.get(0))?
             .collect()
+    }
+
+    /// Canonical name and genre count, for scoring every candidate cheaply.
+    pub fn artist_profile(&self, artist: i64) -> rusqlite::Result<(String, f64)> {
+        self.connection
+            .prepare_cached("SELECT name,(SELECT count(*) FROM artist_genres WHERE artist_id=?1) FROM artists WHERE id=?1")?
+            .query_row([artist], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as f64)))
     }
 
     pub fn genre(&self, name: &str) -> rusqlite::Result<Option<i64>> {

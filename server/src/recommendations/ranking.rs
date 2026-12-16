@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::{
     database::{Artist, Database},
-    taste::Taste,
+    taste::{Taste, script},
 };
 
 const HIERARCHY_WEIGHT: f64 = 0.2;
@@ -11,6 +11,7 @@ const ROTATION_WEIGHT: f64 = 0.25;
 const DIVERSITY_PENALTY: f64 = 0.6;
 const SAVED_ARTIST_WEIGHT: f64 = 0.25;
 const LISTENED_ARTIST_WEIGHT: f64 = 0.15;
+const UNFAMILIAR_SCRIPT_WEIGHT: f64 = 0.1;
 const GENRE_ARTIST_BUDGET: usize = 4096;
 pub const CANDIDATE_BUDGET: usize = 24;
 
@@ -69,6 +70,17 @@ pub fn rank(db: &Database, taste: &Taste, day: u64) -> rusqlite::Result<Vec<Cand
     let mut candidates = scores
         .into_iter()
         .map(|(id, (weight, genres, genre, _, reason))| {
+            let (name, genre_count) = db.artist_profile(id)?;
+            // Cosine-style length normalization: many broad tags must not outscore a close match.
+            let weight = weight / genre_count.max(1.0).sqrt();
+            // Artists named in scripts the listener never plays are likely from unrelated scenes.
+            let familiarity = match script(&name) {
+                Some(script) if !taste.scripts.is_empty() => {
+                    let share = taste.scripts.get(script).copied().unwrap_or(0.0);
+                    UNFAMILIAR_SCRIPT_WEIGHT + (1.0 - UNFAMILIAR_SCRIPT_WEIGHT) * share.sqrt()
+                }
+                _ => 1.0,
+            };
             let discovery = if taste.listened.contains_key(&id) {
                 LISTENED_ARTIST_WEIGHT / (1.0 + taste.listened[&id])
             } else if taste.saved_artists.contains(&id) {
@@ -79,10 +91,11 @@ pub fn rank(db: &Database, taste: &Taste, day: u64) -> rusqlite::Result<Vec<Cand
             let score = weight
                 * (1.0 + COMBINATION_BONUS * (genres - 1).min(4) as f64)
                 * discovery
+                * familiarity
                 * (1.0 + ROTATION_WEIGHT * rotation(id as u64, day));
-            (id, score, genre, reason)
+            Ok((id, score, genre, reason))
         })
-        .collect::<Vec<_>>();
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut result = Vec::new();
     let mut selected_genres = BTreeMap::<i64, usize>::new();
     while !candidates.is_empty() && result.len() < CANDIDATE_BUDGET {

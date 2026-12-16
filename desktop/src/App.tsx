@@ -1360,6 +1360,7 @@ function App({
                 <HomeView
                   entries={listeningHistory.entries}
                   tracks={availableTracks}
+                  libraryTracks={library.tracks}
                   playlists={visiblePlaylists}
                   error={listeningHistory.error}
                   onAction={onEntityAction}

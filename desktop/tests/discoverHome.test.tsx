@@ -8,6 +8,7 @@ import { HomeView, type RecommendationSource } from "../src/components/HomeView"
 import { SearchBar } from "../src/components/SearchBar";
 import { updateServiceAvailability } from "../src/hooks/useServiceAvailability";
 import type { Playlist, Track } from "../src/types/music";
+import type { ListeningEntry } from "../src/hooks/useListeningHistory";
 import { defaultPreferences, savePreferences } from "../src/utils/preferences";
 import { PLAYLIST_STORAGE_KEY } from "../src/utils/playlistStorage";
 import { SongContextMenu } from "../src/utils/trackMenu";
@@ -48,10 +49,10 @@ async function render(component: ReactNode) {
   await act(async () => { root.render(component); });
 }
 
-async function mount(combinedMenu = false, playlists: Playlist[] = []) {
+async function mount(combinedMenu = false, playlists: Playlist[] = [], entries: ListeningEntry[] = [], libraryTracks: Track[] = []) {
   function Harness() {
     const [source, setSource] = useState<RecommendationSource>("ambra");
-    return <SongContextMenu.Provider value={combinedMenu}><HomeView entries={[]} tracks={[]} playlists={playlists} error={null}
+    return <SongContextMenu.Provider value={combinedMenu}><HomeView entries={entries} tracks={[]} libraryTracks={libraryTracks} playlists={playlists} error={null}
       onAction={(action, tracks, id) => actions.push([action, tracks, id])} onSelectPlaylist={() => {}} onOpenEntity={() => {}}
       selectedSource={source} onSelectSource={setSource} registerScrollElement={() => {}} /></SongContextMenu.Provider>;
   }
@@ -81,7 +82,7 @@ test("Discover stays last, renders real track cards, and preserves Home empty st
   const section = container.querySelector('section[aria-label="Discover"]')!;
   expect(section.textContent).toContain("Discovery Song"); expect(section.textContent).toContain("Discovery Artist");
   expect(section.querySelector("img")).not.toBeNull();
-  expect(section.querySelector("button[aria-haspopup=menu]")?.getAttribute("aria-label")).toBe("Options for Discovery Song by Discovery Artist");
+  expect(section.querySelector("button.homeCardOptions")?.getAttribute("aria-label")).toBe("Options for Discovery Song by Discovery Artist");
 });
 
 test("Discover loading and insufficient-history states stay within their row", async () => {
@@ -115,16 +116,30 @@ test("keyboard menu supports playback, queue, next, standalone and Escape", asyn
   expect(document.querySelector('[role="menu"]')).toBeNull();
 });
 
-test("Home artwork plays the song on a single click without opening playback options", async () => {
+test("Haven't played in a while lists only saved songs", async () => {
+  const old = Date.now() - 31 * 24 * 60 * 60 * 1000;
+  const song = (id: string, name: string): Track => ({ ...track, globalId: id, name });
+  const [kept, listed, once] = [song("local:kept", "Library song"), song("local:listed", "Playlist song"), song("local:once", "Played once")];
+  await mount(false, [{ id: "p", name: "P", trackIds: [listed.globalId] }],
+    [kept, listed, once].map(track => ({ track, lastPlayedAt: old }) as ListeningEntry), [kept]);
+  const names = [...container.querySelectorAll('section[aria-label="Haven’t played in a while"] .homeCardTitle')].map(node => node.textContent);
+  expect(names.sort()).toEqual(["Library song", "Playlist song"]);
+});
+
+test("Home artwork opens playback options on a single click; only the play button plays", async () => {
   next = { ...next, tracks: [track], status: "ready" };
   await mount();
-  const cover = container.querySelector<HTMLButtonElement>('section[aria-label="Discover"] button.homeCardButton')!;
-  await act(async () => {
-    cover.dispatchEvent(new dom.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }) as unknown as MouseEvent);
+  const click = (selector: string) => act(async () => {
+    container.querySelector(`section[aria-label="Discover"] ${selector}`)!
+      .dispatchEvent(new dom.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }) as unknown as MouseEvent);
   });
+  await click("button.homeCardButton");
+  expect(actions).toEqual([]);
+  expect(document.querySelector("#trackPlaybackMenu")).not.toBeNull();
+  await act(async () => document.querySelector<HTMLElement>("#trackMenuBackdrop")?.click());
+  await click("button.homePlayButton");
   expect(actions.map(([action, tracks, id]) => [action, tracks.map(song => song.globalId), id]))
     .toEqual([["play", [track.globalId], track.globalId]]);
-  expect(document.querySelector("#trackPlaybackMenu")).toBeNull();
 });
 
 test("combined song menus use the shared popup on right-click and preserve cover playback", async () => {
@@ -137,7 +152,7 @@ test("combined song menus use the shared popup on right-click and preserve cover
   });
   await mouse("click", 1);
   expect(menu()).toBeNull();
-  expect(actions).toHaveLength(1);
+  expect(actions).toHaveLength(0);
   await mouse("contextmenu", 0, 2, 65, 115);
   expect(menu()?.textContent).toContain("Add to Queue");
   expect(menu()?.classList.contains("uiMenu")).toBe(true);
@@ -152,7 +167,7 @@ test("combined song menus use the shared popup on right-click and preserve cover
   await mouse("dblclick", 2);
   expect(menu()).toBeNull();
   expect(actions.map(([action, tracks, id]) => [action, tracks.map(song => song.globalId), id]))
-    .toEqual([["play", [track.globalId], track.globalId], ["play", [track.globalId], track.globalId]]);
+    .toEqual([["play", [track.globalId], track.globalId]]);
 });
 
 test("Home song cards open the album and reveal the exact track, and each artist opens their own page", async () => {
@@ -198,8 +213,8 @@ test("Home song cards open the album and reveal the exact track, and each artist
     { track: playableTrack(recent), lastPlayedAt: Date.now() },
     { track: playableTrack(older), lastPlayedAt: Date.now() - 31 * 24 * 60 * 60 * 1000 },
   ] }));
-  localStorage.setItem(PLAYLIST_STORAGE_KEY, JSON.stringify({ version: 1, tracks: [playableTrack(song)], playlists: [
-    { id: "discovery-playlist", name: "Discovery playlist", trackIds: [song.id] },
+  localStorage.setItem(PLAYLIST_STORAGE_KEY, JSON.stringify({ version: 1, tracks: [playableTrack(song), playableTrack(older)], playlists: [
+    { id: "discovery-playlist", name: "Discovery playlist", trackIds: [song.id, older.id] },
   ] }));
   try {
     savePreferences({ ...defaultPreferences, ui: { ...defaultPreferences.ui, reduceMotion: true, songContextMenu: true } });
@@ -443,7 +458,7 @@ test("daily mix artwork loads independently and uses only the selected provider"
   let finishQobuz!: (response: Response) => void;
   let qobuzSignal: AbortSignal | null | undefined;
   const opened: unknown[] = [];
-  const view = (source: RecommendationSource) => <HomeView entries={[]} tracks={[]} playlists={[]} error={null}
+  const view = (source: RecommendationSource) => <HomeView entries={[]} tracks={[]} libraryTracks={[]} playlists={[]} error={null}
     onAction={() => {}} onSelectPlaylist={() => {}} onOpenEntity={entity => opened.push(entity)}
     selectedSource={source} onSelectSource={() => {}} registerScrollElement={() => {}} />;
   const card = () => container.querySelector<HTMLButtonElement>(".homeCardButton")!;
