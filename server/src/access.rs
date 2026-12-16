@@ -221,7 +221,7 @@ pub async fn enforce(State(policy): State<AccessPolicy>, mut request: Request, n
     if let Some(uri) = stripped {
         *request.uri_mut() = uri;
     }
-    if path_matches(&path, PAIRING_PATH) {
+    if path == ambra_net::pairing::LOCAL_DESKTOP_PATH || path_matches(&path, PAIRING_PATH) {
         return next.run(request).await;
     }
     let authenticated = token.and_then(|token| {

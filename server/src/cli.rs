@@ -109,7 +109,7 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
         }
         ["network", "identity"] => {
             let identity = ambra_net::Identity::load_or_create(&crate::storage::config_path(
-                "network-identity.key",
+                crate::server_paths::NETWORK_IDENTITY_FILE,
             ))
             .map_err(|e| e.to_string())?;
             Ok(identity.public_key().to_string())

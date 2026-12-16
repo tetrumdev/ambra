@@ -31,10 +31,12 @@ Opening the app restores local settings, playlists, and playback first. A saved 
 in the background through the Rust connection manager. An unavailable server leaves the local
 player visible. No server is selected implicitly, and clients never start a server.
 
-Connect through Settings → Server → Connect to Ambra Server. LAN discovery, manual addresses,
-and server-generated `ambra://pair/` links use encrypted pairing. Approve the code with
-`ambra approve <code>` on the server machine. Joining, switching, and disconnecting
-preserve device files, playlists, history, and settings. See [ownership and migration](local-clients.md).
+In Settings → Server → Connection, choose **Connect this desktop** to use the Ambra Server
+running under the same account on this computer. This connection needs no pairing code.
+Use **Add a server** for LAN discovery, manual addresses, and server-generated `ambra://pair/`
+links. Approve the code with `ambra approve <code>` on the server machine. Joining, switching,
+and disconnecting preserve device files, playlists, history, and settings.
+See [ownership and migration](local-clients.md).
 
 ## Spotify Connect
 

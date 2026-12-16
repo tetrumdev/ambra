@@ -521,6 +521,94 @@ pub async fn join_server(app: tauri::AppHandle, link: tauri::State<'_, ServerLin
     link.join(&request_id, Some(&app)).await
 }
 
+/// The target and authority both come from the server installation on this computer.
+#[tauri::command]
+pub async fn connect_local_desktop(
+    app: tauri::AppHandle,
+    link: tauri::State<'_, ServerLink>,
+) -> Result<(), String> {
+    let _transition = link.transition.lock().await;
+    link.cancel_pairing()?;
+    let mut next = link
+        .settings
+        .lock()
+        .map_err(|_| "Server settings are unavailable")?
+        .clone();
+    let identity_path =
+        crate::server_paths::config_directory().join(crate::server_paths::NETWORK_IDENTITY_FILE);
+    let owner = ambra_net::Identity::load(&identity_path)
+        .map_err(|_| "Start Ambra Server under this account before connecting this desktop")?;
+    let http_address = crate::server_admin::local_address();
+    let payload = pairing_target(&http_address.to_string()).await?;
+    let public_key = owner.public_key();
+    if payload.public_key != public_key {
+        return Err(
+            "The running server does not match this account's Ambra Server identity".into(),
+        );
+    }
+    let address = *payload
+        .local_addresses
+        .first()
+        .ok_or("Secure listener unavailable")?;
+    let identity =
+        ambra_net::Identity::load_or_create(&link.directory.join("client-network-identity.key"))
+            .map_err(|error| error.to_string())?;
+    let existing_token = next
+        .saved
+        .iter()
+        .find(|saved| saved.server.public_key == Some(public_key))
+        .map(|saved| saved.token.clone());
+    let reply = ambra_net::pairing::enroll_local_desktop(
+        address,
+        &owner,
+        &ambra_net::pairing::LocalDesktopRequest {
+            client_id: next.client_id.clone(),
+            client_name: client_name(),
+            client_key: identity.public_key(),
+            existing_token,
+        },
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    drop(owner);
+
+    let local_addresses = vec![address];
+    let selected = ambra_net::SelectedServer {
+        public_key,
+        local_addresses: local_addresses.clone(),
+        public_endpoint: None,
+        public_tcp: vec![],
+    };
+    let server = JoinedServer {
+        id: reply.id,
+        name: reply.name,
+        address: address.to_string(),
+        public_key: Some(public_key),
+        local_addresses,
+        public_endpoint: None,
+        public_tcp: vec![],
+    };
+    let manager = ambra_net::ConnectionManager::new(identity, selected, Some(reply.token.clone()));
+    let result = async {
+        tokio::time::timeout(Duration::from_secs(8), manager.connect())
+            .await
+            .map_err(|_| "The desktop could not establish its playback connection in time")?
+            .map_err(|error| error.to_string())?;
+        next.mode = Mode::Join;
+        next.decided = true;
+        next.server = Some(server);
+        next.token = Some(reply.token);
+        next.connection_method = None;
+        next.remember_selected();
+        link.install(next, Some(&app), Some(manager.clone())).await
+    }
+    .await;
+    if result.is_err() {
+        manager.shutdown().await;
+    }
+    result
+}
+
 /// Disconnect the client without touching any device or server data. The server stays saved.
 #[tauri::command]
 pub async fn leave_server(app: tauri::AppHandle, link: tauri::State<'_, ServerLink>) -> Result<(), String> {

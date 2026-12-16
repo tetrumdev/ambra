@@ -1,7 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { connectToServer, getServerConnection, subscribeServerConnection, type ConnectionMethod } from "../../api/serverConnection";
-import { localServerAction } from "../../api/localServer";
 import { useClientConnection } from "../../hooks/ClientConnectionContext";
 import { flushPersistentState } from "../../utils/persistentStorage";
 import { flushServerState, withServerStateTransition } from "../../utils/serverState";
@@ -15,7 +14,7 @@ import {
 type Discovered = { id: string; name: string; version: string; address: string };
 type PairingStarted = { requestId: string; code: string; address: string; serverName: string };
 type SavedServer = { id: string; name: string; address: string; publicKey: string | null; selected: boolean };
-type ConnectionCommand = "join_server" | "leave_server" | "connect_saved_server" | "forget_saved_server" | "set_connection_method";
+type ConnectionCommand = "join_server" | "leave_server" | "connect_local_desktop" | "connect_saved_server" | "forget_saved_server" | "set_connection_method";
 
 const connectionMethods: { value: ConnectionMethod | ""; label: string }[] = [
   { value: "", label: "Automatic" },
@@ -28,7 +27,7 @@ const connectionMethods: { value: ConnectionMethod | ""; label: string }[] = [
 ];
 
 /** Save both owners before changing the optional server; leave the local player mounted. */
-async function applyConnection(command: ConnectionCommand, setSharedPlayback: (shared: boolean, remember?: boolean) => Promise<void>, args?: Record<string, unknown>) {
+export async function applyConnection(command: ConnectionCommand, setSharedPlayback: (shared: boolean, remember?: boolean) => Promise<void>, args?: Record<string, unknown>) {
   window.dispatchEvent(new Event("ambra:save-session"));
   await flushPersistentState();
   await withServerStateTransition(async () => {
@@ -38,19 +37,16 @@ async function applyConnection(command: ConnectionCommand, setSharedPlayback: (s
   });
 }
 
-export function JoinFlow({ server, onCancel, onConnected, approveLocally = false }: {
+function JoinFlow({ server, onCancel, onConnected }: {
   server: { name: string; address: string };
   onCancel: () => void;
   onConnected: () => void;
-  approveLocally?: boolean;
 }) {
   const { setSharedPlayback } = useClientConnection();
   const completed = useRef(onConnected);
   completed.current = onConnected;
   const [pairing, setPairing] = useState<PairingStarted | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [approving, setApproving] = useState(false);
-  const [approvalError, setApprovalError] = useState("");
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
     let disposed = false;
@@ -94,24 +90,15 @@ export function JoinFlow({ server, onCancel, onConnected, approveLocally = false
       setCopyStatus("copied");
     } catch { setCopyStatus("failed"); }
   };
-  const approve = async (code: string) => {
-    setApproving(true);
-    setApprovalError("");
-    try { await localServerAction({ type: "approve", code }); }
-    catch (reason) { setApprovalError(String(reason)); setApproving(false); }
-  };
   return <div className="serverJoin">
     {error ? <p className="settingsError" role="alert">{error}</p> : pairing ? <>
-      {!approveLocally && <p>On <strong>{pairing.serverName}</strong>, open Settings → Server → Settings → Devices and approve the request with this code.</p>}
+      <p>On <strong>{pairing.serverName}</strong>, open Settings → Server → Settings → Devices and approve the request with this code.</p>
       <p className="serverJoinCode" aria-label={`Code ${pairing.code}`}>{pairing.code.slice(0, 3)} {pairing.code.slice(3)}</p>
       <div className="settingsActions">
-        {approveLocally ? <button type="button" className="uiButton uiButtonPrimary" disabled={approving}
-          onClick={() => void approve(pairing.code)}>{approving ? "Connecting…" : "Approve this desktop"}</button>
-          : <button type="button" className="uiButton" onClick={() => void copyCode(pairing.code)}>{copyStatus === "copied" ? "Copied" : "Copy code"}</button>}
+        <button type="button" className="uiButton" onClick={() => void copyCode(pairing.code)}>{copyStatus === "copied" ? "Copied" : "Copy code"}</button>
       </div>
       {copyStatus === "failed" && <p className="settingsError" role="alert">Could not copy the code. Enter the six digits shown above.</p>}
-      {approvalError && <p className="settingsError" role="alert">{approvalError}</p>}
-      {!approveLocally && <p className="settingsMuted" role="status">Waiting for approval.</p>}
+      <p className="settingsMuted" role="status">Waiting for approval.</p>
     </> : <p className="settingsMuted">Asking {server.name}…</p>}
     <button type="button" className="settingsLink" onClick={onCancel}>{error ? "Close" : "Cancel"}</button>
   </div>;

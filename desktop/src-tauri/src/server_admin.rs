@@ -105,7 +105,7 @@ fn read_json(path: &Path) -> Option<Value> {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
 }
 
-fn local_address() -> SocketAddr {
+pub(crate) fn local_address() -> SocketAddr {
     let default = SocketAddr::from(([127, 0, 0, 1], 38147));
     let configured = std::env::var("AMBRA_SERVER_ADDRESS")
         .ok()

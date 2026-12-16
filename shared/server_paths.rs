@@ -6,6 +6,7 @@ use std::{
 };
 
 pub const APP_ID: &str = "com.tetrum.ambra";
+pub const NETWORK_IDENTITY_FILE: &str = "network-identity.key";
 
 pub fn configured(name: &str) -> Option<PathBuf> {
     env::var_os(name)
