@@ -160,8 +160,8 @@
     scale: 1;
 }
 
-:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) #progressBar::-webkit-slider-runnable-track {
-    transition: scale var(--motion-snappy);
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) #progressBar {
+    transition: --track-height var(--motion-snappy);
 }
 
 :root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .scrollbarOverlay,

@@ -16,7 +16,7 @@ const desktopApi: AudioSettingsApi = {
 };
 type AudioSettingsStore = {
   settings: AudioSettings; devices: NativeAudioDevice[]; native: boolean; loading: boolean; saving: boolean; error: string | null;
-  update: (change: (current: AudioSettings) => AudioSettings) => Promise<boolean>;
+  update: (change: (current: AudioSettings) => AudioSettings, kind?: "volume") => Promise<boolean>;
   refresh: () => Promise<void>;
 };
 const AudioSettingsContext = createContext<AudioSettingsStore | null>(null);
@@ -55,16 +55,17 @@ export function AudioSettingsProvider({ children, api = desktopApi }: { children
     window.addEventListener("focus", reload);
     return () => { disposed = true; stops.forEach(stop => stop()); window.removeEventListener("focus", reload); };
   }, [api, refresh]);
-  const update = useCallback((change: (current: AudioSettings) => AudioSettings): Promise<boolean> => {
+  const update = useCallback<AudioSettingsStore["update"]>((change, kind) => {
     const operation = chain.current.then(async () => {
-      setSaving(true);
+      // Slider writes share the queue but mustn't disable and dim controls on every tick.
+      if (kind !== "volume") setSaving(true);
       try {
         const next = change(latest.current);
         await api.save(next);
         latest.current = next; setSettings(next); setError(null);
         return true;
       } catch (error) { setError(String(error)); return false; }
-      finally { setSaving(false); }
+      finally { if (kind !== "volume") setSaving(false); }
     });
     chain.current = operation;
     return operation;

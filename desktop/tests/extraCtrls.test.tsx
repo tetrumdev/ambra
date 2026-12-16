@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, useState } from "react";
 import { DspPanel } from "../src/components/settings/DspPanel";
@@ -8,6 +8,8 @@ import { ExtraCtrls } from "../src/components/ExtraCtrls";
 import { ConnectDevices } from "../src/components/ConnectDevices";
 import { AudioSettingsProvider, type AudioSettingsApi } from "../src/hooks/AudioSettingsContext";
 import { defaultAudioSettings } from "../src/utils/audioSettings";
+import * as connection from "../src/api/serverConnection";
+import { useEndpoints } from "../src/utils/playbackTarget";
 
 const dom = new Window({ url: "http://localhost/" });
 let root: Root | undefined;
@@ -64,14 +66,14 @@ test("DSP protects a dirty preset and clears its warning after saving", async ()
   expect(host.querySelector(".dspPresetItem")).toBeNull();
 });
 
-async function mount(volume = 50) {
+async function mount(volume = 50, saving?: Promise<void>) {
   let settings = defaultAudioSettings();
   settings.outputs[0].volume = volume;
   const api: AudioSettingsApi = {
     native: false,
     load: async () => settings,
     devices: async () => [],
-    save: async next => { settings = next; saved.push(next.outputs[0].volume); },
+    save: async next => { await saving; settings = next; saved.push(next.outputs[0].volume); },
   };
   host = document.createElement("div");
   document.body.append(host);
@@ -132,6 +134,75 @@ test("scrolling the output-device list does not change volume or block scrolling
   host.querySelector(".volumeControlContainer")!.append(list);
   await act(async () => { expect(dispatchWheel(144, 0, list).defaultPrevented).toBe(false); });
   expect(saved).toEqual([]);
+});
+
+test("a pending volume write leaves the output row enabled and mounted", async () => {
+  const write = Promise.withResolvers<void>();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "isTauri");
+  Object.defineProperty(globalThis, "isTauri", { value: true, configurable: true });
+  try {
+    await mount(50, write.promise);
+    await act(async () => host.querySelector<HTMLButtonElement>("#volumeBtn")!.click());
+    const row = () => document.querySelector<HTMLButtonElement>(".audioDeviceList button[role=radio]");
+    const original = row();
+    await act(async () => { dispatchWheel(144); });
+    expect(saved).toEqual([]);
+    expect(row()).toBe(original);
+    expect(row()?.disabled).toBe(false);
+    expect(host.querySelector(".volumePercentage")!.textContent).toBe("45%");
+  } finally {
+    await act(async () => write.resolve());
+    if (previous) Object.defineProperty(globalThis, "isTauri", previous);
+    else Reflect.deleteProperty(globalThis, "isTauri");
+  }
+  expect(saved).toEqual([45]);
+});
+
+test("remote outputs survive opening, reopening and a brief absence, then expire", async () => {
+  const server = spyOn(connection, "getServerConnection").mockReturnValue({
+    clientId: "desktop", server: { id: "server" },
+  } as connection.ServerConnection);
+  const clock = spyOn(performance, "now").mockReturnValue(100);
+  const phone = { id: "phone", devices: [{ id: "speaker", name: "iPhone" }] };
+  const delayed = Promise.withResolvers<Response>();
+  const oldFetch = globalThis.fetch;
+  let response = Promise.resolve(Response.json([phone]));
+  globalThis.fetch = (async () => response) as typeof fetch;
+  function List({ live }: { live: boolean }) {
+    const endpoints = useEndpoints(true, true, live);
+    return <>{endpoints.map(endpoint => <span key={endpoint.id}>{endpoint.devices[0]?.name}</span>)}</>;
+  }
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const render = (live: boolean) => act(async () => root!.render(<List live={live} />));
+  try {
+    await render(false);
+    expect(host.textContent).toBe("iPhone");
+    const row = host.firstChild;
+    response = delayed.promise;
+    await render(true);
+    expect(host.firstChild).toBe(row);
+    await act(async () => delayed.resolve(Response.json([])));
+    expect(host.firstChild).toBe(row);
+    response = Promise.resolve(Response.json([phone]));
+    await render(false);
+    expect(host.firstChild).toBe(row);
+    clock.mockReturnValue(4000);
+    response = Promise.resolve(Response.json([]));
+    await render(true);
+    expect(host.firstChild).toBe(row);
+    clock.mockReturnValue(7100);
+    response = Promise.resolve(Response.json([]));
+    await render(false);
+    expect(host.textContent).toBe("");
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    globalThis.fetch = oldFetch;
+    clock.mockRestore();
+    server.mockRestore();
+  }
 });
 
 test("the volume menu restores the chosen tab after closing and after the player remounts", async () => {

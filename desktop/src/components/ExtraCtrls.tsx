@@ -147,10 +147,7 @@ export function ExtraCtrls({
     ? visibleOutputs(audio.settings, audio.devices)
     : [];
   const showAudioModeToggle = hasNativeAudio;
-  const [volumePreview, setVolumePreview] = useState<{
-    outputId: string;
-    volume: number;
-  } | null>(null);
+  const [volumePreviews, setVolumePreviews] = useState(new Map<string, { volume: number }>());
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [audioPanel, setAudioPanel] = useState<VolumePanel>(() => {
     try {
@@ -183,7 +180,7 @@ export function ExtraCtrls({
   // The Ambra device list sets the height of both panels while this menu is open.
   // Also while other computers' or phones' outputs play, so their levels show as they change.
   const playsElsewhere = coreOutputs(core).some(output => output.endpointId !== serverConnection?.clientId);
-  const endpoints = useEndpoints((audioMenuOpen || playsElsewhere) && core !== null, true);
+  const endpoints = useEndpoints(core !== null, true, audioMenuOpen || playsElsewhere);
   // Stages: the session's named groups of outputs, played on together in step, each with its
   // own volumes and target loudness. General is the one whose outputs are picked in the list.
   const {
@@ -289,10 +286,8 @@ export function ExtraCtrls({
     setRemoteVolumes(current => Object.entries(reported).every(([key, level]) => current[key] === level) ? current : { ...current, ...reported });
   }, [endpoints, remoteMembersKey]);
   const localVolume = (deviceId: string) =>
-    volumePreview?.outputId === deviceId
-      ? volumePreview.volume
-      : (audio?.settings.outputs.find((output) => output.id === deviceId)
-          ?.volume ?? 100);
+    volumePreviews.get(deviceId)?.volume ??
+    audio?.settings.outputs.find((output) => output.id === deviceId)?.volume ?? 100;
   // Exclusive mode plays the samples untouched, so its volume can't be changed.
   const localExclusive = (deviceId: string) =>
     audio?.settings.outputs.find((output) => output.id === deviceId)
@@ -679,8 +674,13 @@ export function ExtraCtrls({
               ? { ...output, volume: next.volume }
               : output,
           ),
-        }));
-        setVolumePreview((current) => (current === next ? null : current));
+        }), "volume");
+        setVolumePreviews((current) => {
+          if (current.get(next.outputId) !== next) return current;
+          const remaining = new Map(current);
+          remaining.delete(next.outputId);
+          return remaining;
+        });
       }
     } finally {
       isSendingVolume.current = false;
@@ -693,7 +693,7 @@ export function ExtraCtrls({
   function setLocalVolume(outputId: string, nextVolume: number) {
     if (!audio || audio.loading) return;
     const next = { outputId, volume: nextVolume };
-    setVolumePreview(next);
+    setVolumePreviews((current) => new Map(current).set(outputId, next));
     pendingVolumes.current.set(next.outputId, next);
     void sendPendingVolume();
   }
