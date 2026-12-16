@@ -119,12 +119,14 @@ export function JoinFlow({ server, onCancel, onConnected, approveLocally = false
 
 function FindServers({ onConnected }: { onConnected: () => void }) {
   const [servers, setServers] = useState<Discovered[]>([]);
-  const [searching, setSearching] = useState(false);
+  const [searching, setSearching] = useState(true);
+  const file = useRef<HTMLInputElement>(null);
   const [address, setAddress] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [joining, setJoining] = useState<{ name: string; address: string } | null>(null);
   const search = useCallback(async () => {
     setSearching(true);
+    setError(null);
     try { setServers(await invoke<Discovered[]>("discover_servers", { timeoutMs: 1500 })); }
     catch (reason) { setError(String(reason)); }
     finally { setSearching(false); }
@@ -133,50 +135,61 @@ function FindServers({ onConnected }: { onConnected: () => void }) {
   const join = () => { if (address.trim()) setJoining({ name: address.trim(), address: address.trim() }); };
   if (joining) return <JoinFlow key={joining.address} server={joining} onCancel={() => setJoining(null)} onConnected={onConnected} />;
   return <>
-    {servers.map(server => <SettingRow key={server.id} label={server.name} hint={`${server.address} · version ${server.version}`}>
-      <button type="button" className="uiButton" onClick={() => setJoining(server)}>Connect</button>
-    </SettingRow>)}
-    {!servers.length && !searching && <p className="settingsMuted">No Ambra servers answered on this network.</p>}
-    <SettingRow label="Server address or pairing link" help="An IP address, a hostname, or the ambra://pair/ link from the server's QR code.">
-      <span className="settingsActions">
-        <input className="uiField serverAddressInput" aria-label="Server address or pairing link" placeholder="ambra://pair/… or music.local" value={address}
-          onChange={event => setAddress(event.currentTarget.value)} onKeyDown={event => { if (event.key === "Enter") join(); }} />
-        <button type="button" className="uiButton" disabled={!address.trim()} onClick={join}>Connect</button>
-      </span>
-    </SettingRow>
-    <SettingRow label="Import pairing link" help="A text file holding the pairing link the server made.">
-      <input aria-label="Import pairing link" type="file" accept="text/plain,.txt" onChange={event => {
-        const file = event.currentTarget.files?.[0];
-        if (file) void file.text().then(text => {
-          if (!text.trim().startsWith("ambra://pair/")) throw new Error("Choose a file containing an Ambra pairing link.");
-          setAddress(text.trim());
-        }).catch(reason => setError(String(reason)));
-      }} />
-    </SettingRow>
-    {error && <p className="settingsError" role="alert">{error}</p>}
-    <button type="button" className="settingsLink" disabled={searching} onClick={() => void search()}>{searching ? "Searching…" : "Search again"}</button>
+    <div className="settingsGroup">
+      <h2 className="uiSectionLabel serverGroupHeading">On this network
+        <button type="button" className="settingsLink" disabled={searching} onClick={() => void search()}>{searching ? "Searching…" : "Search again"}</button>
+      </h2>
+      {servers.map(server => <SettingRow key={server.id} label={server.name} hint={`${server.address} · version ${server.version}`}>
+        <button type="button" className="uiButton" onClick={() => setJoining(server)}>Connect</button>
+      </SettingRow>)}
+      {!servers.length && <p className="settingsMuted" role="status">{searching ? "Looking for Ambra servers…" : "No Ambra servers answered on this network."}</p>}
+    </div>
+    <div className="settingsGroup">
+      <h2 className="uiSectionLabel">Connect by address</h2>
+      <SettingRow label="Address or pairing link" help="An IP address, a hostname, or the ambra://pair/ link from the server's QR code.">
+        <span className="settingsActions">
+          <input className="uiField serverAddressInput" aria-label="Server address or pairing link" placeholder="ambra://pair/… or music.local" value={address}
+            onChange={event => setAddress(event.currentTarget.value)} onKeyDown={event => { if (event.key === "Enter") join(); }} />
+          <button type="button" className="uiButton" disabled={!address.trim()} onClick={join}>Connect</button>
+        </span>
+      </SettingRow>
+      <SettingRow label="Pairing link file" help="A text file holding the pairing link the server made.">
+        <button type="button" className="uiButton" onClick={() => file.current?.click()}>Choose file…</button>
+        <input ref={file} hidden aria-label="Import pairing link" type="file" accept="text/plain,.txt" onChange={event => {
+          const chosen = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (chosen) void chosen.text().then(text => {
+            if (!text.trim().startsWith("ambra://pair/")) throw new Error("Choose a file containing an Ambra pairing link.");
+            setError(null);
+            setAddress(text.trim());
+          }).catch(reason => setError(String(reason)));
+        }} />
+      </SettingRow>
+      {error && <p className="settingsError" role="alert">{error}</p>}
+    </div>
   </>;
 }
 
 /** Optional connection screen. Local playback remains mounted behind this settings panel. */
 export function ServerSetup({ onBack }: { onBack: () => void }) {
   return <div className="serverSetup">
-    <h2 className="uiSectionLabel">Connect to Ambra Server<Help topic="Ambra Server">A server, running on its own, brings streaming services, a shared library and shared playback. Local music works without one.</Help></h2>
+    <button type="button" className="settingsLink serverSetupBack" onClick={onBack}>‹ Back to connection</button>
+    <p className="settingsMuted">A server, running on its own, brings streaming services, a shared library and shared playback. Local music works without one.</p>
     <FindServers onConnected={onBack} />
-    <button type="button" className="settingsLink" onClick={onBack}>Back to local player settings</button>
   </div>;
 }
 
 /** Servers paired earlier: connect to one without pairing again, or forget its pairing. */
-function SavedServers({ saved, changing, onChange }: {
+function SavedServers({ saved, changing, onChange, onAdd }: {
   saved: SavedServer[];
   changing: boolean;
   onChange: (command: ConnectionCommand, args: Record<string, unknown>) => void;
+  onAdd: () => void;
 }) {
   const others = saved.filter(server => !server.selected);
-  if (!others.length) return null;
   return <div className="settingsGroup">
-    <h2 className="uiSectionLabel">Saved servers</h2>
+    <h2 className="uiSectionLabel">Other servers</h2>
+    {!others.length && <p className="settingsMuted">Servers you pair with stay here, so you can switch without pairing again.</p>}
     {others.map(server => <SettingRow key={server.publicKey ?? server.id} label={server.name} hint={server.address}>
       <span className="settingsActions">
         <button type="button" className="uiButton" disabled={changing || !server.publicKey}
@@ -185,6 +198,7 @@ function SavedServers({ saved, changing, onChange }: {
           onClick={() => onChange("forget_saved_server", { publicKey: server.publicKey })}>Forget</button>
       </span>
     </SettingRow>)}
+    <button type="button" className="uiButton" disabled={changing} onClick={onAdd}>Add a server</button>
   </div>;
 }
 
@@ -193,7 +207,7 @@ function describeSession(session: CoreSession, sessions: CoreSession[]) {
   const track = session.track ? [session.track.title, session.track.artist].filter(Boolean).join(" · ") : "Nothing queued";
   const outputs = coreOutputs(session);
   const output = outputs.length ? `${session.playing ? "Playing" : "Paused"} on ${outputs.map(output => output.endpointName).join(", ")}` : "No output";
-  return `${track} — ${output}${syncedWith ? ` — Settings synced with ${syncedWith}` : ""}`;
+  return [track, output, syncedWith && `Settings synced with ${syncedWith}`].filter(Boolean).join(" · ");
 }
 
 /** The server's sessions: each has its own queue and output, and this device follows one. */
@@ -231,13 +245,13 @@ function PlaybackSessions() {
         {session.id === current
           ? <span className="settingsChip" data-state="connected">Following</span>
           : <button type="button" className="uiButton" onClick={() => setCoreSession(session.id)}>Follow</button>}
-        <button type="button" className="uiButton" onClick={() => setNaming({ id: session.id, name: session.name })}>Rename</button>
-        {session.id !== MAIN_SESSION && <button type="button" className="uiButton"
-          onClick={() => void act(() => removeCoreSession(session.id))}>Remove</button>}
+        <button type="button" className="settingsLink" onClick={() => setNaming({ id: session.id, name: session.name })}>Rename</button>
         {session.settingsFrom
-          ? <button type="button" className="uiButton" onClick={() => void act(() => syncCoreSettings(session.id, null))}>Stop syncing</button>
-          : sessions.length > 1 && <button type="button" className="uiButton" aria-expanded={linking === session.id}
-            onClick={() => setLinking(linking === session.id ? null : session.id)}>Sync with</button>}
+          ? <button type="button" className="settingsLink" onClick={() => void act(() => syncCoreSettings(session.id, null))}>Stop syncing</button>
+          : sessions.length > 1 && <button type="button" className="settingsLink" aria-expanded={linking === session.id}
+            onClick={() => setLinking(linking === session.id ? null : session.id)}>Sync with…</button>}
+        {session.id !== MAIN_SESSION && <button type="button" className="settingsLink"
+          onClick={() => void act(() => removeCoreSession(session.id))}>Remove</button>}
       </span>
     </SettingRow>
     {linking === session.id && !session.settingsFrom && <SettingRow label="Sync settings with">
@@ -287,55 +301,58 @@ export function ServerSettings({ active, onManage, children }: { active: boolean
     catch (reason) { setError(String(reason)); }
     finally { setChanging(false); }
   };
-  const connectionType = !server ? "Local" : !connected ? "Offline"
-    : network.method === "Lan" ? "Local network"
+  const connectionType = network.method === "Lan" ? "Local network"
     : network.method === "TcpPunch" ? "Direct TCP (Nostr)"
     : network.method === "Pwnat" ? "pwnat"
     : network.method === "HyperDHT" ? "HyperDHT"
     : network.method === "Tailcat" ? network.tailcatPath?.kind === "direct" ? "Tailcat (direct)"
       : network.tailcatPath?.kind === "derp" ? "Tailcat (DERP relay)" : "Tailcat (path unknown)"
-    : network.method === "Public" ? "Internet (direct)" : "Unknown";
+    : network.method === "Public" ? "Internet (direct)" : null;
+  const addServer = () => void flushServerState().then(() => setSetup(true)).catch(reason => setError(String(reason)));
   return <>
     {error && <p className="settingsError" role="alert">{error}</p>}
     {setup && active ? <ServerSetup onBack={() => setSetup(false)} /> : <>
       <div className="settingsGroup">
-        <SettingRow label="Connection type" hint={`Current: ${connectionType}.`}
-          help="Automatic chooses the best available connection. A manual type never falls back to another. Changing the type reconnects and turns off shared playback.">
-          <Dropdown label="Connection type" value={server ? connection?.connectionMethod ?? "" : ""} options={connectionMethods}
-            disabled={!server || changing || !isTauri()}
-            onChange={method => void change("set_connection_method", { method: method || null })} />
-        </SettingRow>
-        {server ? <>
-          <SettingRow label={server.name} hint={server.address}>
-            <span className="settingsChip" data-state={connected ? "connected" : "away"}>{connected ? "Connected" : "Disconnected"}</span>
-          </SettingRow>
-          {network.error && <p className="settingsMuted" role="status">{network.error}</p>}
-          <SettingRow label="Shared playback session" help="Controls the server's queue and shares this device's outputs with it. Turn it off to play your own local queue.">
-            <Toggle label="Shared playback session" checked={sharedPlayback} disabled={!connected && !sharedPlayback} onChange={shared => void setSharedPlayback(shared).catch(reason => setError(String(reason)))} />
-          </SettingRow>
-          <div className="settingsActions">
-            <button type="button" className="uiButton" onClick={reconnect}>Reconnect</button>
-            <button type="button" className="uiButton" disabled={changing} onClick={() => void change("leave_server")}>Disconnect</button>
-            <button type="button" className="uiButton" disabled={changing || !server.publicKey}
-              onClick={() => void change("forget_saved_server", { publicKey: server.publicKey })}>Forget</button>
-            <button type="button" className="uiButton" onClick={() => {
-              void flushServerState().then(() => setSetup(true)).catch(reason => setError(String(reason)));
-            }}>Add a server</button>
+        <h2 className="uiSectionLabel">Current server</h2>
+        <article className="settingsOutput serverCard" data-selected={connected || undefined}>
+          <div className="settingsOutputHeader">
+            <div className="serverCardTitle">
+              <strong>{server ? server.name : "No server"}</strong>
+              <span>{server ? server.address : "Local music, playlists, queues, and settings stay on this device."}</span>
+            </div>
+            {server && <span className="settingsChip" data-state={connected ? "connected" : "away"}>{connected ? connectionType ? `Connected · ${connectionType}` : "Connected" : "Disconnected"}</span>}
+            <span className="settingsOutputSpacer" />
+            {server ? <span className="settingsActions">
+              <button type="button" className={`uiButton${connected ? "" : " uiButtonPrimary"}`} onClick={reconnect}>Reconnect</button>
+              <button type="button" className="uiButton" disabled={changing} onClick={() => void change("leave_server")}>Disconnect</button>
+            </span> : <button type="button" className="uiButton uiButtonPrimary" disabled={!isTauri()} onClick={addServer}>Add a server</button>}
           </div>
-        </> : <>
-          <p className="settingsMuted">No server connected. Local music, playlists, queues, and settings stay on this device.</p>
-          {!isTauri() && <p className="settingsMuted">Use the desktop app to add a server.</p>}
-          <button type="button" className="uiButton uiButtonPrimary" disabled={!isTauri()} onClick={() => setSetup(true)}>Add a server</button>
-        </>}
+          {!server && !isTauri() && <p className="settingsMuted">Use the desktop app to add a server.</p>}
+          {server && network.error && <p className="settingsError" role="status">{network.error}</p>}
+          {server && <>
+            <SettingRow label="Shared playback" help="Controls the server's queue and shares this device's outputs with it. Turn it off to play your own local queue.">
+              <Toggle label="Shared playback" checked={sharedPlayback} disabled={!connected && !sharedPlayback} onChange={shared => void setSharedPlayback(shared).catch(reason => setError(String(reason)))} />
+            </SettingRow>
+            <SettingRow label="Connection type"
+              help="Automatic chooses the best available connection. A manual type never falls back to another. Changing the type reconnects and turns off shared playback.">
+              <Dropdown label="Connection type" value={connection?.connectionMethod ?? ""} options={connectionMethods}
+                disabled={changing || !isTauri()}
+                onChange={method => void change("set_connection_method", { method: method || null })} />
+            </SettingRow>
+            {onManage && <SettingRow label="Server settings" hint="Streaming accounts, devices, network, and lyrics.">
+              <button type="button" className="uiButton" onClick={onManage}>Open</button>
+            </SettingRow>}
+            <SettingRow label="Forget this server" hint="Disconnects and removes the pairing. Connecting again needs a new code.">
+              <button type="button" className="uiButton" disabled={changing || !server.publicKey}
+                onClick={() => void change("forget_saved_server", { publicKey: server.publicKey })}>Forget</button>
+            </SettingRow>
+          </>}
+        </article>
       </div>
       {server && sharedPlayback && connected && <PlaybackSessions />}
-      <SavedServers saved={saved} changing={changing} onChange={(command, args) => void change(command, args)} />
+      {isTauri() && (server || saved.length > 0) && <SavedServers saved={saved} changing={changing} onAdd={addServer}
+        onChange={(command, args) => void change(command, args)} />}
       {children}
-      {onManage && <div className="settingsGroup">
-        <SettingRow label="Manage the server on this computer" hint="Manage the server process, configure its network, and approve devices.">
-          <button type="button" className="uiButton" onClick={onManage}>Open Settings</button>
-        </SettingRow>
-      </div>}
     </>}
   </>;
 }

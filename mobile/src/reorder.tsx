@@ -25,8 +25,8 @@ const SCROLL_STEP = 14;
 const STILL = 8;
 /** If the list's data never catches up with a drop (it failed), the rows go back after this. */
 const DROP_TIMEOUT_MS = 4000;
-/** After a hold lifts a row (or card), how long it waits for a drag before its menu opens over the screen. */
-export const MENU_DELAY_MS = 260;
+/** After a hold lifts a row, how long it waits for a drag before its menu opens over the screen (a card, never dragged, opens at once). */
+const MENU_DELAY_MS = 260;
 /** The least the hold's highlight takes to draw in, however late the row shows its press. */
 const MIN_CHARGE_MS = 90;
 /**

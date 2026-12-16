@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type ComponentRef,
   type ComponentType,
   type ReactElement,
@@ -227,6 +228,19 @@ function WhileNotRestingOpen({ expansion, children }: { expansion: SharedValue<n
   return useRestingOpen(expansion) ? null : children;
 }
 
+/**
+ * A layer live on one side of the committed open state (`expandedUI`), which flips the moment an
+ * open or close is committed rather than once the motion ends, so the app answers under a closing
+ * player at once. Only it re-renders. Where the moving card still covers the app, the card's
+ * clipped surface takes the touch first, so nothing reaches a layer it hides.
+ */
+function OpenGate({ open, side, pointerEvents, ...props }: ComponentProps<typeof Animated.View> & { open: SharedValue<boolean>; side: boolean }) {
+  const [now, setNow] = useState(() => open.get());
+  useAnimatedReaction(() => open.get(), (value, before) => { if (value !== before) scheduleOnRN(setNow, value); });
+  const live = now === side;
+  return <Animated.View {...props} pointerEvents={live ? pointerEvents : "none"} accessibilityElementsHidden={!live} importantForAccessibility={live ? "auto" : "no-hide-descendants"} />;
+}
+
 function MiniProgress({ view, duration, shown, width, pos }: { view: SessionView | null; duration: number; shown: boolean; width: number; pos: SharedValue<number> }) {
   const fill = useSharedValue(0);
   const onScreen = useOnScreen();
@@ -362,12 +376,11 @@ type TextPlacer = (f: TextFrame, lyrics: number, laid: number, offset: number, l
 // Module-level, so the memoized strip pieces keep the same function between renders.
 const textFrame: TextPlacer = (f, lyrics, laid, offset, lag = 0) => {
   "worklet";
-  const wanted = f.textHeader ? 2 : f.textExpanded ? 1 : 0;
   return {
-    opacity: (laid === wanted ? f.textOpacity : 0) * (1 - Math.min(1, Math.abs(offset) / 140)),
+    opacity: f.textOpacity[laid] * (1 - Math.min(1, Math.abs(offset) / 140)),
     transform: [
-      { translateX: f.textLeft + offset },
-      { translateY: f.textTop + lag },
+      { translateX: f.textLeft[laid] + offset },
+      { translateY: f.textTop[laid] + lag },
       { scale: TEXT_SCALE.mini + (TEXT_SCALE.expanded + (TEXT_SCALE.header - TEXT_SCALE.expanded) * lyrics - TEXT_SCALE.mini) * f.expansion },
     ],
   };
@@ -472,12 +485,13 @@ function ModeText({ laid, unit = 1, frame, lyrics, pos, veil, lag, place, mini, 
 }) {
   const style = useAnimatedStyle(() => {
     const f = frame.get();
-    const wanted = f.textHeader ? 2 : f.textExpanded ? 1 : 0;
     const v = veil.get();
-    if (laid !== wanted || f.textOpacity <= 0 || v >= 1) return { opacity: 0 };
-    // Trails the surface a little as it moves, settling once open.
+    if (f.textOpacity[laid] <= 0 || v >= 1) return { opacity: 0 };
+    // Trails the surface a little as it moves, settling once open; the title under the cover
+    // never trails up into it (the cover itself doesn't trail).
     const open = Math.min(1, Math.max(0, (f.expansion - 0.15) / 0.5));
-    const trail = Math.max(-40, Math.min(40, lag.get() * 0.3 * 0.8)) * open;
+    const trailing = Math.max(-40, Math.min(40, lag.get() * 0.3 * 0.8)) * open;
+    const trail = laid === 1 ? Math.max(trailing, f.artTop + f.artSize + 8 - f.textTop[1]) : trailing;
     const placed = place(f, lyrics.get(), laid, -pos.get() * (f.expansion < 0.5 ? mini : step), trail) as { opacity: number; transform: Record<string, number>[] };
     const transform = unit === 1 ? placed.transform : placed.transform.map(step => "scale" in step ? { scale: step.scale / unit } : step);
     return { ...placed, transform, opacity: placed.opacity * (1 - v) };
@@ -1113,7 +1127,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     const f = playerFrame(layout, expansion.get(), coverScale.get(), lyricsMode.get());
     // Pulled up toward the queue, the cover and the song's text rise with the controls (see `rising`).
     const up = pull.get() * 0.35;
-    return up ? { ...f, artTop: f.artTop - up, textTop: f.textTop - up } : f;
+    return up ? { ...f, artTop: f.artTop - up, textTop: f.textTop.map(top => top - up) } : f;
   });
   // Safe-area geometry gives a device-scaled estimate; RN exposes no physical screen radius.
   const screenCornerRadius = screenCorner(insets.top);
@@ -1162,7 +1176,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     return {
       borderRadius: corner,
       backgroundColor: `rgba(${level}, ${level}, ${level}, ${alpha})`,
-      borderColor: `rgba(255, 255, 255, ${borderAlpha})`,
+      borderColor: `rgba(235, 235, 235, ${borderAlpha})`,
       transform: [{ translateY: height - f.height }],
     };
   });
@@ -1263,13 +1277,13 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const textWidth = (mode: TextMode) => (mode === "mini" ? width - 16 - 66 - 96 : mode === "header" ? width - 130 : width - 60) / TEXT_SCALE[mode];
   // Applied per non-overlapping control group instead of the full-screen details wrapper: fading a
   // full-screen container triggers an iOS group-opacity offscreen pass over the entire window while
-  // 0 < opacity < 1 (from expansion 0.35 to 0.85).
+  // 0 < opacity < 1 (from expansion 0.25 to 0.75).
   // The groups arrive one after another, the furthest from the edge last and from further below,
   // so they pour into place behind the surface rather than all appearing in step with it.
   // Each reads the shared values in its own body: a derived value only follows those it names itself.
-  const detailMotion = useDerivedValue(() => rising(frame.get().expansion, pull.get(), trail(1), 0.35, 0.85, 1));
-  const controlsMotion = useDerivedValue(() => rising(frame.get().expansion, pull.get(), trail(1.5), 0.42, 0.9, 1.5));
-  const footerMotion = useDerivedValue(() => rising(frame.get().expansion, pull.get(), trail(2), 0.5, 0.95, 2));
+  const detailMotion = useDerivedValue(() => rising(frame.get().expansion, pull.get(), trail(1), 0.25, 0.75, 1));
+  const controlsMotion = useDerivedValue(() => rising(frame.get().expansion, pull.get(), trail(1.5), 0.32, 0.82, 1.5));
+  const footerMotion = useDerivedValue(() => rising(frame.get().expansion, pull.get(), trail(2), 0.4, 0.9, 2));
   const detailItemStyle = useAnimatedStyle(() => {
     const { opacity, y } = detailMotion.get();
     return opacity > 0 ? { opacity, transform: [{ translateY: y }] } : { opacity: 0 };
@@ -1307,7 +1321,8 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     if (opacity <= 0) return { opacity: 0 };
     return { opacity, transform: [{ translateY: y + (layout.lyricsVolumeTop - layout.volumeTop) * lyricsMode.get() }] };
   });
-  const miniStyle = useAnimatedStyle(() => ({ opacity: interpolate(frame.get().expansion, [0, 0.16], [1, 0], "clamp") }));
+  // Gone before its line of text, riding out beside the growing cover, reaches it.
+  const miniStyle = useAnimatedStyle(() => ({ opacity: 1 - Math.min(1, frame.get().expansion / 0.12) }));
   // The tab bar stays put and frosted, darkening with the app, as the player rises over it; hidden only once covered.
   const dockStyle = useAnimatedStyle(() => ({ opacity: frame.get().expansion > 0.999 ? 0 : 1 }));
   // The tabs themselves drift down a little and fade over the first part of the open; the frost behind them stays.
@@ -1390,15 +1405,15 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   return (
     <View style={styles.screen}>
       <Animated.View style={[styles.recede, recedeStyle]}>
-        <Animated.View style={[styles.library, libraryStyle]} pointerEvents={expanded ? "none" : "auto"} accessibilityElementsHidden={expanded} importantForAccessibility={expanded ? "no-hide-descendants" : "auto"}>
+        <OpenGate open={expandedUI} side={false} pointerEvents="auto" style={[styles.library, libraryStyle]}>
           <BlurTargetView ref={libraryBackdrop} collapsable={false} style={StyleSheet.absoluteFill}>
             <TabPager tab={tab} page={page} bottomInset={layout.miniBottom + MINI_HEIGHT} popToRoot={popToRoot} onNavigator={takeNavigator} onShow={showTab} render={render} />
           </BlurTargetView>
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, shadeStyle]} />
-        </Animated.View>
+        </OpenGate>
         <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, keyboardLiftStyle]}>
         {/* Outside the app as it steps back, so it doesn't shrink into a box with it. */}
-        <Animated.View pointerEvents={expanded ? "none" : "box-none"} style={[styles.dock, { height: dockHeight }, dockStyle]}>
+        <OpenGate open={expandedUI} side={false} pointerEvents="box-none" style={[styles.dock, { height: dockHeight }, dockStyle]}>
           <DockMask pointerEvents="none" style={StyleSheet.absoluteFill} maskElement={
             <LinearGradient colors={DOCK_FADE_COLORS} locations={dockFadeLocations(dockHeight)} style={StyleSheet.absoluteFill} />
           }>
@@ -1415,7 +1430,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
           }>
             <Animated.View style={[StyleSheet.absoluteFill, styles.shade, shadeStyle]} />
           </DockMask>
-        </Animated.View>
+        </OpenGate>
         <Animated.View pointerEvents="none" style={[styles.surface, { width, height }, bgBottomClipStyle]}>
           <Animated.View style={[styles.surface, styles.surfaceBackground, { width, height }, bgCardStyle]} />
         </Animated.View>
@@ -1464,7 +1479,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
             </Animated.View>
             {/* In lyrics, everything but the lyrics themselves drags the player: down to close, up for the queue. */}
             <GestureDetector gesture={headerPan}>
-            <View collapsable={false} pointerEvents={expanded ? "box-none" : "none"} accessibilityElementsHidden={!expanded} importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} style={[styles.details, { width, height }]}>
+            <OpenGate open={expandedUI} side collapsable={false} pointerEvents="box-none" style={[styles.details, { width, height }]}>
               {lyricsOpen && <View style={[styles.underLyrics, { top: layout.lyricsTop + layout.lyricsHeight }]} />}
               {/* The cover itself: swipe to skip, hold for the song's menu. */}
               {!lyricsOpen && <GestureDetector gesture={coverGestures}>
@@ -1495,14 +1510,14 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
                 <Touchable accessibilityRole="button" accessibilityLabel={lyricsOpen ? "Show artwork" : "Show lyrics"} accessibilityState={{ selected: lyricsOpen }} disabled={!track} scale={0.85} onPress={() => setLyricsOpen(value => !value)} style={[styles.footerButton, lyricsOpen && styles.lyricsSelected]}><Icon name="lyricsFill" size={22} /></Touchable>
                 <Touchable accessibilityRole="button" accessibilityLabel="Open queue" accessibilityHint="Or pull the player up" scale={0.85} onPress={openQueue} style={styles.footerButton}><Icon name="queue" size={22} /></Touchable>
               </Animated.View>
-            </View>
+            </OpenGate>
             </GestureDetector>
             <Animated.View pointerEvents="none" onLayout={event => pullHintWidth.set(event.nativeEvent.layout.width)} style={[styles.pullHint, { bottom: insets.bottom + FOOTER_BOTTOM + (FOOTER_ROW - PULL_HINT_HEIGHT) / 2 }, pullHintStyle]}>
               {Platform.OS === "ios" && <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={45} />}
               <Icon name="queue" size={14} />
               <Text style={styles.pullHintText}>Queue</Text>
             </Animated.View>
-            <Animated.View pointerEvents={expanded ? "none" : "box-none"} accessibilityElementsHidden={expanded} importantForAccessibility={expanded ? "no-hide-descendants" : "auto"} style={[styles.mini, { width: width - 16 }, miniStyle]}>
+            <OpenGate open={expandedUI} side={false} pointerEvents="box-none" style={[styles.mini, { width: width - 16 }, miniStyle]}>
               <GestureDetector gesture={miniSkip}>
                 <View collapsable={false} style={styles.miniTrack}>
                   <Touchable accessibilityRole="button" accessibilityLabel={`Open player${track ? `: ${track.name}, ${track.artist}` : ""}`} accessibilityHint="Swipe up to open, sideways to skip" scale={0.98} haptic="soft" onPress={openPlayer} style={StyleSheet.absoluteFill}><View /></Touchable>
@@ -1510,7 +1525,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
               </GestureDetector>
               <Touchable accessibilityRole="button" accessibilityLabel={`Change audio output, currently ${outputName ?? "none selected"}`} haptic="select" scale={0.8} onPress={() => setOutputOpen(true)} style={styles.miniButton}><Icon name="output" size={16} color={hasOutput ? colors.secondary : colors.muted} /></Touchable>
               <PlayPauseButton playing={playing} disabled={disabled} size={17} onToggle={toggle} />
-            </Animated.View>
+            </OpenGate>
               </Animated.View>
             </GestureDetector>
           </Animated.View>
@@ -1544,7 +1559,7 @@ const styles = StyleSheet.create({
   surfaceBackground: { borderWidth: StyleSheet.hairlineWidth },
   surfaceClip: { position: "absolute", left: 0, top: 0, overflow: "hidden" },
   surfaceContent: { position: "absolute", left: 0, top: 0 },
-  miniGlass: { position: "absolute", left: 0, top: 0, height: MINI_HEIGHT, borderRadius: 18, borderCurve: "continuous", overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255, 255, 255, 0.14)", transformOrigin: "top left" },
+  miniGlass: { position: "absolute", left: 0, top: 0, height: MINI_HEIGHT, borderRadius: 18, borderCurve: "continuous", overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge, transformOrigin: "top left" },
   collapseGesture: { position: "absolute", alignSelf: "center", height: 44, width: 72, zIndex: 2 },
   closeBand: { position: "absolute", left: 0, right: 0, top: 0, alignItems: "center", zIndex: 2 },
   // Lyrics open: the room under them, so a drag there (not only on the controls) moves the player.
@@ -1553,7 +1568,7 @@ const styles = StyleSheet.create({
   coverTouch: { position: "absolute" },
   lyrics: { position: "absolute", left: 0 },
   lyricsSelected: { backgroundColor: fill.pressed, borderRadius: radius.md },
-  grabHandle: { width: 36, height: 5, borderRadius: 3, backgroundColor: "rgba(255,255,255,0.4)" },
+  grabHandle: { width: 36, height: 5, borderRadius: 3, backgroundColor: "rgba(235, 235, 235, 0.4)" },
   footer: { position: "absolute", left: 20, right: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md },
   footerText: { flex: 1, alignItems: "flex-start" },
   outputButton: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36, maxWidth: "100%", paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: fill.card },
@@ -1584,7 +1599,7 @@ const styles = StyleSheet.create({
   coverEmpty: { shadowColor: colors.text, shadowOpacity: 0.18, shadowRadius: 30, shadowOffset: { width: 0, height: 0 } },
   info: { position: "absolute", left: 0, top: 0, transformOrigin: "top left" },
   title: { color: colors.text, fontFamily: fonts.sans, fontWeight: "700", letterSpacing: -0.3, fontSize: 19, lineHeight: 24 },
-  artist: { color: "rgba(255, 255, 255, 0.75)", fontFamily: fonts.sans, fontSize: textSize.body, lineHeight: 20, marginTop: 6 },
+  artist: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.body, lineHeight: 20, marginTop: 6 },
   // The same type at the small player's scale (TEXT_SCALE.mini), drawn there at its real size.
   miniTitle: { letterSpacing: -0.3 * TEXT_SCALE.mini, fontSize: 19 * TEXT_SCALE.mini, lineHeight: 24 * TEXT_SCALE.mini },
   miniArtist: { fontSize: textSize.body * TEXT_SCALE.mini, lineHeight: 20 * TEXT_SCALE.mini, marginTop: 6 * TEXT_SCALE.mini },
