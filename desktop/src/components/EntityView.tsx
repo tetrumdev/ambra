@@ -173,7 +173,6 @@ function AlbumView({
             {album.releaseDate ? ` · ${album.releaseDate.slice(0, 4)}` : ""}
             {streamed && <>
               <button type="button" className="entityBylineAction" aria-haspopup="dialog" onClick={() => setDialog("credits")}>Credits</button>
-              <button type="button" className="entityBylineAction" aria-haspopup="dialog" onClick={() => setDialog("versions")}>Versions</button>
               <button type="button" className="entityBylineAction" aria-haspopup="dialog" onClick={() => setDialog("about")}>About</button>
             </>}
           </p>
@@ -231,6 +230,7 @@ function AlbumView({
           onAction={props.onAction}
           onAddTracks={props.onAddTracks}
           playlistOptions={props.playlistOptions}
+          onVersions={streamed ? () => setDialog("versions") : undefined}
         />
       }
       compactActions={
@@ -241,6 +241,7 @@ function AlbumView({
           onAction={props.onAction}
           onAddTracks={props.onAddTracks}
           playlistOptions={props.playlistOptions}
+          onVersions={streamed ? () => setDialog("versions") : undefined}
           className="libraryCompactBtn"
         />
       }

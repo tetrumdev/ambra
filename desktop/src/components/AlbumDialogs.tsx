@@ -1,4 +1,4 @@
-import { Dialog } from "../design-system/Dialog";
+import { Dialog, DialogCloseButton } from "../design-system/Dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadAlbumInfo, type AlbumInfo, type CatalogAlbum, type CatalogArtist } from "../api/server";
 import type { Track } from "../types/music";
@@ -67,7 +67,7 @@ export function AlbumCreditsDialog({ album, tracks, open, onClose, onOpenArtist 
       onDismiss={onClose}
       onKeyDown={event => event.stopPropagation()}
     >
-      <button type="button" className="uiDialogClose" onClick={onClose}>Close</button>
+      <DialogCloseButton onClick={onClose} />
       <div className="uiDialogContent">
         <div>
           <h2>{album.title}</h2>
@@ -125,7 +125,7 @@ export function AlbumVersionsDialog({ album, open, onClose, onSelect }: {
       onDismiss={onClose}
       onKeyDown={event => event.stopPropagation()}
     >
-      <button type="button" className="uiDialogClose" onClick={onClose}>Close</button>
+      <DialogCloseButton onClick={onClose} />
       <div className="uiDialogContent">
         <div>
           <h2>Versions</h2>

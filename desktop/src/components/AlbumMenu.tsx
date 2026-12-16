@@ -17,10 +17,12 @@ export type AlbumMenuProps = {
   yPos: number;
   flipY?: number;
   onClose: () => void;
+  /** Opens the album's Versions; absent where it has none to find. */
+  onVersions?: () => void;
 };
 
 /** An album's library menu: the same actions a song's has, for every song on it. */
-export function AlbumMenu({ title, tracks, savedTrackIds, onAction, onAddTracks, playlistOptions, xPos, yPos, flipY, alignEnd, onClose }: AlbumMenuProps) {
+export function AlbumMenu({ title, tracks, savedTrackIds, onAction, onAddTracks, playlistOptions, xPos, yPos, flipY, alignEnd, onClose, onVersions }: AlbumMenuProps) {
   const songs = tracks ?? [];
   const unsaved = songs.filter(track => !savedTrackIds.has(track.globalId) && track.provider !== "local");
   const downloads = songs.map(track => track.globalId).filter(isDownloadable);
@@ -34,6 +36,7 @@ export function AlbumMenu({ title, tracks, savedTrackIds, onAction, onAddTracks,
       disabled: !unsaved.length,
       onSelect: () => onAddTracks(unsaved),
     },
+    ...(onVersions ? [{ label: "Versions", icon: "/versions.svg", group: "details" as const, onSelect: onVersions }] : []),
     ...(downloads.length ? [{ label: "Download", icon: "/download.svg", group: "download" as const, onSelect: () => openDownloadDialog(downloads, title) }] : []),
   ];
   // Portaled, so a clipped header or a scrolling grid can't trap the fixed menu.

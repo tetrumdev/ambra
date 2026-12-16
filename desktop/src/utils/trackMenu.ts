@@ -1,4 +1,4 @@
-import { createContext, type MouseEvent } from "react";
+import { createContext, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import type { GlobalTrackId } from "../types/music";
 
 export const SongContextMenu = createContext(false);
@@ -95,4 +95,26 @@ export function trackPlaybackActions(trackId: GlobalTrackId | null, { playTrack,
 
 export function pauseTrackAction(onSelect: () => void) {
   return { label: "Pause", icon: "/pause.svg", onSelect };
+}
+
+/**
+ * The song whose item should look hovered: the one with a menu open, then the one whose menu just
+ * closed. A menu's backdrop takes :hover off the item, and WebKit restores it only once the
+ * pointer moves, so without the hold the item's hover styling blinks off and back on.
+ */
+export function useMenuHighlight(openId: string | null | undefined) {
+  const [held, setHeld] = useState<string | null>(null);
+  const previous = useRef(openId ?? null);
+  // Layout effects run before paint, so the closing frame already shows the hold.
+  useLayoutEffect(() => {
+    if (previous.current && !openId) setHeld(previous.current);
+    previous.current = openId ?? null;
+  }, [openId]);
+  useLayoutEffect(() => {
+    if (!held) return;
+    const release = () => setHeld(null);
+    document.addEventListener("pointermove", release, { once: true });
+    return () => document.removeEventListener("pointermove", release);
+  }, [held]);
+  return openId ?? held;
 }

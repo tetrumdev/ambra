@@ -1,5 +1,5 @@
 import "./Credits.css";
-import { Dialog } from "../design-system/Dialog";
+import { Dialog, DialogCloseButton } from "../design-system/Dialog";
 import { useEffect, useRef, useState } from "react";
 import type { Track } from "../types/music";
 import { closeDialog, openDialog } from "../utils/dialogs";
@@ -10,8 +10,9 @@ import { showTrackVersions, useShownTrackVersions, type ShownTrackVersions } fro
 import { ProviderIcon } from "./ProviderIcon";
 import { TrackArtwork } from "./TrackArtwork";
 
-/** A song's copies on every connected service, best-sounding first; choosing one puts it in the song's place. */
-export function TrackVersionsDialog() {
+/** A song's copies on every connected service, best-sounding first; choosing one puts it in the
+ * song's place where the list can hold it, and otherwise plays it. */
+export function TrackVersionsDialog({ onPlay }: { onPlay: (copy: Track) => void }) {
   const shown = useShownTrackVersions();
   // The closing dialog keeps showing its song while it fades.
   const [current, setCurrent] = useState<ShownTrackVersions | null>(shown);
@@ -48,7 +49,7 @@ export function TrackVersionsDialog() {
       onDismiss={close}
       onKeyDown={event => event.stopPropagation()}
     >
-      <button type="button" className="uiDialogClose" onClick={close}>Close</button>
+      <DialogCloseButton onClick={close} />
       <div className="uiDialogContent">
         <div>
           <h2>Versions</h2>
@@ -72,7 +73,9 @@ export function TrackVersionsDialog() {
                   <button type="button" className="albumVersion" aria-current={isCurrent ? "true" : undefined}
                     onClick={() => {
                       close();
-                      if (!isCurrent) current?.onReplace(version);
+                      if (isCurrent || !current) return;
+                      if (current.onReplace) current.onReplace(version);
+                      else onPlay(version);
                     }}>
                     <TrackArtwork className="albumVersionCover" track={version} alt="" draggable={false} />
                     <span className="albumVersionText">
