@@ -26,7 +26,7 @@ const data: TrackLyrics = {
       { text: "Hold ", startMs: index * 4000, endMs: index * 4000 + 1500, granularity: "word", singer: null },
       { text: "this note", startMs: index * 4000 + 1500, endMs: index * 4000 + 3000, granularity: "word", singer: null },
     ],
-    words: [], singer: null, translations: [], romanization: [], backgroundVocals: [], key: null,
+    singer: null, translations: [], romanization: [], backgroundVocals: [], key: null,
   })),
 };
 mock.module("../src/utils/lyricsCache", () => ({

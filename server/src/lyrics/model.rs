@@ -61,8 +61,6 @@ pub struct LyricLine {
     pub start_ms: Option<u64>,
     pub end_ms: Option<u64>,
     pub segments: Vec<Segment>,
-    /// Compatibility for older Ambra clients. The engine uses `segments` exclusively.
-    pub words: Vec<Segment>,
     pub singer: Option<String>,
     pub translations: Vec<Annotation>,
     pub romanization: Vec<Annotation>,
@@ -378,9 +376,6 @@ fn move_squeezed_boundaries(lines: &mut [LyricLine], ms_per_letter: f64) {
         line.segments[first].start_ms = Some(boundary);
         line.segments[first].start_estimated = true;
         line.start_ms = Some(boundary);
-        for line in [previous, line] {
-            line.words = if has_detail(line) { line.segments.clone() } else { Vec::new() };
-        }
     }
 }
 
@@ -520,11 +515,6 @@ fn normalize_line(line: &mut LyricLine, next: Option<u64>, pace: Option<Pace>) {
         }
     }
     classify_segments(&mut line.segments);
-    line.words = if has_detail(line) {
-        line.segments.clone()
-    } else {
-        Vec::new()
-    };
     for background in &mut line.background_vocals {
         normalize_line(background, line.end_ms, None);
     }

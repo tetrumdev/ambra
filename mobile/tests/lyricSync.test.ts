@@ -3,7 +3,7 @@ import { lyricWindows, timingKey } from "../../desktop/src/utils/lyricsSyncModel
 import type { TrackLyrics } from "../../desktop/src/utils/lyricsWire";
 import { lyricSyncFor, lyricSyncKeys, sharedLyricSync } from "../src/lyricSync";
 
-const line = (startMs: number, text: string) => ({ text, startMs, endMs: startMs + 2000, segments: [], words: [], singer: null, translations: [], romanization: [], backgroundVocals: [], key: null });
+const line = (startMs: number, text: string) => ({ text, startMs, endMs: startMs + 2000, segments: [], singer: null, translations: [], romanization: [], backgroundVocals: [], key: null });
 const lyrics = { status: "lyrics", instrumental: false, sync: "line", hasWordSync: false, plainLyrics: null, lines: [line(1000, "one"), line(4000, "two")], source: "lrclib", originalFormat: "lrc", offsetMs: 0, language: null, singers: [], failedProviders: [] } as TrackLyrics;
 
 test("the phone uses the auto-sync and timing desktop saved on the server", () => {

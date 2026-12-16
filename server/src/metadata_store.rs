@@ -46,8 +46,7 @@ fn prepare(connection: &Connection) -> rusqlite::Result<()> {
 
 impl MetadataStore {
     /// Opens (or creates) the store at `path`. If that fails, songs are kept for this run only.
-    /// A cache file from before (`legacy_json`, one object of songs by ID) is taken in once and removed.
-    pub fn open(path: &Path, legacy_json: Option<&Path>, label: &str) -> Self {
+    pub fn open(path: &Path, label: &str) -> Self {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -64,18 +63,7 @@ impl MetadataStore {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
         }
-        let store = Self { connection: Mutex::new(connection), inserted: Mutex::new(0) };
-        if let Some(legacy) = legacy_json.filter(|legacy| legacy.exists()) {
-            match store.import(legacy) {
-                Ok(songs) => {
-                    eprintln!("Moved {songs} songs into {label}");
-                    let _ = std::fs::remove_file(legacy);
-                }
-                // Left in place to be tried again at the next start.
-                Err(error) => eprintln!("Could not move the old cache into {label}: {error}"),
-            }
-        }
-        store
+        Self { connection: Mutex::new(connection), inserted: Mutex::new(0) }
     }
 
     pub fn in_memory() -> Self {
@@ -86,34 +74,6 @@ impl MetadataStore {
 
     fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    /// Reads the old file one song at a time, so its size never becomes this process's.
-    fn import(&self, legacy: &Path) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
-        let reader = std::io::BufReader::new(std::fs::File::open(legacy)?);
-        let mut connection = self.connection();
-        let transaction = connection.transaction()?;
-        let count = {
-            let mut insert = transaction.prepare("INSERT OR IGNORE INTO songs (id, metadata, used) VALUES (?1, ?2, ?3)")?;
-            let used = now();
-            let mut count = 0usize;
-            let mut failed: Option<rusqlite::Error> = None;
-            let mut deserializer = serde_json::Deserializer::from_reader(reader);
-            serde::de::DeserializeSeed::deserialize(
-                EachSong(&mut |id: String, song: serde_json::Value| {
-                    if failed.is_some() { return; }
-                    match insert.execute(params![id, song.to_string(), used]) {
-                        Ok(_) => count += 1,
-                        Err(error) => failed = Some(error),
-                    }
-                }),
-                &mut deserializer,
-            )?;
-            if let Some(error) = failed { return Err(error.into()); }
-            count
-        };
-        transaction.commit()?;
-        Ok(count)
     }
 
     pub fn get<T: DeserializeOwned>(&self, id: &str) -> Option<T> {
@@ -160,27 +120,6 @@ impl MetadataStore {
     }
 }
 
-/// Calls its function with each entry of a JSON object as it is parsed.
-struct EachSong<'a>(&'a mut dyn FnMut(String, serde_json::Value));
-impl<'de> serde::de::DeserializeSeed<'de> for EachSong<'_> {
-    type Value = ();
-    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_map(self)
-    }
-}
-impl<'de> serde::de::Visitor<'de> for EachSong<'_> {
-    type Value = ();
-    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-        formatter.write_str("an object of songs by ID")
-    }
-    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut songs: A) -> Result<(), A::Error> {
-        while let Some((id, song)) = songs.next_entry::<String, serde_json::Value>()? {
-            (self.0)(id, song);
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,37 +132,23 @@ mod tests {
     }
 
     #[test]
-    fn songs_survive_a_restart_and_the_old_cache_file_is_taken_in_once() {
+    fn songs_survive_a_restart() {
         let directory = directory();
-        let (path, legacy) = (directory.join("songs.sqlite"), directory.join("songs.json"));
-        std::fs::write(&legacy, json!({ "one": { "title": "One" }, "two": { "title": "Two \"quoted\"" } }).to_string()).unwrap();
-        let store = MetadataStore::open(&path, Some(&legacy), "test songs");
-        assert!(!legacy.exists(), "the old file is removed once its songs are in");
-        assert_eq!(store.get::<Value>("two").unwrap()["title"], "Two \"quoted\"");
+        let path = directory.join("songs.sqlite");
+        let store = MetadataStore::open(&path, "test songs");
+        store.insert("one", &json!({ "title": "One" }));
+        store.insert("two", &json!({ "title": "Two \"quoted\"" }));
         assert!(store.get::<Value>("missing").is_none());
         store.insert("three", &json!({ "title": "Three" }));
         store.insert("one", &json!({ "title": "One again" }));
         drop(store);
 
-        let store = MetadataStore::open(&path, Some(&legacy), "test songs");
+        let store = MetadataStore::open(&path, "test songs");
         assert_eq!(store.len(), 3);
         assert_eq!(store.get::<Value>("one").unwrap()["title"], "One again");
         assert_eq!(store.get::<Value>("three").unwrap()["title"], "Three");
         // A row another version wrote in a shape this one can't read is a miss, not an error.
         assert!(store.get::<Vec<u8>>("three").is_none());
-        let _ = std::fs::remove_dir_all(directory);
-    }
-
-    #[test]
-    fn an_unreadable_old_cache_is_left_alone_and_the_store_still_works() {
-        let directory = directory();
-        let (path, legacy) = (directory.join("songs.sqlite"), directory.join("songs.json"));
-        std::fs::write(&legacy, b"{ \"one\": { \"title\": \"One\" }, broken").unwrap();
-        let store = MetadataStore::open(&path, Some(&legacy), "test songs");
-        assert!(legacy.exists());
-        assert_eq!(store.len(), 0, "a half-read file adds nothing");
-        store.insert("new", &json!({ "title": "New" }));
-        assert!(store.get::<Value>("new").is_some());
         let _ = std::fs::remove_dir_all(directory);
     }
 

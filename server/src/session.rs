@@ -68,7 +68,7 @@ pub struct Output {
 #[derive(Clone, Debug, PartialEq)]
 struct Loaded {
     endpoint_id: String,
-    endpoint_instance: Option<String>,
+    endpoint_instance: String,
     device_id: String,
     source: String,
     track_source: String,
@@ -104,7 +104,7 @@ struct Transport {
     report_after: Option<Instant>,
     /// The output instance and the last of its own plays, pauses and seeks the core has taken
     /// on. Sent with each transport command, so the output can tell one decided before them.
-    control: Option<(Option<String>, u64)>,
+    control: Option<(String, u64)>,
     /// What the output had loaded when it went out of reach. It's kept, rather than loaded
     /// again, if the same output comes back still playing that song.
     orphaned: Option<Loaded>,
@@ -282,7 +282,7 @@ impl Transport {
     }
 
     /// The output's latest own change the core knows of, for that output instance.
-    fn known_control(&self, instance: &Option<String>) -> u64 {
+    fn known_control(&self, instance: &str) -> u64 {
         match &self.control {
             Some((known, seq)) if known == instance => *seq,
             _ => 0,
@@ -740,15 +740,15 @@ impl Core {
     /// Takes on a play, pause or seek made on the output itself. The listener in front of it
     /// decides; it happened after anything the core asked of that output before hearing of it,
     /// so it replaces the core's own pending play, pause or seek.
-    fn adopt_control(&self, endpoint: &str, status: &Value, instance: &Option<String>, sampled_at: Instant) {
+    fn adopt_control(&self, endpoint: &str, status: &Value, instance: &str, sampled_at: Instant) {
         let Some(seq) = status["control"]["seq"].as_u64() else { return };
         let mut transport = self.transport();
         if transport.output.as_ref().is_none_or(|output| output.endpoint_id != endpoint) { return; }
         if seq <= transport.known_control(instance) { return; }
-        transport.control = Some((instance.clone(), seq));
+        transport.control = Some((instance.to_owned(), seq));
         // Only the core's own song on that engine; anything else is settled by the driver.
         let playing_ours = transport.loaded.as_ref().is_some_and(|loaded| loaded.endpoint_id == endpoint
-            && &loaded.endpoint_instance == instance && status["currentSource"].as_str() == Some(loaded.source.as_str()));
+            && loaded.endpoint_instance == instance && status["currentSource"].as_str() == Some(loaded.source.as_str()));
         if !playing_ours { return; }
         let playing = status["control"]["playing"].as_bool().unwrap_or(transport.playing);
         let engine_playing = status["isPlaying"].as_bool().unwrap_or(false);
@@ -800,12 +800,12 @@ impl Core {
 
     /// Takes back the load an output had when it went out of reach, if it came back still
     /// playing that song (or the queued one after it), so it isn't stopped and started again.
-    fn restore_orphaned(&self, endpoint: &str, device: &str, instance: &Option<String>, track_source: &str, next: Option<&str>, status: &Value) {
+    fn restore_orphaned(&self, endpoint: &str, device: &str, instance: &str, track_source: &str, next: Option<&str>, status: &Value) {
         let mut transport = self.transport();
         if transport.loaded.is_some() { return; }
         let Some(orphaned) = transport.orphaned.take() else { return };
         let source = status["currentSource"].as_str();
-        let same = instance.is_some() && !orphaned.live && orphaned.endpoint_id == endpoint && &orphaned.endpoint_instance == instance
+        let same = !orphaned.live && orphaned.endpoint_id == endpoint && orphaned.endpoint_instance == instance
             && orphaned.device_id == device && orphaned.generation == transport.generation && orphaned.track_source == track_source
             && status["error"].is_null() && status["ended"] != true
             && (source == Some(orphaned.source.as_str()) || source.is_some() && source == next);
@@ -1796,21 +1796,9 @@ async fn step(core: &Core) -> Result<(), String> {
         return Err(format!("Audio output {} is offline", output.endpoint_name));
     };
 
-    let empty_engine = {
-        let transport = core.transport();
-        // Older outputs lack instance IDs, but a fresh idle engine also proves
-        // that the previous playback process is gone.
-        endpoint_instance.is_none()
-            && transport.loaded.is_some()
-            && transport.report_after.is_none_or(|after| reported_at >= after)
-            && status.get("currentSource").is_some_and(Value::is_null)
-            && status["buffering"] == false
-            && status["ended"] != true
-            && status["error"].is_null()
-    };
     let restarted = core.transport().loaded.as_ref().is_some_and(|loaded|
         loaded.endpoint_id == endpoint && loaded.endpoint_instance != endpoint_instance);
-    if restarted || empty_engine {
+    if restarted {
         core.pause_disconnected_output();
         stop_soloist!();
     }
@@ -1966,12 +1954,12 @@ async fn step(core: &Core) -> Result<(), String> {
     let (wanted, needs_device, position, autoplay, needs_load) = {
         let transport = core.transport();
         let wanted = Loaded { endpoint_id: endpoint.clone(), endpoint_instance: endpoint_instance.clone(), device_id: output.device_id.clone(), source: source.clone(), track_source: canonical_source.clone(), live, generation: transport.generation };
-        let needs_device = empty_engine || transport.loaded.as_ref().is_none_or(|loaded| loaded.endpoint_id != endpoint || loaded.endpoint_instance != endpoint_instance || loaded.device_id != output.device_id);
+        let needs_device = transport.loaded.as_ref().is_none_or(|loaded| loaded.endpoint_id != endpoint || loaded.endpoint_instance != endpoint_instance || loaded.device_id != output.device_id);
         // A different song always starts at zero; a changed output resumes the same song.
         let changed_song = transport.loaded.as_ref().is_some_and(|loaded| loaded.track_source != canonical_source);
         let restarted = transport.loaded.as_ref().is_some_and(|loaded| loaded.endpoint_instance != endpoint_instance);
-        let needs_load = empty_engine || transport.loaded.as_ref() != Some(&wanted);
-        (wanted, needs_device, transport.pending_seek.or(live_position).unwrap_or_else(|| if changed_song { 0.0 } else if restarted || empty_engine { transport.position } else { transport.position_now() }), transport.playing, needs_load)
+        let needs_load = transport.loaded.as_ref() != Some(&wanted);
+        (wanted, needs_device, transport.pending_seek.or(live_position).unwrap_or_else(|| if changed_song { 0.0 } else if restarted { transport.position } else { transport.position_now() }), transport.playing, needs_load)
     };
     if needs_load {
         // A pause also stops an already executing, superseded autoplay load.
@@ -2318,7 +2306,7 @@ async fn drive_followers(core: &Core, io: &mut OutputOperation<'_>, source: &str
             }
             continue;
         };
-        // An app from before synced playback can't keep time with the rest.
+        // Only outputs that can synchronize join in on the group clock.
         if status["syncV1"] != true { continue; }
         let (phase, generation, position_now, follower) = {
             let mut transport = core.transport();
@@ -2958,7 +2946,7 @@ mod driver_tests {
         http: reqwest::Client,
         state: Arc<UserState>,
         core: Shared,
-        instance: Arc<SyncMutex<Option<String>>>,
+        instance: Arc<SyncMutex<String>>,
         /// Every command the simulated output app received, in order.
         received: Arc<SyncMutex<Vec<(String, Value)>>>,
         status: Arc<SyncMutex<Value>>,
@@ -3001,7 +2989,7 @@ mod driver_tests {
 
         async fn playing_output() -> Self {
             let harness = Self::start().await;
-            *harness.instance.lock().unwrap() = Some("first-process".into());
+            *harness.instance.lock().unwrap() = "first-process".into();
             harness.report(json!({})).await;
             harness.post("/api/session/command", json!({ "action": "output", "output": { "endpointId": "desk", "deviceId": "spk", "endpointName": "Desk", "deviceName": "Speakers" } })).await;
             harness.post("/api/session/queue", json!({ "base": 0, "playTrackId": "a", "queue": { "version": 1, "history": [], "current": item("a"), "upcoming": [item("b")], "tracks": [track("a"), track("b")] } })).await;
@@ -3035,7 +3023,7 @@ mod driver_tests {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            let mut harness = Self { base, http: reqwest::Client::new(), state, core, instance: Arc::default(), received: Arc::default(), status: Arc::default(), sending: Arc::default(), load_delay: Arc::default(), workers: Vec::new() };
+            let mut harness = Self { base, http: reqwest::Client::new(), state, core, instance: Arc::new(SyncMutex::new("first-process".into())), received: Arc::default(), status: Arc::default(), sending: Arc::default(), load_delay: Arc::default(), workers: Vec::new() };
             harness.report(json!({})).await;
             harness.serve_commands();
             harness
@@ -3460,12 +3448,8 @@ mod driver_tests {
         assert_eq!(transport.position, 37.0, "late load must not undo seek");
     }
 
-    async fn check_reopened_output(with_instance: bool, paused: bool) {
+    async fn check_reopened_output(paused: bool) {
         let h = Harness::start().await;
-        if with_instance {
-            *h.instance.lock().unwrap() = Some("first-process".into());
-            h.report(json!({})).await;
-        }
         h.post("/api/session/command", json!({ "action": "output", "output": { "endpointId": "desk", "deviceId": "spk", "endpointName": "Desk", "deviceName": "Speakers" } })).await;
         let queued = json!({ "version": 1, "history": [], "current": item("a"), "upcoming": [item("b")], "tracks": [track("a"), track("b")] });
         h.post("/api/session/queue", json!({ "base": 0, "queue": queued, "playTrackId": "a" })).await;
@@ -3488,9 +3472,7 @@ mod driver_tests {
             let mut transport = h.core.transport();
             transport.error = Some("Desk is offline".into());
             transport.buffering = true;
-            if with_instance {
-                *h.instance.lock().unwrap() = Some("reopened-process".into());
-            }
+            *h.instance.lock().unwrap() = "reopened-process".into();
             *h.status.lock().unwrap() = json!({ "currentSource": null, "currentTime": 0.0, "isPlaying": false, "buffering": false, "ended": false, "error": null });
             h.received.lock().unwrap().clear();
             transport.position
@@ -3517,22 +3499,12 @@ mod driver_tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn reopening_the_output_keeps_the_current_song_paused_and_clears_offline_error() {
-        check_reopened_output(true, false).await;
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn reopening_a_legacy_output_keeps_a_playing_song_paused() {
-        check_reopened_output(false, false).await;
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn reopening_a_legacy_output_keeps_a_paused_song_paused() {
-        check_reopened_output(false, true).await;
+        check_reopened_output(false).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn reopening_an_identified_output_keeps_a_paused_song_paused() {
-        check_reopened_output(true, true).await;
+        check_reopened_output(true).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -3555,7 +3527,7 @@ mod driver_tests {
             assert_eq!(transport.position, 42.0);
         }
         harness.received.lock().unwrap().clear();
-        *harness.instance.lock().unwrap() = Some("second-process".into());
+        *harness.instance.lock().unwrap() = "second-process".into();
         harness.report(json!({ "currentSource": null, "currentTime": 0.0, "isPlaying": false, "buffering": false, "ended": false })).await;
         harness.serve_commands();
         harness.wait_for_command("load_native_audio").await;
@@ -3995,7 +3967,7 @@ mod driver_tests {
     #[tokio::test]
     async fn soloist_output_restart_keeps_position_generation_and_history() {
         let h = Harness::start_backend(true).await;
-        *h.instance.lock().unwrap() = Some("first-process".into());
+        *h.instance.lock().unwrap() = "first-process".into();
         h.report(json!({})).await;
         h.post("/api/session/command", json!({ "action": "output", "output": { "endpointId": "desk", "deviceId": "spk", "endpointName": "Desk", "deviceName": "Speakers" } })).await;
         h.post("/api/session/queue", json!({ "base": 0, "playTrackId": "a", "queue": { "version": 1, "history": [], "current": item("a"), "upcoming": [], "tracks": [spotify_track("a", "0123456789abcdefghijkl")] } })).await;
@@ -4004,7 +3976,7 @@ mod driver_tests {
         eventually!("play counted", h.history().await.is_some());
         let history = h.history().await;
         let generation = h.core.transport().generation;
-        *h.instance.lock().unwrap() = Some("second-process".into());
+        *h.instance.lock().unwrap() = "second-process".into();
         h.report(json!({ "currentSource": null, "currentTime": 0.0, "isPlaying": false, "buffering": false, "ended": false })).await;
         eventually!("restarted output to pause Spotify playback", !h.core.transport().playing && !h.core.transport().buffering);
         assert_eq!(h.core.transport().position, 64.0);
@@ -4046,7 +4018,7 @@ mod driver_tests {
         assert!(pending_quality["captureFormat"].is_null());
         h.report(json!({ "currentSource": live, "currentTime": 20.0, "duration": 200.0, "isPlaying": true, "buffering": false, "livePcmV1": true })).await;
         // An output restart is a safe initialization boundary; old outputs need no live support.
-        *h.instance.lock().unwrap() = Some("unsupported-output".into());
+        *h.instance.lock().unwrap() = "unsupported-output".into();
         h.report(json!({ "currentSource": null, "isPlaying": false, "buffering": false, "livePcmV1": false })).await;
         eventually!("unsupported output fallback", h.core.transport().loaded.as_ref().is_some_and(|l| !l.live));
     }

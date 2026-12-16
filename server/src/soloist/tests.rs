@@ -214,7 +214,7 @@ fn data_directory_lease_excludes_overlapping_sessions() {
 async fn normal_build_selects_soloist_after_setup_and_preserves_readiness_checks() {
     let root = directory();
     let manager = manager(&root, false);
-    updater::migrate(&manager.paths.install, &fixture())
+    updater::install_fixture(&manager.paths.install, &fixture())
         .await
         .unwrap();
     crate::server_config::write_private(&manager.paths.key, b"fixture-personal-api-key").unwrap();
@@ -223,7 +223,6 @@ async fn normal_build_selects_soloist_after_setup_and_preserves_readiness_checks
     manager.inspect_installed().await;
 
     let status = manager.status();
-    assert!(status.forwarding_enabled);
     assert!(status.paired);
     assert_eq!(status.account_matches, Some(true));
     assert_eq!(status.state, State::Ready);
@@ -298,17 +297,7 @@ async fn native_pairing_persists_across_restart_update_and_sign_out() {
             .join("settings/Users/fixture-user/prefs"),
     )
     .unwrap();
-    let settings = Config {
-        migration_executable: Some(binary.clone()),
-        ..Config::default()
-    };
-    settings.save(&manager.paths.settings).unwrap();
-    assert!(
-        !Config::load(&manager.paths.settings)
-            .unwrap()
-            .lossless_enabled
-    );
-    updater::migrate(&manager.paths.install, &binary)
+    updater::install_fixture(&manager.paths.install, &binary)
         .await
         .unwrap();
     assert_eq!(
@@ -327,7 +316,7 @@ async fn native_pairing_persists_across_restart_update_and_sign_out() {
     let failed = root.join("not-a-binary");
     std::fs::write(&failed, "invalid").unwrap();
     assert!(
-        updater::migrate(&manager.paths.install, &failed)
+        updater::install_fixture(&manager.paths.install, &failed)
             .await
             .is_err()
     );
@@ -399,7 +388,6 @@ async fn missing_binary_does_not_inherit_previous_build_expiration() {
         expires_at: 2,
         refresh_at: 1,
     });
-    manager.config.write().unwrap().migration_executable = Some(root.join("missing-soloist"));
     manager.refresh().await;
     let status = manager.status();
     assert_eq!(status.state, State::NotInstalled);
@@ -423,7 +411,7 @@ fn stale_capture_cleanup_requires_the_session_lease() {
 }
 
 #[tokio::test]
-async fn status_requires_pairing_but_administration_stays_host_only() {
+async fn status_requires_pairing_and_plain_http_cannot_administer_soloist() {
     let root = directory();
     let manager = manager(&root, false);
     crate::server_config::write_private(&manager.paths.key, b"fixture-personal-api-key").unwrap();
@@ -445,10 +433,8 @@ async fn status_requires_pairing_but_administration_stays_host_only() {
         ))
         .layer(middleware::from_fn(
             |mut request: axum::extract::Request, next: axum::middleware::Next| async move {
-                if request
-                    .headers()
-                    .get("host")
-                    .is_some_and(|h| h == "192.168.1.2:38147")
+                if request.method() == axum::http::Method::GET
+                    && request.headers().get(header::HOST).is_some_and(|h| h == "192.168.1.2:38147")
                 {
                     request
                         .extensions_mut()
@@ -471,7 +457,9 @@ async fn status_requires_pairing_but_administration_stays_host_only() {
         .await
         .unwrap();
     });
-    let client = reqwest::Client::new();
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(ambra_net::API_VERSION_HEADER, ambra_net::API_VERSION.parse().unwrap());
+    let client = reqwest::Client::builder().default_headers(headers).build().unwrap();
     let base = format!("http://{address}");
     let remote = || {
         client
@@ -544,7 +532,7 @@ async fn setup_can_wait_for_the_managed_build_to_be_inspected() {
 
     let root = tempfile::tempdir().unwrap();
     let manager = manager(root.path(), false);
-    updater::migrate(&manager.paths.install, &fixture()).await.unwrap();
+    updater::install_fixture(&manager.paths.install, &fixture()).await.unwrap();
     let maintenance = manager.maintenance.lock().await;
     let app: Router = router(manager.clone());
     let request = Request::post("/api/local/spotify/playback?waitForInstall=true")
@@ -597,28 +585,6 @@ fn automatic_quality_covers_capability_lifecycle() {
 }
 
 #[tokio::test]
-async fn legacy_settings_migrate_without_granting_consent_or_losing_pairing() {
-    let root = directory();
-    let manager = manager(&root, false);
-    std::fs::write(&manager.paths.settings, br#"{"backend":"soloist","quality":"very_high","fallback":"never","updateChecks":true,"executable":null}"#).unwrap();
-    let config = Config::load(&manager.paths.settings).unwrap();
-    assert!(config.lossless_enabled);
-    assert!(!config.download_consent);
-    config.save(&manager.paths.settings).unwrap();
-    let saved = std::fs::read_to_string(&manager.paths.settings).unwrap();
-    for removed in [
-        "backend",
-        "quality",
-        "fallback",
-        "updateChecks",
-        "executable",
-    ] {
-        assert!(!saved.contains(removed));
-    }
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[tokio::test]
 async fn removed_manual_controls_reject_requests() {
     let root = directory();
     let manager = manager(&root, false);
@@ -663,7 +629,7 @@ async fn local_inspection_cannot_clear_capture_failure_or_claim_lossless() {
 async fn pairing_exit_ten_requests_automatic_refresh_without_losing_key() {
     let root = directory();
     let manager = manager(&root, false);
-    updater::migrate(&manager.paths.install, &fixture())
+    updater::install_fixture(&manager.paths.install, &fixture())
         .await
         .unwrap();
     crate::server_config::write_private(&manager.paths.key, b"fixture-expired-key").unwrap();

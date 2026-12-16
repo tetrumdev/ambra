@@ -394,9 +394,8 @@ async fn clients(State(state): State<AppState>) -> Json<Vec<ClientView>> {
 struct CollectQuery {
     wait: Option<u64>,
     name: Option<String>,
-    /// Comma-separated job IDs the app received. Apps that send it (even empty) get unconfirmed
-    /// jobs again; older apps, which never confirm, keep getting each job once.
-    ack: Option<String>,
+    /// Comma-separated job IDs this device received. Unconfirmed jobs are sent again.
+    ack: String,
 }
 
 /// An app's long poll: it is open while it asks, and gets the downloads chosen for it.
@@ -413,7 +412,7 @@ async fn collect(
         return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": "Only that device can collect its downloads" }))).into_response();
     }
     let name = query.name.map(|name| name.trim().chars().take(64).collect::<String>()).filter(|name| !name.is_empty());
-    let acked = query.ack.map(|ack| ack.split(',').filter_map(|id| id.trim().parse::<u64>().ok()).collect::<Vec<_>>());
+    let acked = query.ack.split(',').filter_map(|id| id.trim().parse::<u64>().ok()).collect::<Vec<_>>();
     let take = |downloads: &Downloads| {
         let mut clients = lock(&downloads.clients);
         let agent = clients.entry(client_id.clone()).or_insert_with(|| ClientAgent {
@@ -428,8 +427,7 @@ async fn collect(
             agent.name.clone_from(name);
         }
         let fresh = agent.queue.drain(..).collect::<Vec<_>>();
-        let Some(ack) = &acked else { return (fresh, agent.work.clone()) };
-        agent.sent.retain(|job| !ack.contains(&job.id));
+        agent.sent.retain(|job| !acked.contains(&job.id));
         agent.sent.extend(fresh);
         (agent.sent.clone(), agent.work.clone())
     };
@@ -570,7 +568,7 @@ async fn play_playlist(
     access: Option<Extension<crate::access::MediaAccessToken>>,
 ) -> Result<Response, ApiError> {
     let file = flac_download(&state, &provider, &track_id)?;
-    let query = access.as_ref().map_or_else(String::new, |Extension(token)| format!("?{}={}", crate::access::TOKEN_PARAMETER, urlencoding::encode(&token.0)));
+    let query = access.as_ref().map_or_else(String::new, |Extension(token)| crate::access::media_query(&token.0));
     super::qobuz_hls::download_playlist(&state, &file, &query).await
 }
 
@@ -1011,7 +1009,7 @@ mod tests {
             .with_state(state.clone());
 
         // Asking for work is what makes an app choosable.
-        let (status, body) = send(&app, request("GET", "/api/downloads/clients/laptop/jobs?name=Laptop", None)).await;
+        let (status, body) = send(&app, request("GET", "/api/downloads/clients/laptop/jobs?name=Laptop&ack=", None)).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json(&body), serde_json::json!([]));
         let (_, body) = send(&app, request("GET", "/api/downloads/clients", None)).await;
@@ -1075,9 +1073,9 @@ mod tests {
         let app = routes()
             .layer(Extension(crate::access::Caller { client_id: Some("phone".into()) }))
             .with_state(state);
-        let (status, _) = send(&app, request("GET", "/api/downloads/clients/laptop/jobs", None)).await;
+        let (status, _) = send(&app, request("GET", "/api/downloads/clients/laptop/jobs?ack=", None)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
-        let (status, _) = send(&app, request("GET", "/api/downloads/clients/phone/jobs", None)).await;
+        let (status, _) = send(&app, request("GET", "/api/downloads/clients/phone/jobs?ack=", None)).await;
         assert_eq!(status, StatusCode::OK);
         let _ = fs::remove_dir_all(directory);
     }

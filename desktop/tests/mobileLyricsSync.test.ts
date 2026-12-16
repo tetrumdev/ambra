@@ -4,7 +4,7 @@ import { SessionClock } from "../../mobile/src/sessionClock";
 import { focusBlock, lyricBlocks, lyricWordRuns, lyricWords } from "../../mobile/src/lyricsModel";
 import type { LyricLine, TrackLyrics } from "../src/types/lyrics";
 
-const line = (text: string, startMs: number, endMs: number | null): LyricLine => ({ text, startMs, endMs, segments: [{ text, startMs, endMs, granularity: "line", singer: null }], words: [], singer: null, key: null, translations: [], romanization: [], backgroundVocals: [] });
+const line = (text: string, startMs: number, endMs: number | null): LyricLine => ({ text, startMs, endMs, segments: [{ text, startMs, endMs, granularity: "line", singer: null }], singer: null, key: null, translations: [], romanization: [], backgroundVocals: [] });
 const data = (lines: LyricLine[]): TrackLyrics => ({ status: "lyrics", instrumental: false, sync: "line", hasWordSync: false, lines, offsetMs: 250, plainLyrics: null, source: "lrclib", originalFormat: "lrc", language: "en", singers: [], failedProviders: [] });
 
 describe("mobile lyric synchronization", () => {

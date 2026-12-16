@@ -154,6 +154,14 @@ impl std::fmt::Display for AuthorizationError {
 }
 impl std::error::Error for AuthorizationError {}
 
+fn check_authorization(status: hyper::StatusCode) -> Result<()> {
+    match status {
+        hyper::StatusCode::UPGRADE_REQUIRED => Err("Update Ambra on both devices to use the same server API version".into()),
+        status if status.is_success() => Ok(()),
+        _ => Err(AuthorizationError.into()),
+    }
+}
+
 pub struct ConnectionManager {
     pub selected: SelectedServer,
     identity: Identity,
@@ -646,9 +654,7 @@ impl ConnectionManager {
                         .body(Body::empty())?,
                 )
                 .await?;
-            if !response.status().is_success() {
-                return Err(AuthorizationError.into());
-            }
+            check_authorization(response.status())?;
             self.learn_endpoints(response).await;
             self.state(method.connected(), Some(method), None);
         }
@@ -775,9 +781,7 @@ impl ConnectionManager {
             _ = self.cancel.cancelled() => return Err("Connection cancelled".into()),
             result = tokio::time::timeout(Duration::from_secs(15), connection.request(request)) => result??,
         };
-        if !response.status().is_success() {
-            return Err(AuthorizationError.into());
-        }
+        check_authorization(response.status())?;
         self.learn_endpoints(response).await;
         *self.token.write().await = Some(token);
         let method = self

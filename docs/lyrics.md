@@ -1,6 +1,6 @@
 # Lyrics integration
 
-Ambra keeps its existing `/api/lyrics` route, playback clock, and lyrics page. Provider adapters now return one segment-based wire model. Every displayed line, including plain text and line-only synchronization, contains text segments. Word and finer timings use the same renderer. The response retains `plainLyrics`, `hasWordSync`, and the legacy `words` alias alongside `segments`.
+Ambra keeps its existing `/api/lyrics` route, playback clock, and lyrics page. Provider adapters now return one segment-based wire model. Every displayed line, including plain text and line-only synchronization, contains text segments. Word and finer timings use the same renderer. The response includes `plainLyrics` and `hasWordSync` alongside `segments`.
 
 ## Provider selection
 
