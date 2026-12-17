@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "re
 import type { GlobalTrackId, QueueContext, QueueItem, QueueId, Track } from "../types/music";
 import { coreChangeQueue, coreCommand, coreQueue, coreView, subscribeCore } from "../api/core";
 import { contextEntriesFrom, shuffledContextEntries } from "../utils/queueModel";
+import { changeQueueShuffle } from "../utils/queueShuffle";
 import {
   advanceQueue,
   jumpQueue,
@@ -106,6 +107,10 @@ export function useCoreQueue(availableTracks: Track[]): QueueController {
       : { ...state, upcoming: [...state.upcoming, ...shuffled] });
   }, [change]);
 
+  const toggleShuffle = useCallback((reshuffle: boolean) => {
+    change(changeQueueShuffle(reshuffle || !stateRef.current.shuffleActive, reshuffle));
+  }, [change]);
+
   // Moving through the queue happens on the server, which knows where playback is; the song it
   // moves to is shown at once, until the server's queue confirms it.
   const move = useCallback((transition: QueueTransition, command: "next" | "previous" | null) => {
@@ -159,6 +164,8 @@ export function useCoreQueue(availableTracks: Track[]): QueueController {
     currentEntry: entries[0],
     upcomingEntries,
     isRestored: true,
+    shuffleActive: Boolean(state.current && state.shuffleActive),
+    toggleShuffle,
     playFromContext, playStandalone, addToQueue, playNext, playNextAll, shuffleContext, addShuffledToQueue,
     next, completeCurrent, previous, jumpTo, replayHistory, reorderEntries, removeHistoryEntries, removeEntries, peekNext,
   };

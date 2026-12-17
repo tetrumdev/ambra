@@ -7,6 +7,7 @@ import { CustomEase } from "gsap/CustomEase";
 import { expressiveMotion, motion } from "../utils/motion";
 import { reducedMotion, subscribeReducedMotion } from "../utils/reducedMotion";
 import { lowGraphics } from "../utils/graphicsTier";
+import type { RepeatMode } from "../api/connect";
 
 gsap.registerPlugin(useGSAP, MorphSVGPlugin, CustomEase);
 
@@ -95,6 +96,13 @@ function SkipIcon({ backwards = false, activation }: { backwards?: boolean; acti
   );
 }
 
+export type PlaybackOptions = {
+  shuffle: { pressed: boolean; onPress?: (reshuffle: boolean) => void };
+  repeat: { mode: RepeatMode; onPress?: () => void };
+};
+
+const repeatLabels: Record<RepeatMode, string> = { off: "Repeat off", context: "Repeat all", track: "Repeat one" };
+
 type PlayerControlsProps = {
   isPlaying: boolean;
   desktop?: boolean;
@@ -103,6 +111,7 @@ type PlayerControlsProps = {
   onPrevious: () => void;
   onTogglePlayback: () => void | Promise<void>;
   onNext: () => void;
+  options?: PlaybackOptions;
   disabled?: boolean;
   /** False on the first song played, with nothing to go back to. */
   canGoBack?: boolean;
@@ -119,6 +128,7 @@ export function PlayerControls({
   onPrevious,
   onTogglePlayback,
   onNext,
+  options,
   disabled = false,
   canGoBack = true,
   canSkip = true,
@@ -126,6 +136,18 @@ export function PlayerControls({
 }: PlayerControlsProps) {
   return (
     <div id="controls">
+      {options && <button
+        className="uiIconButton playbackShuffle"
+        type="button"
+        onClick={event => options.shuffle.onPress?.(event.metaKey)}
+        disabled={disabled || !options.shuffle.onPress}
+        data-tooltip={options.shuffle.pressed ? "Turn off shuffle · ⌘-click to reshuffle" : "Turn on shuffle"}
+        aria-label="Shuffle"
+        aria-pressed={options.shuffle.pressed}
+      >
+        <img src="/shuffle.svg" alt="" />
+      </button>}
+
       <button
         id="backBtn"
         className="uiIconButton"
@@ -153,6 +175,19 @@ export function PlayerControls({
       <button className="uiIconButton" id="skipBtn" type="button" onClick={onNext} disabled={disabled || !canSkip} data-tooltip="Next" aria-label="Next">
         <SkipIcon activation={nextActivation} />
       </button>
+      {options && <button
+        className="uiIconButton playbackRepeat"
+        type="button"
+        onClick={options.repeat.onPress}
+        disabled={disabled || !options.repeat.onPress}
+        data-mode={options.repeat.mode}
+        data-tooltip={repeatLabels[options.repeat.mode]}
+        aria-label="Repeat"
+        aria-description={repeatLabels[options.repeat.mode]}
+        aria-pressed={options.repeat.mode !== "off"}
+      >
+        <img src="/resync.svg" alt="" />
+      </button>}
     </div>
   );
 }

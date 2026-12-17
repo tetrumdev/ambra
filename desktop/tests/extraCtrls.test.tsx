@@ -6,10 +6,15 @@ import { LocalSettings } from "../src/components/settings/LocalSettings";
 import { createRoot, type Root } from "react-dom/client";
 import { ExtraCtrls } from "../src/components/ExtraCtrls";
 import { ConnectDevices } from "../src/components/ConnectDevices";
+import { NowPlayingBar } from "../src/components/NowPlayingBar";
+import type { ConnectCommand, RepeatMode } from "../src/api/connect";
+import type { AudioDeckController } from "../src/hooks/useAudioPlayer";
+import type { Track } from "../src/types/music";
 import { AudioSettingsProvider, type AudioSettingsApi } from "../src/hooks/AudioSettingsContext";
 import { defaultAudioSettings } from "../src/utils/audioSettings";
 import * as connection from "../src/api/serverConnection";
 import { useEndpoints } from "../src/utils/playbackTarget";
+import { createPlaybackClock } from "../src/utils/playbackClock";
 
 const dom = new Window({ url: "http://localhost/" });
 let root: Root | undefined;
@@ -21,6 +26,7 @@ beforeAll(() => {
     window: dom, document: dom.document, navigator: dom.navigator,
     HTMLElement: dom.HTMLElement, Element: dom.Element, WheelEvent: dom.WheelEvent, IS_REACT_ACT_ENVIRONMENT: true,
     getComputedStyle: dom.getComputedStyle.bind(dom), ResizeObserver: dom.ResizeObserver,
+    requestAnimationFrame: dom.requestAnimationFrame.bind(dom), cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
   });
 });
 afterEach(async () => {
@@ -310,9 +316,8 @@ test("Spotify Connect lists remote devices and returns playback to Ambra", async
   }
 });
 
-test("Spotify Connect streams remote playback and sends advanced controls to the server", async () => {
+test("Spotify Connect streams remote volume and keeps the device list stable", async () => {
   const oldFetch = globalThis.fetch;
-  const commands: unknown[] = [];
   let stream: ReadableStreamDefaultController<Uint8Array>;
   let streamSignal: AbortSignal | null = null;
   let volumePercent = 37;
@@ -330,10 +335,6 @@ test("Spotify Connect streams remote playback and sends advanced controls to the
     error: null,
   }) + "\n"));
   globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method === "POST") {
-      commands.push(JSON.parse(String(init.body)));
-      return new Response(null, { status: 204 });
-    }
     expect(String(url)).toEndWith("/api/connect/spotify/events");
     streamSignal = init?.signal ?? null;
     return new Response(new ReadableStream({
@@ -357,9 +358,8 @@ test("Spotify Connect streams remote playback and sends advanced controls to the
       publish();
     });
     expect(volume().value).toBe("42");
-    const shuffle = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Shuffle")!;
-    await act(async () => shuffle().click());
-    expect(commands).toEqual([{ type: "shuffle", enabled: true }]);
+    expect(host.textContent).not.toContain("Shuffle");
+    expect(host.querySelector('[aria-label="Spotify repeat mode"]')).toBeNull();
     const row = (name: string) => [...host.querySelectorAll(".connectDevice")].find(device => device.textContent === name);
     const phoneRow = row("Cellular phone");
     await act(async () => {
@@ -387,6 +387,115 @@ test("Spotify Connect streams remote playback and sends advanced controls to the
     await act(async () => root?.unmount());
     root = undefined;
     expect(streamSignal?.aborted).toBe(true);
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("both playback bars follow Spotify shuffle and repeat and skip unsupported repeat modes", async () => {
+  const oldFetch = globalThis.fetch;
+  const commands: ConnectCommand[] = [];
+  const deviceId = "computer";
+  let shuffle = false;
+  let repeat: RepeatMode = "off";
+  let disallowed: string[] = [];
+  let stream: ReadableStreamDefaultController<Uint8Array>;
+  const encoder = new TextEncoder();
+  const snapshot = () => ({
+    state: "ready",
+    devices: [],
+    activeDeviceId: deviceId,
+    playback: null,
+    controls: { volumePercent: null, supportsVolume: false, shuffle, repeat, disallowed },
+    error: null,
+  });
+  const publish = () => stream.enqueue(encoder.encode(JSON.stringify(snapshot()) + "\n"));
+  globalThis.fetch = (async (url, init) => {
+    if (init?.method === "POST") {
+      const command: ConnectCommand = JSON.parse(String(init.body));
+      commands.push(command);
+      if (command.type === "shuffle") shuffle = command.enabled;
+      if (command.type === "repeat") repeat = command.mode;
+      publish();
+      return new Response(null, { status: 204 });
+    }
+    if (String(url).endsWith("/api/connect/spotify")) return Response.json(snapshot());
+    expect(String(url)).toEndWith("/api/connect/spotify/events");
+    return new Response(new ReadableStream({
+      start(controller) {
+        stream = controller;
+        init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+        publish();
+      },
+    }), { headers: { "Content-Type": "application/x-ndjson" } });
+  }) as typeof fetch;
+
+  const track = {
+    globalId: "local:track", provider: "local", name: "Track", artist: "Artist", album: "Album",
+    artists: [], audio: "", cover: "", nativeCover: null, albumId: null,
+  } as Track;
+  const clock = createPlaybackClock();
+  const noop = () => {};
+  const render = (variant: "compact" | "expanded", selected = deviceId, compactStyle: "default" | "simple" = "default") =>
+    act(async () => root!.render(<NowPlayingBar
+      variant={variant} compactStyle={compactStyle} track={track} clock={clock} duration={60}
+      spotifyDeviceId={selected} audioDecks={{} as AudioDeckController} isPlaying
+      previousActivation={0} nextActivation={0} canGoBack canSkip onPrevious={noop} onNext={noop}
+      onTogglePlayback={noop} onOpenEntity={noop} onSeek={noop}
+    />));
+
+  try {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await render("compact");
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>("#controls button")];
+    expect(buttons.map(button => button.getAttribute("aria-label"))).toEqual(["Shuffle", "Previous", "Pause", "Next", "Repeat"]);
+    const shuffleButton = buttons[0];
+    const repeatButton = buttons[4];
+    expect(shuffleButton.querySelector("img")?.getAttribute("src")).toBe("/shuffle.svg");
+    expect(repeatButton.querySelector("img")?.getAttribute("src")).toBe("/resync.svg");
+    await act(async () => shuffleButton.click());
+    expect(shuffleButton.getAttribute("aria-pressed")).toBe("true");
+    await render("expanded");
+    expect(host.querySelectorAll("#controls button")).toHaveLength(5);
+    expect(host.querySelector(".playbackShuffle")).toBe(shuffleButton);
+    expect(shuffleButton.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => shuffleButton.dispatchEvent(new dom.MouseEvent("click", { bubbles: true, metaKey: true })));
+    expect(shuffleButton.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => shuffleButton.click());
+    expect(shuffleButton.getAttribute("aria-pressed")).toBe("false");
+    for (const mode of ["context", "track", "off"]) {
+      await act(async () => repeatButton.click());
+      expect(repeatButton.dataset.mode).toBe(mode);
+      expect(repeatButton.getAttribute("aria-pressed")).toBe(String(mode !== "off"));
+    }
+    await act(async () => {
+      disallowed = ["toggling_repeat_context", "toggling_shuffle"];
+      publish();
+    });
+    expect(shuffleButton.disabled).toBe(true);
+    await act(async () => repeatButton.click());
+    expect(repeatButton.dataset.mode).toBe("track");
+    expect(commands).toEqual([
+      { type: "shuffle", enabled: true },
+      { type: "shuffle", enabled: false },
+      { type: "shuffle", enabled: true },
+      { type: "shuffle", enabled: false },
+      { type: "repeat", mode: "context" },
+      { type: "repeat", mode: "track" },
+      { type: "repeat", mode: "off" },
+      { type: "repeat", mode: "track" },
+    ]);
+    await render("expanded", "another-device");
+    expect(repeatButton.disabled).toBe(true);
+    for (const variant of ["compact", "expanded"] as const) {
+      await render(variant, deviceId, "simple");
+      expect([...host.querySelectorAll("#controls button")].map(button => button.getAttribute("aria-label")))
+        .toEqual(["Previous", "Pause", "Next"]);
+    }
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
     globalThis.fetch = oldFetch;
   }
 });

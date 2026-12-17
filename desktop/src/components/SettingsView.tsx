@@ -219,7 +219,7 @@ export function SettingsView({
       </div>
       <div className="settingsGroup">
         <h2 className="uiSectionLabel">Player</h2>
-        <SettingRow label="Playback bar" help="Choose the layout outside the bigscreen player. Simple puts playback and seek controls on one row.">
+        <SettingRow label="Playback bar" help="Simple hides Shuffle and Repeat in both players. In the compact bar, it puts playback and seek controls on one row.">
           <Segmented label="Playback bar" value={playbackBarStyle} onChange={playbackBarStyle => onPreferencesChange({ playbackBarStyle })}
             options={[{ value: "default", label: "Default" }, { value: "simple", label: "Simple" }]} />
         </SettingRow>

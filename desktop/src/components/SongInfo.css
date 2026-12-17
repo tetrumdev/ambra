@@ -102,9 +102,14 @@
     margin-left: -16px;
 }
 
-#bottomInfoBar:not([data-variant="compact"]) .songNameRow {
-    /* Stop 24px before the 152px-wide control group centered in the window. */
-    max-width: max(0px, calc(50vw - 130px));
+#bottomInfoBar[data-variant="expanded"] .songNameRow {
+    /* End one gutter before the controls centered in the bar. */
+    --transport-half-width: calc(1.5 * var(--control-touch) + var(--playback-control-gap));
+    max-width: max(0px, calc(50vw - var(--transport-half-width) - var(--space-5) - var(--space-6)));
+}
+
+#bottomInfoBar[data-variant="expanded"]:has(.playbackShuffle) .songNameRow {
+    --transport-half-width: calc(2.5 * var(--control-touch) + 2 * var(--playback-control-gap));
 }
 
 #songInfo #songName {

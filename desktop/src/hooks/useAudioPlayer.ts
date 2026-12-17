@@ -79,6 +79,7 @@ type InitialPlayback = {
 export type AudioQueueNavigation = {
   next: () => Track | undefined;
   completeCurrent: () => Track | undefined;
+  repeatTrack?: boolean;
   previous: () => Track | undefined;
   peekNext: () => Track | undefined;
   nextTrack: Track | undefined;
@@ -118,6 +119,11 @@ export function useAudioPlayer(
   const initialPlaybackRef = useRef(initialPlayback);
   const restoreStartedRef = useRef(false);
   const queueNavigationRef = useRef(queueNavigation);
+  const nextToPreload = useCallback(() => queueNavigationRef.current.repeatTrack ? undefined : queueNavigationRef.current.peekNext(), []);
+  const completeTrack = useCallback(() => {
+    if (!queueNavigationRef.current.repeatTrack) return queueNavigationRef.current.completeCurrent();
+    return tracksRef.current[trackPosition(tracksRef.current, currentTrackIdRef.current)];
+  }, []);
   const pendingRestoreTimeRef = useRef<number | null>(null);
   const pendingPlaybackDeckRef = useRef<Deck | null>(null);
   const lastRemoteActionRef = useRef({ action: "", timestamp: 0 });
@@ -270,7 +276,7 @@ export function useAudioPlayer(
   const loadNativeTrack = useCallback(
     (track: Track, positionSeconds: number, autoplay: boolean) => {
       if (releasedRef.current) return;
-      const nextTrack = queueNavigationRef.current.peekNext();
+      const nextTrack = nextToPreload();
       const loadGeneration = nativeLoadGenerationRef.current + 1;
       nativeLoadGenerationRef.current = loadGeneration;
       setNativeQuality(null);
@@ -299,7 +305,7 @@ export function useAudioPlayer(
           console.error("Could not load native audio:", error);
         });
     },
-    [],
+    [nextToPreload],
   );
 
   const acceptNativeAdvance = useCallback((currentSource: string | null) => {
@@ -319,7 +325,7 @@ export function useAudioPlayer(
     setCurrentTime(0);
     setDuration(advancedTrack.durationSeconds);
 
-    const followingTrack = queueNavigationRef.current.peekNext();
+    const followingTrack = nextToPreload();
     void nativeCommandsRef.current.run("queue_native_audio", {
       source: followingTrack ? nativeAudioSource(followingTrack) : null,
       expectedSource: nativeAudioSource(advancedTrack),
@@ -327,7 +333,7 @@ export function useAudioPlayer(
       console.warn("Could not preload the next native track:", error),
     );
     return true;
-  }, []);
+  }, [nextToPreload]);
 
   const requestDeckPlayback = useCallback(
     (deck: Deck) => {
@@ -405,7 +411,7 @@ export function useAudioPlayer(
         requestDeckPlayback(incomingDeck);
       }
 
-      const followingTrack = queueNavigationRef.current.peekNext();
+      const followingTrack = nextToPreload();
       const followingIndex = followingTrack
         ? trackPosition(library, followingTrack.globalId)
         : -1;
@@ -415,6 +421,7 @@ export function useAudioPlayer(
     [
       audioForDeck,
       loadNativeTrack,
+      nextToPreload,
       prepareDeck,
       releaseDeck,
       requestDeckPlayback,
@@ -694,7 +701,7 @@ export function useAudioPlayer(
   const onEnded = useCallback(
     (deck: Deck) => {
       if (deck === activeDeckRef.current) {
-        const nextTrack = queueNavigationRef.current.completeCurrent();
+        const nextTrack = completeTrack();
         if (!nextTrack) {
           clearPlayback();
           return;
@@ -703,7 +710,7 @@ export function useAudioPlayer(
         if (nextIndex >= 0) switchToTrack(nextIndex, true);
       }
     },
-    [clearPlayback, switchToTrack],
+    [clearPlayback, completeTrack, switchToTrack],
   );
 
   useEffect(() => {
@@ -738,11 +745,11 @@ export function useAudioPlayer(
     }
   }, [tracks, restoreReady, loadNativeTrack, prepareDeck, releaseDeck, usesNativeAudio]);
 
-  const queuedNextTrackId = queueNavigation.nextTrack?.globalId ?? null;
+  const queuedNextTrackId = queueNavigation.repeatTrack ? null : queueNavigation.nextTrack?.globalId ?? null;
   useEffect(() => {
     if (!currentTrack || releasedRef.current) return;
 
-    const nextTrack = queueNavigationRef.current.peekNext();
+    const nextTrack = nextToPreload();
     if (usesNativeAudio) {
       if (!isSessionRestored) return;
       void nativeCommandsRef.current.run("queue_native_audio", {
@@ -764,6 +771,7 @@ export function useAudioPlayer(
   }, [
     currentTrack,
     isSessionRestored,
+    nextToPreload,
     prepareDeck,
     queuedNextTrackId,
     releaseDeck,
@@ -774,7 +782,6 @@ export function useAudioPlayer(
     if (!usesNativeAudio || !currentTrack) return;
 
     let disposed = false;
-    let handledEnd = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let requestRevision = 0;
     // The last read of an engine at rest: paused, with nothing loading and no play asked for.
@@ -862,9 +869,8 @@ export function useAudioPlayer(
             playback.isPlaying || (playback.buffering && nativePlayIntentRef.current),
           );
 
-          if (playback.ended && !handledEnd) {
-            handledEnd = true;
-            const nextTrack = queueNavigationRef.current.completeCurrent();
+          if (playback.ended) {
+            const nextTrack = completeTrack();
             if (nextTrack) {
               const nextIndex = trackPosition(
                 tracksRef.current,
@@ -881,7 +887,8 @@ export function useAudioPlayer(
         // together, without waiting for another user input to flush React work.
         if (resumed) flushSync(apply);
         else apply();
-        if (playback.ended && handledEnd) return;
+        // A repeated track has the same identity but a new native load. Keep following it.
+        if (playback.ended && statusGeneration === nativeLoadGenerationRef.current) return;
         atRest = !playback.isPlaying && !playback.buffering && !playback.error && !nativePlayIntentRef.current
           ? { generation: statusGeneration, revision: commandRevision, at: performance.now() } : null;
       } catch (error) {
@@ -906,7 +913,7 @@ export function useAudioPlayer(
       if (timer !== undefined) clearTimeout(timer);
       stopResume();
     };
-  }, [acceptNativeAdvance, clearPlayback, currentTrack, switchToTrack, usesNativeAudio]);
+  }, [acceptNativeAdvance, clearPlayback, completeTrack, currentTrack, switchToTrack, usesNativeAudio]);
 
   useEffect(() => {
     if (!usesNativeAudio) return;

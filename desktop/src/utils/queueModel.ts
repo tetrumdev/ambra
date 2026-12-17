@@ -102,12 +102,12 @@ export function secureRandomInt(bound: number): number {
   return value % bound;
 }
 
-export function shuffledContextEntries(
-  entries: QueueItem[],
+export function shuffledContextEntries<Entry extends QueueItem>(
+  entries: Entry[],
   random: () => number = secureRandom,
 ) {
-  const units: QueueItem[][] = [];
-  const packages = new Map<string, QueueItem[]>();
+  const units: Entry[][] = [];
+  const packages = new Map<string, Entry[]>();
 
   for (const entry of entries) {
     const packageId = entry.shufflePackageId;

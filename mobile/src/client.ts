@@ -59,12 +59,14 @@ export type QueueItem = {
   globalTrackId: string;
   source?: { kind: "library" | "playlist" | "search"; id: string; entryId: number };
   shufflePackageId?: string | null;
+  shuffleOrder?: number;
 };
 export type QueueSnapshot = {
   version?: 1;
   history?: (QueueItem & { historyId: string; playedAt: string })[];
   current: QueueItem | null;
   upcoming: QueueItem[];
+  shuffleActive?: boolean;
   tracks?: Track[];
 };
 export type Output = { endpointId: string; deviceId: string; endpointName: string; deviceName: string };

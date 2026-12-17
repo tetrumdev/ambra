@@ -35,6 +35,8 @@ export type CoreView = {
   audioQuality: AudioQuality | null;
   output: CoreOutput | null;
   outputOnline: boolean;
+  /** Missing on servers that don't support repeating Ambra's current track. */
+  repeatTrack?: boolean;
   spotifyConnect?: {
     deviceId: string | null;
     deviceName: string | null;
@@ -397,7 +399,7 @@ export function coreChangeQueue(tracks: () => Track[], change: (state: QueueStat
       if ([...next.history, ...(next.current ? [next.current] : []), ...next.upcoming].some(item => isDeviceTrack(item.track))) {
         throw new Error("Private device files cannot enter the shared queue. Use local playback or explicitly import them into the server library.");
       }
-      const queue = JSON.parse(forStorage(JSON.stringify(queueSnapshot(next.history, next.current, next.upcoming))));
+      const queue = JSON.parse(forStorage(JSON.stringify(queueSnapshot(next.history, next.current, next.upcoming, next.shuffleActive))));
       try {
         accept(await request<CoreView>("/api/session/queue", { base: current.revision, queue, playTrackId: job.playTrackId }, signal), signal);
         return;

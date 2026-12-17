@@ -27,6 +27,7 @@ import { NavigationSwipe } from "./components/NavigationSwipe";
 // Keep the stage's artwork rules in their original order relative to the playback bar.
 import "./components/BigscreenArtwork.css";
 import { NowPlayingBar } from "./components/NowPlayingBar";
+import type { PlaybackOptions } from "./components/PlayerControls";
 import { LyricsView } from "./components/LyricsView";
 import { SearchBar } from "./components/SearchBar";
 import { PlayerStage } from "./components/PlayerStage";
@@ -139,7 +140,7 @@ import {
   useServiceAvailability,
 } from "./hooks/useServiceAvailability";
 import "./components/UnavailableTracks.css";
-import { coreView, subscribeCore } from "./api/core";
+import { coreCommand, coreView, subscribeCore } from "./api/core";
 import { useCorePlayer } from "./hooks/useCorePlayer";
 import { useSettingsProfile } from "./hooks/useSettingsProfile";
 import { useCoreQueue } from "./hooks/useCoreQueue";
@@ -391,6 +392,9 @@ function App({
     usingCore,
   ]);
   const spotify = useSyncExternalStore(subscribeCore, () => usingCore ? coreView()?.spotifyConnect : undefined);
+  const sharedRepeat = useSyncExternalStore(subscribeCore, () => usingCore ? coreView()?.repeatTrack : undefined);
+  const [localRepeat, setLocalRepeat] = useState(false);
+  const [repeatError, setRepeatError] = useState<string>();
   const queueStep = useQueueStep(queue);
   // Which way the queue last moved, so the player cover slides in from that side.
   const skipDirectionRef = useRef({ direction: 1, at: 0 });
@@ -421,6 +425,7 @@ function App({
             markSkipDirection("next");
             return queue.completeCurrent()?.track;
           },
+          repeatTrack: localRepeat,
           previous: () => {
             markSkipDirection("previous");
             return queue.previous()?.track;
@@ -440,6 +445,27 @@ function App({
     if (starting || !player.playbackError) setStartupError(player.playbackError);
   }, [starting, player.playbackError]);
   const playbackError = usePlaybackNotice(starting || player.playbackError === startupError ? null : player.playbackError);
+  const repeatTrack = usingCore ? sharedRepeat : localRepeat;
+  const toggleRepeatTrack = () => {
+    if (!usingCore) {
+      setLocalRepeat(current => !current);
+      return;
+    }
+    setRepeatError(undefined);
+    void coreCommand("repeatTrack", { enabled: !repeatTrack }).catch(error => {
+      if (!(error instanceof DOMException && error.name === "AbortError")) setRepeatError(String(error));
+    });
+  };
+  const playbackOptions: PlaybackOptions = {
+    shuffle: {
+      pressed: queue.shuffleActive,
+      onPress: queue.shuffleActive || queue.upcomingEntries.length > 1 ? queue.toggleShuffle : undefined,
+    },
+    repeat: {
+      mode: repeatTrack ? "track" : "off",
+      onPress: repeatTrack === undefined ? undefined : toggleRepeatTrack,
+    },
+  };
   useStaleTrackRefresh(
     playlistStore.tracks,
     library.isServerReachable,
@@ -1542,7 +1568,9 @@ function App({
           isPlaying={player.isPlaying}
           previousActivation={player.previousActivation}
           nextActivation={player.nextActivation}
-          playbackError={playbackError}
+          playbackError={spotify ? playbackError : repeatError ?? playbackError}
+          playbackOptions={playbackOptions}
+          spotifyDeviceId={spotify?.deviceId}
           audioDecks={player.audioDecks}
           onPrevious={player.previous}
           onTogglePlayback={player.togglePlayback}

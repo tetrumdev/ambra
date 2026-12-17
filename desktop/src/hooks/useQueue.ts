@@ -9,6 +9,7 @@ import type {
   Track,
 } from "../types/music";
 import { contextEntriesFrom, contextEntry, shuffledContextEntries } from "../utils/queueModel";
+import { changeQueueShuffle } from "../utils/queueShuffle";
 import {
   loadQueueSnapshot,
   queueSnapshot,
@@ -35,6 +36,8 @@ export type QueueController = {
   currentEntry: QueueEntry | undefined;
   upcomingEntries: QueueEntry[];
   isRestored: boolean;
+  shuffleActive: boolean;
+  toggleShuffle: (reshuffle: boolean) => void;
   playFromContext: (
     context: QueueContext,
     startTrackId: GlobalTrackId,
@@ -110,7 +113,7 @@ export function useQueue(
 
   const commitState = useCallback((committed: QueueState) => {
     const nextState = keepRecentHistory(committed);
-    saveQueueSnapshot(queueSnapshot(nextState.history, nextState.current, nextState.upcoming));
+    saveQueueSnapshot(queueSnapshot(nextState.history, nextState.current, nextState.upcoming, nextState.shuffleActive));
     stateRef.current = nextState;
     setState(nextState);
   }, []);
@@ -208,6 +211,12 @@ export function useQueue(
     return shuffled[0];
   }, [commitState]);
 
+  const toggleShuffle = useCallback((reshuffle: boolean) => {
+    const current = stateRef.current;
+    const changed = changeQueueShuffle(reshuffle || !current.shuffleActive, reshuffle)(current);
+    if (changed !== current) commitState(changed);
+  }, [commitState]);
+
   const addShuffledToQueue = useCallback((context: QueueContext) => {
     const shuffled = shuffledContextEntries(context.entries);
     if (shuffled.length === 0) return;
@@ -300,6 +309,8 @@ export function useQueue(
     currentEntry: entries[0],
     upcomingEntries,
     isRestored,
+    shuffleActive: Boolean(state.current && state.shuffleActive),
+    toggleShuffle,
     playFromContext,
     playStandalone,
     addToQueue,
