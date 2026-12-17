@@ -42,6 +42,6 @@
     background: var(--border-control);
 }
 
-:root:has(.sidebarResize[data-resizing]) * {
+:root[data-sidebar-resizing] * {
     cursor: col-resize !important;
 }

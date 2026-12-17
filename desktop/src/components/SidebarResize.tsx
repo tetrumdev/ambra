@@ -40,6 +40,10 @@ export function SidebarResize({ edge, property, label, controls, min: minWidth, 
     viewport?.style.setProperty(property, `${width}px`);
     return () => { viewport?.style.removeProperty(property); };
   }, [property, width]);
+  // Unmounted mid-drag, the page must not keep the resize cursor.
+  useLayoutEffect(() => () => {
+    if (drag.current) document.documentElement.removeAttribute("data-sidebar-resizing");
+  }, []);
 
   // Dragging saves once, where it stops.
   function resize(next: number, settled = true) {
@@ -57,6 +61,8 @@ export function SidebarResize({ edge, property, label, controls, min: minWidth, 
         drag.current = { pointerId: event.pointerId, x: event.clientX, width };
         target.setPointerCapture(event.pointerId);
         target.setAttribute("data-resizing", "");
+        // A root flag rather than `:root:has(...)`, which restyled the whole page on every DOM insertion.
+        document.documentElement.setAttribute("data-sidebar-resizing", "");
       }}
       onPointerMove={event => {
         const start = drag.current;
@@ -66,6 +72,7 @@ export function SidebarResize({ edge, property, label, controls, min: minWidth, 
         if (drag.current?.pointerId !== event.pointerId) return;
         drag.current = null;
         event.currentTarget.removeAttribute("data-resizing");
+        document.documentElement.removeAttribute("data-sidebar-resizing");
         onResize(width);
       }}
       onKeyDown={event => {
