@@ -128,6 +128,16 @@ fn main() {
         status.success(),
         "Tailcat native library build failed for {target}"
     );
+    // Go emits a MinGW constructor. MSVC only runs constructors registered
+    // in its CRT table, so the first Tailcat call would wait forever.
+    if target.ends_with("msvc") {
+        let status = Command::new("objcopy")
+            .args(["--rename-section", ".ctors=.CRT$XCU,alloc,load,readonly,data,contents"])
+            .arg(&archive)
+            .status()
+            .expect("Tailcat requires MinGW objcopy alongside the Go C compiler");
+        assert!(status.success(), "Failed to register the Go runtime constructor");
+    }
     println!("cargo:rustc-link-search=native={}", out.display());
     println!(
         "cargo:rustc-link-lib={}={}",
