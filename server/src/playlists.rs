@@ -108,8 +108,6 @@ pub struct PlaylistMove {
     pub from: usize,
     pub length: usize,
     pub to: usize,
-    /// The moving entries' IDs, for services that move by ID.
-    pub entry_ids: Vec<String>,
 }
 
 /// Plans the moves that put tracks in `order`, moving as few items as it can.
@@ -121,26 +119,23 @@ pub fn reorder_moves(entries: &[PlaylistEntry], order: &[String]) -> Option<Vec<
             return None;
         }
     }
-    let length = entries
-        .iter()
-        .map(|entry| entry.position)
-        .max()
-        .map_or(Some(0), |position| position.checked_add(1))?;
-    // Service positions can include gaps. Keep the slot table compact and
-    // reserve a rank outside the range of both track and occurrence indices.
-    const UNRANKED: usize = usize::MAX;
-    let mut slots = Vec::new();
-    slots.try_reserve_exact(length).ok()?;
-    slots.resize(length, (None::<&str>, UNRANKED));
+    // Keep service positions separate from array indices. Skipped items can
+    // leave gaps, and the service need not return entries in position order.
+    let mut ordered: Vec<_> = entries.iter().collect();
+    ordered.sort_unstable_by_key(|entry| entry.position);
+    if ordered.last().is_some_and(|entry| entry.position == usize::MAX)
+        || ordered.windows(2).any(|pair| pair[0].position == pair[1].position)
+    {
+        return None;
+    }
     let mut counts = vec![0; order.len()];
-    for entry in entries {
-        let slot = &mut slots[entry.position];
-        if slot.0.replace(&entry.id).is_some() {
-            return None;
-        }
+    let mut positions = Vec::new();
+    let mut ranks = Vec::new();
+    for entry in ordered {
         if let Some(&rank) = rank_of.get(entry.track_id.as_str()) {
             counts[rank] += 1;
-            slot.1 = rank;
+            positions.push(entry.position);
+            ranks.push(rank);
         }
     }
     // Assign each track a contiguous range of ranks, then number its repeats
@@ -154,16 +149,12 @@ pub fn reorder_moves(entries: &[PlaylistEntry], order: &[String]) -> Option<Vec<
         total += *count;
         *count = start;
     }
-    let mut positions = vec![0; total];
-    let mut ranks = Vec::with_capacity(total);
-    for (position, (_, rank)) in slots.iter_mut().enumerate() {
-        if *rank != UNRANKED {
-            let next = &mut counts[*rank];
-            *rank = *next;
-            *next += 1;
-            positions[*rank] = position;
-            ranks.push(*rank);
-        }
+    let mut indices = vec![0; total];
+    for (index, rank) in ranks.iter_mut().enumerate() {
+        let next = &mut counts[*rank];
+        *rank = *next;
+        indices[*rank] = index;
+        *next += 1;
     }
     if ranks.is_sorted() {
         return Some(Vec::new());
@@ -190,47 +181,62 @@ pub fn reorder_moves(entries: &[PlaylistEntry], order: &[String]) -> Option<Vec<
         index = previous[index];
     }
 
-    let mut moves = Vec::new();
-    for rank in 0..ranks.len() {
+    // Insert just after the last kept item, or just before the first one
+    // while building the prefix. Only unprocessed items need position lookups.
+    let mut anchor = ranks.iter().position(|&rank| placed[rank])?;
+    let mut before = positions[anchor];
+    let mut shifts = Shifts(vec![0; total + 1]);
+    let mut moves = Vec::with_capacity(total - tails.len());
+    for (rank, &index) in indices.iter().enumerate() {
         if placed[rank] {
+            anchor = index;
+            // Include any prefix already inserted before this anchor.
+            before = positions[index].checked_add_signed(shifts.through(index))? + 1;
             continue;
         }
-        let from = positions[rank];
-        let before = if rank > 0 {
-            positions[rank - 1] + 1
-        } else {
-            slots
-                .iter()
-                .position(|slot| slot.1 != UNRANKED && placed[slot.1])?
-        };
-        // Moving down is the items in between moving up past it.
-        let (start, count, to) = if before < from {
-            (from, 1, before)
+        let from = positions[index].checked_add_signed(shifts.through(index))?;
+        if before < from {
+            moves.push(PlaylistMove { from, length: 1, to: before });
         } else if before > from + 1 {
-            (from + 1, before - from - 1, from)
-        } else {
-            placed[rank] = true;
-            continue;
-        };
-        moves.push(PlaylistMove {
-            from: start,
-            length: count,
-            to,
-            entry_ids: slots[start..start + count]
-                .iter()
-                .filter_map(|slot| slot.0.map(str::to_owned))
-                .collect(),
-        });
-        let changed = &mut slots[to..start + count];
-        changed.rotate_right(count);
-        for (offset, &(_, rank)) in changed.iter().enumerate() {
-            if rank != UNRANKED {
-                positions[rank] = to + offset;
-            }
+            // Moving down is the items in between moving up past it.
+            moves.push(PlaylistMove {
+                from: from + 1,
+                length: before - from - 1,
+                to: from,
+            });
         }
-        placed[rank] = true;
+        // Removing an earlier item also shifts the insertion point left.
+        if from >= before {
+            before += 1;
+        }
+        shifts.add(index, -1);
+        shifts.add(anchor, 1);
     }
     Some(moves)
+}
+
+/// Fenwick tree over original occurrence indices. Removing an item shifts
+/// later positions left, inserting at an anchor shifts them right.
+struct Shifts(Vec<isize>);
+
+impl Shifts {
+    fn add(&mut self, index: usize, delta: isize) {
+        let mut i = index + 1;
+        while i < self.0.len() {
+            self.0[i] += delta;
+            i += i & i.wrapping_neg();
+        }
+    }
+
+    fn through(&self, index: usize) -> isize {
+        let mut shift = 0;
+        let mut i = index + 1;
+        while i > 0 {
+            shift += self.0[i];
+            i &= i - 1;
+        }
+        shift
+    }
 }
 
 #[derive(Deserialize)]
