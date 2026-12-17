@@ -9,18 +9,16 @@
 export type SyncAnchor = { atMs: number; position: number };
 
 /** Errors below this are left alone; trimming stops once back within `TRIM_STOP`. */
-const TRIM_START = 0.004;
-const TRIM_STOP = 0.0015;
+const TRIM_START = 0.012;
+const TRIM_STOP = 0.004;
 /** Beyond this a nudge would take too long: seek to the group instead. */
 export const REALIGN_ABOVE = 0.25;
 /** How far the rate may move from 1: 2% fixes 20 ms a second and stays unnoticeable on music. */
 const MAX_RATE_CHANGE = 0.02;
-/** Rates move in steps this size (1 ms a second), so small wobbles in the error don't change it. */
-const RATE_STEP = 0.001;
 /** A new rate is only set this long after the last: every change costs the player a little. */
 export const RATE_HOLD_MS = 1000;
-/** Seconds of error corrected per second of playing, per second of error. */
-const TRIM_GAIN = 0.6;
+/** Spread each correction over several seconds so we can release it before overshooting. */
+const TRIM_SECONDS = 4;
 /** How quickly the measured error follows new readings; single readings jitter. */
 const SMOOTHING_MS = 300;
 
@@ -38,9 +36,9 @@ export function carriedOver(anchor: SyncAnchor, endedAt: number): SyncAnchor {
 export class SyncTrim {
   private smoothed: number | null = null;
   private measuredAt = 0;
-  private active = false;
+  private correction = 0;
 
-  reset() { this.smoothed = null; this.active = false; }
+  reset() { this.smoothed = null; this.correction = 0; }
 
   /** One reading: positive when the phone is ahead of the group. */
   observe(error: number, nowMs: number) {
@@ -59,12 +57,15 @@ export class SyncTrim {
   rate() {
     const error = this.smoothed;
     if (error === null) return 1;
-    if (!this.active && Math.abs(error) > TRIM_START) this.active = true;
-    else if (this.active && Math.abs(error) < TRIM_STOP) this.active = false;
-    if (!this.active) return 1;
-    // Ahead plays slower, behind plays faster, in whole steps.
-    const change = Math.max(-MAX_RATE_CHANGE, Math.min(MAX_RATE_CHANGE, error * TRIM_GAIN));
-    const stepped = Math.round(change / RATE_STEP) * RATE_STEP;
-    return stepped === 0 ? 1 - Math.sign(change) * RATE_STEP : 1 - stepped;
+    // Hold one rate through the correction. Recomputing it on each check makes AVPlayer
+    // change speed every time the hold expires, even for a few ms of clock jitter.
+    // Release on reaching the inner band or crossing the target between samples.
+    if (this.correction && Math.sign(this.correction) * error <= TRIM_STOP) this.correction = 0;
+    // A new delay (for example a speaker adjustment) can outgrow a small nudge.
+    const magnitude = Math.abs(error);
+    if (magnitude > TRIM_START && magnitude > 2 * Math.abs(this.correction) * TRIM_SECONDS) {
+      this.correction = Math.max(-MAX_RATE_CHANGE, Math.min(MAX_RATE_CHANGE, error / TRIM_SECONDS));
+    }
+    return 1 - this.correction;
   }
 }

@@ -52,6 +52,9 @@ function hostTime(exact: NonNullable<Host["exactStart"]>, atMs: number) {
 const START_LATENCY_MS = 60;
 /** How often a playing phone in a group checks itself against the group. */
 const SYNC_CHECK_MS = 200;
+/** Expo maps medium to AVPlayer's time-domain pitch correction. Avoid spectral processing
+ * on live rate changes and keep the same algorithm from preroll through release. */
+const SYNC_PITCH = "medium";
 /** Seeks to rejoin the group are at least this far apart, so one can land before the next. */
 const REALIGN_COOLDOWN_MS = 1500;
 /**
@@ -160,7 +163,7 @@ export class PhonePlayback {
     player?.pause();
     // The pitch-keeping speed change set now, while paused: the first nudge in step with the group
     // would otherwise set it while playing, which rebuilds the player's audio (a dropout).
-    player?.setPlaybackRate?.(1, "high");
+    player?.setPlaybackRate?.(1, SYNC_PITCH);
     // Ready only once in place and prepared, so the group's start is a start and nothing more.
     if (player && this.host.exactStart) {
       await this.host.exactStart.prepare(player, player.currentTime).catch(() => {});
@@ -175,7 +178,7 @@ export class PhonePlayback {
     if (this.sync?.startTimer) clearTimeout(this.sync.startTimer);
     if (this.syncTimer) clearInterval(this.syncTimer);
     this.syncTimer = null;
-    if (this.sync && this.sync.rate !== 1) this.player?.setPlaybackRate?.(1, "high");
+    if (this.sync && this.sync.rate !== 1) this.player?.setPlaybackRate?.(1, SYNC_PITCH);
     this.sync = null;
   }
 
@@ -255,7 +258,7 @@ export class PhonePlayback {
     const start = sync.starts;
     const current = () => this.sync === sync && this.player === player && sync.starts === start;
     // Starts again at normal speed, which the trim then knows.
-    if (sync.rate !== 1) { sync.rate = 1; player.setPlaybackRate?.(1, "high"); }
+    if (sync.rate !== 1) { sync.rate = 1; player.setPlaybackRate?.(1, SYNC_PITCH); }
     try {
       const latency = (this.host.outputLatencyMs?.() ?? 0);
       const exact = this.host.exactStart;
@@ -356,7 +359,7 @@ export class PhonePlayback {
     if (rate !== sync.rate && (rate === 1 || now - sync.rateAt >= RATE_HOLD_MS)) {
       sync.rate = rate;
       sync.rateAt = now;
-      player.setPlaybackRate?.(rate, "high");
+      player.setPlaybackRate?.(rate, SYNC_PITCH);
     }
   }
 
@@ -651,7 +654,7 @@ export class PhonePlayback {
       player.setActiveForLockScreen(true, metadata, { showSeekForward: false, showSeekBackward: false, showNextTrack: true, showPreviousTrack: true });
       this.metadataSignature = JSON.stringify(metadata);
       // In a group: set while not yet playing, as when held for a start.
-      if (keepSync && sync) player.setPlaybackRate?.(1, "high");
+      if (keepSync && sync) player.setPlaybackRate?.(1, SYNC_PITCH);
       if (autoplay) player.play();
     } catch (reason) {
       if (!controller.signal.aborted) {
