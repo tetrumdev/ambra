@@ -108,46 +108,59 @@ pub struct PlaylistMove {
     pub from: usize,
     pub length: usize,
     pub to: usize,
-    /// The moving entries' IDs, for services that move by ID.
-    pub entry_ids: Vec<String>,
 }
 
 /// Plans the moves that put tracks in `order`, moving as few items as it can.
 /// Returns `None` when `order` repeats a track or names one the playlist lacks.
 pub fn reorder_moves(entries: &[PlaylistEntry], order: &[String]) -> Option<Vec<PlaylistMove>> {
-    let mut rank_of = std::collections::HashMap::new();
+    let mut rank_of = std::collections::HashMap::with_capacity(order.len());
     for (index, track) in order.iter().enumerate() {
         if rank_of.insert(track.as_str(), index).is_some() {
             return None;
         }
     }
-    if order
-        .iter()
-        .any(|track| !entries.iter().any(|entry| &entry.track_id == track))
+    // Keep service positions separate from array indices. Skipped items can
+    // leave gaps, and the service need not return entries in position order.
+    let mut ordered: Vec<_> = entries.iter().collect();
+    ordered.sort_unstable_by_key(|entry| entry.position);
+    if ordered.last().is_some_and(|entry| entry.position == usize::MAX)
+        || ordered.windows(2).any(|pair| pair[0].position == pair[1].position)
     {
         return None;
     }
-    // Repeats of a track stay together, in their current order.
-    let mut ranked: Vec<&PlaylistEntry> = entries
-        .iter()
-        .filter(|entry| rank_of.contains_key(entry.track_id.as_str()))
-        .collect();
-    ranked.sort_by_key(|entry| (rank_of[entry.track_id.as_str()], entry.position));
-    let length = entries
-        .iter()
-        .map(|entry| entry.position + 1)
-        .max()
-        .unwrap_or(0);
-    let mut slots: Vec<(Option<&str>, Option<usize>)> = vec![(None, None); length];
-    for entry in entries {
-        slots[entry.position].0 = Some(&entry.id);
+    let mut counts = vec![0; order.len()];
+    let mut positions = Vec::new();
+    let mut ranks = Vec::new();
+    for entry in ordered {
+        if let Some(&rank) = rank_of.get(entry.track_id.as_str()) {
+            counts[rank] += 1;
+            positions.push(entry.position);
+            ranks.push(rank);
+        }
     }
-    for (rank, entry) in ranked.iter().enumerate() {
-        slots[entry.position].1 = Some(rank);
+    // Assign each track a contiguous range of ranks, then number its repeats
+    // in playlist order, even when the service returns entries out of order.
+    let mut total = 0;
+    for count in &mut counts {
+        if *count == 0 {
+            return None;
+        }
+        let start = total;
+        total += *count;
+        *count = start;
+    }
+    let mut indices = vec![0; total];
+    for (index, rank) in ranks.iter_mut().enumerate() {
+        let next = &mut counts[*rank];
+        *rank = *next;
+        indices[*rank] = index;
+        *next += 1;
+    }
+    if ranks.is_sorted() {
+        return Some(Vec::new());
     }
 
     // Items on the longest already-ordered run stay put; every other item moves once.
-    let ranks: Vec<usize> = slots.iter().filter_map(|slot| slot.1).collect();
     let mut tails: Vec<usize> = Vec::new();
     let mut previous = vec![usize::MAX; ranks.len()];
     for (index, &rank) in ranks.iter().enumerate() {
@@ -168,44 +181,62 @@ pub fn reorder_moves(entries: &[PlaylistEntry], order: &[String]) -> Option<Vec<
         index = previous[index];
     }
 
-    let mut moves = Vec::new();
-    for rank in 0..ranks.len() {
+    // Insert just after the last kept item, or just before the first one
+    // while building the prefix. Only unprocessed items need position lookups.
+    let mut anchor = ranks.iter().position(|&rank| placed[rank])?;
+    let mut before = positions[anchor];
+    let mut shifts = Shifts(vec![0; total + 1]);
+    let mut moves = Vec::with_capacity(total - tails.len());
+    for (rank, &index) in indices.iter().enumerate() {
         if placed[rank] {
+            anchor = index;
+            // Include any prefix already inserted before this anchor.
+            before = positions[index].checked_add_signed(shifts.through(index))? + 1;
             continue;
         }
-        let at = |wanted: usize, slots: &[(Option<&str>, Option<usize>)]| {
-            slots.iter().position(|slot| slot.1 == Some(wanted))
-        };
-        let from = at(rank, &slots)?;
-        let before = if rank > 0 {
-            at(rank - 1, &slots)? + 1
-        } else {
-            slots
-                .iter()
-                .position(|slot| slot.1.is_some_and(|rank| placed[rank]))?
-        };
-        // Moving down is the items in between moving up past it.
-        let (start, count, to) = if before < from {
-            (from, 1, before)
+        let from = positions[index].checked_add_signed(shifts.through(index))?;
+        if before < from {
+            moves.push(PlaylistMove { from, length: 1, to: before });
         } else if before > from + 1 {
-            (from + 1, before - from - 1, from)
-        } else {
-            placed[rank] = true;
-            continue;
-        };
-        moves.push(PlaylistMove {
-            from: start,
-            length: count,
-            to,
-            entry_ids: slots[start..start + count]
-                .iter()
-                .filter_map(|slot| slot.0.map(str::to_owned))
-                .collect(),
-        });
-        slots[to..start + count].rotate_right(count);
-        placed[rank] = true;
+            // Moving down is the items in between moving up past it.
+            moves.push(PlaylistMove {
+                from: from + 1,
+                length: before - from - 1,
+                to: from,
+            });
+        }
+        // Removing an earlier item also shifts the insertion point left.
+        if from >= before {
+            before += 1;
+        }
+        shifts.add(index, -1);
+        shifts.add(anchor, 1);
     }
     Some(moves)
+}
+
+/// Fenwick tree over original occurrence indices. Removing an item shifts
+/// later positions left, inserting at an anchor shifts them right.
+struct Shifts(Vec<isize>);
+
+impl Shifts {
+    fn add(&mut self, index: usize, delta: isize) {
+        let mut i = index + 1;
+        while i < self.0.len() {
+            self.0[i] += delta;
+            i += i & i.wrapping_neg();
+        }
+    }
+
+    fn through(&self, index: usize) -> isize {
+        let mut shift = 0;
+        let mut i = index + 1;
+        while i > 0 {
+            shift += self.0[i];
+            i &= i - 1;
+        }
+        shift
+    }
 }
 
 #[derive(Deserialize)]
