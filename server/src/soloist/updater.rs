@@ -1013,17 +1013,18 @@ int main(int argc, char **argv) {{
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let raw = raw.to_vec();
-        tokio::spawn(async move {
+        // Keep the socket alive until reqwest has seen the headers. An
+        // earlier close can reset the connection on Windows, before the
+        // download code gets to handle the deliberately truncated body.
+        let serve = async {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = [0; 4096];
             assert!(socket.read(&mut request).await.unwrap() > 0);
-            socket.write_all(&raw).await.unwrap();
-            socket.shutdown().await.unwrap();
-        });
-        reqwest::get(format!("http://{address}/archive"))
-            .await
-            .unwrap()
+            socket.write_all(raw).await.unwrap();
+            socket
+        };
+        let (_socket, response) = tokio::join!(serve, reqwest::get(format!("http://{address}/archive")));
+        response.unwrap()
     }
     #[tokio::test]
     async fn bounded_download_accepts_complete_body_and_rejects_interruption_and_oversize() {

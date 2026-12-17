@@ -434,6 +434,7 @@ mod tests {
         std::fs::write(directory.join("ws.addr"), "127.0.0.1").unwrap();
         let cancel = CancellationToken::new();
         let client = Client::start(directory.clone(), cancel.clone());
+        let finished = cancel.clone();
         let server = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
             let mut socket = accept_async(socket).await.unwrap();
@@ -462,6 +463,9 @@ mod tests {
                             ))
                             .await
                             .unwrap();
+                        // Closing immediately can reset the socket before the
+                        // client has received the final frame on Windows.
+                        finished.cancelled().await;
                         break;
                     }
                     Message::Ping(data) => {

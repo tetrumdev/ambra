@@ -202,14 +202,18 @@ pub(super) async fn change(
                 ApiError::bad_request("The new order doesn't match the playlist.")
             })?;
             if !moves.is_empty() {
-                provider_call!(
-                    &state,
-                    provider,
-                    move_playlist_tracks,
-                    &id,
-                    &moves,
-                    &current.revision
-                )?;
+                match provider {
+                    MusicProvider::Qobuz => qobuz_provider(&state)?
+                        .move_playlist_tracks(&id, &moves, &current.entries)
+                        .await,
+                    MusicProvider::Spotify => spotify_provider(&state).await?
+                        .move_playlist_tracks(&id, &moves, &current.revision)
+                        .await,
+                    MusicProvider::Tidal => tidal_provider(&state)?
+                        .move_playlist_tracks(&id, &moves, &current.revision)
+                        .await,
+                }
+                .map_err(ApiError::upstream)?;
             }
         }
         PlaylistChange::Rename { name } => {

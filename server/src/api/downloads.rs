@@ -969,7 +969,9 @@ mod tests {
                 match index {
                     0 => Some((Ok::<_, io::Error>(Bytes::from_static(b"first")), 1)),
                     1 => {
-                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        // Keep the stall three times the deadline while allowing
+                        // for loopback connection setup on busy Windows hosts.
+                        tokio::time::sleep(Duration::from_millis(1500)).await;
                         Some((Ok(Bytes::from_static(b"last!")), 2))
                     }
                     _ => None,
@@ -981,7 +983,7 @@ mod tests {
 
         // Reqwest labels an expired body deadline as a decode error even though
         // the response is audio, not JSON. This reproduces the reported failure.
-        let limited = crate::http_client::builder().timeout(Duration::from_millis(50)).build().unwrap();
+        let limited = crate::http_client::builder().timeout(Duration::from_millis(500)).build().unwrap();
         let response = limited.get(&url).send().await.unwrap();
         let error = response.bytes().await.unwrap_err();
         assert!(error.is_decode());
@@ -992,7 +994,7 @@ mod tests {
         fetch_into(&http_client().unwrap(), &url, &mut audio).await.unwrap();
         assert_eq!(audio, b"firstlast!");
 
-        let stalled = crate::http_client::builder().read_timeout(Duration::from_millis(50)).build().unwrap();
+        let stalled = crate::http_client::builder().read_timeout(Duration::from_millis(500)).build().unwrap();
         let mut partial = Vec::new();
         let error = fetch_into(&stalled, &url, &mut partial).await.unwrap_err();
         assert_eq!(error, "Audio download timed out while waiting for data");
