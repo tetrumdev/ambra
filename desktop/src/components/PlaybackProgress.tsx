@@ -92,6 +92,21 @@ export function PlaybackProgress({
   const reduced = reducedMotion();
   const expressive = expressiveMotion();
   const step = queueStep?.songKey === songKey ? queueStep?.step : undefined;
+  /** The bar's length in device pixels; 0 until measured, which keeps every frame. */
+  const barPixels = useRef(0);
+
+  useLayoutEffect(() => {
+    const element = input.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      barPixels.current = entry.devicePixelContentBoxSize?.[0]?.inlineSize
+        ?? entry.contentRect.width * (window.devicePixelRatio || 1);
+    });
+    // The device-pixel box also reports moving to a screen of another density.
+    try { observer.observe(element, { box: "device-pixel-content-box" }); }
+    catch { observer.observe(element); }
+    return () => observer.disconnect();
+  }, []);
 
   useLayoutEffect(() => {
     const element = input.current;
@@ -125,7 +140,12 @@ export function PlaybackProgress({
         if (!expressiveMotion() || document.hidden || elapsed >= 1 || wipes.current.length || held) glide.current = null;
         else progress = seeking.from + (target - seeking.from) * glideEase(Math.max(0, elapsed));
       }
-      if (lastProgress.current !== progress) {
+      // While the bar only follows the clock, skip frames where its edge would move less than a
+      // sixteenth of a device pixel: each write restyles and repaints the bar, and at high refresh
+      // rates most frames moved it by far less than the soft edge can show.
+      const unseen = followClock && !seeking && !wipes.current.length && lastProgress.current !== undefined
+        && barPixels.current > 0 && Math.abs(progress - lastProgress.current) * barPixels.current < 1 / 16;
+      if (lastProgress.current !== progress && !unseen) {
         lastProgress.current = progress;
         style.setProperty("--progress", `${progress * 100}%`);
       }
