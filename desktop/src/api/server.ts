@@ -11,7 +11,7 @@ import { remoteTrack } from "../utils/remoteTrack";
 import { fetchWhenServerReady, waitForRetry } from "../utils/serverReadiness";
 import { SearchCache } from "../utils/searchCache";
 import { needsLyricsRetry, parseTrackLyrics, type LyricsSource, type TrackLyrics } from "../types/lyrics";
-import { fromStorage, serverBaseUrl, serverUrl, subscribeServerConnection, serverConnectionSignal } from "./serverConnection";
+import { fromStorage, hasServerConnection, serverBaseUrl, serverUrl, subscribeServerConnection, serverConnectionSignal } from "./serverConnection";
 import { artworkPalettePath, parseArtworkPalette, type ArtworkPalette } from "../utils/artworkPalette";
 import { localArtworkSource } from "../utils/localArtwork";
 
@@ -234,6 +234,7 @@ export async function completeServiceAuth(
     signal,
   });
   if (!response.ok) throw new Error(await responseError(response));
+  resetServiceCaches();
 }
 
 export async function cancelServiceAuth(provider: StreamingProvider, attemptId: string, signal?: AbortSignal): Promise<void> {
@@ -246,6 +247,7 @@ export async function cancelServiceAuth(provider: StreamingProvider, attemptId: 
 export async function disconnectService(provider: StreamingProvider): Promise<ServiceAuthStatus> {
   const response = await fetch(`${serverBaseUrl}/api/auth/${provider}/disconnect`, { method: "POST" });
   if (!response.ok) throw new Error(await responseError(response));
+  resetServiceCaches();
   return response.json() as Promise<ServiceAuthStatus>;
 }
 
@@ -273,6 +275,7 @@ let searchProviders: { at: number; server: string; request: Promise<StreamingPro
  */
 export async function configuredSearchProviders(signal?: AbortSignal, fresh = false): Promise<StreamingProvider[]> {
   signal?.throwIfAborted();
+  if (fresh) resetServiceCaches();
   if (fresh || !searchProviders || searchProviders.server !== serverBaseUrl || Date.now() - searchProviders.at > 60_000) {
     // Not tied to the caller's signal: other searches share it.
     const request = fetch(`${serverBaseUrl}/api/search/providers`, { signal: AbortSignal.timeout(8000) }).then(async response => {
@@ -587,11 +590,16 @@ export async function refreshTrackMetadata(
   return playableTrack((await response.json()) as RemoteTrack);
 }
 
-export async function resolveTrackPlayback(
-  track: Track,
-  signal?: AbortSignal,
-): Promise<Track> {  if (track.provider !== "tidal") return track;
+// Search warms leading Tidal copies again on repeat visits. Keep only the
+// server metadata so each caller retains its own track and current media URL.
+let playbackMetadata = new SearchCache<TrackPlayback>(60_000, 100);
 
+async function tidalPlayback(track: Track, signal?: AbortSignal): Promise<TrackPlayback> {
+  signal?.throwIfAborted();
+  const cache = playbackMetadata;
+  const key = JSON.stringify([serverBaseUrl, track.providerTrackId, track.durationSeconds]);
+  const cached = cache.get(key);
+  if (cached) return cached;
   const parameters = new URLSearchParams({
     durationSeconds: String(track.durationSeconds),
   });
@@ -605,6 +613,17 @@ export async function resolveTrackPlayback(
     );
   }
   const details = (await response.json()) as TrackPlayback;
+  signal?.throwIfAborted();
+  if (details.playback?.url) cache.set(key, details);
+  return details;
+}
+
+export async function resolveTrackPlayback(
+  track: Track,
+  signal?: AbortSignal,
+): Promise<Track> {
+  if (track.provider !== "tidal") return track;
+  const details = await tidalPlayback(track, signal);
   return {
     ...track,
     audio: serverUrl(details.playback.url),
@@ -616,21 +635,23 @@ export async function resolveTrackPlayback(
   };
 }
 
-const catalogResponses = new SearchCache<SearchPage>();
+let catalogResponses = new SearchCache<SearchPage>();
 
 export async function searchServerCatalog(query: string, provider: StreamingProvider, signal?: AbortSignal): Promise<SearchPage> {
+  const cache = catalogResponses;
   const fetchCatalog = async (value: string, requestSignal = signal): Promise<SearchPage> => {
     requestSignal?.throwIfAborted();
-    const parameters = new URLSearchParams({ query: value, provider, limit: "20" });
-    const key = parameters.toString();
-    const cached = catalogResponses.get(key);
+    // Match the server's raw page key. Enrichment still uses the caller's spelling.
+    const key = `${serverBaseUrl}:${provider}:${value.trim().toLowerCase()}`;
+    const cached = cache.get(key);
     if (cached) return cached;
+    const parameters = new URLSearchParams({ query: value, provider, limit: "20" });
     const response = await fetch(`${serverBaseUrl}/api/search/catalog?${parameters}`, { signal: requestSignal });
     if (!response.ok) { await responseTracks(response); throw new Error("Catalog search failed"); }
     const page = await response.json() as { tracks: RemoteTrack[]; artists: CatalogArtist[]; albums: CatalogAlbum[] };
     requestSignal?.throwIfAborted();
     const result: SearchPage = { ...page, tracks: page.tracks.map(playableTrack), nextOffset: null };
-    catalogResponses.set(key, result);
+    cache.set(key, result);
     return result;
   };
   return enrichCatalogPage(query, provider, signal, fetchCatalog);
@@ -836,8 +857,27 @@ async function recommendationResponse(provider: StreamingProvider, signal: Abort
   return response.json();
 }
 
-export function loadProviderRecommendations(provider: StreamingProvider, signal: AbortSignal): Promise<ProviderRecommendations> {
-  return recommendationResponse(provider, signal);
+// Reuse a provider row across quick Home visits, well inside its ten-minute refresh.
+// Replacing the cache also isolates any outstanding responses from the old account.
+let recommendations = new SearchCache<ProviderRecommendations>(60_000, 3);
+
+function resetServiceCaches() {
+  searchProviders = null;
+  playbackMetadata = new SearchCache<TrackPlayback>(60_000, 100);
+  catalogResponses = new SearchCache<SearchPage>();
+  recommendations = new SearchCache<ProviderRecommendations>(60_000, 3);
+}
+
+export async function loadProviderRecommendations(provider: StreamingProvider, signal: AbortSignal): Promise<ProviderRecommendations> {
+  signal.throwIfAborted();
+  const cache = recommendations;
+  const key = `${serverBaseUrl}:${provider}`;
+  const cached = hasServerConnection() && cache.get(key);
+  if (cached) return cached;
+  const value: ProviderRecommendations = await recommendationResponse(provider, signal);
+  signal.throwIfAborted();
+  if (hasServerConnection() && (value.mixes.length || value.albums.length)) cache.set(key, value);
+  return value;
 }
 
 export function loadRecommendationArtwork(provider: StreamingProvider, id: string, signal: AbortSignal): Promise<RecommendationArtwork> {
@@ -850,6 +890,7 @@ export async function loadRecommendationMix(provider: StreamingProvider, id: str
 }
 
 subscribeServerConnection(() => {
-  for (const cache of [catalogResponses, artistProfiles, artistAlbumPages, albumTracks, trackCredits, albumInfos, artistBiographies]) cache.clear();
+  resetServiceCaches();
+  for (const cache of [artistProfiles, artistAlbumPages, albumTracks, trackCredits, albumInfos, artistBiographies]) cache.clear();
   artistRequests.clear(); artworkQualityRequests.clear(); paletteRequests.clear();
 });
