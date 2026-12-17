@@ -81,6 +81,51 @@ function queueSong(track: Track, entryId: number): QueueItem {
   return { track, source: { kind: "library", id: "library", entryId }, shufflePackageId: null };
 }
 
+test("the shuffle button toggles the queue order and Command-click reshuffles", async () => {
+  const current = song("Current");
+  const first = song("First");
+  const second = song("Second");
+  localStorage.setItem("ambra.playback.v1", JSON.stringify({ trackId: current.globalId, positionSeconds: 0 }));
+  localStorage.setItem("ambra.queue.v1", JSON.stringify(queueSnapshot([], queueSong(current, 0), [first, second].map(queueSong))));
+
+  const { default: App } = await import("../src/App");
+  const host = document.createElement("div");
+  document.body.append(host);
+  let root = createRoot(host);
+  const saved = () => JSON.parse(localStorage.getItem("ambra.queue.v1")!);
+  const upcoming = () => saved().upcoming.map((entry: { globalTrackId: string }) => entry.globalTrackId);
+  const shuffle = () => host.querySelector<HTMLButtonElement>(".playbackShuffle")!;
+
+  try {
+    await act(async () => root.render(<App localOnly />));
+    expect(shuffle().disabled).toBe(false);
+    await act(async () => shuffle().click());
+    expect(shuffle().getAttribute("aria-pressed")).toBe("true");
+    expect(upcoming()).toEqual([second.globalId, first.globalId]);
+
+    for (const order of [[first, second], [second, first]]) {
+      await act(async () => shuffle().dispatchEvent(new dom.MouseEvent("click", { bubbles: true, metaKey: true })));
+      expect(shuffle().getAttribute("aria-pressed")).toBe("true");
+      expect(upcoming()).toEqual(order.map(track => track.globalId));
+    }
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(<App localOnly />));
+    expect(shuffle().getAttribute("aria-pressed")).toBe("true");
+    await act(async () => shuffle().click());
+    expect(shuffle().getAttribute("aria-pressed")).toBe("false");
+    expect(upcoming()).toEqual([first.globalId, second.globalId]);
+    expect(saved().current.globalTrackId).toBe(current.globalId);
+    expect(saved().history).toEqual([]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    localStorage.removeItem("ambra.playback.v1");
+    localStorage.removeItem("ambra.queue.v1");
+  }
+});
+
 test("the Quality column uses the active Spotify renderer for the current song", async () => {
   const { TrackExtraCells } = await import("../src/components/TrackExtraCells");
   const { NowPlayingProvider } = await import("../src/hooks/useNowPlaying");

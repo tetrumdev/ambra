@@ -102,7 +102,7 @@ export function removeUpcoming(queue: QueueSnapshot, globalTrackId: string, occu
 }
 
 type Played = NonNullable<QueueSnapshot["history"]>[number];
-const asItem = ({ globalTrackId, source, shufflePackageId }: Played): QueueItem => ({ globalTrackId, source, shufflePackageId });
+const asItem = ({ historyId, playedAt, ...item }: Played): QueueItem => item;
 
 /** desktop's replayQueueHistory: the played song plays again, and what followed it comes up next. */
 export function replayHistory(queue: QueueSnapshot, historyId: string): QueueSnapshot {

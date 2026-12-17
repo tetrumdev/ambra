@@ -97,6 +97,8 @@ export type QueueItem = {
   track: Track;
   source: QueueSource;
   shufflePackageId: ShufflePackageId | null;
+  /** Position before playback-bar shuffle was turned on. */
+  shuffleOrder?: number;
 };
 
 export type QueueContext = {

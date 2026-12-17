@@ -10,6 +10,7 @@ export type QueueState = {
   history: QueueHistoryEntry[];
   current: QueueItem | null;
   upcoming: QueueItem[];
+  shuffleActive?: boolean;
 };
 
 export type QueueTransition = {
@@ -40,7 +41,7 @@ export function refreshQueueTracks(
     history.some((entry, index) => entry !== state.history[index]) ||
     upcoming.some((entry, index) => entry !== state.upcoming[index]);
 
-  return changed ? { history, current, upcoming } : state;
+  return changed ? { ...state, history, current, upcoming } : state;
 }
 
 export function removeQueueEntries(
@@ -66,7 +67,7 @@ export function removeQueueEntries(
   const current = upcoming[0] ?? null;
   return {
     state: {
-      ...state,
+      ...(current ? state : { history: state.history }),
       current,
       upcoming: upcoming.slice(1),
     },
@@ -84,6 +85,7 @@ export function advanceQueue(
 
   return {
     state: {
+      ...state,
       history: [...state.history, archive(state.current)],
       current: nextItem,
       upcoming: state.upcoming.slice(1),
@@ -113,14 +115,11 @@ export function rewindQueue(state: QueueState): QueueTransition {
   const previousEntry = state.history[state.history.length - 1];
   if (!previousEntry) return { state, item: undefined };
 
-  const previousItem: QueueItem = {
-    track: previousEntry.track,
-    source: previousEntry.source,
-    shufflePackageId: previousEntry.shufflePackageId,
-  };
+  const previousItem = asItem(previousEntry);
 
   return {
     state: {
+      ...state,
       history: state.history.slice(0, -1),
       current: previousItem,
       upcoming: state.current
@@ -138,6 +137,7 @@ export function replayQueueHistory(state: QueueState, historyId: string): QueueT
   const item = asItem(entry);
   return {
     state: {
+      ...state,
       history: state.history.slice(0, index),
       current: item,
       upcoming: [
@@ -150,7 +150,7 @@ export function replayQueueHistory(state: QueueState, historyId: string): QueueT
   };
 }
 
-const asItem = ({ track, source, shufflePackageId }: QueueItem): QueueItem => ({ track, source, shufflePackageId });
+const asItem = ({ historyId, playedAt, ...item }: QueueHistoryEntry): QueueItem => item;
 
 /** A played entry by its history ID, or an upcoming one by its queue position. */
 export type QueueEntryRef = { historyId: string } | { queueId: QueueId };
@@ -173,7 +173,7 @@ export function reorderQueue(
   const resolve = (ref: QueueEntryRef) => "historyId" in ref ? played.get(ref.historyId) : state.upcoming[ref.queueId - 2];
   if (refs.some(ref => !resolve(ref))) return state;
   const history = historyRefs.map(ref => "historyId" in ref ? played.get(ref.historyId)! : archive(resolve(ref)!));
-  const upcoming = upcomingRefs.map(ref => "queueId" in ref ? resolve(ref)! : asItem(resolve(ref)!));
+  const upcoming = upcomingRefs.map(ref => "queueId" in ref ? resolve(ref)! : asItem(played.get(ref.historyId)!));
   if (
     history.length === state.history.length
     && history.every((entry, index) => entry === state.history[index])
@@ -200,6 +200,7 @@ export function jumpQueue(
   const skipped = [state.current, ...state.upcoming.slice(0, upcomingIndex)];
   return {
     state: {
+      ...state,
       history: [...state.history, ...skipped.map(archive)],
       current: item,
       upcoming: state.upcoming.slice(upcomingIndex + 1),

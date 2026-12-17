@@ -8,7 +8,7 @@ import "./NowPlayingBar.css";
 import { AudioDecks } from "./AudioDecks";
 import { PlaybackProgress } from "./PlaybackProgress";
 import type { QueueStep } from "../hooks/useQueueStep";
-import { PlayerControls } from "./PlayerControls";
+import { PlayerControls, type PlaybackOptions } from "./PlayerControls";
 import { SongInfo } from "./SongInfo";
 import { ExtraCtrls } from "./ExtraCtrls.tsx";
 import { QualityLight } from "./QualityLight";
@@ -16,6 +16,7 @@ import { TrackArtwork } from "./TrackArtwork";
 import { cancelMotion, expressiveMotion, motion } from "../utils/motion";
 import { lowGraphics } from "../utils/graphicsTier";
 import { reducedMotion } from "../utils/reducedMotion";
+import { useSpotifyPlaybackOptions } from "../hooks/useSpotifyPlaybackOptions";
 
 type PlayerBarVariant = "expanded" | "compact";
 
@@ -88,6 +89,9 @@ type NowPlayingBarProps = {
   onPrevious: () => void;
   onTogglePlayback: () => void | Promise<void>;
   onNext: () => void;
+  playbackOptions?: PlaybackOptions;
+  /** Null while Spotify Connect is linked without an active device. */
+  spotifyDeviceId?: string | null;
   canGoBack: boolean;
   /** How the queue got to the song, for the progress bar. */
   queueStep?: QueueStep | null;
@@ -122,6 +126,8 @@ export function NowPlayingBar({
   onPrevious,
   onTogglePlayback,
   onNext,
+  playbackOptions,
+  spotifyDeviceId,
   canGoBack,
   queueStep,
   canSkip,
@@ -133,7 +139,12 @@ export function NowPlayingBar({
   direction,
 }: NowPlayingBarProps) {
   const isEmpty = track === undefined;
-  const showQualityByVolume = variant === "compact" && compactStyle === "default";
+  const showPlaybackOptions = compactStyle === "default";
+  const defaultBar = variant === "compact" && showPlaybackOptions;
+  const onSpotify = spotifyDeviceId !== undefined;
+  const spotifyOptions = useSpotifyPlaybackOptions(showPlaybackOptions && onSpotify, spotifyDeviceId ?? null);
+  const options = onSpotify ? spotifyOptions : playbackOptions;
+  const error = spotifyOptions.error ?? playbackError;
   const qualityLight = track && showAudioQuality ? <QualityLight track={track} audioQuality={audioQuality} /> : null;
 
   // A new song's details ease in from the side the player moved towards, the way the big
@@ -173,8 +184,8 @@ export function NowPlayingBar({
       <AudioDecks controller={audioDecks} />
       <div className="playerToasts">
         {toasts}
-        {playbackError && (
-          <PlaybackErrorPill key={JSON.stringify([track?.globalId, playbackError])} error={playbackError} />
+        {error && (
+          <PlaybackErrorPill key={JSON.stringify([track?.globalId, error])} error={error} />
         )}
       </div>
       {/* Kept while the player is open, so its image is already decoded when the bar returns to compact. */}
@@ -202,6 +213,7 @@ export function NowPlayingBar({
           onPrevious={onPrevious}
           onTogglePlayback={onTogglePlayback}
           onNext={onNext}
+          options={showPlaybackOptions ? options : undefined}
           disabled={isEmpty}
           canGoBack={canGoBack}
           canSkip={canSkip}
@@ -217,11 +229,11 @@ export function NowPlayingBar({
             songKey={track?.globalId}
             queueStep={queueStep}
           />
-          {!showQualityByVolume && qualityLight}
+          {!defaultBar && qualityLight}
         </div>
       </div>
       <div id="extraCtrlsCluster">
-        {showQualityByVolume && qualityLight}
+        {defaultBar && qualityLight}
         <ExtraCtrls onToggleQueue={onToggleQueue} queueSidebarOpen={queueSidebarOpen}
           queuePanelId={variant === "expanded" ? "bigscreenQueue" : "playbackSidebar"} />
       </div>
