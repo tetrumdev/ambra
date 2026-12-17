@@ -7,6 +7,7 @@ import { startSearch } from "./catalog";
 import type { Track } from "../../desktop/src/types/music";
 import { changeQueue, command, currentTrack, sessionView, type QueueItem } from "./client";
 import { TrackRow } from "./TrackRow";
+import { SongRow } from "./screens/SongRow";
 import { playEntries } from "./queueModel";
 import { FrontPageScroll, useKeyboardWanted, useNavigation, useNowPlaying, useRun } from "./navigation";
 import { useTrackMenus } from "./TrackMenus";
@@ -17,7 +18,7 @@ import { Segmented } from "./shell/Segmented";
 import { Icon } from "./Icons";
 import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
 import { Touchable, type Frame } from "./Touchable";
-import { ROW_HEIGHT, ReorderRow, useReorder } from "./reorder";
+import { ROW_HEIGHT, useReorder } from "./reorder";
 import { colors, fonts, haptic, radius, space, textSize } from "./theme";
 import { LinearGradient } from "expo-linear-gradient";
 import { GestureDetector } from "react-native-gesture-handler";
@@ -82,6 +83,7 @@ export function SearchScreen() {
   const entries = useMemo<QueueItem[]>(() => results.map((track, index) => ({ globalTrackId: track.globalId, source: { kind: "search", id: query.trim(), entryId: index + 1 } })), [results, query]);
   const latest = useRef({ entries, results });
   useLayoutEffect(() => { latest.current = { entries, results }; });
+  const swipesAt = useCallback((index: number) => swipes(index, latest.current.entries, latest.current.results), [swipes]);
   const play = useCallback((index: number) => {
     const { entries, results } = latest.current;
     const view = sessionView();
@@ -124,9 +126,8 @@ export function SearchScreen() {
       scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true, listener: reorder.listProps.onScroll })}
       contentContainerStyle={{ paddingTop: listTop, paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
       extraData={`${nowId}:${playing}`} initialNumToRender={12} maxToRenderPerBatch={8} windowSize={9}
-      renderItem={({ item, index }) => withSections(index, <ReorderRow index={index} reorder={rowReorder} drag={false} onHold={menu}><TrackRow track={item} index={index} active={nowId === item.globalId} playing={nowId === item.globalId && playing} detail={musicProviderName(item.provider)}
-        onPress={play} onMenu={menu}
-        swipes={() => swipes(index, latest.current.entries, latest.current.results)} /></ReorderRow>)}
+      renderItem={({ item, index }) => withSections(index, <SongRow track={item} index={index} active={nowId === item.globalId} playing={nowId === item.globalId && playing} detail={musicProviderName(item.provider)}
+        reorder={rowReorder} drag={false} onPress={play} onMenu={menu} swipes={swipesAt} />)}
       onEndReached={() => { if (snapshot.hasMore && !snapshot.isSearching) void session.current?.loadMore(); }} onEndReachedThreshold={0.5}
       ListHeaderComponent={<View onLayout={event => reorder.onRowsLayout(listTop + event.nativeEvent.layout.height)}>
         {snapshot.error ? <View style={styles.notice}><Text accessibilityRole="alert" style={styles.error}>{snapshot.error}</Text>{snapshot.canRetry && <Touchable accessibilityRole="button" onPress={() => setAttempt(value => value + 1)} style={styles.retry}><Text style={styles.retryText}>Retry search</Text></Touchable>}</View> : null}
