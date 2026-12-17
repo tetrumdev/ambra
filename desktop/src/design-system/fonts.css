@@ -1,7 +1,7 @@
 /* Bundled fonts load from disk without flashing a fallback in the desktop player. */
 @font-face {
     font-family: "Stack Sans Text";
-    src: url(../assets/fonts/StackSansText-VariableFont_wght.ttf);
+    src: url(../assets/fonts/StackSansText-VariableFont_wght.woff2) format("woff2");
     font-style: normal;
     font-weight: 200 700;
     font-display: block;
