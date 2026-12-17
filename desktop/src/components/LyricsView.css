@@ -128,6 +128,9 @@
    to the current line did, ran on the main thread. */
 .lyricGroup:not([data-nearby="true"]) {
     transition: none;
+    /* Blur only where it can be seen: a filter on every group of a song, even one far off screen,
+       doubled the main thread's work each frame (layerizing dozens of filter effects). */
+    filter: none;
 }
 
 .lyricLine {
