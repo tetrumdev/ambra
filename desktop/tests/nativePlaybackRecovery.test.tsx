@@ -50,10 +50,10 @@ const tracks = ["first", "second", "third"].map(name => ({
 } as Track));
 let index = 0;
 let player: ReturnType<typeof useAudioPlayer>;
-function Harness() {
+function Harness({ repeatTrack = false }: { repeatTrack?: boolean }) {
   player = useAudioPlayer(tracks, { trackId: tracks[0].globalId, positionSeconds: 30 }, {
     next: () => tracks[++index], previous: () => tracks[--index],
-    peekNext: () => tracks[index + 1], completeCurrent: () => tracks[++index], nextTrack: tracks[index + 1],
+    peekNext: () => tracks[index + 1], completeCurrent: () => tracks[++index], nextTrack: tracks[index + 1], repeatTrack,
   }, () => {});
   return <div><span data-track>{player.currentTrack?.name}</span><PlaybackProgress clock={player.clock} duration={player.duration} onSeek={player.seek} /></div>;
 }
@@ -132,6 +132,31 @@ test("returning to the window replaces a stalled status read and reconciles a mi
     await act(async () => root.unmount());
   }
   expect(listeners.has("native-media-control")).toBe(false);
+});
+
+test("repeat one reloads the same native track on every completion", async () => {
+  index = 0;
+  status = { ...status, currentSource: "/first.flac", currentTime: 30, isPlaying: true, ended: false };
+  const root = createRoot(document.createElement("div"));
+  const started = calls.length;
+  const loads = () => calls.slice(started).filter(call => call.command === "load_native_audio");
+  try {
+    await act(async () => root.render(<Harness repeatTrack />));
+    await act(async () => { await wait(250); });
+    expect(loads()).toHaveLength(1);
+    for (let count = 2; count <= 3; count += 1) {
+      status = { ...status, currentTime: 180, isPlaying: false, ended: true };
+      await act(async () => { window.dispatchEvent(new dom.Event("focus")); });
+      expect(loads()).toHaveLength(count);
+      expect(loads().at(-1)?.args).toMatchObject({ source: "/first.flac", nextSource: null, positionSeconds: 0, autoplay: true });
+      status = { ...status, currentTime: 10, isPlaying: true, ended: false };
+      await act(async () => { await wait(240); });
+      expect(player.clock.get()).toBe(10);
+    }
+    expect(index).toBe(0);
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
 
 test("a stalled status read recovers without a focus event", async () => {

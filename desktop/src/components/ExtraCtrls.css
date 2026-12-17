@@ -601,33 +601,8 @@
 }
 
 .connectSettings {
-    display: grid;
-    gap: var(--space-3);
     padding-top: var(--space-1);
 }
-
-.connectOptions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-}
-
-.connectOptions .uiButton[aria-pressed="true"] {
-    border-color: var(--border-hover);
-    background: var(--surface-selection);
-}
-
-.connectRepeat {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin-inline-start: auto;
-    color: var(--ink-secondary);
-    font-size: var(--text-control);
-}
-
 
 .connectOutputName {
     max-inline-size: 18ch;

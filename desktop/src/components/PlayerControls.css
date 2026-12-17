@@ -5,7 +5,7 @@
     justify-self: center;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--playback-control-gap, 10px);
     margin: 0;
     top: 0;
 }
@@ -47,4 +47,19 @@
     user-select: none;
     -webkit-user-drag: none;
     pointer-events: none;
+}
+
+#controls :is(.playbackShuffle, .playbackRepeat) img {
+    width: 36px;
+    height: 36px;
+    max-width: none;
+    max-height: none;
+}
+
+#controls :is(.playbackShuffle, .playbackRepeat)[aria-pressed="true"] {
+    background: var(--surface-selection);
+}
+
+.playbackRepeat[data-mode="track"] {
+    box-shadow: inset 0 0 0 var(--border-width) var(--border-hover);
 }

@@ -4,6 +4,7 @@ import type {
   QueueSource,
   Track,
 } from "../types/music";
+import type { QueueState } from "./queueNavigation";
 import { getPersistentItem, setPersistentItem } from "./persistentStorage";
 import { isSavedTrack } from "./playlistStorage";
 
@@ -13,6 +14,7 @@ type PersistedQueueItem = {
   globalTrackId: string;
   source: QueueSource;
   shufflePackageId: string | null;
+  shuffleOrder?: number;
 };
 
 type PersistedHistoryEntry = PersistedQueueItem & {
@@ -25,14 +27,9 @@ export type PersistedQueue = {
   history: PersistedHistoryEntry[];
   current: PersistedQueueItem | null;
   upcoming: PersistedQueueItem[];
+  shuffleActive?: boolean;
   /** Keeps queued search results and history restorable on another client. */
   tracks?: Track[];
-};
-
-export type RestoredQueue = {
-  history: QueueHistoryEntry[];
-  current: QueueItem | null;
-  upcoming: QueueItem[];
 };
 
 function persistedItem(item: QueueItem): PersistedQueueItem {
@@ -40,6 +37,7 @@ function persistedItem(item: QueueItem): PersistedQueueItem {
     globalTrackId: item.track.globalId,
     source: item.source,
     shufflePackageId: item.shufflePackageId,
+    ...(item.shuffleOrder === undefined ? {} : { shuffleOrder: item.shuffleOrder }),
   };
 }
 
@@ -47,6 +45,7 @@ export function queueSnapshot(
   history: QueueHistoryEntry[],
   current: QueueItem | null,
   upcoming: QueueItem[],
+  shuffleActive?: boolean,
 ): PersistedQueue {
   return {
     version: 1,
@@ -57,6 +56,7 @@ export function queueSnapshot(
     })),
     current: current ? persistedItem(current) : null,
     upcoming: upcoming.map(persistedItem),
+    ...(current && shuffleActive ? { shuffleActive: true } : {}),
     tracks: [...new Map([
       ...history.map(entry => entry.track),
       ...(current ? [current.track] : []),
@@ -129,7 +129,7 @@ export function parseQueueSnapshot(value: string | null): PersistedQueue | null 
 export function resolveQueueSnapshot(
   snapshot: PersistedQueue,
   tracks: Track[],
-): RestoredQueue {
+): QueueState {
   const tracksById = new Map([...(snapshot.tracks ?? []), ...tracks].map((track) => [track.globalId, track]));
   const resolveItem = (item: PersistedQueueItem): QueueItem | null => {
     const track = tracksById.get(item.globalTrackId);
@@ -138,6 +138,7 @@ export function resolveQueueSnapshot(
           track,
           source: item.source,
           shufflePackageId: item.shufflePackageId,
+          ...(Number.isSafeInteger(item.shuffleOrder) ? { shuffleOrder: item.shuffleOrder } : {}),
         }
       : null;
   };
@@ -154,7 +155,7 @@ export function resolveQueueSnapshot(
     return item ? [item] : [];
   });
 
-  return { history, current, upcoming };
+  return { history, current, upcoming, ...(current && snapshot.shuffleActive === true ? { shuffleActive: true } : {}) };
 }
 
 export function loadQueueSnapshot() {

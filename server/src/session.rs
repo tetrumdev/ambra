@@ -81,6 +81,7 @@ struct Transport {
     /// While Spotify controls the shared session, whether to resume the saved Ambra song.
     spotify_resume: Option<bool>,
     playing: bool,
+    repeat_track: bool,
     position: f64,
     position_at: Option<Instant>,
     duration: f64,
@@ -433,7 +434,11 @@ fn archived(item: &Value) -> Value {
 }
 
 fn plain(entry: &Value) -> Value {
-    json!({ "globalTrackId": entry["globalTrackId"], "source": entry["source"], "shufflePackageId": entry["shufflePackageId"] })
+    let mut item = json!({ "globalTrackId": entry["globalTrackId"], "source": entry["source"], "shufflePackageId": entry["shufflePackageId"] });
+    if let Some(order) = entry["shuffleOrder"].as_u64() {
+        item["shuffleOrder"] = json!(order);
+    }
+    item
 }
 
 fn trim_history(queue: &mut Value) {
@@ -995,6 +1000,7 @@ struct SessionView {
     instance_id: String,
     revision: u64,
     playing: bool,
+    repeat_track: bool,
     position_seconds: f64,
     /// When `position_seconds` was true, on the clock `/api/session/clock` reads, so an app
     /// can carry it forward from then rather than from when the view reached it.
@@ -1084,6 +1090,7 @@ async fn view(core: &Core, known_queue: Option<u64>, detail: QueueDetail) -> Ses
         settings_profile,
         revision: *core.revision.borrow(),
         playing: if connected { playback.is_some_and(|p| p.playing) } else { transport.playing },
+        repeat_track: transport.repeat_track,
         position_seconds: if connected { playback.map_or(0.0, |p| f64::from(p.position_ms) / 1000.0) } else { transport.position_now() },
         server_time_ms: server_time_ms(),
         loaded_source: (!connected).then(|| transport.loaded.as_ref().map(|loaded| loaded.source.clone())).flatten(),
@@ -1327,6 +1334,7 @@ enum Command {
     Toggle,
     Seek { #[serde(rename = "positionSeconds")] position_seconds: f64 },
     Next,
+    RepeatTrack { enabled: bool },
     /// `restart` is what the listener saw when they pressed it (past the first few seconds, so
     /// the song starts over); the server's own position can run ahead of a slow start.
     Previous { #[serde(default)] restart: Option<bool> },
@@ -1349,6 +1357,7 @@ fn spotify_command(command: &Command, remote: &crate::connect::SessionPlayback) 
             Spotify::Seek { position_ms: (*position_seconds * 1000.0) as u32 },
         Command::Seek { .. } => return Err("Invalid position"),
         Command::Next => Spotify::Next,
+        Command::RepeatTrack { .. } => return Err("Spotify Connect manages its own repeat mode"),
         Command::Previous { restart: Some(true) } => Spotify::Seek { position_ms: 0 },
         Command::Previous { .. } => Spotify::Previous,
         Command::Volume { volume, output: None } => Spotify::Volume { percent: volume.clamp(0.0, 100.0).round() as u8 },
@@ -1389,11 +1398,13 @@ async fn command(InSession(core): InSession, Query(query): Query<ReadQuery>, Jso
             Err(message) => return error(StatusCode::BAD_REQUEST, message),
         }
     }
-    if !matches!(&command, Command::Volume { .. }) {
+    if !matches!(&command, Command::Volume { .. } | Command::RepeatTrack { .. }) {
         core.commands.send_modify(|revision| *revision += 1);
     }
     let mut operation = OutputOperation { core: &core, operation: Some(guard), commands: core.commands.subscribe() };
-    core.transport().failed_live_load = None;
+    if !matches!(&command, Command::RepeatTrack { .. }) {
+        core.transport().failed_live_load = None;
+    }
     if retry_live && let Some(manager) = core.soloist(false) {
         if operation.wait(manager.retry_playback()).await.is_err() {
             return Json(view(&core, query.queue, QueueDetail::of(query.patches)).await).into_response();
@@ -1434,6 +1445,11 @@ async fn command(InSession(core): InSession, Query(query): Query<ReadQuery>, Jso
         }
         Command::Seek { .. } => Err("Invalid position".into()),
         Command::Next => skip(&core, true).await,
+        Command::RepeatTrack { enabled } => {
+            core.transport().repeat_track = enabled;
+            core.changed();
+            Ok(())
+        }
         Command::Previous { restart } => {
             // Past the first few seconds it starts the song over; before that it goes back one,
             // or starts over when nothing played before it.
@@ -1730,7 +1746,9 @@ async fn step(core: &Core) -> Result<(), String> {
         return Ok(());
     }
     let queue = core.queue().await;
-    let (current, mut next) = current_and_next(&queue);
+    let (current, queue_next) = current_and_next(&queue);
+    let repeat_track = core.transport().repeat_track;
+    let mut next = if repeat_track { None } else { queue_next.clone() };
     let upcoming = queue["upcoming"].as_array().and_then(|items| items.first()).and_then(|item| track_of(&queue, item));
     let Some(output) = core.transport().output.clone() else {
         stop_soloist!();
@@ -1862,7 +1880,7 @@ async fn step(core: &Core) -> Result<(), String> {
             return Ok(());
         }
         if live {
-            let next_spotify = upcoming.filter(|track| track["provider"] == "spotify")
+            let next_spotify = upcoming.filter(|track| !repeat_track && track["provider"] == "spotify")
                 .and_then(|track| track["providerTrackId"].as_str().map(|id| (id, track)));
             let (next_report, queued_live) = {
                 let transport = core.transport();
@@ -1904,7 +1922,7 @@ async fn step(core: &Core) -> Result<(), String> {
                 // The old song finished. Load the queue's actual next entry from its start.
                 let _ = remote!(core.endpoints.call(&endpoint, "pause_native_audio", json!({})));
                 provider!(manager.stop_playback());
-                let moved = core.step_queue(QueueStep::AdvanceOrFinish).await?
+                let moved = repeat_track || core.step_queue(QueueStep::AdvanceOrFinish).await?
                     .is_some_and(|patch| !patch.current.is_null());
                 let mut transport = core.transport();
                 transport.loaded = None;
@@ -2083,12 +2101,14 @@ async fn step(core: &Core) -> Result<(), String> {
     }
     let playing_source = status["currentSource"].as_str().map(str::to_owned);
     // The output moved on to the queued song by itself, without a gap.
-    if !live && playing_source.is_some() && playing_source == next && next.as_deref() != Some(source.as_str()) {
+    // Recognize a next source that started just before repeat revoked its preload.
+    let advanced = if repeat_track { queue_next.as_ref() } else { next.as_ref() };
+    if !live && playing_source.is_some() && playing_source.as_ref() == advanced && advanced.map(String::as_str) != Some(source.as_str()) {
         core.step_queue(QueueStep::Advance).await?;
         let count = {
         let mut transport = core.transport();
         if let Some(loaded) = transport.loaded.as_mut() {
-            loaded.source = next.clone().unwrap_or_default();
+            loaded.source = playing_source.clone().unwrap_or_default();
             loaded.track_source = loaded.source.clone();
         }
         if let Some(upcoming) = upcoming {
@@ -2097,7 +2117,7 @@ async fn step(core: &Core) -> Result<(), String> {
         transport.queued_next = None;
         transport.set_position(status["currentTime"].as_f64().unwrap_or(0.0));
         let count = transport.playing && is_audible_report(&status);
-        if count { transport.counted = Some((next.clone().unwrap_or_default(), transport.generation)); }
+        if count { transport.counted = Some((playing_source.unwrap_or_default(), transport.generation)); }
         count
         };
         if count && let Some(track) = queue["upcoming"].as_array().and_then(|items| items.first()).and_then(|item| track_of(&queue, item)) {
@@ -2158,7 +2178,7 @@ async fn step(core: &Core) -> Result<(), String> {
     if ended && core.transport().playing {
         // The song finished with nothing queued behind it in the engine: move on, or stop.
         // Whether another song follows; otherwise the queue has ended.
-        let moved = core.step_queue(QueueStep::AdvanceOrFinish).await?.is_some_and(|patch| !patch.current.is_null());
+        let moved = repeat_track || core.step_queue(QueueStep::AdvanceOrFinish).await?.is_some_and(|patch| !patch.current.is_null());
         let mut transport = core.transport();
         transport.set_position(0.0);
         if !moved {
@@ -2907,6 +2927,7 @@ mod tests {
     #[test]
     fn next_and_previous_move_through_the_queue() {
         let mut q = queue();
+        q["current"]["shuffleOrder"] = json!(2);
         assert!(advance(&mut q));
         assert_eq!(q["current"]["globalTrackId"], "c");
         assert_eq!(q["history"].as_array().unwrap().len(), 2);
@@ -2915,6 +2936,7 @@ mod tests {
         assert!(!advance(&mut q), "nothing after the last song");
         assert!(rewind(&mut q));
         assert_eq!(q["current"]["globalTrackId"], "b");
+        assert_eq!(q["current"]["shuffleOrder"], 2);
         assert_eq!(q["upcoming"][0]["globalTrackId"], "c");
         assert!(q["current"].get("historyId").is_none());
     }
@@ -3389,6 +3411,30 @@ mod driver_tests {
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert!(received_after(&h, before).iter().all(|(command, _)| command != "pause_native_audio"));
         assert!(h.core.transport().playing);
+    }
+
+    #[tokio::test]
+    async fn repeat_track_replays_from_the_start_without_changing_the_queue() {
+        let h = Harness::playing_output().await;
+        let queue = h.queue().await;
+        let view = h.post("/api/session/command", json!({ "action": "repeatTrack", "enabled": true })).await;
+        assert_eq!(view["repeatTrack"], true);
+        h.wait_for_command("queue_native_audio").await;
+        assert!(commands(&h, "queue_native_audio").last().unwrap()["source"].is_null());
+
+        let before = h.received.lock().unwrap().len();
+        h.report(json!({ "currentSource": source("a"), "currentTime": 200.0, "duration": 200.0,
+            "isPlaying": false, "buffering": false, "ended": true })).await;
+        h.wait_for_command_after("load_native_audio", before).await;
+        let loads = commands(&h, "load_native_audio");
+        let replay = loads.last().unwrap();
+        assert_eq!(replay["source"], source("a"));
+        assert_eq!(replay["positionSeconds"], 0.0);
+        assert_eq!(replay["autoplay"], true);
+        assert_eq!(h.queue().await, queue);
+
+        h.post("/api/session/command", json!({ "action": "next" })).await;
+        assert_eq!(h.queue().await["current"], item("b"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
