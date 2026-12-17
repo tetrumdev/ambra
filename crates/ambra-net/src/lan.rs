@@ -130,20 +130,58 @@ fn ipv6_targets() -> Vec<SocketAddr> {
     }
     targets
 }
+// A late reply to a closed discovery port can surface as WSAECONNRESET
+// on the next receive. The socket is still usable for other peers.
+fn stale_udp_reply(error: &std::io::Error) -> bool {
+    cfg!(windows) && error.kind() == std::io::ErrorKind::ConnectionReset
+}
+
 async fn discover_socket(
     socket: UdpSocket,
-    targets: Vec<SocketAddr>,
+    initial: Option<SocketAddr>,
+    targets: impl Future<Output = Vec<SocketAddr>>,
     duration: Duration,
+    on_found: &impl Fn(&DiscoveredServer),
 ) -> Result<Vec<DiscoveredServer>> {
-    for target in targets {
+    if let Some(target) = initial {
         let _ = socket.send_to(DISCOVERY_REQUEST, target).await;
     }
     let mut found = Vec::new();
-    let deadline = tokio::time::Instant::now() + duration;
     let mut buffer = [0; 2048];
-    while let Ok(Ok((length, sender))) =
-        tokio::time::timeout_at(deadline, socket.recv_from(&mut buffer)).await
-    {
+    // Receive early broadcast replies while the OS enumerates interfaces.
+    // Give directed probes their full response window once they have been sent.
+    #[cfg(windows)]
+    let answered = std::sync::atomic::AtomicBool::new(false);
+    let scan = async {
+        let targets = targets.await;
+        for target in &targets {
+            let _ = socket.send_to(DISCOVERY_REQUEST, target).await;
+        }
+        let deadline = tokio::time::Instant::now() + duration;
+        // Windows can lose the first datagram on a fresh socket. Retry
+        // just the initial probe, within the original response window.
+        #[cfg(windows)]
+        if duration > Duration::from_millis(25) {
+            tokio::time::sleep((duration / 2).min(Duration::from_millis(100))).await;
+            if !answered.load(std::sync::atomic::Ordering::Relaxed)
+                && let Some(target) = initial.or_else(|| targets.first().copied())
+            {
+                let _ = socket.send_to(DISCOVERY_REQUEST, target).await;
+            }
+        }
+        tokio::time::sleep_until(deadline).await;
+    };
+    tokio::pin!(scan);
+    loop {
+        let (length, sender) = tokio::select! {
+            biased;
+            _ = &mut scan => break,
+            result = socket.recv_from(&mut buffer) => match result {
+                Ok(packet) => packet,
+                Err(error) if stale_udp_reply(&error) => continue,
+                Err(_) => break,
+            },
+        };
         if !is_local(sender.ip()) {
             continue;
         }
@@ -160,7 +198,11 @@ async fn discover_socket(
         if !found.iter().any(|s: &DiscoveredServer| {
             s.address == address && s.info.public_key == info.public_key
         }) {
-            found.push(DiscoveredServer { info, address });
+            let server = DiscoveredServer { info, address };
+            #[cfg(windows)]
+            answered.store(true, std::sync::atomic::Ordering::Relaxed);
+            on_found(&server);
+            found.push(server);
         }
         if found.len() >= 64 {
             break;
@@ -169,12 +211,41 @@ async fn discover_socket(
     Ok(found)
 }
 pub async fn discover(duration: Duration) -> Result<Vec<DiscoveredServer>> {
+    discover_with(duration, |_| {}).await
+}
+
+/// Notify the connection race immediately while retaining the full scan for browsing.
+pub(crate) async fn discover_with(
+    duration: Duration,
+    on_found: impl Fn(&DiscoveredServer) + Sync,
+) -> Result<Vec<DiscoveredServer>> {
     let v4 = async {
         let socket = UdpSocket::bind("0.0.0.0:0").await?;
         socket.set_broadcast(true)?;
-        discover_socket(socket, broadcast_targets(), duration).await
+        let broadcast = SocketAddr::from((Ipv4Addr::BROADCAST, DISCOVERY_PORT));
+        let targets = async {
+            let mut targets = tokio::task::spawn_blocking(broadcast_targets)
+                .await
+                .unwrap_or_default();
+            targets.retain(|target| *target != broadcast);
+            targets
+        };
+        discover_socket(socket, Some(broadcast), targets, duration, &on_found).await
     };
-    let v6 = async { discover_socket(ipv6_socket(0, false)?, ipv6_targets(), duration).await };
+    let v6 = async {
+        let socket = ipv6_socket(0, false)?;
+        let targets = tokio::task::spawn_blocking(ipv6_targets)
+            .await
+            .unwrap_or_default();
+        discover_socket(
+            socket,
+            None,
+            std::future::ready(targets),
+            duration,
+            &on_found,
+        )
+        .await
+    };
     let (v4, v6): (Result<Vec<DiscoveredServer>>, Result<Vec<DiscoveredServer>>) =
         tokio::join!(v4, v6);
     if v4.is_err() && v6.is_err() {
@@ -208,7 +279,10 @@ pub async fn serve_discovery(
             let mut buffer = [0; 64]; let mut budget = 64; let mut window = tokio::time::Instant::now();
             loop {
                 let result = tokio::select! { _ = cancel.cancelled() => break, result = socket.recv_from(&mut buffer) => result };
-                let (length, sender) = result?;
+                let (length, sender) = match result {
+                    Err(error) if stale_udp_reply(&error) => continue,
+                    packet => packet?,
+                };
                 if window.elapsed() >= Duration::from_secs(1) { window = tokio::time::Instant::now(); budget = 64; }
                 if budget == 0 || !is_local(sender.ip()) || &buffer[..length] != DISCOVERY_REQUEST { continue; }
                 budget -= 1;
@@ -460,9 +534,15 @@ mod tests {
                     .unwrap();
             }
         });
-        let found = discover_socket(client, vec![target], Duration::from_millis(100))
-            .await
-            .unwrap();
+        let found = discover_socket(
+            client,
+            None,
+            std::future::ready(vec![target]),
+            Duration::from_millis(100),
+            &|_| {},
+        )
+        .await
+        .unwrap();
         responder.await.unwrap();
         assert_eq!(found.len(), 2);
         assert_ne!(found[0].info.public_key, found[1].info.public_key);
