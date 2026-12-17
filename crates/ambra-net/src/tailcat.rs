@@ -435,7 +435,7 @@ pub(crate) async fn serve_with(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    pub(crate) struct Relay(std::process::Child);
+    pub(crate) struct Relay(std::process::Child, #[allow(dead_code)] tempfile::TempDir);
     impl Drop for Relay {
         fn drop(&mut self) {
             let _ = self.0.kill();
@@ -446,8 +446,9 @@ pub(crate) mod tests {
         use std::io::BufRead;
         let (relay, url) = tokio::task::spawn_blocking(|| {
             // Build separately so killing the fixture also kills its only process.
-            let binary = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("target/tailcat-testrelay");
+            // Windows locks a running executable. Concurrent relays need separate paths.
+            let dir = tempfile::tempdir().unwrap();
+            let binary = dir.path().join(format!("tailcat-testrelay{}", std::env::consts::EXE_SUFFIX));
             assert!(
                 std::process::Command::new("go")
                     .args(["build", "-mod=readonly", "-o"])
@@ -463,6 +464,7 @@ pub(crate) mod tests {
                     .stdout(std::process::Stdio::piped())
                     .spawn()
                     .unwrap(),
+                dir,
             );
             let mut url = String::new();
             std::io::BufReader::new(relay.0.stdout.take().unwrap())

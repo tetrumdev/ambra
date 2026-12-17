@@ -431,16 +431,23 @@ where
     F: FnOnce(TcpStream) -> Fut,
     Fut: Future<Output = Result<T>>,
 {
+    let guard = provisional_socket(&raw)?;
+    let result = tokio::time::timeout(Duration::from_secs(8), authenticate(raw)).await?;
+    if result.is_ok() {
+        guard.set_linger(None)?;
+    }
+    result
+}
+
+fn provisional_socket(raw: &TcpStream) -> Result<Socket> {
     let _ = raw.set_nodelay(true);
     // A failed handshake can leave the same source/destination tuple in TIME_WAIT.
     // Reset provisional sockets on close, and restore the normal close on winners.
-    let socket = socket2::SockRef::from(&raw).try_clone()?;
+    // Winsock tracks linger per handle. Keep this duplicate alive through
+    // authentication so that it performs the final close on failure.
+    let socket = socket2::SockRef::from(raw).try_clone()?;
     socket.set_linger(Some(Duration::ZERO))?;
-    let result = tokio::time::timeout(Duration::from_secs(8), authenticate(raw)).await?;
-    if result.is_ok() {
-        socket.set_linger(None)?;
-    }
-    result
+    Ok(socket)
 }
 
 fn parse_stun(packet: &[u8], transaction: &[u8; 12]) -> Result<SocketAddr> {
@@ -920,7 +927,14 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let client = TcpStream::connect(addr).await.unwrap();
         let (mut peer, _) = listener.accept().await.unwrap();
+        let guard = provisional_socket(&client).unwrap();
+        assert_eq!(guard.linger().unwrap(), Some(Duration::ZERO));
+        guard.set_linger(None).unwrap();
+        drop(guard);
         let failed = authenticate_candidate(client, |raw| async move {
+            #[cfg(windows)]
+            assert_eq!(socket2::SockRef::from(&raw).linger().unwrap(), None);
+            #[cfg(not(windows))]
             assert_eq!(
                 socket2::SockRef::from(&raw).linger().unwrap(),
                 Some(Duration::ZERO)
