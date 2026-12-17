@@ -115,39 +115,61 @@ pub struct PlaylistMove {
 /// Plans the moves that put tracks in `order`, moving as few items as it can.
 /// Returns `None` when `order` repeats a track or names one the playlist lacks.
 pub fn reorder_moves(entries: &[PlaylistEntry], order: &[String]) -> Option<Vec<PlaylistMove>> {
-    let mut rank_of = std::collections::HashMap::new();
+    let mut rank_of = std::collections::HashMap::with_capacity(order.len());
     for (index, track) in order.iter().enumerate() {
         if rank_of.insert(track.as_str(), index).is_some() {
             return None;
         }
     }
-    if order
-        .iter()
-        .any(|track| !entries.iter().any(|entry| &entry.track_id == track))
-    {
-        return None;
-    }
-    // Repeats of a track stay together, in their current order.
-    let mut ranked: Vec<&PlaylistEntry> = entries
-        .iter()
-        .filter(|entry| rank_of.contains_key(entry.track_id.as_str()))
-        .collect();
-    ranked.sort_by_key(|entry| (rank_of[entry.track_id.as_str()], entry.position));
     let length = entries
         .iter()
-        .map(|entry| entry.position + 1)
+        .map(|entry| entry.position)
         .max()
-        .unwrap_or(0);
-    let mut slots: Vec<(Option<&str>, Option<usize>)> = vec![(None, None); length];
+        .map_or(Some(0), |position| position.checked_add(1))?;
+    // Service positions can include gaps. Keep the slot table compact and
+    // reserve a rank outside the range of both track and occurrence indices.
+    const UNRANKED: usize = usize::MAX;
+    let mut slots = Vec::new();
+    slots.try_reserve_exact(length).ok()?;
+    slots.resize(length, (None::<&str>, UNRANKED));
+    let mut counts = vec![0; order.len()];
     for entry in entries {
-        slots[entry.position].0 = Some(&entry.id);
+        let slot = &mut slots[entry.position];
+        if slot.0.replace(&entry.id).is_some() {
+            return None;
+        }
+        if let Some(&rank) = rank_of.get(entry.track_id.as_str()) {
+            counts[rank] += 1;
+            slot.1 = rank;
+        }
     }
-    for (rank, entry) in ranked.iter().enumerate() {
-        slots[entry.position].1 = Some(rank);
+    // Assign each track a contiguous range of ranks, then number its repeats
+    // in playlist order, even when the service returns entries out of order.
+    let mut total = 0;
+    for count in &mut counts {
+        if *count == 0 {
+            return None;
+        }
+        let start = total;
+        total += *count;
+        *count = start;
+    }
+    let mut positions = vec![0; total];
+    let mut ranks = Vec::with_capacity(total);
+    for (position, (_, rank)) in slots.iter_mut().enumerate() {
+        if *rank != UNRANKED {
+            let next = &mut counts[*rank];
+            *rank = *next;
+            *next += 1;
+            positions[*rank] = position;
+            ranks.push(*rank);
+        }
+    }
+    if ranks.is_sorted() {
+        return Some(Vec::new());
     }
 
     // Items on the longest already-ordered run stay put; every other item moves once.
-    let ranks: Vec<usize> = slots.iter().filter_map(|slot| slot.1).collect();
     let mut tails: Vec<usize> = Vec::new();
     let mut previous = vec![usize::MAX; ranks.len()];
     for (index, &rank) in ranks.iter().enumerate() {
@@ -173,16 +195,13 @@ pub fn reorder_moves(entries: &[PlaylistEntry], order: &[String]) -> Option<Vec<
         if placed[rank] {
             continue;
         }
-        let at = |wanted: usize, slots: &[(Option<&str>, Option<usize>)]| {
-            slots.iter().position(|slot| slot.1 == Some(wanted))
-        };
-        let from = at(rank, &slots)?;
+        let from = positions[rank];
         let before = if rank > 0 {
-            at(rank - 1, &slots)? + 1
+            positions[rank - 1] + 1
         } else {
             slots
                 .iter()
-                .position(|slot| slot.1.is_some_and(|rank| placed[rank]))?
+                .position(|slot| slot.1 != UNRANKED && placed[slot.1])?
         };
         // Moving down is the items in between moving up past it.
         let (start, count, to) = if before < from {
@@ -202,7 +221,13 @@ pub fn reorder_moves(entries: &[PlaylistEntry], order: &[String]) -> Option<Vec<
                 .filter_map(|slot| slot.0.map(str::to_owned))
                 .collect(),
         });
-        slots[to..start + count].rotate_right(count);
+        let changed = &mut slots[to..start + count];
+        changed.rotate_right(count);
+        for (offset, &(_, rank)) in changed.iter().enumerate() {
+            if rank != UNRANKED {
+                positions[rank] = to + offset;
+            }
+        }
         placed[rank] = true;
     }
     Some(moves)
