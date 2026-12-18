@@ -1,13 +1,23 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { noteWindowShown } from "../components/StartupSplash";
+
+/** A library still scanning on its first launch must not keep the window from appearing. */
+const REVEAL_LIMIT_MS = 1500;
 
 /** Reveal the native window after restored UI and fonts are committed. */
 export function useStartupWindow(ready: boolean) {
   const shown = useRef(false);
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), REVEAL_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const due = ready || late;
 
   useEffect(() => {
-    if (!ready || shown.current || !isTauri()) return;
+    if (!due || shown.current || !isTauri()) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -20,8 +30,13 @@ export function useStartupWindow(ready: boolean) {
         shown.current = true;
         const appWindow = getCurrentWindow();
         // A development reload or remount must not activate an existing window.
-        if (await appWindow.isVisible().catch(() => false) || cancelled) return;
+        if (await appWindow.isVisible().catch(() => false)) {
+          noteWindowShown();
+          return;
+        }
+        if (cancelled) return;
         void appWindow.show().then(() => {
+          noteWindowShown();
           if (!cancelled) {
             void appWindow.setFocus().catch((error) => {
               console.error("Could not focus the main window:", error);
@@ -38,5 +53,5 @@ export function useStartupWindow(ready: boolean) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [ready]);
+  }, [due]);
 }

@@ -94,13 +94,14 @@
     transform: scaleX(-1);
 }
 
-/* With a native title bar, the arrows sit above the sidebar's first item. */
-.appViewport:has(> .pageHistoryControls:not([data-in-titlebar])) :is(#libraryContainer, .settingsSidebar) {
+/* With a native title bar, the arrows sit above the sidebar's first item. A sibling combinator, not
+   .appViewport:has(> …): that :has() made every DOM change anywhere in the app restyle every span and img. */
+.appViewport > .pageHistoryControls:not([data-in-titlebar]) ~ * :is(#libraryContainer, .settingsSidebar) {
     padding-top: 48px;
 }
 
 @media screen and (width <= 799px) {
-    .appViewport:has(> .pageHistoryControls:not([data-in-titlebar])) > .appScreen {
+    .appViewport > .pageHistoryControls:not([data-in-titlebar]) ~ .appScreen {
         inset-block-start: 40px;
     }
 }

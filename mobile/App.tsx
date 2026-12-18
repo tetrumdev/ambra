@@ -9,6 +9,7 @@ import { deviceOnline, subscribeDevicePath } from "./modules/ambra-network/src";
 import { Pairing } from "./src/Pairing";
 import { useSustained } from "../desktop/src/hooks/useSustained";
 import { Player } from "./src/Player";
+import { TextInputWarmup } from "./src/SearchScreen";
 import { colors } from "./src/theme";
 import { usePhoneOutput } from "./src/usePhoneOutput";
 import { followPhoneDownloads, refreshServerDownloads, startPhoneDownloads, useDownloads } from "./src/downloads";
@@ -143,6 +144,7 @@ export default function App() {
               void restore().then(value => { setSaved(value); setNetworkError(null); setChangingServer(false); }).catch(error => setNetworkError(String(error)));
             } : undefined}
             onPaired={() => { setNetworkError(null); setChangingServer(false); setSaved(current => ({ address: current?.address ?? null, paired: true })); }} />}
+        {paired && <TextInputWarmup />}
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

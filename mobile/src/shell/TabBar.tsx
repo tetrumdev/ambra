@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import { BlurView } from "expo-blur";
 import { Platform, StyleSheet, View } from "react-native";
 import { GestureDetector, usePanGesture, useTapGesture, useExclusiveGestures } from "react-native-gesture-handler";
@@ -36,7 +36,8 @@ const ICON_SIZE = 20;
  * Drag along the bar to scrub through tabs (a tick at each); tap one to jump; tap the chosen
  * one again to go back to its first page.
  */
-export function TabBar({ labels, index, page, heading, reserve, onSelect, onReselect }: {
+// Memoized: its gestures' worklets are set up again whenever it renders, and the player above it re-renders with every session update.
+export const TabBar = memo(function TabBar({ labels, index, page, heading, reserve, onSelect, onReselect }: {
   labels: Tab[];
   index: number;
   page: SharedValue<number>;
@@ -196,7 +197,7 @@ export function TabBar({ labels, index, page, heading, reserve, onSelect, onRese
     </GestureDetector>
     </View>
   );
-}
+});
 
 function Label({ label, at, page, selected }: { label: Tab; at: number; page: SharedValue<number>; selected: boolean }) {
   // A tint can't be animated, so the chosen colour fades in over the muted one.

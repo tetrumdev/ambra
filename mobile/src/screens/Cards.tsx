@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Animated, FlatList, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { GestureDetector, ScrollView, usePanGesture } from "react-native-gesture-handler";
 import Reanimated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
@@ -51,7 +51,8 @@ export function CardArt({ image, images, size, round = false, label, icon, fill 
   </View>;
 }
 
-function CardView({ card, width, moving }: { card: Card; width: number; moving?: () => boolean }) {
+// Memoized: a grid re-renders every drawn cell as each batch of rows arrives.
+const CardView = memo(function CardView({ card, width, moving }: { card: Card; width: number; moving?: () => boolean }) {
   // Always as tall as a two-line title and its subtitle, so a row's (or grid's) cards stay aligned however their titles wrap.
   const caption = <View style={styles.caption}>
     <Text numberOfLines={2} style={[styles.title, card.round && styles.centered]}>{card.title}</Text>
@@ -103,7 +104,7 @@ function CardView({ card, width, moving }: { card: Card; width: number; moving?:
     </Reanimated.View>
     </GestureDetector>
   );
-}
+});
 
 const CARD = 144;
 /** How far a held card's glow starts past its sticker; the row leaves room for both above and below, so neither is cut off. */
@@ -142,6 +143,7 @@ export function CardGrid({ cards, header, bottomInset, scroll }: { cards: Card[]
   const list = useRef<FlatList<Card>>(null);
   const bar = useScrollFrame();
   const insets = useSafeAreaInsets();
+  const renderItem = useCallback(({ item }: { item: Card }) => <CardView card={item} width={size} />, [size]);
   return <View style={styles.grid}>
     <FrontPageScroll
       as={Animated.FlatList<Card>}
@@ -162,7 +164,7 @@ export function CardGrid({ cards, header, bottomInset, scroll }: { cards: Card[]
       ListHeaderComponent={header}
       // The page header brings its own side inset.
       ListHeaderComponentStyle={styles.gridHeader}
-      renderItem={({ item }) => <CardView card={item} width={size} />}
+      renderItem={renderItem}
     />
     <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
   </View>;

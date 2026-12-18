@@ -158,7 +158,9 @@ body,
 :root[data-reduce-motion] .statusNoticePanel {
     animation: none;
 }
-:root:has([data-window-drag-region]) {
+/* Not the splash's own strip: it would hold the title bar open until the splash unmounts,
+   then the whole app would jump up by its height. */
+:root:has([data-window-drag-region]:not(.startupSplash)) {
     --library-titlebar-height: 32px;
 }
 

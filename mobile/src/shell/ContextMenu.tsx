@@ -1,4 +1,4 @@
-import { cloneElement, createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactElement, type ReactNode } from "react";
+import { memo, cloneElement, createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactElement, type ReactNode } from "react";
 import { BlurView } from "expo-blur";
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { Easing, FadeInDown, makeMutable, type SharedValue, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming } from "react-native-reanimated";
@@ -149,11 +149,11 @@ export const menuOpen = () => current !== null;
 export function subscribeMenu(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 
 /** `under`: how tall the slim player stands at the screen's bottom; a lifted item stays behind it, as it was. */
-export function ContextMenuHost({ under = 0 }: { under?: number }) {
+export const ContextMenuHost = memo(function ContextMenuHost({ under = 0 }: { under?: number }) {
   const request = useSyncExternalStore(subscribeMenu, () => current);
   if (!request) return null;
   return <MenuSheet key={request.id} request={request} under={under} onClosed={() => { if (current?.id === request.id) publish(null); }} />;
-}
+});
 
 /**
  * A song's or collection's options, as a sheet from the bottom like the output picker: what it

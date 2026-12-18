@@ -265,6 +265,11 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
   const opens = () => { openRow = { token, close }; setOpen(true); };
   const arming = (on: boolean) => { if (on) haptic.firm(); else haptic.tick(); };
 
+  /** Past rest on the side away from the one this swipe began open on. */
+  const crossed = (at: number) => {
+    "worklet";
+    return Math.abs(base.get()) > 1 && Math.sign(at) === -Math.sign(base.get());
+  };
   const pan = usePanGesture({
     enabled: enabled && !!swipes && !folding,
     // Taken before the sheet's or the list's vertical drag (10) for any swipe nearer level than steep.
@@ -288,7 +293,8 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
       "worklet";
       if (!allowed.get()) return;
       const raw = base.get() + event.translationX;
-      const count = Math.max(0, raw > 0 ? counts.get().start : counts.get().end);
+      // Swiped shut past rest, a row that was open only gives a little: the other side opens on a swipe of its own.
+      const count = crossed(raw) ? 0 : Math.max(0, raw > 0 ? counts.get().start : counts.get().end);
       const width = rowWidth.get();
       // The row follows the finger across most of the screen, then gives less and less.
       const free = width * 0.85;
@@ -331,7 +337,7 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
         scheduleOnRN(fire, side);
         return;
       }
-      const count = Math.max(0, now > 0 ? counts.get().start : counts.get().end);
+      const count = crossed(now) ? 0 : Math.max(0, now > 0 ? counts.get().start : counts.get().end);
       const reach = count ? opened(count, gutterOf(edges.get(), Math.sign(now))) : 0;
       // Opens when pulled past half its buttons, or flicked open; a flick back closes it.
       const flung = Math.sign(event.velocityX) === Math.sign(now) && Math.abs(event.velocityX) > 400;

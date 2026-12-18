@@ -1,4 +1,4 @@
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type ReactElement } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactElement } from "react";
 import { AccessibilityInfo, ActivityIndicator, AppState, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent, type TextStyle, type ViewProps } from "react-native";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
@@ -7,6 +7,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { needsLyricsRetry, type TrackLyrics } from "../../desktop/src/utils/lyricsWire";
 import { lyricActive } from "../../desktop/src/utils/lyricsTiming";
 import { sessionViewAge, subscribePosition, type SessionView, type Track } from "./client";
+import { whenQuiet } from "./shell/scrolling";
 import { refreshLyricPlayback } from "./lyricsPlayback";
 import { focusBlock, lyricBlocks, lyricSeekSeconds, lyricWordRuns, hyphenPoint, type LyricBlock, type LyricWord, type LyricRow } from "./lyricsModel";
 import { useLyrics } from "./useLyrics";
@@ -63,7 +64,14 @@ const songExit = (values: ExitAnimationsValues) => {
   };
 };
 
-function useLyricClock(view: SessionView | null, duration: number, offset: number, active: boolean) {
+/**
+ * How often hidden lyrics catch up with the song, once nothing has been touched for HIDDEN_QUIET_MS:
+ * a catch-up redraws the lines it passes, a stutter if a touch lands then, so it waits for real idle.
+ */
+const HIDDEN_FOLLOW_MS = 10_000;
+const HIDDEN_QUIET_MS = 8000;
+/** `onFollow`: told the position each time hidden lyrics catch up, so the sung line moves at once rather than a thread hop later. */
+function useLyricClock(view: SessionView | null, duration: number, offset: number, active: boolean, onFollow: (at: number) => void) {
   const [foreground, setForeground] = useState(AppState.currentState === "active");
   const [reduced, setReduced] = useState(false);
   const [initial] = useState(() => ({ time: lyricPositionMs(view, sessionViewAge(), duration, offset), wall: Date.now(), end: (duration || 86_400) * 1000 + offset, playing: !!view?.playing && !view.buffering }));
@@ -125,15 +133,30 @@ function useLyricClock(view: SessionView | null, duration: number, offset: numbe
   // Runs only while playing: paused, nothing moves, so the display isn't kept redrawing.
   const playing = !!view?.playing && !view.buffering;
   useEffect(() => { clock.setActive(active && foreground && playing); return () => clock.setActive(false); }, [clock, active, foreground, playing]);
+  // Read through a ref, so a session update doesn't hand every lyric row a new seek handler.
+  const latest = useRef({ position, revision: view?.revision ?? 0 });
+  useLayoutEffect(() => { latest.current = { position, revision: view?.revision ?? 0 }; });
+  const followed = useRef(onFollow);
+  useLayoutEffect(() => { followed.current = onFollow; });
+  // Hidden, the clock still follows the song now and then, at quiet moments, so opening the lyrics
+  // finds them near the sung line rather than moving every line there at once. Seldom: each catch-up
+  // redraws the lines it passes, work nobody sees.
+  useEffect(() => {
+    if (active || !foreground) return;
+    let cancel = () => {};
+    const follow = () => { cancel = whenQuiet(() => { const at = latest.current.position(); time.set(at); followed.current(at); follow(); }, HIDDEN_FOLLOW_MS, HIDDEN_QUIET_MS); };
+    follow();
+    return () => cancel();
+  }, [active, foreground, time]);
   const preview = useCallback((seconds: number) => {
-    held.current = { seconds, at: Date.now(), revision: view?.revision ?? 0 };
-    const at = position();
+    held.current = { seconds, at: Date.now(), revision: latest.current.revision };
+    const at = latest.current.position();
     time.set(at);
     // The running clock starts from the tapped line too; otherwise its next frame takes the
     // lyrics back to the old line before the seek arrives, and the list turns round mid-glide.
     sample.set({ ...sample.get(), time: at, wall: Date.now() });
     setPreviewRevision(value => value + 1);
-  }, [position, time, sample, view?.revision]);
+  }, [time, sample]);
   const resync = useCallback(async () => {
     resyncAbort.current?.abort();
     const abort = new AbortController();
@@ -163,7 +186,20 @@ const LetterGlow = memo(function LetterGlow({ text, index, letters, font, stage 
   return <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{ position: "absolute", top: -room, left: -room, right: -room, bottom: -room }, glow]}><Text accessible={false} maxFontSizeMultiplier={1.4} style={[font, styles.letter, { padding: room, textShadowColor: "white", textShadowRadius: radius, textShadowOffset: { width: 0, height: 0 } }]}>{text}</Text></Animated.View>;
 });
 
-const Letter = memo(function Letter({ text, index, letters, font, emphasis, stage, onLayout }: { text: string; index: number; letters: SharedValue<NativeLetter[]>; font: TextStyle; emphasis: boolean; stage: SharedValue<RowStage>; onLayout?: (event: LayoutChangeEvent) => void }) {
+type LetterProps = { text: string; index: number; letters: SharedValue<NativeLetter[]>; font: TextStyle; emphasis: boolean; stage: SharedValue<RowStage>; onLayout?: (event: LayoutChangeEvent) => void };
+
+/**
+ * A row far from the sung line never moves (its stage can't animate there), so its letters are
+ * drawn plain, as the moving ones look at rest: an animated style per letter made building a
+ * song's lyrics stall both threads.
+ */
+const Letter = memo(function Letter({ still, past, ...props }: LetterProps & { still: boolean; past: boolean }) {
+  return still
+    ? <View accessible={false} onLayout={props.onLayout} style={[styles.glyph, !past && styles.unsung]}><Text accessible={false} maxFontSizeMultiplier={1.4} style={[props.font, styles.letter]}>{props.text}</Text></View>
+    : <MovingLetter {...props} />;
+});
+
+function MovingLetter({ text, index, letters, font, emphasis, stage, onLayout }: LetterProps) {
   const size = Number(font.fontSize);
   const style = useAnimatedStyle(() => {
     const pose = letters.get()[index];
@@ -178,11 +214,14 @@ const Letter = memo(function Letter({ text, index, letters, font, emphasis, stag
     <Text accessible={false} maxFontSizeMultiplier={1.4} style={[font, styles.letter]}>{text}</Text>
     {emphasis && <LetterGlow {...{ text, index, letters, font, stage }} />}
   </Animated.View>;
-});
+}
 
 /** A word wider than the line breaks with a hyphen at a guessed syllable and carries on below. */
-function Word({ letters, start, trailing, font, shared, stage, reduced, onLayout }: {
-  letters: LyricWord["letters"]; start: number; trailing: string; font: TextStyle; shared: SharedValue<NativeLetter[]>; stage: SharedValue<RowStage>; reduced: boolean; onLayout?: (event: LayoutChangeEvent) => void;
+function Word({ letters, start, trailing, font, shared, stage, reduced, still, past, onLayout }: {
+  letters: LyricWord["letters"]; start: number; trailing: string; font: TextStyle; shared: SharedValue<NativeLetter[]>; stage: SharedValue<RowStage>; reduced: boolean;
+  /** Its row is too far from the sung line to move (see Letter), and whether it has been sung. */
+  still: boolean; past: boolean;
+  onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const lineHeight = Number(font.lineHeight);
   const [wrapped, setWrapped] = useState(false);
@@ -195,19 +234,21 @@ function Word({ letters, start, trailing, font, shared, stage, reduced, onLayout
     const fit = tops.current.findIndex(top => top > tops.current[0] + lineHeight / 2);
     if (fit > 1) setSplit(hyphenPoint(letters, fit - 1));
   };
-  const letter = (item: LyricWord["letters"][number], index: number) => <Letter key={index} text={item.text} index={start + index} letters={shared} font={font} stage={stage} emphasis={item.motion.emphasis && !reduced} onLayout={wrapped && split === null ? measure(index) : undefined} />;
+  const letter = (item: LyricWord["letters"][number], index: number) => <Letter key={index} text={item.text} index={start + index} letters={shared} font={font} stage={stage} still={still} past={past} emphasis={item.motion.emphasis && !reduced} onLayout={wrapped && split === null ? measure(index) : undefined} />;
   if (split !== null) return <>
-    <View style={styles.word} onLayout={onLayout}>{letters.slice(0, split).map(letter)}<Letter text="-" index={start + split - 1} letters={shared} font={font} stage={stage} emphasis={false} /></View>
+    <View style={styles.word} onLayout={onLayout}>{letters.slice(0, split).map(letter)}<Letter text="-" index={start + split - 1} letters={shared} font={font} stage={stage} still={still} past={past} emphasis={false} /></View>
     <View style={styles.lineBreak} />
-    <Word letters={letters.slice(split)} start={start + split} {...{ trailing, font, shared, stage, reduced }} />
+    <Word letters={letters.slice(split)} start={start + split} {...{ trailing, font, shared, stage, reduced, still, past }} />
   </>;
   return <View style={styles.word} onLayout={event => { onLayout?.(event); if (!wrapped && event.nativeEvent.layout.height > lineHeight * 1.5) setWrapped(true); }}>
     {letters.map(letter)}{!!trailing && <Text accessible={false} maxFontSizeMultiplier={1.4} style={font}>{trailing}</Text>}
   </View>;
 }
 
-const Row = memo(function Row({ row, time, fontSize, animate, past, plain, reduced, offset, disabled, onSeek, wrapBlock }: {
+const Row = memo(function Row({ row, time, fontSize, animate, near, past, plain, reduced, offset, disabled, onSeek, wrapBlock }: {
   row: LyricRow; time: SharedValue<number>; fontSize: number; animate: boolean; past: boolean; plain: boolean; reduced: boolean; offset: number; disabled: boolean; onSeek: (seconds: number) => void;
+  /** Close enough to the sung line to animate once running: its letters are built to move. */
+  near: boolean;
   /** The block whose scroll follows this lead line's wrapped rows. */
   wrapBlock?: number;
 }) {
@@ -262,7 +303,7 @@ const Row = memo(function Row({ row, time, fontSize, animate, past, plain, reduc
     {!!row.singer && <Text style={styles.singer}>{row.singer}</Text>}
     {row.words.length && !plain ? <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.words, row.alternate && styles.alternate]}>
       {runs.map((word, index) => word.break ? <View key={index} style={styles.lineBreak} />
-        : <Word key={`${index}-${fontSize}`} letters={word.letters} start={starts[index]} trailing={word.trailing} shared={letters} {...{ font, stage, reduced }} onLayout={wrapBlock === undefined ? undefined : event => recordWord(wrapBlock, index, event.nativeEvent.layout.y, word.letters[0]?.motion.segment.startMs ?? null, font.lineHeight ?? fontSize * 1.27)} />)}
+        : <Word key={`${index}-${fontSize}`} letters={word.letters} start={starts[index]} trailing={word.trailing} shared={letters} {...{ font, stage, reduced, past }} still={!near} onLayout={wrapBlock === undefined ? undefined : event => recordWord(wrapBlock, index, event.nativeEvent.layout.y, word.letters[0]?.motion.segment.startMs ?? null, font.lineHeight ?? fontSize * 1.27)} />)}
     </View> : <Animated.View style={colorStyle}><Text accessible={false} maxFontSizeMultiplier={1.4} style={[font, styles.letter]}>{row.line.text || "\u00a0"}</Text></Animated.View>}
   </>;
   const style = row.kind === "lead" ? undefined : { marginTop: row.kind === "background" ? 10 : 9 };
@@ -318,7 +359,7 @@ const Group = memo(function Group({ block, index, distance, side, following, tim
   // A break's dots keep animating until they've faded out.
   if (block.kind === "pause") return <Animated.View accessible={side === 0} accessibilityLabel="Instrumental break" style={[styles.pause, style, rippleStyle]}><View style={styles.dots}>{[0, 1, 2].map(dotIndex => <PauseDot key={dotIndex} index={dotIndex} {...{ block, time, reduced }} running={running && distance <= 1} />)}</View></Animated.View>;
   const blur = blurred && following && side !== 0 ? BLUR_STEPS[distance] : 0;
-  const rows = block.rows.map((row, rowIndex) => <Row key={row.id} {...{ row, time, fontSize, plain, reduced, offset, disabled, onSeek }} animate={running && distance <= 2} past={side < 0} wrapBlock={rowIndex === 0 && row.kind === "lead" ? index : undefined} />);
+  const rows = block.rows.map((row, rowIndex) => <Row key={row.id} {...{ row, time, fontSize, plain, reduced, offset, disabled, onSeek }} animate={running && distance <= 2} near={distance <= 2} past={side < 0} wrapBlock={rowIndex === 0 && row.kind === "lead" ? index : undefined} />);
   // iOS blurs through its own view, kept even at no blur so a line change never rebuilds the group.
   return <Animated.View style={[styles.group, style, rippleStyle, !BlurView && blur ? { filter: [{ blur }] } : null]}>{BlurView ? <BlurView radius={blur}>{rows}</BlurView> : rows}</Animated.View>;
 });
@@ -326,10 +367,10 @@ const Group = memo(function Group({ block, index, distance, side, following, tim
 function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, retry, sync }: { lyrics: TrackLyrics; view: SessionView | null; duration: number; active: boolean; height: number; disabled: boolean; onSeek: (seconds: number) => void; retry: () => void; sync: ReturnType<typeof useLyricSync> }) {
   const { width } = useWindowDimensions();
   const fontSize = lyricFontSize(width);
-  const { time, reduced, running, preview, resync } = useLyricClock(view, duration, lyrics.offsetMs, active);
   const blocks = useMemo(() => lyricBlocks(lyrics), [lyrics]);
   const plain = lyrics.sync === "none" || sync.value.unsynced;
   const [focus, setFocus] = useState(() => plain ? -1 : focusBlock(lyrics, blocks, lyricPositionMs(view, sessionViewAge(), duration, lyrics.offsetMs)));
+  const { time, reduced, running, preview, resync } = useLyricClock(view, duration, lyrics.offsetMs, active, at => { if (!plain) setFocus(focusBlock(lyrics, blocks, at)); });
   // Only line changes cross to React; the display-rate clock and letter physics stay on the UI thread.
   useAnimatedReaction(() => plain ? -1 : focusBlock(lyrics, blocks, time.get()), (next, previous) => {
     if (next !== previous) scheduleOnRN(setFocus, next);
@@ -353,7 +394,8 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
     seek.current(seconds);
   }, [preview, plain, lyrics, blocks, glide]);
   const blurred = useLyricBlur() && !plain && !reduced;
-  const renderItem = useCallback(({ item, index }: { item: LyricBlock; index: number }) => <Group block={item} {...{ index, following, time, fontSize, plain, reduced, running, disabled, scrollMotion, followingUI, blurred }} distance={Math.min(4, Math.abs(index - focus))} side={index < focus ? -1 : index === focus ? 0 : 1} offset={lyrics.offsetMs} onSeek={lineSeek} />, [focus, following, time, fontSize, plain, reduced, running, disabled, lyrics.offsetMs, lineSeek, scrollMotion, followingUI, blurred]);
+  // Only the lines near the sung one animate, so only they hear the clock start or stop.
+  const renderItem = useCallback(({ item, index }: { item: LyricBlock; index: number }) => { const distance = Math.min(4, Math.abs(index - focus)); return <Group block={item} {...{ index, following, time, fontSize, plain, reduced, disabled, scrollMotion, followingUI, blurred, distance }} running={running && distance <= 2} side={index < focus ? -1 : index === focus ? 0 : 1} offset={lyrics.offsetMs} onSeek={lineSeek} />; }, [focus, following, time, fontSize, plain, reduced, running, disabled, lyrics.offsetMs, lineSeek, scrollMotion, followingUI, blurred]);
   const contentStyle = useMemo(() => ({ paddingHorizontal: 26, paddingTop: plain ? 24 : height * 0.43, paddingBottom: plain ? 90 : height * 0.57 }), [plain, height]);
   // Opened mid-song, rows settle into place for a moment; they fade in once the list sits at the sung line.
   const revealed = useSharedValue(startAt === undefined ? 1 : 0);
@@ -367,7 +409,7 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
   return <View style={styles.fill}>
     <Animated.View style={[styles.fill, revealStyle]}>
     <FadeMask style={styles.fill} maskElement={<LinearGradient colors={["transparent", "black", "black", "transparent"]} locations={[0, 0.14, 0.82, 1]} style={StyleSheet.absoluteFill} />}>
-      <LyricMeasurements record={record} recordWord={recordWord}><LyricList ref={listRef} scrollsToTop={false} data={blocks} keyExtractor={block => block.id} renderItem={renderItem} CellRendererComponent={LyricCell} style={styles.fill} contentContainerStyle={contentStyle} showsVerticalScrollIndicator={false} initialNumToRender={startAt === undefined ? 6 : startAt + 6} maxToRenderPerBatch={5} windowSize={5} removeClippedSubviews={false} scrollEventThrottle={16} onContentSizeChange={contentSize}
+      <LyricMeasurements record={record} recordWord={recordWord}><LyricList ref={listRef} scrollsToTop={false} data={blocks} keyExtractor={block => block.id} renderItem={renderItem} strictMode CellRendererComponent={LyricCell} style={styles.fill} contentContainerStyle={contentStyle} showsVerticalScrollIndicator={false} initialNumToRender={startAt === undefined ? 6 : startAt + 6} maxToRenderPerBatch={5} windowSize={5} removeClippedSubviews={false} scrollEventThrottle={16} onContentSizeChange={contentSize}
         onScrollBeginDrag={() => { if (!plain) setFollowing(false); }}
         onScrollToIndexFailed={failed}
         ListHeaderComponent={plain ? <View style={styles.plainNote}><Text style={styles.credit}>Lyrics aren’t time-synced.</Text>{needsLyricsRetry(lyrics) && <Touchable onPress={retry} scale={0.97}><Text style={styles.retryText}>Check for synced lyrics</Text></Touchable>}</View> : undefined}
@@ -415,6 +457,8 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   group: { marginBottom: 32 },
   glyph: { transformOrigin: "50% 80%" },
+  // A still letter as a moving one shows at rest (MovingLetter), unsung.
+  unsung: { opacity: 0.45 },
   letter: { color: colors.text },
   words: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline" },
   alternate: { justifyContent: "flex-end" },
