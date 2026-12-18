@@ -222,14 +222,15 @@ const POPUP_CONTROLS = "dialog *, [role='dialog'] *, [role='menu'] *, [role='lis
 /** The pointer takes over: clicking an item moves the cursor there, without showing it. */
 export function installPointerCursor() {
   let pressed: EventTarget | null = null;
+  let holding = false;
   let wandered = false;
   let pointerInput = false;
   const html = document.documentElement;
   const onPointerDown = (event: PointerEvent) => {
     pressed = event.target;
+    holding = event.pointerType === "mouse";
     wandered = false;
     pointerInput = true;
-    if (event.pointerType === "mouse") html.toggleAttribute("data-pointer-held", true);
     showKeyboardCursor(false);
     const item = event.target instanceof Element ? event.target.closest<HTMLElement>(NAV_ITEMS) : null;
     if (!item) return;
@@ -237,6 +238,11 @@ export function installPointerCursor() {
     const root = item.closest("main") ?? document.body;
     cursorKey = itemKey(item, navItems(root).indexOf(item));
     item.setAttribute("data-nav-cursor", "");
+  };
+  // Held hover only differs from plain hover once the pointer is over something other than the
+  // pressed control, so the root attribute (which restyles the whole document) waits until then.
+  const onPointerOver = (event: PointerEvent) => {
+    if (holding && event.buttons && event.target !== pressed) html.toggleAttribute("data-pointer-held", true);
   };
   const onPointerMove = (event: PointerEvent) => {
     if (event.movementX || event.movementY) showKeyboardCursor(false);
@@ -247,6 +253,7 @@ export function installPointerCursor() {
   // hover stays limited to the pressed control (keyboardHover.ts) until then, so none of it shows.
   const onPointerUp = (event: PointerEvent) => {
     if (event.pointerType !== "mouse") return;
+    holding = false;
     if (event.target === pressed && !wandered) {
       html.removeAttribute("data-pointer-held");
       return;
@@ -259,7 +266,10 @@ export function installPointerCursor() {
       });
     });
   };
-  const onPointerCancel = () => html.removeAttribute("data-pointer-held");
+  const onPointerCancel = () => {
+    holding = false;
+    html.removeAttribute("data-pointer-held");
+  };
   // A control the pointer pressed, or one a closing popup hands focus back to, doesn't keep it:
   // Space would light it up and Enter would press it again.
   const onFocusIn = (event: FocusEvent) => {
@@ -268,6 +278,7 @@ export function installPointerCursor() {
       && target instanceof HTMLElement && target.matches(PRESSABLE) && !target.matches(NAV_ITEMS) && !target.closest(POPUP_CONTROLS)) target.blur();
   };
   const onWindowBlur = () => {
+    holding = false;
     html.removeAttribute("data-pointer-held");
     showKeyboardCursor(true);
   };
@@ -279,6 +290,7 @@ export function installPointerCursor() {
   };
   window.addEventListener("pointerdown", onPointerDown, true);
   window.addEventListener("pointermove", onPointerMove, true);
+  window.addEventListener("pointerover", onPointerOver, true);
   window.addEventListener("pointerup", onPointerUp, true);
   window.addEventListener("pointercancel", onPointerCancel, true);
   window.addEventListener("blur", onWindowBlur);
@@ -292,6 +304,7 @@ export function installPointerCursor() {
     window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("pointerdown", onPointerDown, true);
     window.removeEventListener("pointermove", onPointerMove, true);
+    window.removeEventListener("pointerover", onPointerOver, true);
     window.removeEventListener("keydown", onKeyDown, true);
   };
 }

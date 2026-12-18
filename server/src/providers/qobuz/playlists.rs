@@ -182,18 +182,21 @@ impl QobuzProvider {
         &self,
         id: &str,
         moves: &[PlaylistMove],
-        _revision: &str,
+        entries: &[PlaylistEntry],
     ) -> ProviderResult<()> {
+        // Qobuz assigns contiguous positions as it reads the playlist. Resolve
+        // IDs one request at a time so long moves never retain copies of them.
+        let mut ids: Vec<_> = entries.iter().map(|entry| entry.id.as_str()).collect();
         for step in moves {
-            if step.entry_ids.len() != step.length {
-                return Err(io::Error::other("Qobuz playlist entry has no ID").into());
-            }
+            let end = step.from + step.length;
+            let moving = ids[step.from..end].join(",");
+            ids[step.to..end].rotate_right(step.length);
             self.client
                 .playlist_api(
                     "updateTracksPosition",
                     &[
                         ("playlist_id", id.into()),
-                        ("playlist_track_ids", step.entry_ids.join(",")),
+                        ("playlist_track_ids", moving),
                         ("insert_before", step.to.to_string()),
                     ],
                 )

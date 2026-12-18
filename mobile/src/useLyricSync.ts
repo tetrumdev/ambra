@@ -8,7 +8,11 @@ import { lyricSyncFor, lyricSyncKeys, lyricSyncStorageKey, parseLyricSync, share
 
 let shared: SharedLyricSync | null = null;
 const listeners = new Set<(value: SharedLyricSync) => void>();
-const publish = (value: SharedLyricSync) => { shared = value; for (const listener of listeners) listener(value); };
+const publish = (value: SharedLyricSync) => {
+  if (shared === value) return;
+  shared = value;
+  for (const listener of listeners) listener(value);
+};
 
 /** Writes one song's choice into the shared timing, on top of what other devices saved. */
 function saveOverride(trackId: string, override: LyricSyncOverride) {
@@ -61,6 +65,7 @@ export function useLyricSync(track: Track | null, lyrics: TrackLyrics | null) {
     if (!trackId) return;
     const abort = new AbortController();
     void refreshState(abort.signal).then(async snapshot => {
+      if (abort.signal.aborted) return;
       const fresh = sharedLyricSync(key => stateValue(snapshot, key));
       publish(fresh);
       // A correction this phone kept to itself before timing was shared moves to the server once.

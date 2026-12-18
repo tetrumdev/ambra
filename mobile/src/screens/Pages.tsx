@@ -22,8 +22,8 @@ import { Segmented } from "../shell/Segmented";
 import { openAlbumCredits, openDownloadSheet, openPrompt } from "../Sheets";
 import { artistBiography } from "../../../desktop/src/utils/artistBiography";
 import { colors, fonts, radius, textSize } from "../theme";
-import { ReorderRow, moved, useOptimisticOrder, useReorder, type RowReorder } from "../reorder";
-import { PressShown, TrackRow } from "../TrackRow";
+import { ReorderRow, moved, useLivePlaces, useOptimisticOrder, useReorder, type RowReorder } from "../reorder";
+import { PressShown, TrackRow, type LivePlace } from "../TrackRow";
 import { Touchable, type Frame } from "../Touchable";
 import { useTrackMenus } from "../TrackMenus";
 import { artistReleaseSections } from "../../../desktop/src/utils/artistReleases";
@@ -323,6 +323,9 @@ export function SectionScreen({ section }: { section: "artists" | "albums" | "tr
   const { push, bottomInset } = useNavigation();
   const run = useRun();
   const scroll = useAnimatedValue(0);
+  const cards = useMemo(() => section === "artists"
+    ? libraryArtists(library.tracks).map(artist => artistCard(artist, push, run))
+    : section === "albums" ? libraryAlbums(library.tracks).map(album => albumCard(album, push, run)) : [], [section, library.tracks, push, run]);
   if (section === "tracks") {
     return <TrackListScreen
       title="Songs"
@@ -337,9 +340,6 @@ export function SectionScreen({ section }: { section: "artists" | "albums" | "tr
       collectionActions={offlineActive() ? [] : [{ label: "Download Library", icon: "download", disabled: !library.tracks.length, run: () => openDownloadSheet(library.tracks, "your library") }]}
     />;
   }
-  const cards = section === "artists"
-    ? libraryArtists(library.tracks).map(artist => artistCard(artist, push, run))
-    : libraryAlbums(library.tracks).map(album => albumCard(album, push, run));
   const title = section === "artists" ? "Artists" : "Albums";
   return <View style={styles.screen}>
     <CardGrid cards={cards} bottomInset={bottomInset} scroll={scroll}
@@ -452,8 +452,8 @@ function PlaylistLine({ entry }: { entry: PlaylistEntry }) {
   </View>;
 }
 
-function PlaylistRow({ entry, index, reorder, onPress, onMenu }: { entry: PlaylistEntry; index: number; reorder: RowReorder; onPress(): void; onMenu(entry: PlaylistEntry, frame: Frame): void }) {
-  return <ReorderRow index={index} reorder={reorder} onHold={(_, frame) => onMenu(entry, frame)}>
+function PlaylistRow({ entry, index, held, reorder, onPress, onMenu }: { entry: PlaylistEntry; index: LivePlace; held: number; reorder: RowReorder; onPress(): void; onMenu(entry: PlaylistEntry, frame: Frame): void }) {
+  return <ReorderRow index={index} held={held} reorder={reorder} onHold={(_, frame) => onMenu(entry, frame)}>
     <PlaylistTouch entry={entry} onPress={onPress} />
   </ReorderRow>;
 }
@@ -469,6 +469,8 @@ function PlaylistTouch({ entry, onPress }: { entry: PlaylistEntry; onPress(): vo
 /** One group of playlists, held and dragged into the order every device shares (desktop's sidebar). */
 function PlaylistGroup({ group, entries, push, menu, onDragging }: { group: "ambra" | Service; entries: PlaylistEntry[]; push(route: Route): void; menu: ReturnType<typeof usePlaylistMenu>; onDragging(dragging: boolean): void }) {
   const [shown, setPending] = useOptimisticOrder(entries, entry => entry.key);
+  // Rows take their place from here, so a drop's rows never jump (see `useLivePlaces`).
+  const placeOf = useLivePlaces(useMemo(() => shown.map(entry => entry.key), [shown]));
   const list = useRef<FlatList<unknown>>(null);
   const reorder = useReorder({
     list, data: shown, count: shown.length, scrolls: false,
@@ -484,7 +486,7 @@ function PlaylistGroup({ group, entries, push, menu, onDragging }: { group: "amb
   useEffect(() => { onDragging(dragging !== null); }, [dragging, onDragging]);
   const open = (entry: PlaylistEntry, frame: Frame) => menu.open({ id: entry.id, name: entry.name, provider: entry.provider, editable: entry.editable }, { frame, node: <PlaylistLine entry={entry} /> });
   return <View {...reorder.containerProps} style={styles.playlists}>
-    {shown.map((entry, index) => <PlaylistRow key={entry.key} entry={entry} index={index} reorder={rowReorder} onMenu={open}
+    {shown.map((entry, index) => <PlaylistRow key={entry.key} entry={entry} {...placeOf(entry.key, index)} reorder={rowReorder} onMenu={open}
       onPress={() => push(entry.provider ? { kind: "playlist", id: entry.id, provider: entry.provider, name: entry.name } : { kind: "playlist", id: entry.id, name: entry.name })} />)}
     {reorder.overlay}
   </View>;

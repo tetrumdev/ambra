@@ -11,7 +11,17 @@ import { DownloadDialog } from "./components/DownloadDialog";
 import { DownloadActivity } from "./components/DownloadActivity";
 import "./App.css";
 import "./components/EntityView.css";
-import { EntityView, type EntityPage } from "./components/EntityView";
+import type { EntityPage } from "./components/EntityView";
+// Split views keep their styles in the main stylesheet, in the order they always cascaded in.
+import "./components/AlbumArtwork.css";
+import "./components/AppChrome.css";
+import "./components/LibraryView.css";
+import "./components/ProviderIcon.css";
+import "./components/TrackMenus.css";
+import "./components/TrackColumnHeader.css";
+import "./components/ListeningStats.css";
+import "./components/Credits.css";
+import "./components/ArtistView.css";
 import { entityKey, type BrowseEntity } from "./utils/browse";
 
 //Components
@@ -19,8 +29,9 @@ import { LibraryView } from "./components/LibraryView";
 import { HomeView, type RecommendationSource } from "./components/HomeView";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarResize } from "./components/SidebarResize";
-import { PlaybackSidebar } from "./components/PlaybackSidebar";
-import { BigscreenQueue } from "./components/Queue";
+import "./components/PageFilterBar.css";
+import "./components/PlaybackSidebar.css";
+import "./components/Queue.css";
 import { AppScrollbar } from "./components/AppScrollbar";
 import { ScrollbarOverlay } from "./components/ScrollbarOverlay";
 import { NavigationSwipe } from "./components/NavigationSwipe";
@@ -31,11 +42,9 @@ import type { PlaybackOptions } from "./components/PlayerControls";
 import { LyricsView } from "./components/LyricsView";
 import { SearchBar } from "./components/SearchBar";
 import { PlayerStage } from "./components/PlayerStage";
-import { SearchView } from "./components/SearchView";
-import { PlaylistView } from "./components/PlaylistView";
+import "./components/SearchView.css";
 import { AlbumArtwork } from "./components/AlbumArtwork";
-import { SettingsView } from "./components/SettingsView";
-import { SettingsSidebar } from "./components/SettingsSidebar";
+import "./components/SettingsView.css";
 
 import { useAudioPlayer } from "./hooks/useAudioPlayer";
 import { useMusicLibrary } from "./hooks/useMusicLibrary";
@@ -58,6 +67,9 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  lazy,
+  Suspense,
+  type ComponentType,
 } from "react";
 import {
   getServerConnection,
@@ -93,6 +105,7 @@ import {
   configuredSearchProviders,
   loadRecommendationMix,
   resolveTrackPlayback,
+  thumbnailArtwork,
   type SearchProvider,
   type StreamingProvider,
 } from "./api/server";
@@ -122,7 +135,7 @@ import { setReducedMotion } from "./utils/reducedMotion";
 import { setExpressiveMotion } from "./utils/motion";
 import { installSmoothCaret } from "./utils/smoothCaret";
 import { setMaxAnimationFps } from "./utils/frameRate";
-import { preloadUpcomingBigscreenArtwork } from "./utils/artworkImages";
+import { preloadArtwork, preloadUpcomingBigscreenArtwork } from "./utils/artworkImages";
 import { preloadLyrics } from "./utils/lyricsCache";
 import { prepareLyricSync } from "./utils/lyricsOffset";
 
@@ -148,6 +161,28 @@ import { useServicePlaylists } from "./hooks/useServicePlaylists";
 import { TrackCreditsDialog } from "./components/TrackCreditsDialog";
 import { TrackVersionsDialog } from "./components/TrackVersionsDialog";
 import { SongContextMenu } from "./utils/trackMenu";
+
+/** Longest the startup waits for the restored track's cover (typically ~150 ms from disk). */
+const STARTUP_COVER_WAIT_MS = 400;
+const preloads: (() => Promise<unknown>)[] = [];
+/**
+ * Views the home screen never shows load apart from it, so startup parses less. Once the app
+ * is ready they load in the background; a loaded view then renders without suspending.
+ */
+function deferred<P extends object>(load: () => Promise<ComponentType<P>>) {
+  let view: { default: ComponentType<P> } | undefined;
+  const loading = () => load().then(component => (view = { default: component }));
+  preloads.push(loading);
+  // A settled thenable lets React's lazy resolve synchronously instead of showing a fallback.
+  return lazy(() => (view ? { then: (resolve: (loaded: typeof view) => void) => resolve(view) } : loading()) as Promise<{ default: ComponentType<P> }>);
+}
+const EntityView = deferred(() => import("./components/EntityView").then(m => m.EntityView));
+const SearchView = deferred(() => import("./components/SearchView").then(m => m.SearchView));
+const PlaylistView = deferred(() => import("./components/PlaylistView").then(m => m.PlaylistView));
+const SettingsView = deferred(() => import("./components/SettingsView").then(m => m.SettingsView));
+const SettingsSidebar = deferred(() => import("./components/SettingsSidebar").then(m => m.SettingsSidebar));
+const BigscreenQueue = deferred(() => import("./components/Queue").then(m => m.BigscreenQueue));
+const PlaybackSidebar = deferred(() => import("./components/PlaybackSidebar").then(m => m.PlaybackSidebar));
 
 function App({
   localOnly,
@@ -528,9 +563,34 @@ function App({
     player.isPlaying,
   );
   const audioSettings = useAudioSettings();
-  useStartupSplashDone(
-    !library.isRestoring && !audioSettings?.loading && isFullscreen !== null,
-  );
+  // The app opens on the restored player with its cover drawn, not on "Nothing Playing" or a placeholder.
+  const playerRestored = queue.isRestored || awaitingSharedPlayback;
+  const restoredCover = playerRestored && player.currentTrack ? thumbnailArtwork(player.currentTrack) : null;
+  const [coverSettled, setCoverSettled] = useState(false);
+  useEffect(() => {
+    if (coverSettled || !playerRestored) return;
+    let waiting = true;
+    const settle = () => {
+      if (waiting) setCoverSettled(true);
+      waiting = false;
+    };
+    if (!restoredCover) return settle();
+    // A slow or missing cover only waits this long; the bar's own artwork then takes over.
+    const timer = setTimeout(settle, STARTUP_COVER_WAIT_MS);
+    void preloadArtwork(restoredCover, false, { fetchPriority: "high" }).catch(() => {}).finally(settle);
+    return () => {
+      waiting = false;
+      clearTimeout(timer);
+    };
+  }, [coverSettled, playerRestored, restoredCover]);
+  const startupReady = !library.isRestoring && !audioSettings?.loading && isFullscreen !== null && coverSettled;
+  useStartupSplashDone(startupReady);
+  useEffect(() => {
+    if (!startupReady) return;
+    // WebKit has no requestIdleCallback; a task after the ready render serves the same purpose.
+    const timer = setTimeout(() => { for (const preload of preloads.splice(0)) void preload().catch(() => {}); });
+    return () => clearTimeout(timer);
+  }, [startupReady]);
   const {
     screen,
     isPlayerView,
@@ -1220,6 +1280,7 @@ function App({
                 preferredWidth={librarySidebarWidth}
                 onResize={setLibrarySidebarWidth}
               />
+              <Suspense fallback={null}>
               {isSettingsView ? (
                 <SettingsSidebar tab={settingsTab} onSelect={setSettingsTab} serverTab={serverTab} onSelectServerTab={setServerTab} onClose={closeCurrentScreen} />
               ) : (
@@ -1301,6 +1362,8 @@ function App({
                   onSelectPlaylist={selectPlaylist}
                 />
               )}
+              </Suspense>
+              <Suspense fallback={null}>
               {isSettingsView ? (
                 <SettingsView
                   tab={settingsTab}
@@ -1354,7 +1417,7 @@ function App({
                 <SearchView
                   onOpenEntity={openEntity}
                   playlistOptions={playlistOptions}
-                  query={searchQuery}
+                  query={search.query}
                   provider={searchProvider}
                   tracks={search.results}
                   order={search.order}
@@ -1543,6 +1606,7 @@ function App({
                   section={librarySection}
                 />
               )}
+              </Suspense>
             </main>
             {pageFilter && <PageFilterBar {...pageFilter} />}
           </PageFilterProvider>
@@ -1628,6 +1692,7 @@ function App({
         />
 
         {/* The player keeps its own queue open beside the cover. */}
+        <Suspense fallback={null}>
         {isPlayerView && (
           <BigscreenQueue
             open={sidebarView !== null}
@@ -1645,7 +1710,9 @@ function App({
             filter={queueFilter}
           />
         )}
+        </Suspense>
 
+        <Suspense fallback={null}>
         {sidebarView && !isPlayerView && (
           <PlaybackSidebar
             view={sidebarView}
@@ -1693,6 +1760,7 @@ function App({
             addToLibrary={addEntityTrack}
           />
         )}
+        </Suspense>
 
         <AppScrollbar
           scrollElement={activeScrollElement}

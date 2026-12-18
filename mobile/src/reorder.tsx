@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
 import { BlurMask, Canvas, Group, RoundedRect, rect, rrect } from "@shopify/react-native-skia";
 import { StyleSheet, View, type FlatList, type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { GestureDetector, GestureStateManager, usePanGesture, type PanGesture } from "react-native-gesture-handler";
-import Animated, { cancelAnimation, Easing, interpolate, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
-import { scheduleOnRN } from "react-native-worklets";
+import Animated, { cancelAnimation, Easing, interpolate, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { colors, fill, haptic, radius, springs } from "./theme";
 import { HOLD_MS, type Frame, type RowLeave } from "./Touchable";
 import { morphY, squash, squish, useFluid } from "./shell/fluid";
 import { listMoving, onListScroll } from "./shell/scrolling";
 import { LAND_MS, RIPPLE_MS, rippleScale, SettleWash, WASH_RETURN_MS } from "./ripple";
 import { closeMenu, floatingToken, LiftMark, liftedTop, RowRemoval, useLiftSource } from "./shell/ContextMenu";
-import { PressShown, ROW_HEIGHT } from "./TrackRow";
+import { PressShown, ROW_HEIGHT, rowAt, type LivePlace, type RowIndex } from "./TrackRow";
 import { swipeWarmup } from "./shell/SwipeRow";
 import { addCarrier, claimTouch, noClaim, type TouchClaim } from "./shell/touches";
 
@@ -245,8 +245,36 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const rowWidth = useSharedValue(0);
   /** The menu copy that takes over from the lifted row, or 0. */
   const handedTo = useSharedValue(0);
-  /** The card is drawn; cleared with the row's return, so the two swap on the same frame. */
+  /** The menu copy that has taken over (by its token), two frames after it floats; the card hides on it. */
+  const handedOver = useSharedValue(0);
+  /**
+   * The card is drawn (which one, counted in `cards`). Cleared two frames after the row's return:
+   * set down, the card looks just like the row under it, and the row sometimes showed a frame late,
+   * which left its slot empty for that frame.
+   */
   const carding = useSharedValue(0);
+  const cards = useRef(0);
+  /**
+   * The row the card took, for the JS side: `from` follows it on the UI thread two frames after
+   * the card is drawn (`stepOut`), so the row never steps out in a frame its card doesn't show.
+   */
+  const cardRow = useRef(-1);
+  const stepping = useSharedValue(0);
+  const steps = useRef(0);
+  const stepOut = useCallback((row: number) => {
+    cardRow.current = row;
+    scheduleOnUI((row: number, step: number) => {
+      "worklet";
+      stepping.set(step);
+      requestAnimationFrame(() => requestAnimationFrame(() => { if (stepping.get() === step) from.set(row); }));
+    }, row, ++steps.current);
+  }, [from, stepping]);
+  /** The row is back in the list, and any step out still on its way is called off. */
+  const putBack = useCallback(() => {
+    cardRow.current = -1;
+    stepping.set(0);
+    from.set(-1);
+  }, [from, stepping]);
   /** The row lifted, but not yet carried: the first move eases it under the finger. */
   const following = useRef(false);
   /** A drop waiting for the list's data to reorder. */
@@ -256,6 +284,14 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const [armed, setArmed] = useState<number | null>(null);
   const ready = useRef<number | null>(null);
   useLayoutEffect(() => { ready.current = armed; }, [armed]);
+  /**
+   * What the card shows, drawn when it takes a row: kept as the list reorders under a drop, which
+   * would otherwise show the song now at the old row for the frames until the card follows it, and
+   * kept once it's down (`at` −1), so it never changes while it might still be on screen.
+   */
+  const shownAt = dragging ?? armed;
+  const [card, setCard] = useState<{ at: number; node: ReactNode }>({ at: -1, node: null });
+  if (shownAt !== null && card.at !== shownAt) setCard({ at: shownAt, node: renderLifted(shownAt) });
   const container = useRef<ComponentRef<typeof View> | null>(null);
   const frame = useRef({ top: 0, height: 0 });
   const scroll = useRef(0);
@@ -357,7 +393,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     stopScrolling();
     letGo();
     // Never set down (its list never took the drop): the picked-up songs unfold where they were.
-    unfoldRows(from.get() >= 0 ? pickedRows() : []);
+    unfoldRows(cardRow.current >= 0 ? pickedRows() : []);
     stacked.set(0);
     withinRows.set({ first: -1, last: -1 });
     if (dropped.current) clearTimeout(dropped.current);
@@ -367,18 +403,32 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     flying.current = false;
     landing.set(-1);
     settling.set(0);
-    carding.set(0);
+    scheduleOnUI((card: number) => {
+      "worklet";
+      requestAnimationFrame(() => requestAnimationFrame(() => { if (carding.get() === card) carding.set(0); }));
+    }, cards.current);
     lift.set(0);
     solid.set(0);
     catchUp.set(0);
-    from.set(-1);
+    putBack();
     to.set(-1);
     touch.current.index = -1;
     setDragging(null);
-  }, [from, lift, liftedY, catchUp, stopScrolling, to, landing, settling, carding, solid, letGo, unfoldRows, stacked, withinRows]);
-  // Once the menu's copy floats where the lifted row is, the row is the menu's to put back.
-  useAnimatedReaction(() => handedTo.get() > 0 && floatingToken.get() === handedTo.get(), (taken, before) => { if (taken && !before) scheduleOnRN(finish); });
-  useLayoutEffect(() => { if (dragging !== null && !flying.current) from.set(dragging); }, [dragging, from]);
+    setArmed(null);
+    setCard(shown => ({ ...shown, at: -1 }));
+  }, [lift, liftedY, catchUp, stopScrolling, to, landing, settling, carding, solid, letGo, unfoldRows, stacked, withinRows, putBack]);
+  // Once the menu's copy floats where the lifted row is, the row is the menu's to put back: two
+  // frames on, as the copy's first frame can come up empty, and the card has stood in until then.
+  useAnimatedReaction(() => handedTo.get() > 0 && floatingToken.get() === handedTo.get(), (taken, before) => {
+    if (!taken || before) return;
+    const token = handedTo.get();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (handedTo.get() !== token) return;
+      handedOver.set(token);
+      scheduleOnRN(finish);
+    }));
+  });
+  useLayoutEffect(() => { if (dragging !== null && !flying.current) stepOut(dragging); }, [dragging, stepOut]);
   // The rows come back to rest in the same commit as the reordered data, so nothing jumps; a card
   // still flying keeps its new row hidden until it lands there.
   useLayoutEffect(() => {
@@ -389,11 +439,9 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     unfoldRows(picked.current.map((_, k) => landingAt.current + 1 + k));
     if (!flying.current) { finish(); return; }
     landing.set(landingAt.current);
-    from.set(-1);
+    putBack();
     to.set(-1);
-    // The card shows the same song at its place in the new order.
-    setDragging(landingAt.current);
-  }, [data, finish, from, to, landing, unfoldRows]);
+  }, [data, finish, putBack, to, landing, unfoldRows]);
   /** The card is down: the row takes its place (once the list has the new order). */
   const landed = useCallback(() => {
     flying.current = false;
@@ -473,9 +521,9 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         lift.set(continued ? 1 : withSpring(1, springs.lift));
         solid.set(1);
         if (!continued) squish(give, -1);
-        carding.set(1);
+        carding.set(++cards.current);
         // Its card is already drawn: the row steps out now, not a render later (a busy moment made that a visible wait).
-        if (ready.current === index) from.set(index);
+        if (ready.current === index) stepOut(index);
         setDragging(index);
         if (continued) haptic.drag();
         // Near an edge the list scrolls under the finger, and the row under it follows; only once
@@ -517,7 +565,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         handedTo.set(token);
       },
       end(moved) {
-        const start = from.get();
+        const start = cardRow.current;
         stopScrolling();
         touch.current.index = -1;
         letGo();
@@ -543,7 +591,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         else if (rows.length) {
           // Nothing for the list to redraw: the picked-up songs unfold back where they were as the card sets down over its slot.
           landing.set(start);
-          from.set(-1);
+          putBack();
           to.set(-1);
           unfoldRows(rows);
         }
@@ -639,8 +687,8 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const carried = useFluid(liftedY);
   // Keep visibility on the same fast path as the source row, independent of the card's layout updates.
   const visibility = useAnimatedStyle(() => {
-    const handed = handedTo.get() > 0 && floatingToken.get() === handedTo.get();
-    // Gone with the row's return, not a render later, so the two never show at once.
+    const handed = handedTo.get() > 0 && handedOver.get() === handedTo.get();
+    // Gone just after the row's return (see `carding`), so there's never a frame of neither.
     return { opacity: handed || !carding.get() ? 0 : 1 };
   });
   const liftedStyle = useAnimatedStyle(() => {
@@ -665,6 +713,14 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const washStyle = useAnimatedStyle(() => ({ opacity: Math.max(solid.get(), Math.min(1, Math.max(0, lift.get()))) }));
   // A carried binding's songs stack up behind its card (desktop's stacked ghost), and settle with it.
   const stackStyle = useAnimatedStyle(() => ({ opacity: stacked.get() * progress(lift.get()) }));
+  // One element for as long as the card shows the same song, so taking a row or setting it down (a
+  // render) never redraws the card's views: redrawn, the card vanished for a frame or two as it lifted.
+  const overlay = useMemo(() => card.node !== null ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, visibility]}>
+    <Animated.View style={[styles.lifted, liftedStyle]}>
+      <Animated.View style={[styles.stack, stackStyle]} />
+      <Animated.View style={[styles.card, cardStyle]}>{card.node}<Animated.View style={[StyleSheet.absoluteFill, styles.wash, washStyle]} /></Animated.View>
+    </Animated.View>
+  </Animated.View> : null, [card.node, visibility, liftedStyle, stackStyle, cardStyle, washStyle]);
   const listProps = useMemo(() => ({
     onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -691,12 +747,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     onRowsLayout: top => { rowsTop.current = top; },
     scroller,
     scrollsWith: scrolls ? scrollsWith : undefined,
-    overlay: (dragging ?? armed) !== null ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, visibility]}>
-      <Animated.View style={[styles.lifted, liftedStyle]}>
-        <Animated.View style={[styles.stack, stackStyle]} />
-        <Animated.View style={[styles.card, cardStyle]}>{renderLifted((dragging ?? armed)!)}<Animated.View style={[StyleSheet.absoluteFill, styles.wash, washStyle]} /></Animated.View>
-      </Animated.View>
-    </Animated.View> : null,
+    overlay,
   };
 }
 
@@ -706,8 +757,10 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
  * can start first; letting go, or holding still, opens it beside the row (`onHold`, with where the
  * row is). Moving the finger while the menu is up closes it and carries the row.
  */
-export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold, children }: {
-  index: number;
+export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = true, onHold, children }: {
+  index: RowIndex;
+  /** With a `LivePlace`: how far its list's order has moved the row back against its `lead`, drawn with that order. */
+  held?: number;
   /** Leave out for lists whose order can't change. */
   reorder?: RowReorder;
   enabled?: boolean;
@@ -750,8 +803,11 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
   // The row's place, for its style: a drop renumbers the rows in the same commit that hides the
   // landing one, but a style's own copy of `index` only catches up after paint, which let the moved
   // row show under the card still flying in.
-  const place = useSharedValue(index);
-  useLayoutEffect(() => { place.set(index); }, [index, place]);
+  // A list can keep it current itself (see `LivePlace`), so the row isn't redrawn when only its place changes.
+  const own = useSharedValue(rowAt(index));
+  const place = typeof index === "number" ? own : index.shared;
+  const lead = typeof index === "number" ? resting : index.lead;
+  useLayoutEffect(() => { if (typeof index === "number") own.set(index); }, [index, own]);
   // Set back down by its menu, the row ripples its list as a drop does (started on the UI thread, with the copy's sink).
   const mark = useCallback((frame: Frame) => ({
     ...liftMark(frame),
@@ -780,7 +836,7 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
     // Also reached from the row's own press-in, which a quick tap fires on release: too early for a hold.
     if (!down.current || catching.current || touch.current.held || charging.current || Date.now() - began.current < CHARGE_DELAY_MS - 10) return;
     charging.current = true;
-    reorder?.controller.current.prepare(index, size.current.width, view.current);
+    reorder?.controller.current.prepare(rowAt(index), size.current.width, view.current);
     charge.set(withTiming(CHARGE_WAIT, { duration: Math.max(MIN_CHARGE_MS, HOLD_MS - (Date.now() - began.current)), easing: Easing.inOut(Easing.sin) }));
   }, [charge, reorder, index]);
   const clearTimers = () => { for (const timer of timers.current) clearTimeout(timer); timers.current = []; };
@@ -808,7 +864,7 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
     touch.current.waiting = false;
     const frame = mark({ ...touch.current.frame, raised: true });
     reorder?.controller.current.handOff(frame.token ?? 0);
-    onHold?.(index, frame);
+    onHold?.(rowAt(index), frame);
   };
   const pan = usePanGesture({
     runOnJS: true,
@@ -853,8 +909,8 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
       haptic.hold();
       // The lifted card (or the menu's copy) covers the row by now; the highlight goes unseen.
       charge.set(withSequence(settleCharge(), withDelay(150, withTiming(0, { duration: 0 }))));
-      if (!reorder) { onHold?.(index, mark(frame)); return; }
-      reorder.controller.current.begin(index, event.absoluteY, event.y, frame, view.current);
+      if (!reorder) { onHold?.(rowAt(index), mark(frame)); return; }
+      reorder.controller.current.begin(rowAt(index), event.absoluteY, event.y, frame, view.current);
       if (!onHold) return;
       touch.current.waiting = true;
       timers.current.push(setTimeout(openHeld, MENU_DELAY_MS));
@@ -870,7 +926,7 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
         touch.current.waiting = false;
       } else {
         closeMenu();
-        reorder.controller.current.begin(index, event.absoluteY, touch.current.grab, touch.current.frame, view.current, true);
+        reorder.controller.current.begin(rowAt(index), event.absoluteY, touch.current.grab, touch.current.frame, view.current, true);
       }
       reorder.controller.current.move(event.absoluteY);
     },
@@ -920,7 +976,7 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
       }
       return {
         opacity: index === landing.get() ? 0 : shown * reveal,
-        transform: [{ translateY: withTiming(settle.get() + glide(index, shiftMoved.get(), shiftLeft.get()), { duration: 0 }) }, { translateY: open }, { scale: rippleScale(index, rippleAt.get(), rippleClock.get()) }, { scaleY: 0.4 + 0.6 * reveal }],
+        transform: [{ translateY: withTiming(settle.get() + glide(index, shiftMoved.get(), shiftLeft.get()), { duration: 0 }) }, { translateY: open + lead.get() * ROW_HEIGHT }, { scale: rippleScale(index, rippleAt.get(), rippleClock.get()) }, { scaleY: 0.4 + 0.6 * reveal }],
       };
     }
     // The picked-up rows' slots close behind the card; the rest count places without them.
@@ -943,7 +999,7 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
       const drawn = drawEase(t);
       return {
         opacity: interpolate(t, [0.15, 0.7], [1, 0], "clamp") * (1 - hidden),
-        transform: [{ translateY: mine.aside }, { translateY: -closedAbove * ROW_HEIGHT + mine.toward * drawn }, { scale: 1 - 0.65 * drawn }, { scaleY: 1 }],
+        transform: [{ translateY: mine.aside }, { translateY: (lead.get() - closedAbove) * ROW_HEIGHT + mine.toward * drawn }, { scale: 1 - 0.65 * drawn }, { scaleY: 1 }],
       };
     }
     const at = index - above;
@@ -954,11 +1010,11 @@ export function ReorderRow({ index, reorder, enabled = true, drag = true, onHold
     // A drop's ripple goes by where rows stand now, before the list has taken the new order.
     const swell = rippleScale(index === start ? end : at + shift / ROW_HEIGHT, rippleAt.get(), rippleClock.get());
     // Rows part like water around the carried one: a spring, so a quick sweep never queues up steps.
-    return { opacity: index === start ? 0 : shown, transform: [{ translateY: withSpring(shift, springs.snappy) }, { translateY: -closedAbove * ROW_HEIGHT }, { scale: swell }, { scaleY: 1 }] };
+    return { opacity: index === start ? 0 : shown, transform: [{ translateY: withSpring(shift, springs.snappy) }, { translateY: (lead.get() - closedAbove) * ROW_HEIGHT }, { scale: swell }, { scaleY: 1 }] };
   });
   return (
     <GestureDetector gesture={pan}>
-      <Animated.View ref={view} collapsable={false} onLayout={event => { size.current = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }; width.set(event.nativeEvent.layout.width); }} style={style}>
+      <Animated.View ref={view} collapsable={false} onLayout={event => { size.current = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }; width.set(event.nativeEvent.layout.width); }} style={[held ? { top: -held * ROW_HEIGHT } : null, style]}>
         <HoldHighlight charge={charge} width={width} />
         <RowRemoval.Provider value={removal}><LiftMark.Provider value={mark}><SettleWash.Provider value={wash}><PressShown.Provider value={enabled && (!!onHold || !!reorder) ? pressShown : null}>{children}</PressShown.Provider></SettleWash.Provider></LiftMark.Provider></RowRemoval.Provider>
       </Animated.View>
@@ -1039,9 +1095,9 @@ function PulledGlow({ charge, width, height, corner, reachX, reachY, spread = PU
  * Draws one blurred shape, unseen, as the app starts: Skia sets up its blur on first use, which
  * otherwise takes the first hold's whole draw-in and the glow shows only at the very end.
  */
-export function HoldWarmup() {
+export const HoldWarmup = memo(function HoldWarmup() {
   return <Canvas pointerEvents="none" style={styles.warmup}><RoundedRect x={4} y={4} width={8} height={8} r={2} color={HELD_FILL}><BlurMask blur={6} style="normal" /></RoundedRect>{swipeWarmup}</Canvas>;
-}
+});
 
 /** The held row's highlight: a glow past the row's sides, top and bottom, pulled in to the row's own card as the hold builds. */
 export function HoldHighlight({ charge, width }: { charge: SharedValue<number>; width: SharedValue<number> }) {
@@ -1180,6 +1236,43 @@ export function rowKeys(ids: string[]) {
     seen.set(id, copy + 1);
     return `${id}#${copy}`;
   });
+}
+
+/**
+ * Each row's place by key (`LivePlace`), kept current here so a row isn't redrawn when only its
+ * place changes, and how far reorders have moved it (`held`, a prop for its `ReorderRow`). A reorder
+ * (the same keys in a new order) adds each row's move to `held`, drawn with the new order, and to
+ * its `lead`, written with the drag's reset: a drop's rows stay in their new slots whichever of the
+ * two reaches the screen first. Other changes leave both alone, and rows move by layout as before.
+ */
+export function useLivePlaces(keys: string[]) {
+  const [last, setLast] = useState(() => ({ keys, held: new Map<string, number>() }));
+  let held = last.held;
+  if (last.keys !== keys) {
+    const was = new Map(last.keys.map((key, index) => [key, index]));
+    const reordered = keys.length === was.size && keys.every(key => was.has(key));
+    held = new Map(keys.map((key, index) => [key, (last.held.get(key) ?? 0) + (reordered ? index - was.get(key)! : 0)]));
+    setLast({ keys, held });
+  }
+  const places = useRef(new Map<string, LivePlace>());
+  // In the same commit as the reorder's own effects, so a drop's places and `lead` go out in the same
+  // UI-thread batch as the drag's reset.
+  useLayoutEffect(() => {
+    const at = new Map(keys.map((key, index) => [key, index]));
+    for (const [key, place] of places.current) {
+      const index = at.get(key);
+      if (index === undefined) { places.current.delete(key); continue; }
+      if (place.current !== index) { place.current = index; place.shared.set(index); }
+      const ahead = held.get(key) ?? 0;
+      if (place.ahead !== ahead) { place.ahead = ahead; place.lead.set(ahead); }
+    }
+  }, [keys, held]);
+  return useCallback((key: string, index: number) => {
+    const ahead = held.get(key) ?? 0;
+    let place = places.current.get(key);
+    if (!place) places.current.set(key, place = { current: index, shared: makeMutable(index), ahead, lead: makeMutable(ahead) });
+    return { index: place, held: ahead };
+  }, [held]);
 }
 
 /** Where a row at `index` still sits relative to its place, `left` (1 to 0) of the way back from before `moved`. */

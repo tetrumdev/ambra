@@ -6,6 +6,13 @@
  * just as hover applies to an element and its ancestors. Done at build time so each stylesheet
  * keeps writing plain `:hover` and the keyboard look can't drift from it.
  *
+ * A copy looks inside the hovered element with `:has()` only when the element it styles has a class,
+ * id or attribute. Chrome keeps one list of the elements that any `:has()` rule styles and restyles all
+ * of them under each element whose `:has()` state changes, so a copy of `.sortButton:hover span` made
+ * every focus change in the lyrics restyle each lyric's letters. The hovered element in such a rule
+ * should be a control, which can't hold the focus, the list cursor or a popup; when it is a container
+ * (a row, a card), give the styled child a class.
+ *
  * While a mouse button is held (`data-pointer-held`, src/utils/keyboardNav.ts) hover stays only on
  * the pressed control and what contains it, as in native controls: WebKit otherwise leaves `:hover`
  * on everything the pointer crosses until the press ends.
@@ -32,14 +39,33 @@ function onlyWhen(selector: string, state: string) {
   return `:where(:root${state}) ${selector}`;
 }
 
+/** The selector's last compound: the element it styles. */
+function subjectOf(selector: string) {
+  let depth = 0;
+  for (let index = selector.length - 1; index >= 0; index--) {
+    const char = selector[index];
+    if (char === ")" || char === "]") depth++;
+    else if (char === "(" || char === "[") depth--;
+    else if (!depth && /[\s>+~]/.test(char)) return selector.slice(index + 1);
+  }
+  return selector;
+}
+
+/** Whether the selector styles something inside the hovered element by its type alone (`.button:hover img`). */
+function stylesChildByType(selector: string) {
+  const subject = subjectOf(selector.trim());
+  return !subject.includes(":hover") && !/[.#[]|:(is|where)\(/.test(subject);
+}
+
 /** Keeps hover styles on an item while its popup is expanded, including its ancestors. */
 function popupSelector(selector: string, pointer = false) {
+  const plain = stylesChildByType(selector);
   const hover = pointer ? `:hover${UNLESS_HELD_ELSEWHERE}` : ":hover";
   let result = "";
   const functions: string[] = [];
   for (let index = 0; index < selector.length; index++) {
     if (selector.startsWith(":hover", index) && !/[\w-]/.test(selector[index + 6] ?? "")) {
-      result += functions.includes("has")
+      result += plain || functions.includes("has")
         ? `:is(${hover}, :where([aria-expanded="true"]))`
         : `:is(${hover}, :where([aria-expanded="true"]), :where(:has([aria-expanded="true"])))`;
       index += 5;
@@ -55,11 +81,12 @@ function popupSelector(selector: string, pointer = false) {
 
 /** The selector with each `:hover` matching what the keyboard is on instead. */
 function keyboardSelector(selector: string) {
+  const plain = stylesChildByType(selector);
   let result = "";
   const functions: string[] = [];
   for (let index = 0; index < selector.length; index++) {
     if (selector.startsWith(":hover", index) && !/[\w-]/.test(selector[index + 6] ?? "")) {
-      result += functions.includes("has") ? KEYBOARD_HOVER_IN_HAS : KEYBOARD_HOVER;
+      result += plain || functions.includes("has") ? KEYBOARD_HOVER_IN_HAS : KEYBOARD_HOVER;
       index += 5;
       continue;
     }

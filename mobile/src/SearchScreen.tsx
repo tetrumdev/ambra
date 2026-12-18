@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
-import { ActivityIndicator, Animated, FlatList, StyleSheet, Text, TextInput, View, useAnimatedValue } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Animated, FlatList, Platform, StyleSheet, Text, TextInput, View, useAnimatedValue } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SearchSession, SearchSnapshot } from "../../desktop/src/utils/searchSession";
 import { musicProviderName } from "../../desktop/src/utils/musicProviderName";
@@ -7,6 +7,7 @@ import { startSearch } from "./catalog";
 import type { Track } from "../../desktop/src/types/music";
 import { changeQueue, command, currentTrack, sessionView, type QueueItem } from "./client";
 import { TrackRow } from "./TrackRow";
+import { SongRow } from "./screens/SongRow";
 import { playEntries } from "./queueModel";
 import { FrontPageScroll, useKeyboardWanted, useNavigation, useNowPlaying, useRun } from "./navigation";
 import { useTrackMenus } from "./TrackMenus";
@@ -17,10 +18,11 @@ import { Segmented } from "./shell/Segmented";
 import { Icon } from "./Icons";
 import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
 import { Touchable, type Frame } from "./Touchable";
-import { ROW_HEIGHT, ReorderRow, useReorder } from "./reorder";
+import { ROW_HEIGHT, useReorder } from "./reorder";
 import { colors, fonts, haptic, radius, space, textSize } from "./theme";
 import { LinearGradient } from "expo-linear-gradient";
 import { GestureDetector } from "react-native-gesture-handler";
+import { whenQuiet } from "./shell/scrolling";
 
 /** Songs shown before the sections that follow them, when the query is after songs. */
 const LEADING_SONGS = 5;
@@ -41,6 +43,33 @@ function KeyboardFollower({ input }: { input: { current: ComponentRef<typeof Tex
   const keyboard = useKeyboardWanted();
   useEffect(() => { if (keyboard) input.current?.focus(); else input.current?.blur(); }, [keyboard, input]);
   return null;
+}
+
+/** How long after launch the text input warm-up waits (and then for a quiet moment). */
+const WARMUP_MS = 4000;
+/**
+ * iOS sets up text input the first time any field takes focus, which held up the first arrival at
+ * Search for a few hundred milliseconds. Once the app is quiet after launch, a hidden field takes
+ * focus and lets it go, with no keyboard, so that arrival is quick.
+ */
+export function TextInputWarmup() {
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const [done, setDone] = useState(Platform.OS !== "ios");
+  useEffect(() => {
+    if (done) return;
+    let live = true;
+    const cancel = whenQuiet(() => {
+      void AccessibilityInfo.isScreenReaderEnabled().then(reading => {
+        if (!live) return;
+        // Never while VoiceOver would announce it, or while a real field is in use (it would lose focus).
+        if (!reading && !TextInput.State.currentlyFocusedInput()) { field.current?.focus(); field.current?.blur(); }
+        setDone(true);
+      });
+    }, WARMUP_MS);
+    return () => { live = false; cancel(); };
+  }, [done]);
+  return done ? null : <TextInput ref={field} showSoftInputOnFocus={false} caretHidden autoCorrect={false} spellCheck={false}
+    accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={styles.warmup} />;
 }
 
 export function SearchScreen() {
@@ -82,6 +111,7 @@ export function SearchScreen() {
   const entries = useMemo<QueueItem[]>(() => results.map((track, index) => ({ globalTrackId: track.globalId, source: { kind: "search", id: query.trim(), entryId: index + 1 } })), [results, query]);
   const latest = useRef({ entries, results });
   useLayoutEffect(() => { latest.current = { entries, results }; });
+  const swipesAt = useCallback((index: number) => swipes(index, latest.current.entries, latest.current.results), [swipes]);
   const play = useCallback((index: number) => {
     const { entries, results } = latest.current;
     const view = sessionView();
@@ -124,9 +154,8 @@ export function SearchScreen() {
       scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true, listener: reorder.listProps.onScroll })}
       contentContainerStyle={{ paddingTop: listTop, paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
       extraData={`${nowId}:${playing}`} initialNumToRender={12} maxToRenderPerBatch={8} windowSize={9}
-      renderItem={({ item, index }) => withSections(index, <ReorderRow index={index} reorder={rowReorder} drag={false} onHold={menu}><TrackRow track={item} index={index} active={nowId === item.globalId} playing={nowId === item.globalId && playing} detail={musicProviderName(item.provider)}
-        onPress={play} onMenu={menu}
-        swipes={() => swipes(index, latest.current.entries, latest.current.results)} /></ReorderRow>)}
+      renderItem={({ item, index }) => withSections(index, <SongRow track={item} index={index} active={nowId === item.globalId} playing={nowId === item.globalId && playing} detail={musicProviderName(item.provider)}
+        reorder={rowReorder} drag={false} onPress={play} onMenu={menu} swipes={swipesAt} />)}
       onEndReached={() => { if (snapshot.hasMore && !snapshot.isSearching) void session.current?.loadMore(); }} onEndReachedThreshold={0.5}
       ListHeaderComponent={<View onLayout={event => reorder.onRowsLayout(listTop + event.nativeEvent.layout.height)}>
         {snapshot.error ? <View style={styles.notice}><Text accessibilityRole="alert" style={styles.error}>{snapshot.error}</Text>{snapshot.canRetry && <Touchable accessibilityRole="button" onPress={() => setAttempt(value => value + 1)} style={styles.retry}><Text style={styles.retryText}>Retry search</Text></Touchable>}</View> : null}
@@ -162,6 +191,7 @@ export function SearchScreen() {
 }
 
 const styles = StyleSheet.create({
+  warmup: { position: "absolute", left: -10, top: -10, width: 1, height: 1, opacity: 0 },
   screen: { flex: 1, backgroundColor: colors.base },
   header: { position: "absolute", left: 0, right: 0, top: 0, backgroundColor: colors.base, paddingBottom: 8 },
   title: { color: colors.text, fontFamily: fonts.serif, fontSize: textSize.page, fontWeight: "500", height: 58, paddingHorizontal: 20 },

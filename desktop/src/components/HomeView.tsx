@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -32,6 +33,7 @@ import { useDiscover } from "../hooks/useDiscover";
 import { useRecommendationRequest } from "../hooks/useRecommendationRequest";
 import { albumForTrack, type BrowseEntity } from "../utils/browse";
 import { reducedMotion } from "../utils/reducedMotion";
+import { cancelMotion, expressiveMotion, motion } from "../utils/motion";
 
 const monthMs = 30 * 24 * 60 * 60 * 1000;
 const rowLimit = 12;
@@ -41,6 +43,55 @@ export type RecommendationSource = "ambra" | StreamingProvider;
 const providers = Object.keys(recommendationProviders) as StreamingProvider[];
 const playlistSources = ["ambra", ...providers] as const;
 const sourceNames = { ambra: "Ambra", ...recommendationProviders };
+
+/** A loading line waits this long before it shows, so an answer that comes quickly never flashes it. */
+const statusDelayMs = 400;
+
+/** Copy of a status line, left where it was and faded out, so the next one crossfades with it instead of
+ *  replacing it in a single frame. */
+function fadeOutCopy(element: HTMLElement, parent: Element, text: string, box: { left: number; top: number; width: number }) {
+  const copy = element.cloneNode(false) as HTMLElement;
+  copy.textContent = text;
+  copy.removeAttribute("role");
+  copy.setAttribute("aria-hidden", "true");
+  Object.assign(copy.style, { position: "absolute", left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, margin: "0", boxSizing: "border-box", pointerEvents: "none" });
+  parent.append(copy);
+  const remove = () => copy.remove();
+  copy.animate([{ opacity: 1 }, { opacity: 0 }], motion.enter).finished.then(remove, remove);
+}
+
+function HomeStatus({ text, loading }: { text: string; loading: boolean }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const last = useRef<string | null>(null);
+  /** When the current line is (or will be) visible; later than now while a loading line is still waiting. */
+  const visibleFrom = useRef(0);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    const previous = last.current;
+    last.current = text;
+    if (!element || !expressiveMotion()) return;
+    const now = performance.now();
+    if (previous !== null && previous !== text && now >= visibleFrom.current && element.parentElement) {
+      fadeOutCopy(element, element.parentElement, previous, { left: element.offsetLeft, top: element.offsetTop, width: element.offsetWidth });
+    }
+    element.getAnimations().forEach(cancelMotion);
+    const delay = loading ? statusDelayMs : 0;
+    visibleFrom.current = now + delay;
+    // The first line of a shelf that already has its answer shows as it is; anything else eases in.
+    if (previous !== null || loading) element.animate([{ opacity: 0 }, { opacity: 1 }], { ...motion.enter, delay, fill: "backwards" });
+  }, [text, loading]);
+  // Replaced by the shelf's cards: the line fades out over them rather than vanishing.
+  useLayoutEffect(() => () => {
+    const element = ref.current;
+    const parent = element?.parentElement;
+    if (!element || !parent || last.current === null || performance.now() < visibleFrom.current || !expressiveMotion()) return;
+    const box = { left: element.offsetLeft, top: element.offsetTop, width: element.offsetWidth };
+    const text = last.current;
+    // StrictMode's rehearsal unmount leaves the element in place; only a real removal fades.
+    queueMicrotask(() => { if (!element.isConnected && parent.isConnected) fadeOutCopy(element, parent, text, box); });
+  }, []);
+  return <p ref={ref} className="homeEmpty uiMessage" role="status">{text}</p>;
+}
 
 function HomeRow({
   title,
@@ -56,6 +107,12 @@ function HomeRow({
   loading?: boolean;
 }) {
   const row = useRef<HTMLUListElement>(null);
+  const hadItems = useRef(hasItems);
+  useLayoutEffect(() => {
+    // Cards arriving in place of a status line ease in under its fading copy.
+    if (hasItems && !hadItems.current && expressiveMotion()) row.current?.animate([{ opacity: 0 }, { opacity: 1 }], motion.enter);
+    hadItems.current = hasItems;
+  }, [hasItems]);
   const [scroll, setScroll] = useState({ left: false, right: false });
   const updateScroll = useCallback(() => {
     const element = row.current;
@@ -107,7 +164,7 @@ function HomeRow({
           {children}
         </ul>
       ) : (
-        <p className="homeEmpty uiMessage" role="status">{empty}</p>
+        <HomeStatus text={empty} loading={loading} />
       )}
     </section>
   );
