@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -170,11 +171,11 @@ function HomeRow({
   );
 }
 
-type OnAction = (action: EntityAction, tracks: Track[], id?: string) => void;
+export type OnAction = (action: EntityAction, tracks: Track[], id?: string) => void;
 
 /** Like song rows elsewhere: the play button plays; the cover opens playback options, or plays on double-click with combined menus. */
 /** What a song card's options menu needs beyond playback. */
-type SongMenuOptions = {
+export type SongMenuOptions = {
   playlistOptions: PlaylistMenuOptions;
   savedTrackIds: ReadonlySet<string>;
   addToLibrary: (track: Track) => void;
@@ -183,6 +184,68 @@ type SongMenuOptions = {
 type CardMenu =
   | { kind: "playback"; id: string; x: number; y: number; openedWithKeyboard: boolean }
   | { kind: "collection"; id: string; x: number; y: number; flipY: number; returnFocusTo: HTMLElement };
+
+/** A list of songs' playback and options menus: `menus` renders whichever is open. */
+export function useSongMenus(tracks: Track[], onAction: OnAction, onOpenEntity: (entity: BrowseEntity) => void, songMenu: SongMenuOptions) {
+  const combinedMenu = useContext(SongContextMenu);
+  const [menu, setMenu] = useState<CardMenu | null>(null);
+  const lit = useMenuHighlight(menu?.id);
+  const menuTrack = menu && tracks.find(track => track.globalId === menu.id);
+  useEffect(() => setMenu(null), [combinedMenu]);
+  const openPlayback = (id: string, event: MouseEvent<HTMLElement>, openedWithKeyboard = false) => {
+    const { x, y } = songMenuPosition(event);
+    setMenu({ kind: "playback", id, x, y, openedWithKeyboard });
+  };
+  const openOptions = (id: string, button: HTMLElement) => {
+    const bounds = button.getBoundingClientRect();
+    setMenu({ kind: "collection", id, x: bounds.right, y: bounds.bottom + 4, flipY: bounds.top - 4, returnFocusTo: button });
+  };
+  // Portaled: a list can only hold items, and the row scrolls and clips.
+  const menus = <>
+    {menu?.kind === "playback" &&
+      createPortal(
+        <TrackPlaybackMenu
+          onClose={() => setMenu(null)}
+          xPos={menu.x}
+          yPos={menu.y}
+          trackId={menu.id}
+          openedWithKeyboard={menu.openedWithKeyboard}
+          playTrack={(id) => onAction("play", tracks, id)}
+          playStandalone={(id) => onAction("standalone", tracks, id)}
+          addToQueue={(id) =>
+            onAction(
+              "queue",
+              tracks.filter((track) => track.globalId === id),
+            )
+          }
+          playNext={(id) => onAction("next", tracks, id)}
+        />,
+        document.body,
+      )}
+    {menu?.kind === "collection" && menuTrack &&
+      createPortal(
+        <TrackCollectionMenu
+          trackId={menuTrack.globalId}
+          track={menuTrack}
+          playlistOptions={songMenu.playlistOptions}
+          onClose={() => setMenu(null)}
+          xPos={menu.x}
+          yPos={menu.y}
+          flipY={menu.flipY}
+          alignEnd
+          returnFocusTo={menu.returnFocusTo}
+          actions={[
+            ...(menuTrack.provider !== "local" && !songMenu.savedTrackIds.has(menuTrack.globalId)
+              ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => songMenu.addToLibrary(menuTrack) }] : []),
+            { label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuTrack), revealTrack: { trackId: menuTrack.globalId } }) },
+            { label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menuTrack) },
+          ]}
+        />,
+        document.body,
+      )}
+  </>;
+  return { combinedMenu, optionsOpenFor: menu?.kind === "collection" ? menu.id : null, lit, openPlayback, openOptions, menus };
+}
 
 function SongCards({
   tracks,
@@ -196,17 +259,13 @@ function SongCards({
   songMenu: SongMenuOptions;
 }) {
   const connected = useServiceAvailability();
-  const combinedMenu = useContext(SongContextMenu);
-  const [menu, setMenu] = useState<CardMenu | null>(null);
-  const lit = useMenuHighlight(menu?.id);
-  const menuTrack = menu && tracks.find(track => track.globalId === menu.id);
-  useEffect(() => setMenu(null), [combinedMenu]);
+  const { combinedMenu, optionsOpenFor, lit, openPlayback, openOptions, menus } = useSongMenus(tracks, onAction, onOpenEntity, songMenu);
   return (
     <>
       {tracks.map((track) => (
         <li className="homeCard" key={track.globalId} data-menu-open={lit === track.globalId || undefined} data-unavailable={!isTrackAvailable(track, connected) ? "true" : undefined}
           onContextMenu={combinedMenu && isTrackAvailable(track, connected) ? event =>
-            setMenu({ kind: "playback", id: track.globalId, ...songMenuPosition(event), openedWithKeyboard: false }) : undefined}>
+            openPlayback(track.globalId, event) : undefined}>
           <button
             className="homeCardButton"
             disabled={!isTrackAvailable(track, connected)}
@@ -216,8 +275,7 @@ function SongCards({
             onClick={event => {
               const keyboard = isKeyboardMenuClick(event);
               if (combinedMenu && !keyboard) return;
-              const { x, y } = songMenuPosition(event);
-              setMenu({ kind: "playback", id: track.globalId, x, y, openedWithKeyboard: keyboard });
+              openPlayback(track.globalId, event, keyboard);
             }}
             onDoubleClick={combinedMenu
               ? event => playSongOnDoubleClick(event, () => onAction("play", tracks, track.globalId))
@@ -233,19 +291,9 @@ function SongCards({
             disabled={!isTrackAvailable(track, connected)}
             type="button"
             aria-haspopup="menu"
-            aria-expanded={menu?.id === track.globalId}
+            aria-expanded={optionsOpenFor === track.globalId}
             aria-label={`Options for ${track.name} by ${track.artist}`}
-            onClick={(event) => {
-              const bounds = event.currentTarget.getBoundingClientRect();
-              setMenu({
-                kind: "collection",
-                id: track.globalId,
-                x: bounds.right,
-                y: bounds.bottom + 4,
-                flipY: bounds.top - 4,
-                returnFocusTo: event.currentTarget,
-              });
-            }}
+            onClick={(event) => openOptions(track.globalId, event.currentTarget)}
           >
             <MenuDotsIcon />
           </button>
@@ -255,48 +303,7 @@ function SongCards({
           </div>
         </li>
       ))}
-      {/* Portaled: a list can only hold items, and the row scrolls and clips. */}
-      {menu?.kind === "playback" &&
-        createPortal(
-          <TrackPlaybackMenu
-            onClose={() => setMenu(null)}
-            xPos={menu.x}
-            yPos={menu.y}
-            trackId={menu.id}
-            openedWithKeyboard={menu.openedWithKeyboard}
-            playTrack={(id) => onAction("play", tracks, id)}
-            playStandalone={(id) => onAction("standalone", tracks, id)}
-            addToQueue={(id) =>
-              onAction(
-                "queue",
-                tracks.filter((track) => track.globalId === id),
-              )
-            }
-            playNext={(id) => onAction("next", tracks, id)}
-          />,
-          document.body,
-        )}
-      {menu?.kind === "collection" && menuTrack &&
-        createPortal(
-          <TrackCollectionMenu
-            trackId={menuTrack.globalId}
-            track={menuTrack}
-            playlistOptions={songMenu.playlistOptions}
-            onClose={() => setMenu(null)}
-            xPos={menu.x}
-            yPos={menu.y}
-            flipY={menu.flipY}
-            alignEnd
-            returnFocusTo={menu.returnFocusTo}
-            actions={[
-              ...(menuTrack.provider !== "local" && !songMenu.savedTrackIds.has(menuTrack.globalId)
-                ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => songMenu.addToLibrary(menuTrack) }] : []),
-              { label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuTrack), revealTrack: { trackId: menuTrack.globalId } }) },
-              { label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menuTrack) },
-            ]}
-          />,
-          document.body,
-        )}
+      {menus}
     </>
   );
 }

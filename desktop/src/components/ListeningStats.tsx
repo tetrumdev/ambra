@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type LiHTMLAttributes, type ReactNode } from "react";
 import "./ListeningStats.css";
 import type { ListeningEntry } from "../hooks/useListeningHistory";
 import type { Track } from "../types/music";
@@ -7,6 +7,10 @@ import { listenedFigure, listeningChange, listeningStats, plural, timeframes, ty
 import { Segmented } from "./settings/SettingsControls";
 import { TrackArtwork } from "./TrackArtwork";
 import { ArtworkImage } from "./ArtworkImage";
+import { MenuDotsIcon } from "./MenuDotsIcon";
+import { useSongMenus, type OnAction, type SongMenuOptions } from "./HomeView";
+import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
+import type { BrowseEntity } from "../utils/browse";
 
 /** Plays over the period as columns; pointing at one reads it out above the chart. */
 function Activity({ activity }: { activity: Stats["activity"] }) {
@@ -62,13 +66,18 @@ function Spotlight({ kicker, name, detail, plays, track, imageUrl, round = false
 
 type Row = { key: string; track?: Track; imageUrl?: string | null; name: string; detail?: string; plays: number };
 
-function TopList({ title, rows, round = false }: { title: string; rows: Row[]; round?: boolean }) {
+function TopList({ title, rows, round = false, rank, end, rowProps, children }: {
+  title: string; rows: Row[]; round?: boolean; children?: ReactNode;
+  rank?: (row: Row, index: number) => ReactNode;
+  end?: (row: Row) => ReactNode;
+  rowProps?: (row: Row) => LiHTMLAttributes<HTMLLIElement> & { "data-menu-open"?: true };
+}) {
   const most = rows[0]?.plays ?? 1;
   return <section className="statsPanel">
     <h2 className="uiSectionLabel">{title}</h2>
     {rows.length === 0 ? <p className="statsEmpty uiMessage">Nothing yet.</p> : <ol className="statsTopList" data-round={round || undefined}>
-      {rows.map((row, index) => <li key={row.key}>
-        <span className="statsRank">{index + 1}</span>
+      {rows.map((row, index) => <li key={row.key} {...rowProps?.(row)}>
+        {rank?.(row, index) ?? <span className="statsRank">{index + 1}</span>}
         {row.imageUrl ? <ArtworkImage className="statsArtwork" src={row.imageUrl} alt="" loading="lazy" />
           : row.track && <TrackArtwork className="statsArtwork" track={row.track} alt="" loading="lazy" />}
         <span className="statsTopName">
@@ -77,13 +86,47 @@ function TopList({ title, rows, round = false }: { title: string; rows: Row[]; r
           <span className="statsTopShare" aria-hidden="true"><span style={{ width: `${(row.plays / most) * 100}%` }} /></span>
         </span>
         <span className="statsTopPlays">{row.plays.toLocaleString()}</span>
+        {end?.(row)}
       </li>)}
     </ol>}
+    {children}
   </section>;
 }
 
-export function ListeningStats({ entries, registerScrollElement }: {
+type SongControls = { onAction: OnAction; onOpenEntity: (entity: BrowseEntity) => void; songMenu: SongMenuOptions };
+
+/** Like song rows elsewhere: the rank turns into a play button and options show on hover. */
+function TopSongs({ tracks: ranked, onAction, onOpenEntity, songMenu }: SongControls & { tracks: Stats["tracks"] }) {
+  const connected = useServiceAvailability();
+  const tracks = useMemo(() => ranked.map(({ track }) => track), [ranked]);
+  const byKey = useMemo(() => new Map(tracks.map(track => [track.globalId, track])), [tracks]);
+  const { combinedMenu, optionsOpenFor, lit, openPlayback, openOptions, menus } = useSongMenus(tracks, onAction, onOpenEntity, songMenu);
+  return <TopList title="Top Songs" rows={ranked.map(({ track, plays }) => ({ key: track.globalId, track, name: track.name, detail: track.artist, plays }))}
+    rowProps={row => {
+      const track = byKey.get(row.key)!;
+      return {
+        className: "statsSong",
+        "data-menu-open": lit === track.globalId || undefined,
+        onContextMenu: combinedMenu && isTrackAvailable(track, connected) ? event => openPlayback(track.globalId, event) : undefined,
+      };
+    }}
+    rank={(row, index) => <button type="button" className="statsRank statsPlay" disabled={!isTrackAvailable(byKey.get(row.key)!, connected)}
+      aria-label={`Play ${row.name}`} onClick={() => onAction("play", tracks, row.key)}>
+      <span aria-hidden="true">{index + 1}</span>
+      <img src="/play.svg" alt="" aria-hidden="true" />
+    </button>}
+    end={row => <button type="button" className="statsOptions" disabled={!isTrackAvailable(byKey.get(row.key)!, connected)} aria-haspopup="menu"
+      aria-expanded={optionsOpenFor === row.key} aria-label={`Options for ${row.name} by ${row.detail}`}
+      onClick={event => openOptions(row.key, event.currentTarget)}>
+      <MenuDotsIcon />
+    </button>}>
+    {menus}
+  </TopList>;
+}
+
+export function ListeningStats({ entries, registerScrollElement, songs }: {
   entries: readonly ListeningEntry[];
+  songs: SongControls;
   registerScrollElement: (element: HTMLDivElement | null) => void;
 }) {
   const [timeframe, setTimeframe] = useState<Timeframe>("month");
@@ -121,7 +164,7 @@ export function ListeningStats({ entries, registerScrollElement }: {
         {topTrack && <Spotlight kicker="On repeat" name={topTrack.track.name} detail={topTrack.track.artist} plays={topTrack.plays} track={topTrack.track} />}
         {topArtist && <Spotlight kicker="Top artist" name={topArtist.name} detail={formatTotalDuration(topArtist.seconds)} plays={topArtist.plays}
           track={topArtist.track} imageUrl={topArtist.imageUrl} round />}
-        <TopList title="Top Songs" rows={stats.tracks.map(({ track, plays }) => ({ key: track.globalId, track, name: track.name, detail: track.artist, plays }))} />
+        <TopSongs tracks={stats.tracks} {...songs} />
         <TopList title="Top Artists" round rows={stats.artists.map(artist => ({ key: artist.name, track: artist.track, imageUrl: artist.imageUrl, name: artist.name, detail: formatTotalDuration(artist.seconds), plays: artist.plays }))} />
         <section className="statsPanel statsWide">
           <h2 className="uiSectionLabel">Top Albums</h2>

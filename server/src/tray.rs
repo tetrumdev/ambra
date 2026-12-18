@@ -14,6 +14,7 @@ mod windows {
     const TRAY_MESSAGE: u32 = WM_APP + 1;
     const STOP: usize = 1;
     const ALLOW_FIREWALL: usize = 2;
+    const RETRY_TIMER: usize = 1;
     fn wide(value: &str) -> Vec<u16> { value.encode_utf16().chain(Some(0)).collect() }
 
     unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -48,6 +49,12 @@ mod windows {
                     PostMessageW(window, WM_NULL, 0, 0);
                     0
                 }
+                // Retry until Explorer's notification area accepts the icon.
+                WM_TIMER if wparam == RETRY_TIMER => {
+                    let data = GetWindowLongPtrW(window, GWLP_USERDATA) as *const NOTIFYICONDATAW;
+                    if !data.is_null() && Shell_NotifyIconW(NIM_ADD, data) != 0 { KillTimer(window, RETRY_TIMER); }
+                    0
+                }
                 WM_COMMAND if wparam & 0xffff == STOP => { crate::server_process::stop(); 0 }
                 WM_COMMAND if wparam & 0xffff == ALLOW_FIREWALL => { crate::firewall::retry(); 0 }
                 WM_CLOSE => { DestroyWindow(window); 0 }
@@ -79,7 +86,11 @@ mod windows {
             let tip = wide("Ambra Server — Running");
             data.szTip[..tip.len()].copy_from_slice(&tip);
             SetWindowLongPtrW(window, GWLP_USERDATA, (&data as *const NOTIFYICONDATAW) as isize);
-            if Shell_NotifyIconW(NIM_ADD, &data) == 0 { DestroyWindow(window); return Err(std::io::Error::last_os_error()); }
+            // Explorer may not be ready yet (login, restart): keep the window and retry, not give up.
+            if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
+                eprintln!("Tray icon not added yet ({}); retrying", std::io::Error::last_os_error());
+                SetTimer(window, RETRY_TIMER, 3000, None);
+            }
             let mut message: MSG = std::mem::zeroed();
             while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
                 TranslateMessage(&message);
