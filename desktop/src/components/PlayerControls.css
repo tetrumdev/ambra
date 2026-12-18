@@ -56,7 +56,11 @@
     max-height: none;
 }
 
-#controls :is(.playbackShuffle, .playbackRepeat)[aria-pressed="true"] {
+#controls .playbackShuffle[aria-pressed="false"]:enabled img {
+    opacity: 0.45;
+}
+
+#controls .playbackRepeat[aria-pressed="true"] {
     background: var(--surface-selection);
 }
 
