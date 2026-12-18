@@ -1603,6 +1603,8 @@ function App({
                   loading={library.isRestoring}
                   playlistStatsTracks={servicePlaylistStore.statsTracks}
                   listeningEntries={listeningHistory.entries}
+                  onSongAction={onEntityAction}
+                  songMenu={homeSongMenu}
                   section={librarySection}
                 />
               )}
