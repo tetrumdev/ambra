@@ -4,7 +4,7 @@ import { Artwork } from "./Artwork";
 import type { Track } from "./client";
 import { useDownloadMark } from "./downloads";
 import { Icon } from "./Icons";
-import Animated, { interpolate, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { interpolate, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { SettleWash } from "./ripple";
 import { SwipeOffset, SwipeRow, type Swipes } from "./shell/SwipeRow";
 import { LiftMark, RowRemoval } from "./shell/ContextMenu";
@@ -15,8 +15,23 @@ import { rowCarried } from "./shell/touches";
 export const ROW_HEIGHT = 64;
 /** Desktop's --accent-warm, the binding connector's colour. */
 const BINDING = colors.accent;
+/** A row's place that its list keeps current (`current` for touches, `shared` for its style), so the row isn't redrawn when only that changes. */
+export type LivePlace = {
+  current: number;
+  shared: SharedValue<number>;
+  /**
+   * How many rows a reorder has moved the row so far: its style moves it by `lead`, and its list
+   * moves it back by the same (`held`, a prop drawn with the list's order). A drop's write to
+   * `lead` and the list's reordered commit each leave the row where it shows, whichever lands first.
+   * `ahead` is `lead`'s last value, for the list.
+   */
+  lead: SharedValue<number>;
+  ahead: number;
+};
+export type RowIndex = number | LivePlace;
+export const rowAt = (index: RowIndex) => typeof index === "number" ? index : index.current;
 /** The rows of a list mounted now, by index, for taking many of them away at once. */
-export const LeavingRows = createContext<Map<number, RowLeave> | null>(null);
+export const LeavingRows = createContext<Map<RowIndex, RowLeave> | null>(null);
 /** Tells a held row's list that the touch has shown as a press (see ReorderRow): the hold's highlight starts then, not at touch-down. */
 export const PressShown = createContext<(() => void) | null>(null);
 
@@ -93,7 +108,7 @@ function DownloadMark({ id }: { id: string }) {
  */
 export const TrackRow = memo(function TrackRow({ track, index, active, playing, bound, bind = "", lifted = false, detail, swipes, onPress, onMenu, enter, shade = true }: {
   track: Track;
-  index: number;
+  index: RowIndex;
   active: boolean;
   playing: boolean;
   /** Bound songs read as one block, joined by desktop's warm connector (.trackBinding). */
@@ -142,7 +157,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
           if (event.nativeEvent.actionName !== "options") return;
           row.current?.measureInWindow((x, y, width, height) => {
             const frame = { x, y, width, height };
-            onMenu(index, { ...(mark ? mark(frame) : frame), leave: run => leaveRef.current?.(run) });
+            onMenu(rowAt(index), { ...(mark ? mark(frame) : frame), leave: run => leaveRef.current?.(run) });
           });
         })}
         accessibilityState={{ selected: active }}
@@ -154,7 +169,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
         haptic="select"
         onPressIn={() => pressShown?.()}
         // Tapped while another song is carried, it's picked up with it (useReorder), not played.
-        onPress={() => { if (!rowCarried()) onPress(index); }}
+        onPress={() => { if (!rowCarried()) onPress(rowAt(index)); }}
         style={styles.row}
       >
         {active && shade && <NowPlayingShade />}

@@ -56,7 +56,7 @@ import { AlbumCover } from "./AlbumCover";
 import { Artwork } from "./Artwork";
 import { LyricsView } from "./LyricsView";
 import { prefetchLyrics } from "./useLyrics";
-import { playerTiming } from "./playerMotion";
+import { playerTiming, type SkipDirection } from "./playerMotion";
 import { Progress } from "./Progress";
 import { queueStep } from "./queueModel";
 import { SongText } from "./SongText";
@@ -88,6 +88,7 @@ import { HoldWarmup } from "./reorder";
 import { sheetDepth } from "./shell/chrome";
 import { morph, morphSheet, useFluid, useLag } from "./shell/fluid";
 import { TabBar } from "./shell/TabBar";
+import { noteTouch, whenQuiet } from "./shell/scrolling";
 import { editActions } from "./TrackMenus";
 import { rememberPlace, restoredPlace } from "./place";
 
@@ -207,11 +208,11 @@ function PlayerVolume({ view, active }: { view: SessionView | null; active: bool
  * sheets stop it: GL drawing on the JS thread under the menu's live blur hung the app. Read here,
  * not in the player, so a menu opening anywhere doesn't re-render the whole player.
  */
-function PlayerSwirl({ track, playing, expansion }: { track: Track | null; playing: boolean; expansion: SharedValue<number> }) {
+const PlayerSwirl = memo(function PlayerSwirl({ track, playing, expansion }: { track: Track | null; playing: boolean; expansion: SharedValue<number> }) {
   const menuShown = useSyncExternalStore(subscribeMenu, menuOpen);
   const resting = useRestingOpen(expansion);
   return <Swirl track={track} playing={playing && resting} still={!resting || menuShown} darkened />;
-}
+});
 
 /**
  * Whether the player is open and still. Read by the few parts that change with it (the swirl, the
@@ -476,12 +477,19 @@ const StripText = memo(function StripText({ song, k, pos, active, frame, lyrics,
   </Animated.View>;
 });
 
-/** The playing song's title and artist in one placement, shown while the motion is in that placement. */
-function ModeText({ laid, unit = 1, frame, lyrics, pos, veil, lag, place, mini, step, width, accessible, children }: {
+/**
+ * The playing song's title and artist in one placement, shown while the motion is in that placement.
+ * Memoized on plain values: the player re-renders with every session update.
+ */
+const ModeText = memo(function ModeText({ laid, unit = 1, frame, lyrics, pos, veil, lag, place, mini, step, width, accessible, small, title, artist, alert, direction, instant }: {
   /** The scale the copy's own type is already set at; the motion's scale is shared out of it. */
   unit?: number;
   laid: number; frame: SharedValue<TextFrame>; lyrics: SharedValue<number>; pos: SharedValue<number>; veil: SharedValue<number>;
-  lag: SharedValue<number>; place: TextPlacer; mini: number; step: number; width: number; accessible: boolean; children: ReactNode;
+  lag: SharedValue<number>; place: TextPlacer; mini: number; step: number; width: number; accessible: boolean;
+  /** The small player's copy, set at its own size. */
+  small: boolean; title: string; artist: string;
+  /** The artist line shows an error instead. */
+  alert: boolean; direction: SkipDirection; instant: () => boolean;
 }) {
   const style = useAnimatedStyle(() => {
     const f = frame.get();
@@ -497,9 +505,10 @@ function ModeText({ laid, unit = 1, frame, lyrics, pos, veil, lag, place, mini, 
     return { ...placed, transform, opacity: placed.opacity * (1 - v) };
   });
   return <Animated.View pointerEvents="none" accessibilityElementsHidden={!accessible} importantForAccessibility={accessible ? "auto" : "no-hide-descendants"} style={[styles.info, { width }, style]}>
-    {children}
+    <SongText style={[styles.title, small && styles.miniTitle]} direction={direction} instant={instant}>{title}</SongText>
+    <SongText style={[styles.artist, small && styles.miniArtist, alert && styles.alert]} direction={direction} instant={instant}>{artist}</SongText>
   </Animated.View>;
-}
+});
 
 function TextStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripText>[0], "song" | "k">) {
   const { strip, ...rest } = props;
@@ -583,16 +592,6 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     const timer = setTimeout(() => setLyricsMounted(false), playerTiming.duration);
     return () => clearTimeout(timer);
   }, [lyricsOpen, lyricsMode]);
-  // Built ahead, they open at once; built just now, the move waits until they're drawn, as
-  // building them mid-move was a stutter.
-  const lyricsAhead = useRef(false);
-  useEffect(() => {
-    if (!lyricsOpen) { lyricsAhead.current = lyricsReady; return; }
-    if (!lyricsBuilt) return;
-    if (lyricsAhead.current) { lyricsMode.set(withSpring(1, springs.player)); return; }
-    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => lyricsMode.set(withSpring(1, springs.player))); });
-    return () => cancelAnimationFrame(frame);
-  }, [lyricsOpen, lyricsBuilt, lyricsReady, lyricsMode]);
   /** The queue sheet covers the player: known a moment after it opens (see QueueHost). */
   const [queueOpen, setQueueOpen] = useState(false);
   const queueOpener = useRef<((origin: QueueOrigin) => void) | null>(null);
@@ -621,6 +620,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     return Math.abs(at - slot) < 0.002 ? slot : -1;
   }, (slot, before) => { if (slot >= 0 && slot !== before && tabs[slot]) scheduleOnRN(setTab, tabs[slot]); });
   const [popToRoot, setPopToRoot] = useState(0);
+  const reselectTab = useCallback(() => setPopToRoot(value => value + 1), []);
   const navigator = useRef<Navigator | null>(null);
   const takeNavigator = useCallback((next: Navigator) => { navigator.current = next; }, []);
   useEffect(() => { void loadServicePreferences().catch(failure => setError(String(failure))); }, []);
@@ -759,8 +759,8 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     () => (Date.now() - skip.current.at < 3000 ? skip.current.direction : 1),
     [],
   );
-  // `released`: the player's own cover has been hidden to take the new song.
-  const [frozen, setFrozen] = useState<(SkipStrip & { released: boolean }) | null>(null);
+  // `released`: the player's own cover has been hidden to take the new song; `landed`: how far along the strip it landed.
+  const [frozen, setFrozen] = useState<(SkipStrip & { released: boolean; landed?: number }) | null>(null);
   const frozenRef = useRef(frozen);
   // While a swipe holds the strip (from the touch until it lands), the session's changes wait for
   // it: the skip's own guess, the server's answer and the playing hold each re-rendered the whole
@@ -872,6 +872,8 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const skipSteps = useSharedValue(0);
   // Bumped by every touch, so a reveal or landing from before it does nothing.
   const skipSeq = useSharedValue(0);
+  // The touch (`skipSeq`) whose strip is still easing onto its song, or −1.
+  const skipLanding = useSharedValue(-1);
   const skipMin = useSharedValue(0);
   const skipMax = useSharedValue(0);
   // The strip is shown from a touch until the player's own cover takes over.
@@ -908,15 +910,32 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const [lastTrack, setLastTrack] = useState(track);
   useEffect(() => {
     if (frozen || !track || track === lastTrack) return;
-    const timer = setTimeout(() => setLastTrack(track), lyricsOpen ? 0 : HIDDEN_LYRICS_SETTLE_MS);
+    if (!lyricsOpen) return whenQuiet(() => setLastTrack(track), HIDDEN_LYRICS_SETTLE_MS);
+    const timer = setTimeout(() => setLastTrack(track), 0);
     return () => clearTimeout(timer);
   }, [frozen, track, lastTrack, lyricsOpen]);
   const lyricTrack = lastTrack ?? track;
-  // The swirl's colours follow sooner: once a skip's strip has gone.
-  const swirlTrack = frozen ? lyricTrack : track ?? lyricTrack;
+  // Built ahead for this song, they open at once; built just now (or still the last song's, as
+  // they follow a new song only once it has stayed a while), the move waits until they're drawn,
+  // as building them mid-move was a stutter.
+  const lyricsCurrent = !track || lyricTrack?.globalId === track.globalId;
+  const lyricsAhead = useRef(false);
+  useEffect(() => {
+    if (!lyricsOpen) { lyricsAhead.current = lyricsReady && lyricsCurrent; return; }
+    if (!lyricsCurrent) { lyricsAhead.current = false; return; }
+    if (!lyricsBuilt) return;
+    if (lyricsAhead.current) { lyricsMode.set(withSpring(1, springs.player)); return; }
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => lyricsMode.set(withSpring(1, springs.player))); });
+    return () => cancelAnimationFrame(frame);
+  }, [lyricsOpen, lyricsBuilt, lyricsReady, lyricsCurrent, lyricsMode]);
+  // The swirl's colours follow sooner: from the song a skip's strip landed on, rather than once the
+  // session confirms it (about a second later). A session that has moved to another song wins.
+  const landedSong = frozen?.released && frozen.landed !== undefined ? frozen.songs[frozen.at + frozen.landed] ?? null : null;
+  const swirlTrack = !frozen ? track ?? lyricTrack
+    : landedSong ? (track && track.globalId !== frozen.songs[frozen.at]?.globalId ? track : landedSong) : lyricTrack;
   // The song whose cover the player's own cover last swapped to while hidden.
   const coverReady = useRef<string | null>(null);
-  const holdStrip = (next: (SkipStrip & { released: boolean }) | null) => {
+  const holdStrip = (next: (SkipStrip & { released: boolean; landed?: number }) | null) => {
     frozenRef.current = next;
     // Landed or let go: the session's changes held back for the swipe show in this same render.
     setView(sessionView());
@@ -960,7 +979,8 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   useEffect(() => () => { clearTimeout(recoverTimer.current); holdSwirl(false); }, []);
   const landSkip = (target: number, seq: number) => {
     "worklet";
-    if (skipSeq.get() !== seq) return;
+    if (skipSeq.get() !== seq || skipLanding.get() !== seq) return;
+    skipLanding.set(-1);
     if (target !== 0 || skipVeil.get()) {
       // Off to the side by now: nothing of it shows but its glow, which fades.
       skipVeil.set(1);
@@ -973,6 +993,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     const seq = skipSeq.get() + 1;
     skipSeq.set(seq);
     skipTarget.set(target);
+    skipLanding.set(seq);
     skipPos.set(withSpring(target, springs.settle, finished => { if (finished) landSkip(target, seq); }));
   };
   // Nothing on the strip is playing (the queue was replaced): the player's cover simply returns.
@@ -1015,10 +1036,18 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     }
     landedRef.current = target;
     landedAt.current = clock();
-    if (!held.released) holdStrip({ ...held, released: true });
+    if (!held.released || held.landed !== target) holdStrip({ ...held, released: true, landed: target });
     recoverTimer.current = setTimeout(recoverSkip, 2500);
     tryReveal();
   }
+  // Landed once the strip looks still: under half a point from its song and moving less than that a
+  // frame. The spring itself rests about a third of a second later, and the swirl waited for it.
+  useAnimatedReaction(() => skipPos.get(), (pos, before) => {
+    const seq = skipLanding.get();
+    if (seq < 0 || before === null) return;
+    const reach = expandedUI.get() ? carouselStep : width - 16;
+    if (Math.abs(pos - skipTarget.get()) * reach < 0.5 && Math.abs(pos - before) * reach < 0.5) landSkip(skipTarget.get(), seq);
+  });
   const skipGrabbed = () => {
     clearTimeout(recoverTimer.current);
     landedRef.current = null;
@@ -1077,6 +1106,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
       scheduleOnRN(skipSend, step, armed !== 0);
     }
     const seq = skipSeq.get();
+    skipLanding.set(seq);
     const reach = expandedUI.get() ? carouselStep : width - 16;
     skipPos.set(withSpring(target, { ...(step ? springs.settle : springs.release), velocity: -event.velocityX / reach }, finished => {
       if (finished) landSkip(target, seq);
@@ -1123,6 +1153,15 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   useEffect(() => {
     coverScale.set(withSpring(playing ? 1 : PAUSED_COVER_SCALE, coverSpring));
   }, [playing, coverScale]);
+  const toggleLatest = useRef(toggle);
+  useLayoutEffect(() => { toggleLatest.current = toggle; });
+  // Kept for the player's life, so the controls, lyrics and bar don't re-render with every session update.
+  const actions = useMemo(() => ({
+    previous: () => sendLatest.current("previous"),
+    next: () => sendLatest.current("next"),
+    toggle: () => toggleLatest.current(),
+    seek: (seconds: number) => sendLatest.current("seek", { positionSeconds: seconds }),
+  }), []);
   const frame = useDerivedValue(() => {
     const f = playerFrame(layout, expansion.get(), coverScale.get(), lyricsMode.get());
     // Pulled up toward the queue, the cover and the song's text rise with the controls (see `rising`).
@@ -1403,7 +1442,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     }
   }, []);
   return (
-    <View style={styles.screen}>
+    <View style={styles.screen} onTouchStart={noteTouch} onTouchEnd={noteTouch} onTouchCancel={noteTouch}>
       <Animated.View style={[styles.recede, recedeStyle]}>
         <OpenGate open={expandedUI} side={false} pointerEvents="auto" style={[styles.library, libraryStyle]}>
           <BlurTargetView ref={libraryBackdrop} collapsable={false} style={StyleSheet.absoluteFill}>
@@ -1421,7 +1460,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
             <View style={[StyleSheet.absoluteFill, styles.dockTint]} />
           </DockMask>
           <Animated.View style={[styles.navigation, { height: layout.navigationHeight, paddingBottom: layout.navigationMargin, paddingHorizontal: layout.navigationMargin }, tabsStyle]}>
-            <TabBar labels={tabs} index={tabs.indexOf(tab)} page={page} heading={heading} reserve={downloadRoom} onSelect={followPager} onReselect={() => setPopToRoot(value => value + 1)} />
+            <TabBar labels={tabs} index={tabs.indexOf(tab)} page={page} heading={heading} reserve={downloadRoom} onSelect={followPager} onReselect={reselectTab} />
             <DownloadButton reserve={downloadRoom} edge={layout.navigationMargin} onOpen={openDownloadProgress} />
           </Animated.View>
           {/* Darkened with the app, buttons and all (solid, never see-through), inside the dock's own fade so its edge isn't darkened twice. */}
@@ -1467,15 +1506,12 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
               const small = mode === "mini";
               const unit = small ? TEXT_SCALE.mini : 1;
               return <ModeText key={mode} laid={laid} unit={unit} frame={frame} lyrics={lyricsMode} pos={skipPos} veil={skipVeil} lag={lag} place={textFrame} mini={width - 16} step={carouselStep} width={textWidth(mode) * unit}
-                accessible={mode === "expanded" && expanded}>
-                <SongText style={[styles.title, small && styles.miniTitle]} direction={skipDirection} instant={coverInstant}>{shownTrack?.name ?? "Nothing playing"}</SongText>
-                <SongText style={[styles.artist, small && styles.miniArtist, shownError && !expanded && { color: colors.error }]} direction={skipDirection} instant={coverInstant}>{shownArtist}</SongText>
-              </ModeText>;
+                accessible={mode === "expanded" && expanded} small={small} title={shownTrack?.name ?? "Nothing playing"} artist={shownArtist} alert={!!shownError && !expanded} direction={skipDirection} instant={coverInstant} />;
             })}
             {/* Only the placement a swipe can happen in: each copy is restyled every frame of an open or close. */}
             <TextStrip key={stripMode} strip={strip} pos={skipPos} active={skipActive} frame={frame} lyrics={lyricsMode} laid={TEXT_MODES.indexOf(stripMode)} place={textFrame} mini={width - 16} step={carouselStep} veil={skipVeil} width={textWidth(stripMode)} />
             <Animated.View pointerEvents={expanded && lyricsOpen ? "auto" : "none"} accessibilityElementsHidden={!expanded || !lyricsOpen} importantForAccessibility={expanded && lyricsOpen ? "auto" : "no-hide-descendants"} style={[styles.lyrics, { top: layout.lyricsTop, width, height: layout.lyricsHeight }, lyricsStyle]}>
-              {lyricsBuilt && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && !covered} height={layout.lyricsHeight} disabled={disabled || !!spotify?.disallowed.includes("seeking")} onSeek={seconds => send("seek", { positionSeconds: seconds })} />}
+              {lyricsBuilt && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && !covered} height={layout.lyricsHeight} disabled={disabled || !!spotify?.disallowed.includes("seeking")} onSeek={actions.seek} />}
             </Animated.View>
             {/* In lyrics, everything but the lyrics themselves drags the player: down to close, up for the queue. */}
             <GestureDetector gesture={headerPan}>
@@ -1490,10 +1526,10 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
                 <Touchable accessibilityRole="button" accessibilityLabel="Close player" accessibilityHint="You can also swipe down" haptic="tap" scale={0.85} onPress={closePlayer} style={styles.collapse}><View style={styles.grabHandle} /></Touchable>
               </Animated.View>
               <Animated.View style={[styles.progress, { top: layout.progressTop, width: width - 60 }, progressStyle]}>
-                <LiveProgress view={view} duration={duration} active={expanded} disabled={disabled} onSeek={seconds => send("seek", { positionSeconds: seconds })} />
+                <LiveProgress view={view} duration={duration} active={expanded} disabled={disabled} onSeek={actions.seek} />
               </Animated.View>
               <Animated.View style={[styles.controls, { top: layout.controlsTop, width }, controlsStyle]}>
-                <Controls playing={playing} disabled={disabled} canGoBack={spotify ? !spotify.disallowed.includes("skipping_prev") : (queueHistory?.length ?? 0) > 0} canSkip={spotify ? !spotify.disallowed.includes("skipping_next") : (queueUpcoming?.length ?? 0) > 0} onPrevious={() => send("previous")} onToggle={toggle} onNext={() => send("next")} />
+                <Controls playing={playing} disabled={disabled} canGoBack={spotify ? !spotify.disallowed.includes("skipping_prev") : (queueHistory?.length ?? 0) > 0} canSkip={spotify ? !spotify.disallowed.includes("skipping_next") : (queueUpcoming?.length ?? 0) > 0} onPrevious={actions.previous} onToggle={actions.toggle} onNext={actions.next} />
               </Animated.View>
               <Animated.View style={[styles.volume, { top: layout.volumeTop, left: 50, width: width - 100 }, volumeStyle]}>
                 <PlayerVolume view={view} active={expanded && !covered} />
@@ -1524,7 +1560,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
                 </View>
               </GestureDetector>
               <Touchable accessibilityRole="button" accessibilityLabel={`Change audio output, currently ${outputName ?? "none selected"}`} haptic="select" scale={0.8} onPress={() => setOutputOpen(true)} style={styles.miniButton}><Icon name="output" size={16} color={hasOutput ? colors.secondary : colors.muted} /></Touchable>
-              <PlayPauseButton playing={playing} disabled={disabled} size={17} onToggle={toggle} />
+              <PlayPauseButton playing={playing} disabled={disabled} size={17} onToggle={actions.toggle} />
             </OpenGate>
               </Animated.View>
             </GestureDetector>
@@ -1603,6 +1639,7 @@ const styles = StyleSheet.create({
   // The same type at the small player's scale (TEXT_SCALE.mini), drawn there at its real size.
   miniTitle: { letterSpacing: -0.3 * TEXT_SCALE.mini, fontSize: 19 * TEXT_SCALE.mini, lineHeight: 24 * TEXT_SCALE.mini },
   miniArtist: { fontSize: textSize.body * TEXT_SCALE.mini, lineHeight: 20 * TEXT_SCALE.mini, marginTop: 6 * TEXT_SCALE.mini },
+  alert: { color: colors.error },
   details: { position: "absolute", left: 0, top: 0 },
   progress: { position: "absolute", left: 30 },
   controls: { position: "absolute", left: 0 },

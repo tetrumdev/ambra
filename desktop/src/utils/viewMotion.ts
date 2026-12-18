@@ -28,7 +28,8 @@ export function enterView(element: Element | null | undefined) {
   if (!element || reducedMotion() || lowGraphics() || (!entry && !expressive)) return;
   const transform = entry ? `translateX(${entry.offset}px)` : "translateY(10px)";
   const frames = expressive
-    ? [{ transform, opacity: 0 }, { transform: "none", opacity: 1 }]
+    // Never from nothing: the page it replaces is already gone, and a first frame at opacity 0 shows neither.
+    ? [{ transform, opacity: 0.35 }, { transform: "none", opacity: 1 }]
     : [{ transform }, { transform: "none" }];
   element.animate(frames, expressive ? motion.enter : motion.panel);
 }

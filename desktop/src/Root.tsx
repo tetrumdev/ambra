@@ -10,7 +10,7 @@ import { flushServerState, hydrateServerState, installServerStateLifecycle, serv
 import { mark } from "./utils/perf";
 import { useStartupWindow } from "./hooks/useStartupWindow";
 import { refreshServiceAvailability } from "./hooks/useServiceAvailability";
-import { StartupSplash } from "./components/StartupSplash";
+import { StartupSplash, useStartupReveal } from "./components/StartupSplash";
 
 const sharedPlaybackKey = "ambra.shared-playback.v1";
 /** How long a connection attempt may take before the server is shown as disconnected. */
@@ -74,8 +74,9 @@ export function Root() {
   const showServerLibrary = reachable || recoveringSharedPlayback;
   // After render: telling subscribed lists during it would update them mid-render.
   useLayoutEffect(() => setServerOnline(reachable));
-  // Shown at once, on the startup splash; App says when its restored UI is ready to fade into.
-  useStartupWindow(true);
+  // Shown at once on the startup splash, which App's restored UI fades in under. Where the splash
+  // can't show, the window waits for that UI, so it never opens on an empty player.
+  useStartupWindow(useStartupReveal());
 
   const applySharedPlayback = useCallback((shared: boolean) => {
     const change = changingMode.current.then(async () => {

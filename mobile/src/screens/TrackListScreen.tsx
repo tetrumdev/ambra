@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ActivityIndicator, Animated, FlatList, Platform, RefreshControl, StyleSheet, Text, View, useAnimatedValue, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import type { Track } from "../../../desktop/src/types/music";
@@ -13,15 +13,15 @@ import { serviceAllowed, servicePreferences, subscribeServicePreferences } from 
 import { openMenu, type MenuAction } from "../shell/ContextMenu";
 import { colors, fonts, haptic, radius, space, textSize } from "../theme";
 import { Touchable, anchorOf, type Frame } from "../Touchable";
-import { ROW_HEIGHT, TrackRow, type Bound } from "../TrackRow";
+import { ROW_HEIGHT, TrackRow } from "../TrackRow";
 import { ListScrollbar } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { boundRows } from "../TrackBrowser";
 import { useTrackMenus, type RemoveAction } from "../TrackMenus";
-import { ReorderRow, movedMany, rowKeys, useOptimisticOrder, useReorder, type RowReorder } from "../reorder";
-import type { Swipes } from "../shell/SwipeRow";
+import { movedMany, rowKeys, useLivePlaces, useOptimisticOrder, useReorder } from "../reorder";
 import { useSettled } from "../shell/chrome";
 import { CardArt } from "./Cards";
+import { SongRow } from "./SongRow";
 import { FilterField } from "../shell/FilterField";
 import { filterTerms, trackMatches } from "../../../desktop/src/utils/trackFilter";
 import { packageIndex } from "../../../desktop/src/utils/playlistPackages";
@@ -81,6 +81,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   const terms = useMemo(() => filterTerms(query), [query]);
   const shown = useMemo(() => terms.length ? kept.filter(track => trackMatches(track, terms)) : kept, [kept, terms]);
   const keys = useMemo(() => rowKeys(shown.map(trackId)), [shown]);
+  // Rows take their place from here, so a drop's rows never jump (see `useLivePlaces`).
+  const placeOf = useLivePlaces(keys);
   const entries = useMemo<QueueItem[]>(() => packages
     ? playlistEntries({ id: source.id, name: title, trackIds: shown.map(track => track.globalId), packages }, shown)
     : shown.map((track, index) => ({ globalTrackId: track.globalId, source: { kind: source.kind, id: source.id, entryId: index + 1 } })),
@@ -190,6 +192,13 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     openSong(index, entries, shown, { frame, node: row });
   }, [openSong]);
   const swipes = useCallback((index: number) => songSwipes(index, latest.current.entries, latest.current.shown), [songSwipes]);
+  // Stable (with `strictMode` below), so the page re-rendering redraws no rows that didn't change.
+  const renderItem = useCallback(({ item, index }: { item: Track; index: number }) => {
+    const active = nowId === item.globalId;
+    const place = placeOf(keys[index], index);
+    return <SongRow track={item} index={place.index} held={place.held} active={active} playing={active && playing} bound={bound.get(item.globalId)?.place} bind={bound.get(item.globalId)?.bind}
+      reorder={rowReorder} drag={reorderable} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
+  }, [nowId, playing, bound, rowReorder, reorderable, onPress, onMenu, swipes, keys, placeOf]);
 
   const play = (shuffle: boolean) => {
     // Shuffled once, so a conflict retry keeps the same order.
@@ -256,11 +265,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => { haptic.tap(); setRefreshing(true); Promise.resolve(onRefresh()).finally(() => setRefreshing(false)); }} tintColor={colors.text} colors={[colors.text]} progressBackgroundColor={colors.raised} /> : undefined}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={!rowsIn ? undefined : terms.length && kept.length ? <Text style={styles.empty}>No songs match “{query.trim()}”.</Text> : !loading && !error && empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
-        renderItem={({ item, index }) => {
-          const active = nowId === item.globalId;
-          return <PlaylistRow track={item} index={index} active={active} playing={active && playing} bound={bound.get(item.globalId)?.place} bind={bound.get(item.globalId)?.bind}
-            reorder={rowReorder} drag={reorderable} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
-        }}
+        renderItem={renderItem}
+        strictMode
       />
       <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
       {reorder.overlay}
@@ -288,18 +294,4 @@ const styles = StyleSheet.create({
   loading: { paddingVertical: 32 },
   filter: { marginHorizontal: 8, marginTop: 4, marginBottom: 12 },
   empty: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: 20, paddingVertical: 24, paddingHorizontal: 8, textAlign: "center" },
-});
-
-/**
- * One song in the list, redrawn only when something about it changes: playing a song redraws two
- * rows, not every row in a long playlist.
- */
-const PlaylistRow = memo(function PlaylistRow({ track, index, active, playing, bound, bind, reorder, drag, onPress, onMenu, swipes }: {
-  track: Track; index: number; active: boolean; playing: boolean; bound?: Bound; bind?: string; reorder: RowReorder; drag: boolean;
-  onPress: (index: number) => void; onMenu: (index: number, frame: Frame) => void;
-  swipes: (index: number) => Swipes;
-}) {
-  return <ReorderRow index={index} reorder={reorder} drag={drag} onHold={onMenu}>
-    <TrackRow track={track} index={index} active={active} playing={playing} bound={bound} bind={bind} onPress={onPress} onMenu={onMenu} swipes={() => swipes(index)} />
-  </ReorderRow>;
 });

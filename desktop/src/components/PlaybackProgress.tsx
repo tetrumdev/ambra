@@ -81,17 +81,33 @@ export function PlaybackProgress({
   seek.current = onSeek;
   const held = useLyricsHeldForSkip(songKey);
   const lastTime = useRef(playbackTime);
+  const lastScrub = useRef<number | null>(null);
   const shownTime = scrub ?? (held ? lastTime.current : playbackTime);
   const press = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const lastProgress = useRef<number | undefined>(undefined);
   const lastSong = useRef(songKey);
   const wipes = useRef<Wipe[]>([]);
-  const glide = useRef<{ from: number; start: number } | null>(null);
+  const glide = useRef<{ from: number; start: number; length: number } | null>(null);
   const paintedWipe = useRef(false);
   const reduced = reducedMotion();
   const expressive = expressiveMotion();
   const step = queueStep?.songKey === songKey ? queueStep?.step : undefined;
+  /** The bar's length in device pixels; 0 until measured, which keeps every frame. */
+  const barPixels = useRef(0);
+
+  useLayoutEffect(() => {
+    const element = input.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      barPixels.current = entry.devicePixelContentBoxSize?.[0]?.inlineSize
+        ?? entry.contentRect.width * (window.devicePixelRatio || 1);
+    });
+    // The device-pixel box also reports moving to a screen of another density.
+    try { observer.observe(element, { box: "device-pixel-content-box" }); }
+    catch { observer.observe(element); }
+    return () => observer.disconnect();
+  }, []);
 
   useLayoutEffect(() => {
     const element = input.current;
@@ -107,11 +123,16 @@ export function PlaybackProgress({
       } else wipes.current = [];
       lastSong.current = songKey;
     }
-    // The expressive style eases a seek from the currently drawn bar. Clock
-    // samples and an ongoing drag retarget it without restarting its timer.
-    if (expressive && !glide.current && !wipes.current.length && !disabled && !held && duration > 0
+    // The expressive style eases a seek from the currently drawn bar, a press on it included. Clock
+    // samples retarget it without restarting its timer. A drag never starts one, and cuts a press's
+    // short from where the fill is, so the fill catches up with the pointer and then stays under it.
+    const dragging = scrub !== null && lastScrub.current !== null;
+    lastScrub.current = scrub;
+    if (dragging && glide.current && glide.current.length > motion.feedback.duration && lastProgress.current !== undefined) {
+      glide.current = { from: lastProgress.current, start: now, length: motion.feedback.duration };
+    } else if (expressive && !dragging && !glide.current && !wipes.current.length && !disabled && !held && duration > 0
       && Math.abs(shownTime - lastTime.current) > 1.5 && lastProgress.current !== undefined) {
-      glide.current = { from: lastProgress.current, start: now };
+      glide.current = { from: lastProgress.current, start: now, length: motion.smooth.duration };
     }
     lastTime.current = shownTime;
 
@@ -121,11 +142,16 @@ export function PlaybackProgress({
       const seeking = glide.current;
       let progress = target;
       if (seeking) {
-        const elapsed = (now - seeking.start) / motion.smooth.duration;
+        const elapsed = (now - seeking.start) / seeking.length;
         if (!expressiveMotion() || document.hidden || elapsed >= 1 || wipes.current.length || held) glide.current = null;
         else progress = seeking.from + (target - seeking.from) * glideEase(Math.max(0, elapsed));
       }
-      if (lastProgress.current !== progress) {
+      // While the bar only follows the clock, skip frames where its edge would move less than a
+      // sixteenth of a device pixel: each write restyles and repaints the bar, and at high refresh
+      // rates most frames moved it by far less than the soft edge can show.
+      const unseen = followClock && !seeking && !wipes.current.length && lastProgress.current !== undefined
+        && barPixels.current > 0 && Math.abs(progress - lastProgress.current) * barPixels.current < 1 / 16;
+      if (lastProgress.current !== progress && !unseen) {
         lastProgress.current = progress;
         style.setProperty("--progress", `${progress * 100}%`);
       }

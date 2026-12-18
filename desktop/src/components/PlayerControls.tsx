@@ -39,7 +39,8 @@ function PlayPauseIcon({ playing, desktop }: { playing: boolean; desktop: boolea
     const tweens = Array.from(paths, (path, index) => gsap.to(path, {
       morphSVG: target[index],
       duration: brief ? motion.feedback.duration / 1000 : 0.32,
-      ease: brief ? playbackEase : "power3.inOut",
+      // Moving from the first frame: an in-out curve left the icon looking unchanged for about 100 ms after a press.
+      ease: brief ? playbackEase : "power3.out",
     }));
     const stop = () => tweens.forEach(tween => tween.kill());
     const unsubscribe = subscribeReducedMotion(() => {

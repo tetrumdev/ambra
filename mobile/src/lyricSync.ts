@@ -9,18 +9,27 @@ export const lyricSyncKeys = { overrides: "ambra.lyrics-sync.v1", autoSync: "amb
 
 /** Every device's lyric timing, as the server keeps it. */
 export type SharedLyricSync = { overrides: Record<string, LyricSyncOverride>; autoSync: StoredOffsets; tuning: AutoSyncTuning; enabled: boolean; globalMs: number };
+let parsed: { preferences: string | null; overrides: string | null; autoSync: string | null; samples: string | null; value: SharedLyricSync } | undefined;
 
 export function sharedLyricSync(value: (key: string) => string | null): SharedLyricSync {
+  const preferences = value(lyricSyncKeys.preferences);
+  const overrides = value(lyricSyncKeys.overrides);
+  const autoSync = value(lyricSyncKeys.autoSync);
+  const samples = value(lyricSyncKeys.samples);
+  if (parsed && parsed.preferences === preferences && parsed.overrides === overrides
+    && parsed.autoSync === autoSync && parsed.samples === samples) return parsed.value;
   let ui: Record<string, unknown> = {};
-  try { ui = (JSON.parse(value(lyricSyncKeys.preferences) ?? "{}") as { ui?: Record<string, unknown> }).ui ?? {}; } catch { /* unreadable: defaults */ }
+  try { ui = (JSON.parse(preferences ?? "{}") as { ui?: Record<string, unknown> }).ui ?? {}; } catch { /* unreadable: defaults */ }
   const offset = ui.lyricsOffsetMs;
-  return {
-    overrides: parseLyricSyncOverrides(value(lyricSyncKeys.overrides)),
-    autoSync: parseStoredOffsets(value(lyricSyncKeys.autoSync)),
-    tuning: fitTuning(Object.values(parseSyncSamples(value(lyricSyncKeys.samples)))),
+  const result = {
+    overrides: parseLyricSyncOverrides(overrides),
+    autoSync: parseStoredOffsets(autoSync),
+    tuning: fitTuning(Object.values(parseSyncSamples(samples))),
     enabled: ui.autoSyncLyrics === true,
     globalMs: typeof offset === "number" && Number.isFinite(offset) ? Math.max(-MAX_LYRIC_CORRECTION_MS, Math.min(MAX_LYRIC_CORRECTION_MS, offset)) : 0,
   };
+  parsed = { preferences, overrides, autoSync, samples, value: result };
+  return result;
 }
 
 /**

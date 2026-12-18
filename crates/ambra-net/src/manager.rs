@@ -359,17 +359,29 @@ impl ConnectionManager {
             }
             Method::Lan => {
                 state(ConnectionState::DiscoveringLocal, None);
-                let mut addresses = self.selected.local_addresses.clone();
-                // Cached hints race discovery, but only the selected key can authenticate.
-                let discovery = lan::discover(Duration::from_millis(500));
-                let mut attempts = tokio::task::JoinSet::new();
-                for address in addresses.iter().copied().take(16) {
-                    let identity = self.identity.clone();
-                    let key = self.selected.public_key;
-                    attempts.spawn(async move { lan::connect(address, key, &identity).await });
-                }
+                let key = self.selected.public_key;
+                // Each socket reports at most 64 unique advertisements.
+                let (tx, mut replies) = tokio::sync::mpsc::unbounded_channel();
+                let discovery = lan::discover_with(Duration::from_millis(500), move |server| {
+                    if server.info.public_key == Some(key) {
+                        let _ = tx.send(server.address);
+                    }
+                });
                 tokio::pin!(discovery);
-                let mut discovered = false;
+                let mut scanning = true;
+                let mut receiving = true;
+                let mut attempts = tokio::task::JoinSet::new();
+                let dial = |address| {
+                    let identity = self.identity.clone();
+                    async move { lan::connect(address, key, &identity).await }
+                };
+                let mut addresses = Vec::new();
+                for &address in self.selected.local_addresses.iter().take(16) {
+                    if !addresses.contains(&address) {
+                        addresses.push(address);
+                        attempts.spawn(dial(address));
+                    }
+                }
                 state(ConnectionState::ConnectingLocal, Some(method));
                 loop {
                     tokio::select! {
@@ -380,20 +392,21 @@ impl ConnectionManager {
                                 _ => {},
                             }
                         },
-                        result = &mut discovery, if !discovered => {
-                            discovered = true;
-                            for server in result.unwrap_or_default() {
-                                if server.info.public_key != Some(self.selected.public_key) || addresses.contains(&server.address) { continue; }
-                                addresses.push(server.address);
-                                let identity = self.identity.clone(); let key = self.selected.public_key;
-                                attempts.spawn(async move { lan::connect(server.address, key, &identity).await });
+                        _ = &mut discovery, if scanning => scanning = false,
+                        reply = replies.recv(), if receiving => match reply {
+                            Some(address) if !addresses.contains(&address) => {
+                                addresses.push(address);
+                                attempts.spawn(dial(address));
                             }
-                            // A restart can refuse cached hints before its listener binds.
-                            // Retry once after discovery, only when no dial remains alive.
-                            if attempts.is_empty() {
-                                for address in addresses.iter().copied().take(16) {
-                                    let identity = self.identity.clone(); let key = self.selected.public_key;
-                                    attempts.spawn(async move { lan::connect(address, key, &identity).await });
+                            Some(_) => {}
+                            None => {
+                                receiving = false;
+                                // Drain even the last replies before deciding whether to
+                                // retry hints refused while a server was restarting.
+                                if attempts.is_empty() {
+                                    for &address in addresses.iter().take(16) {
+                                        attempts.spawn(dial(address));
+                                    }
                                 }
                             }
                         },

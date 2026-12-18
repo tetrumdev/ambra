@@ -5,26 +5,25 @@ import type { MobilePlaylist, QueueItem, QueueSnapshot, Track } from "./client";
  * drops packages left with fewer than two, and gathers each package where its first song sits.
  */
 export function normalizePackages(trackIds: string[], packages: string[][] = []): { trackIds: string[]; packages: string[][] } {
-  const present = new Set(trackIds);
-  const claimed = new Set<string>();
+  if (!packages.length) return { trackIds: trackIds.slice(), packages: [] };
+  const owner = new Map<string, string[]>();
   const members = packages.map(pack => {
-    const owned = new Set(pack.filter(id => present.has(id) && !claimed.has(id)));
-    for (const id of owned) claimed.add(id);
-    return owned;
+    const group: string[] = [];
+    for (const id of pack) if (!owner.has(id)) owner.set(id, group);
+    return group;
   });
-  const ordered = members.map(owned => trackIds.filter(id => owned.has(id))).filter(pack => pack.length >= 2);
-  const owner = new Map(ordered.flatMap((pack, index) => pack.map(id => [id, index] as const)));
-  const placed = new Set<number>();
+  for (const id of trackIds) owner.get(id)?.push(id);
+  const placed = new Set<string[]>();
   const gathered: string[] = [];
   for (const id of trackIds) {
-    const index = owner.get(id);
-    if (index === undefined) gathered.push(id);
-    else if (!placed.has(index)) {
-      placed.add(index);
-      gathered.push(...ordered[index]);
+    const group = owner.get(id);
+    if (!group || group.length < 2) gathered.push(id);
+    else if (!placed.has(group)) {
+      placed.add(group);
+      for (const member of group) gathered.push(member);
     }
   }
-  return { trackIds: gathered, packages: ordered };
+  return { trackIds: gathered, packages: members.filter(group => group.length >= 2) };
 }
 
 export function playlistEntries(playlist: MobilePlaylist, tracks: Track[]): QueueItem[] {
@@ -121,7 +120,10 @@ export function removeHistory(queue: QueueSnapshot, historyId: string): QueueSna
   return { ...queue, history: (queue.history ?? []).filter(entry => entry.historyId !== historyId) };
 }
 
-const entryKey = (item: QueueItem) => `${item.source?.kind ?? ""}:${item.source?.id ?? ""}:${item.source?.entryId ?? ""}:${item.globalTrackId}`;
+function sameEntry(a: QueueItem, b: QueueItem) {
+  return a === b || (a.globalTrackId === b.globalTrackId
+    && a.source?.kind === b.source?.kind && a.source?.id === b.source?.id && a.source?.entryId === b.source?.entryId);
+}
 
 /**
  * How the queue reached its current song, as on desktop (useQueueStep): 1 moving ahead through
@@ -130,13 +132,19 @@ const entryKey = (item: QueueItem) => `${item.source?.kind ?? ""}:${item.source?
 export function queueStep(before: QueueSnapshot | null | undefined, after: QueueSnapshot | null | undefined): -1 | 0 | 1 {
   const current = after?.current;
   if (!before || !current) return 0;
-  const key = entryKey(current);
-  const was = before.upcoming.map(entryKey);
-  const now = after.upcoming.map(entryKey);
-  const ahead = was.indexOf(key);
+  const was = before.upcoming;
+  const now = after.upcoming;
+  const ahead = was.findIndex(item => sameEntry(item, current));
   // Ahead: what was queued after it is still next, though more may have been added after.
-  if (ahead >= 0 && was.slice(ahead + 1).every((item, index) => now[index] === item)) return 1;
+  const next = ahead + 1;
+  if (ahead >= 0 && now.length >= was.length - next) {
+    let index = next;
+    while (index < was.length && sameEntry(was[index], now[index - next])) index++;
+    if (index === was.length) return 1;
+  }
   // Back: it was played before, and what was queued still comes last.
-  if ((before.history ?? []).some(item => entryKey(item) === key) && was.every((item, index) => now[now.length - was.length + index] === item)) return -1;
+  const tail = now.length - was.length;
+  if (tail >= 0 && before.history?.some(item => sameEntry(item, current))
+    && was.every((item, index) => sameEntry(item, now[tail + index]))) return -1;
   return 0;
 }

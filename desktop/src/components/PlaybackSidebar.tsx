@@ -23,6 +23,7 @@ import { TrackArtwork } from "./TrackArtwork";
 import { TrackCollectionMenu, type PlaylistMenuOptions, type TrackCollectionAction } from "./TrackCollectionMenu";
 import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
 import { VirtualSpacer } from "./VirtualSpacer";
+import { useQueueMotion } from "./Queue";
 import "./LibraryView.css";
 import "./PlaybackSidebar.css";
 import { useLens } from "../hooks/useLens";
@@ -72,8 +73,16 @@ export function PlaybackSidebar({
   view, preferredWidth, onResize, onChangeView, onClose, lyrics, ...tracks
 }: PlaybackSidebarProps) {
   const tabs = useLens<HTMLDivElement>('[aria-selected="true"]');
+  const aside = useRef<HTMLElement>(null);
+  // Tells the track list's container query the sidebar is open (LibraryView.css), in the same commit.
+  useLayoutEffect(() => {
+    const viewport = aside.current?.parentElement;
+    if (!viewport?.matches(".appViewport")) return;
+    viewport.toggleAttribute("data-playback-sidebar", true);
+    return () => viewport.removeAttribute("data-playback-sidebar");
+  }, []);
   return (
-    <aside className="playbackSidebar" id="playbackSidebar" aria-label="Playback sidebar"
+    <aside ref={aside} className="playbackSidebar" id="playbackSidebar" aria-label="Playback sidebar"
       onKeyDown={event => { if (event.key === " " && event.target instanceof HTMLButtonElement) event.stopPropagation(); }}>
       <SidebarResize edge="left" property="--playback-sidebar-width" label="Playback sidebar width" controls="playbackSidebar"
         min={MIN_SIDEBAR_WIDTH} max={MAX_SIDEBAR_WIDTH} defaultWidth={windowWidth => Math.min(380, windowWidth * 0.28)}
@@ -192,6 +201,8 @@ function SidebarTracks({
   const { draggedTrackId, suppressClick, onPointerDown } = useTrackReorder(
     upcomingIds, reorderUpcoming, () => setMenu(null), scroller,
   );
+  // Songs added or moved ease into place, as in the big queue, instead of appearing in one frame.
+  useQueueMotion(scroller, allEntries.map(entryId).join("|"), draggedTrackId, false);
 
   function removeEntries(entries: SidebarEntry[]) {
     const queueIds = entries.flatMap(({ queueId }) => queueId === undefined ? [] : [queueId]);
