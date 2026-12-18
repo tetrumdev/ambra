@@ -105,8 +105,10 @@ export function Root() {
 
   const setSharedPlayback = useCallback(async (shared: boolean, remember = true) => {
     await applySharedPlayback(shared);
-    setPreferSharedPlayback(shared);
+    // An unremembered change only hands playback over, as a server change does; the choice
+    // stands, so shared playback comes back once the new connection is up.
     if (!remember) return;
+    setPreferSharedPlayback(shared);
     setPersistentItem(sharedPlaybackKey, String(shared));
     await flushPersistentState();
   }, [applySharedPlayback]);

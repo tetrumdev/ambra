@@ -65,13 +65,17 @@ pub async fn start(bind: Option<String>) -> Result<String, String> {
     command.stdin(Stdio::null()).stdout(log.try_clone().map_err(|e| e.to_string())?).stderr(log);
     #[cfg(windows)] {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000 | 0x0000_0200); // no console; independent process group
+        command.creation_flags(0x0800_0000 | 0x0000_0200 | 0x0100_0000); // no console; own process group; leave the terminal's job
     }
     #[cfg(unix)] {
         use std::os::unix::process::CommandExt;
         unsafe { command.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }); }
     }
-    let mut child = command.spawn().map_err(|e| format!("Could not start the server: {e}"))?;
+    // Closing a terminal kills its job's processes; a job that forbids breakaway refuses the flag.
+    let spawned = command.spawn();
+    #[cfg(windows)]
+    let spawned = spawned.or_else(|_| { use std::os::windows::process::CommandExt; command.creation_flags(0x0800_0000 | 0x0000_0200).spawn() });
+    let mut child = spawned.map_err(|e| format!("Could not start the server: {e}"))?;
     for _ in 0..60 {
         if is_running(&client, local).await {
             return Ok(format!("Ambra server is running in the background at http://{local}.\nYou can close this terminal. Use the tray menu or `ambra stop` to stop it."));
