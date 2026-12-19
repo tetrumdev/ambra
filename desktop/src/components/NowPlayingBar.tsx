@@ -139,7 +139,7 @@ export function NowPlayingBar({
   direction,
 }: NowPlayingBarProps) {
   const isEmpty = track === undefined;
-  const showPlaybackOptions = compactStyle === "default";
+  const showPlaybackOptions = compactStyle === "familiar";
   const defaultBar = variant === "compact" && showPlaybackOptions;
   const onSpotify = spotifyDeviceId !== undefined;
   const spotifyOptions = useSpotifyPlaybackOptions(showPlaybackOptions && onSpotify, spotifyDeviceId ?? null);

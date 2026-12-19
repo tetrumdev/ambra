@@ -11,7 +11,7 @@ import { readShortcutOverrides, type ShortcutOverrides } from "./shortcuts";
 export type AppScreen = "bigscreen" | "lyrics" | "home" | "library" | "search" | "settings";
 export type LyricMotion = "system" | "full" | "reduced";
 export type PlayerView = Extract<AppScreen, "bigscreen" | "lyrics">;
-export type PlaybackBarStyle = "default" | "simple";
+export type PlaybackBarStyle = "simple" | "familiar";
 export type LibrarySidebarStyle = "default" | "spotify";
 export type Theme = "dark" | "ambra" | "light";
 export type ServerTab = "connection" | "settings";
@@ -103,7 +103,7 @@ export const defaultPreferences: AppPreferences = {
     screen: "home",
     theme: "dark",
     showAudioQuality: false,
-    playbackBarStyle: "default",
+    playbackBarStyle: "simple",
     librarySidebarStyle: "default",
     songContextMenu: false,
     reduceMotion: false,
@@ -210,7 +210,8 @@ function migratePreferences(value: unknown): AppPreferences {
   const showAudioQuality = typeof ui.showAudioQuality === "boolean"
     ? ui.showAudioQuality
     : defaultPreferences.ui.showAudioQuality;
-  const playbackBarStyle = ui.playbackBarStyle === "simple" ? "simple" : defaultPreferences.ui.playbackBarStyle;
+  // "default" was the old name for the familiar layout.
+  const playbackBarStyle = ui.playbackBarStyle === "familiar" || ui.playbackBarStyle === "default" ? "familiar" : defaultPreferences.ui.playbackBarStyle;
   const theme = ui.theme === "ambra" || ui.theme === "light" ? ui.theme : defaultPreferences.ui.theme;
   const librarySidebarStyle = ui.librarySidebarStyle === "spotify" ? "spotify" : defaultPreferences.ui.librarySidebarStyle;
   const songContextMenu = ui.songContextMenu === true;
