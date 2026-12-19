@@ -23,16 +23,18 @@ test("motion settings default to the original animations and persist independent
   }
 });
 
-test("the playback bar defaults to the current layout and remembers the simple layout", () => {
+test("the playback bar defaults to the simplified layout and remembers the familiar layout", () => {
   const previous = getPersistentItem(preferencesKey);
   try {
     for (const version of [1, 2, 3, 4]) {
       setPersistentItem(preferencesKey, JSON.stringify({ version, ui: { showAudioQuality: true } }));
-      expect(loadPreferences().ui.playbackBarStyle).toBe("default");
+      expect(loadPreferences().ui.playbackBarStyle).toBe("simple");
     }
+    setPersistentItem(preferencesKey, JSON.stringify({ version: 4, ui: { showAudioQuality: true, playbackBarStyle: "default" } }));
+    expect(loadPreferences().ui.playbackBarStyle).toBe("familiar");
     const preferences = loadPreferences();
-    savePreferences({ ...preferences, ui: { ...preferences.ui, playbackBarStyle: "simple" } });
-    expect(loadPreferences().ui.playbackBarStyle).toBe("simple");
+    savePreferences({ ...preferences, ui: { ...preferences.ui, playbackBarStyle: "familiar" } });
+    expect(loadPreferences().ui.playbackBarStyle).toBe("familiar");
     expect(loadPreferences().ui.showAudioQuality).toBe(true);
   } finally {
     if (previous === null) removePersistentItem(preferencesKey);
