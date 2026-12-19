@@ -76,15 +76,11 @@
 }
 
 #bottomInfoBar[data-variant="compact"] {
-    --compact-artwork-size: 64px;
+    --compact-artwork-size: 70px;
     height: 100px;
     grid-template-columns: minmax(0, 1fr) clamp(280px, 38vw, 520px) minmax(0, 1fr);
     grid-template-rows: 1fr;
     align-items: center;
-}
-
-#bottomInfoBar[data-compact-style="default"] .bottomInfoBarSurface {
-    border-color: var(--border-subtle);
 }
 
 #playbackCluster {
@@ -218,7 +214,6 @@
 }
 
 #bottomInfoBar[data-compact-style="simple"] {
-    --compact-artwork-size: 70px;
     --simple-bar-gap: clamp(18px, 4vw - 18px, 30px);
     /* Reclaim space beside the right-hand controls when song details run out of room. */
     grid-template-columns: 60px minmax(50px, 1fr) minmax(0, 50vw) minmax(50px, 1fr)
@@ -286,14 +281,14 @@
     bottom: var(--extra-controls-bottom);
 }
 
-#bottomInfoBar[data-compact-style="default"] #extraCtrlsCluster {
+#bottomInfoBar[data-compact-style="familiar"] #extraCtrlsCluster {
     inset-block: 0;
     display: flex;
     align-items: center;
     gap: var(--space-2);
 }
 
-#bottomInfoBar[data-compact-style="default"] #extraCtrls {
+#bottomInfoBar[data-compact-style="familiar"] #extraCtrls {
     align-self: flex-end;
     margin-bottom: var(--extra-controls-bottom);
 }

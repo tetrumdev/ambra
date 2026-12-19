@@ -435,7 +435,7 @@ test("both playback bars follow Spotify shuffle and repeat and skip unsupported 
   } as Track;
   const clock = createPlaybackClock();
   const noop = () => {};
-  const render = (variant: "compact" | "expanded", selected = deviceId, compactStyle: "default" | "simple" = "default") =>
+  const render = (variant: "compact" | "expanded", selected = deviceId, compactStyle: "simple" | "familiar" = "familiar") =>
     act(async () => root!.render(<NowPlayingBar
       variant={variant} compactStyle={compactStyle} track={track} clock={clock} duration={60}
       spotifyDeviceId={selected} audioDecks={{} as AudioDeckController} isPlaying

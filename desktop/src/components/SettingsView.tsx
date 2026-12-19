@@ -219,9 +219,9 @@ export function SettingsView({
       </div>
       <div className="settingsGroup">
         <h2 className="uiSectionLabel">Player</h2>
-        <SettingRow label="Playback bar" help="Simple hides Shuffle and Repeat in both players. In the compact bar, it puts playback and seek controls on one row.">
+        <SettingRow label="Playback bar" help="Simplified hides Shuffle and Repeat in both players. In the compact bar, it puts playback and seek controls on one row. Familiar keeps them, with seek below playback.">
           <Segmented label="Playback bar" value={playbackBarStyle} onChange={playbackBarStyle => onPreferencesChange({ playbackBarStyle })}
-            options={[{ value: "default", label: "Default" }, { value: "simple", label: "Simple" }]} />
+            options={[{ value: "simple", label: "Simplified" }, { value: "familiar", label: "Familiar" }]} />
         </SettingRow>
         <SettingRow label="Song specs" help="Show the song's format, bitrate, and signal path in the playback bar.">
           <Toggle label="Show song specs" checked={showAudioQuality} onChange={showAudioQuality => onPreferencesChange({ showAudioQuality })} />
