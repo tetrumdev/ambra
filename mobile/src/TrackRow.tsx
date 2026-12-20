@@ -91,7 +91,7 @@ function DownloadMark({ id }: { id: string }) {
  * A song in a list. Tap plays it; swipe it aside for quick actions (see `SwipeRow`). Holding
  * it (see `ReorderRow`) lifts it and opens its menu beside it.
  */
-export const TrackRow = memo(function TrackRow({ track, index, active, playing, bound, bind = "", lifted = false, detail, swipes, onPress, onMenu, enter, shade = true }: {
+export const TrackRow = memo(function TrackRow({ track, index, active, playing, bound, bind = "", lifted = false, detail, revealed = false, swipes, onPress, onMenu, enter, shade = true }: {
   track: Track;
   index: number;
   active: boolean;
@@ -104,6 +104,8 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
   lifted?: boolean;
   /** A small note under the artist, like the song's service in search. */
   detail?: string;
+  /** The song a page was opened at (Go to Album): shaded until the list is touched, as desktop's revealed row. */
+  revealed?: boolean;
   /** Quick actions behind the row, read when a swipe starts. */
   swipes?: () => Swipes;
   onPress: (index: number) => void;
@@ -157,6 +159,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
         onPress={() => { if (!rowCarried()) onPress(index); }}
         style={styles.row}
       >
+        {revealed && <View pointerEvents="none" style={styles.revealed} />}
         {active && shade && <NowPlayingShade />}
         {bound && <BoundLine bound={bound} bind={bind} lifted={lifted} />}
         <Artwork track={track} />
@@ -175,6 +178,8 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
 });
 
 const styles = StyleSheet.create({
+  // Desktop's revealed row (#2c2c2c on its black).
+  revealed: { position: "absolute", top: 0, bottom: 0, left: 0, right: 0, backgroundColor: "#2c2c2c", borderRadius: 8 },
   row: { flexDirection: "row", alignItems: "center", gap: space.md, height: ROW_HEIGHT, paddingLeft: 8, paddingRight: 16 },
   wash: { position: "absolute", top: 0, bottom: 0 },
   // The loaded song: a steady shade, as desktop's [data-now-playing], findable while scrolling.

@@ -30,7 +30,7 @@ export type Route =
   | { kind: "section"; section: "artists" | "albums" | "tracks" }
   | { kind: "playlist"; id: string; provider?: Service; name: string }
   | { kind: "mix"; provider: Service; mix: RecommendationMix }
-  | { kind: "album"; album: CatalogAlbum }
+  | { kind: "album"; album: CatalogAlbum; /** The song to scroll to and highlight (desktop's revealTrack). */ revealTrack?: string }
   | { kind: "artist"; artist: CatalogArtist }
   | { kind: "downloads"; collection?: string }
   | { kind: "downloadProgress" };

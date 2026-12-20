@@ -11,6 +11,7 @@ import { mark } from "./utils/perf";
 import { useStartupWindow } from "./hooks/useStartupWindow";
 import { refreshServiceAvailability } from "./hooks/useServiceAvailability";
 import { StartupSplash } from "./components/StartupSplash";
+import { coreHandOver, type LocalPlayback } from "./api/core";
 
 const sharedPlaybackKey = "ambra.shared-playback.v1";
 /** How long a connection attempt may take before the server is shown as disconnected. */
@@ -43,6 +44,9 @@ export function Root() {
   const changingMode = useRef(Promise.resolve());
   const releasePlayer = useRef<() => Promise<void>>(async () => {});
   const registerPlaybackRelease = useCallback((release: () => Promise<void>) => { releasePlayer.current = release; }, []);
+  /** What this computer is playing by itself, taken just before it hands over to the server; null when it isn't. */
+  const takeLocalPlayback = useRef<() => LocalPlayback | null>(() => null);
+  const registerPlaybackHandOver = useCallback((take: () => LocalPlayback | null) => { takeLocalPlayback.current = take; }, []);
   const connected = networkServer === connection?.baseUrl && network.state.startsWith("Connected");
   // The server that last failed to connect, or took too long to. A server on its way isn't
   // called disconnected: like any app's own server, it's just connecting.
@@ -81,12 +85,20 @@ export function Root() {
     const change = changingMode.current.then(async () => {
       if (playbackMode.current === shared) return;
       window.dispatchEvent(new Event("ambra:save-session"));
+      // Playing here as the server comes back: the server takes on this song, rather than this
+      // computer stopping for whatever the server last had (unless another output plays it now).
+      const local = shared ? takeLocalPlayback.current() : null;
       await releasePlayer.current();
       if (isTauri()) {
         // Stop the previous owner before mounting another controller of the same audio engine.
         await invoke("set_shared_output", { enabled: false });
         await invoke("pause_native_audio");
         if (shared) await invoke("set_shared_output", { enabled: true });
+      }
+      if (local) {
+        const at = performance.now();
+        await coreHandOver(local.queue, local.output, () => ({ positionSeconds: local.positionSeconds + (performance.now() - at) / 1000, playing: true }))
+          .catch(error => console.warn("Could not hand playback to the server:", error));
       }
       setModeError(null);
       playbackMode.current = shared;
@@ -187,7 +199,7 @@ export function Root() {
   return <><ClientConnectionContext.Provider value={client}>
     <div className="appViewport"><AudioSettingsProvider>
       <App key={`${sharedPlayback ? "shared" : "local"}:${playerGeneration}`} localOnly={!showServerLibrary} sharedPlayback={sharedPlayback}
-        awaitingSharedPlayback={!sharedPlayback && reachable && preferSharedPlayback && !modeError} onPlaybackRelease={registerPlaybackRelease} />
+        awaitingSharedPlayback={!sharedPlayback && reachable && preferSharedPlayback && !modeError} onPlaybackRelease={registerPlaybackRelease} onPlaybackHandOver={registerPlaybackHandOver} />
     </AudioSettingsProvider></div>
     <StatusNotice notices={[
       ...(serverConnection?.server && prolongedLoss && !settling && !starting

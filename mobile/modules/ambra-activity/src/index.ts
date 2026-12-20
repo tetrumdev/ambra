@@ -51,3 +51,11 @@ export const playerSync = requireOptionalNativeModule<{
 export const BlurView = Platform.OS === "ios" && requireOptionalNativeModule("AmbraBlur")
   ? requireNativeViewManager<ViewProps & { radius: number }>("AmbraBlur")
   : null;
+
+/**
+ * iOS's AirPlay and Bluetooth output picker as a button; null in Expo Go, on Android, and in
+ * builds made before this view existed.
+ */
+export const RoutePicker = Platform.OS === "ios" && requireOptionalNativeModule("AmbraRoutePicker")
+  ? requireNativeViewManager<ViewProps & { tint?: string; activeTint?: string }>("AmbraRoutePicker")
+  : null;

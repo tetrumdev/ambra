@@ -21,7 +21,7 @@ import { openMenu, type Lifted, type MenuAction } from "../shell/ContextMenu";
 import { Segmented } from "../shell/Segmented";
 import { openAlbumCredits, openDownloadSheet, openPrompt } from "../Sheets";
 import { artistBiography } from "../../../desktop/src/utils/artistBiography";
-import { colors, fonts, radius, textSize } from "../theme";
+import { colors, fonts, radius, space, textSize } from "../theme";
 import { ReorderRow, moved, useOptimisticOrder, useReorder, type RowReorder } from "../reorder";
 import { PressShown, TrackRow } from "../TrackRow";
 import { Touchable, type Frame } from "../Touchable";
@@ -214,7 +214,7 @@ export function MixScreen({ provider, mix }: { provider: Service; mix: Recommend
 }
 
 /** An album's songs from its service, or from the library for albums no catalog knows. */
-export function AlbumScreen({ album }: { album: CatalogAlbum }) {
+export function AlbumScreen({ album, reveal }: { album: CatalogAlbum; reveal?: string }) {
   const library = useLibrary();
   const [tracks, setTracks] = useState<Track[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -249,18 +249,19 @@ export function AlbumScreen({ album }: { album: CatalogAlbum }) {
     art={<CollectionArt image={album.imageUrl ?? (shown[0] ? thumbnailArtwork(shown[0]) : null)} size={220} />}
     tracks={shown}
     source={{ kind: "search", id: `album:${album.id}` }}
+    reveal={reveal}
     loading={!tracks && !error}
     error={error}
     collectionActions={offlineActive() ? [] : [
       { label: "Download Album", icon: "download", disabled: !shown.length, run: () => openDownloadSheet(shown, album.title, { id: album.id, kind: "album" }) },
       ...(info?.credits.length ? [{ label: "Credits", icon: "credits" as const, run: () => openAlbumCredits(album, info) }] : []),
     ]}
-    header={info?.source && (about || release) ? <>
+    footer={info?.source && (about || release) ? <View style={styles.about}>
       {!!about && <Touchable accessibilityRole="button" accessibilityLabel={expanded ? "Show less" : "Read more"} haptic="tick" scale={0.98} onPress={() => setExpanded(value => !value)}>
         <Text style={styles.biography} numberOfLines={expanded ? undefined : 4}>{about}</Text>
       </Touchable>}
       {!!release && <Text style={styles.release}>{release}</Text>}
-    </> : undefined}
+    </View> : undefined}
   />;
 }
 
@@ -757,6 +758,7 @@ const styles = StyleSheet.create({
   loading: { padding: 16 },
   bleed: { marginHorizontal: -12 },
   release: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 17, paddingHorizontal: 8, paddingBottom: 8 },
+  about: { paddingTop: space.lg },
   biography: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: 21, paddingHorizontal: 8, paddingBottom: 4 },
   status: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 19, paddingHorizontal: 12, paddingBottom: 8 },
   listHeading: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.heading, fontWeight: "600", paddingHorizontal: 8, paddingTop: 20, paddingBottom: 8 },

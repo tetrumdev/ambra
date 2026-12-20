@@ -15,7 +15,8 @@ function read(): Partial<Place> {
     const saved = JSON.parse(SecureStore.getItem(key) ?? "{}") as Partial<Place>;
     const place: Partial<Place> = {};
     if (typeof saved.expanded === "boolean") place.expanded = saved.expanded;
-    if (saved.tab && saved.tab in rootKinds) place.tab = saved.tab;
+    // Never reopen on Search: its field focuses and the keyboard covers the app at launch.
+    if (saved.tab && saved.tab in rootKinds && saved.tab !== "Search") place.tab = saved.tab;
     // A stack must start at its tab's own root; anything else is from an older layout.
     const stacks = saved.stacks;
     if (stacks && (Object.keys(rootKinds) as Tab[]).every(tab => Array.isArray(stacks[tab]) && stacks[tab][0]?.kind === rootKinds[tab])) place.stacks = stacks;

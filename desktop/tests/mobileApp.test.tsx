@@ -27,6 +27,8 @@ mock.module("../../mobile/src/downloads", () => ({
 mock.module("../../mobile/src/library", () => ({ refreshLibrary: async () => {} }));
 mock.module("../../mobile/src/sharedState", () => ({ forgetState: () => {} }));
 mock.module("../../mobile/src/offlineSession", () => ({ useOfflineSession: () => {} }));
+mock.module("../../mobile/src/lastSession", () => ({ restoreLastSession: async () => {}, keepLastSession: () => () => {} }));
+mock.module("../../mobile/src/StartupSplash", () => ({ StartupSplash: () => null }));
 
 let audioActive = false;
 const followers: AbortSignal[] = [];
@@ -37,6 +39,7 @@ mock.module("../../mobile/src/client", () => ({
   restore: () => restoreSaved(),
   networkStatus: async () => network,
   serverAnswering: () => true, wantsOffline: () => false, subscribeReachability: () => () => {},
+  hasServerView: () => false, subscribe: () => () => {},
   follow: (signal: AbortSignal) => { followers.push(signal); return new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true })); },
 }));
 mock.module("../../mobile/src/usePhoneOutput", () => ({ usePhoneOutput: (paired: boolean) => {

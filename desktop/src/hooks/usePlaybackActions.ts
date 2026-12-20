@@ -5,7 +5,7 @@ import { isTrackAvailable } from "./useServiceAvailability";
 import type { AudioPlayer } from "./useAudioPlayer";
 import { queueEntryForTrack, type QueueController } from "./useQueue";
 import type { useTrackSearch } from "./useTrackSearch";
-import { searchQueueContext } from "../utils/queueModel";
+import { searchQueueContext, shuffledContextEntries } from "../utils/queueModel";
 import { useStableCallback } from "./useStableCallback";
 
 type PlaybackActionsOptions = {
@@ -32,6 +32,17 @@ export function usePlaybackActions({
   const shuffleCollection = useStableCallback(() => {
     const first = queue.shuffleContext(activeCollectionContext());
     if (first) player.playTrack(first.track.globalId);
+  });
+
+  /** The whole page's songs after the current one or at the end, in order or shuffled; the song playing keeps playing. */
+  const queueCollection = useStableCallback((next: boolean, shuffle: boolean) => {
+    const { entries } = activeCollectionContext();
+    const songs = shuffle ? shuffledContextEntries(entries) : entries;
+    if (!songs.length) return;
+    const start = queue.currentEntry === undefined;
+    if (next) queue.playNextAll(songs);
+    else queue.addAllToQueue(songs);
+    if (start) player.playTrack(songs[0].track.globalId);
   });
 
   const actOnCollection = (action: QueueAction | "playStandalone", trackId: GlobalTrackId) => {
@@ -139,7 +150,7 @@ export function usePlaybackActions({
 
   return {
     onEntityAction, playFromCollection, shuffleCollection,
-    playStandaloneFromCollection, addToQueueFromCollection, playNextFromCollection,
+    playStandaloneFromCollection, addToQueueFromCollection, playNextFromCollection, queueCollection,
     playStandaloneFromSearch, addToQueueFromSearch, playNextFromSearch, selectedSearchTrack,
     jumpToQueueEntry, replayQueueHistoryEntry, deleteQueueEntries,
   };

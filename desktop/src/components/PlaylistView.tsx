@@ -33,6 +33,8 @@ type PlaylistViewProps = Omit<
   /** Searches every service for the songs that can't play. */
   onFindMissing?: () => void;
   onExit: (playlistId: string) => void;
+  /** Queues every song after the current one (`next`) or at the end, in order or shuffled, without stopping it. */
+  queueAll: (next: boolean, shuffle: boolean) => void;
 };
 
 function improvementMessage(progress: PlaylistImprovementProgress | null, report?: PlaylistImprovementReport) {
@@ -61,6 +63,7 @@ export function PlaylistView({
   onDismissSuggestions,
   onFindMissing,
   onExit,
+  queueAll,
   tracks,
   headerArtwork,
   ...props
@@ -94,7 +97,14 @@ export function PlaylistView({
   );
   const canShow = !progress && upgradedIds.size > 0;
   const shownIds = showing === "upgrades" && canShow ? upgradedIds : showing === "suggestions" && suggestedIds.size ? suggestedIds : null;
+  // The page's Play and Shuffle replace the queue; these keep the song playing.
+  const queueMenu = (shuffle: boolean) => [
+    { label: "Play Next", icon: "/play-next.svg", onSelect: () => queueAll(true, shuffle) },
+    { label: "Add to Queue", icon: "/add-to-queue.svg", onSelect: () => queueAll(false, shuffle) },
+  ];
   const menuActions = [
+    { label: "Play and…", icon: "/play.svg", disabled: !tracks.length, submenu: queueMenu(false) },
+    { label: "Shuffle and…", icon: "/shuffle.svg", disabled: !tracks.length, submenu: queueMenu(true) },
     ...(onDuplicate ? [{ label: "Duplicate Playlist", icon: "/duplicate.svg", onSelect: onDuplicate }] : []),
     ...(onImprove ? [{
       label: improvementProgress ? "Improving…" : "Improve Playlist",

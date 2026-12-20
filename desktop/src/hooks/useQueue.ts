@@ -48,7 +48,8 @@ export type QueueController = {
   /** Several songs, in order, straight after the current one. */
   playNextAll: (entries: QueueItem[]) => void;
   shuffleContext: (context: QueueContext) => QueueItem | undefined;
-  addShuffledToQueue: (context: QueueContext) => void;
+  /** Several songs, in order, at the end of the queue. */
+  addAllToQueue: (entries: QueueItem[]) => void;
   /** `tellServer` false: the output already moved on by itself, and the server follows its report. */
   next: (tellServer?: boolean) => QueueItem | undefined;
   completeCurrent: () => QueueItem | undefined;
@@ -217,22 +218,13 @@ export function useQueue(
     if (changed !== current) commitState(changed);
   }, [commitState]);
 
-  const addShuffledToQueue = useCallback((context: QueueContext) => {
-    const shuffled = shuffledContextEntries(context.entries);
-    if (shuffled.length === 0) return;
-
+  const addAllToQueue = useCallback((entries: QueueItem[]) => {
+    if (!entries.length) return;
     const current = stateRef.current;
     commitState(
-      current.current === null
-        ? {
-          ...current,
-          current: shuffled[0],
-          upcoming: shuffled.slice(1),
-        }
-        : {
-          ...current,
-          upcoming: [...current.upcoming, ...shuffled],
-        },
+      current.current
+        ? { ...current, upcoming: [...current.upcoming, ...entries] }
+        : { ...current, current: entries[0], upcoming: [...entries.slice(1), ...current.upcoming] },
     );
   }, [commitState]);
 
@@ -317,7 +309,7 @@ export function useQueue(
     playNext,
     playNextAll,
     shuffleContext,
-    addShuffledToQueue,
+    addAllToQueue,
     next,
     completeCurrent,
     previous,

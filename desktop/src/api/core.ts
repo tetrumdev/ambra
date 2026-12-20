@@ -375,6 +375,27 @@ export function coreCommand(action: string, details: Record<string, unknown> = {
   return inOrder(async signal => accept(await request<ArrivingView>(`/api/session/command?${knownQueue()}`, { action, ...details }, signal), signal));
 }
 
+/**
+ * This computer played by itself while the server was away; back in reach, the server takes on
+ * its queue, with this computer as the output, at its position and playing. Not when another
+ * output is playing there: someone is listening, and the server's session stands. As mobile's
+ * `handOverToServer`. True when the server took it on.
+ */
+/** What this computer plays by itself, for the server to take on (`coreHandOver`). */
+export type LocalPlayback = { queue: QueueState; output: CoreOutput; positionSeconds: number };
+
+export async function coreHandOver(local: QueueState, output: CoreOutput, playback: () => { positionSeconds: number; playing: boolean }) {
+  const current = await request<CoreView>("/api/session");
+  accept(current);
+  if (current.playing && coreOutputs(current).some(other => other.endpointId !== output.endpointId)) return false;
+  await coreChangeQueue(() => [], () => local);
+  if (!coreOutputs(view).some(other => other.endpointId === output.endpointId)) await coreCommand("output", { output });
+  // Read just before each is sent: the time to get here counts.
+  await coreCommand("seek", { positionSeconds: playback().positionSeconds });
+  await coreCommand(playback().playing ? "play" : "pause");
+  return true;
+}
+
 /** The queue as the server has it, with this app's copies of its songs where it knows them. */
 export function coreQueue(tracks: Track[]): QueueState & { revision: number } {
   // Only the first session's queue is also in the shared state.

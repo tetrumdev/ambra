@@ -7,7 +7,8 @@
       "AmbraActivityModule",
       "AmbraVolumeModule",
       "AmbraSyncModule",
-      "AmbraBlurModule"
+      "AmbraBlurModule",
+      "AmbraRoutePickerModule"
     ]
   }
 }

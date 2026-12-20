@@ -152,7 +152,7 @@ import {
   useServiceAvailability,
 } from "./hooks/useServiceAvailability";
 import "./components/UnavailableTracks.css";
-import { coreCommand, coreView, subscribeCore } from "./api/core";
+import { coreCommand, coreView, subscribeCore, type LocalPlayback } from "./api/core";
 import { useCorePlayer } from "./hooks/useCorePlayer";
 import { useSettingsProfile } from "./hooks/useSettingsProfile";
 import { useCoreQueue } from "./hooks/useCoreQueue";
@@ -181,17 +181,23 @@ const SettingsSidebar = deferred(() => import("./components/SettingsSidebar").th
 const BigscreenQueue = deferred(() => import("./components/Queue").then(m => m.BigscreenQueue));
 const PlaybackSidebar = deferred(() => import("./components/PlaybackSidebar").then(m => m.PlaybackSidebar));
 
+/** How long after opening the startup logo waits for the server (since the page loaded). */
+const LAUNCH_CONNECT_MS = 2_500;
+
 function App({
   localOnly,
   sharedPlayback = false,
   awaitingSharedPlayback = false,
   onPlaybackRelease,
+  onPlaybackHandOver,
 }: {
   localOnly: boolean;
   sharedPlayback?: boolean;
   /** Still connecting to the server this app plays through; local playback isn't in use yet. */
   awaitingSharedPlayback?: boolean;
   onPlaybackRelease?: (release: () => Promise<void>) => void;
+  /** Root asks, as the server comes back, what this computer is playing by itself (null if nothing), for the server to take on. */
+  onPlaybackHandOver?: (take: () => LocalPlayback | null) => void;
 }) {
   // Rerenders when a service connects or drops, so what the pages offer stays current.
   const services = useServiceAvailability();
@@ -393,6 +399,14 @@ function App({
   ]);
   // Root restores the playback mode and remounts when its queue authority changes.
   const [usingCore] = useState(sharedPlayback);
+  // Opened, the logo waits up to this long for the server. Not there by then, this computer opens
+  // on its own last song, which plays here (downloads and local music) until the server answers.
+  const [launchWaited, setLaunchWaited] = useState(() => performance.now() >= LAUNCH_CONNECT_MS);
+  useEffect(() => {
+    if (launchWaited) return;
+    const timer = setTimeout(() => setLaunchWaited(true), LAUNCH_CONNECT_MS - performance.now());
+    return () => clearTimeout(timer);
+  }, [launchWaited]);
   /* eslint-disable react-hooks/rules-of-hooks -- `usingCore` never changes while mounted. */
   const queue = usingCore
     ? useCoreQueue(availableTracks)
@@ -401,7 +415,7 @@ function App({
         preferences.playback.trackId,
         // This computer's own queue was last saved when it last played locally, so it stays put
         // while the server it plays through is connecting: it would show a song long since played.
-        !library.isRestoring && !awaitingSharedPlayback,
+        !library.isRestoring && (!awaitingSharedPlayback || launchWaited),
       );
   const playbackTracks = useMemo(() => {
     if (usingCore) return availableTracks;
@@ -560,7 +574,7 @@ function App({
     player.isPlaying,
   );
   const audioSettings = useAudioSettings();
-  const startupReady = !library.isRestoring && !audioSettings?.loading && isFullscreen !== null;
+  const startupReady = !library.isRestoring && !audioSettings?.loading && isFullscreen !== null && (!awaitingSharedPlayback || launchWaited);
   useStartupSplashDone(startupReady);
   useEffect(() => {
     if (!startupReady) return;
@@ -622,15 +636,34 @@ function App({
     preferences: sessionPreferences,
     player,
     usingCore,
+    queue,
+    audioSettings,
   });
   latestSessionRef.current = {
     preferences: sessionPreferences,
     player,
     usingCore,
+    queue,
+    audioSettings,
   };
   useEffect(() => {
     onPlaybackRelease?.(() => latestSessionRef.current.player.release());
   }, [onPlaybackRelease]);
+  useEffect(() => {
+    onPlaybackHandOver?.(() => {
+      const { player, usingCore, queue, audioSettings } = latestSessionRef.current;
+      const connection = getServerConnection();
+      if (usingCore || !player.isPlaying || !queue.currentEntry || !connection) return null;
+      // This computer's current output, as useCorePlayer's `outputHere`.
+      const deviceId = audioSettings?.settings?.selectedOutputId ?? "";
+      const deviceName = audioSettings?.settings?.outputs.find(output => output.id === deviceId)?.name ?? "System Output";
+      return {
+        queue: { history: queue.historyEntries, current: queue.currentEntry, upcoming: queue.upcomingEntries, shuffleActive: queue.shuffleActive },
+        output: { endpointId: connection.clientId, deviceId, endpointName: connection.clientName, deviceName },
+        positionSeconds: player.clock.get(),
+      };
+    });
+  }, [onPlaybackHandOver]);
   function createPlaylist(name: string) {
     return playlistStore.create(name);
   }
@@ -1058,6 +1091,7 @@ function App({
     playStandaloneFromCollection,
     addToQueueFromCollection,
     playNextFromCollection,
+    queueCollection,
     playStandaloneFromSearch,
     addToQueueFromSearch,
     playNextFromSearch,
@@ -1444,6 +1478,7 @@ function App({
               ) : selectedPlaylist ? (
                 <PlaylistView
                   key={selectedPlaylist.id}
+                  queueAll={queueCollection}
                   playlist={selectedPlaylist}
                   emptyMessage={
                     !mix && !selectedPlaylist.provider

@@ -12,7 +12,7 @@ import { enqueueEntries, playEntries, playlistEntries, shuffledEntries } from ".
 import { serviceAllowed, servicePreferences, subscribeServicePreferences } from "../servicePreferences";
 import { openMenu, type MenuAction } from "../shell/ContextMenu";
 import { colors, fonts, haptic, radius, space, textSize } from "../theme";
-import { Touchable, anchorOf, type Frame } from "../Touchable";
+import { Touchable, anchorOf, type Anchor, type Frame } from "../Touchable";
 import { ROW_HEIGHT, TrackRow } from "../TrackRow";
 import { ListScrollbar } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -48,7 +48,7 @@ export function CollectionArt({ tracks, image, round = false, size = 200 }: { tr
 const noop = () => {};
 const trackId = (track: Track) => track.globalId;
 
-export function TrackListScreen({ title, subtitle, art, tracks, source, packages, loading = false, error, onRefresh, remove, collectionActions, empty, header, onReorder }: {
+export function TrackListScreen({ title, subtitle, art, tracks, source, packages, loading = false, error, onRefresh, remove, collectionActions, empty, header, footer, onReorder, reveal }: {
   title: string;
   subtitle?: string;
   art: ReactNode;
@@ -64,8 +64,12 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   empty?: string;
   /** Extra content under the buttons, like an artist's albums. */
   header?: ReactNode;
+  /** Below the songs, such as an album's description. */
+  footer?: ReactNode;
   /** Hold and drag songs to reorder them; gets the songs' new order. */
   onReorder?: (ids: string[]) => Promise<unknown>;
+  /** A song to scroll to and highlight once the songs are in (desktop's revealTrack). */
+  reveal?: string;
 }) {
   const { bottomInset } = useNavigation();
   const { trackId: nowId, playing } = useNowPlaying();
@@ -101,21 +105,31 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   };
   const { openSong, swipes: songSwipes } = useTrackMenus(remove);
   /** Desktop's collection menu: the songs shown, all at once. Adding to an empty queue starts it. */
-  const wholeActions = (): MenuAction[] => {
+  const wholeActions = (anchor?: Anchor): MenuAction[] => {
     if (!shown.length) return [];
     const queueEmpty = !sessionView()?.queue.current;
-    const enqueue = (next: boolean) => run(() => changeQueue(queue => enqueueEntries(queue, entries, shown, next), queueEmpty), next ? "Playing next" : "Added to queue");
+    const enqueue = (next: boolean, order: QueueItem[]) => run(() => changeQueue(queue => enqueueEntries(queue, order, shown, next), queueEmpty), next ? "Playing next" : "Added to queue");
+    // Desktop's Play and… and Shuffle and… submenus, as a second menu from the same spot. Play and
+    // Shuffle above replace the queue; these keep the song playing.
+    const andThen = (shuffle: boolean) => {
+      // Shuffled once, so a conflict retry keeps the same order.
+      const order = shuffle ? shuffledEntries(entries) : entries;
+      openMenu({ anchor, title: shuffle ? "Shuffle and…" : "Play and…", subtitle: title, actions: [
+        { label: "Play Next", icon: "playNext", run: () => enqueue(true, order) },
+        { label: "Add to Queue", icon: "addToQueue", run: () => enqueue(false, order) },
+      ] });
+    };
     const unsaved = offlineActive() || source.kind === "library" ? [] : shown.filter(track => isDownloadable(track.globalId) && !inLibrary(track.globalId));
     return [
-      { label: "Play Next", icon: "playNext", run: () => enqueue(true) },
-      { label: "Add to Queue", icon: "addToQueue", run: () => enqueue(false) },
+      { label: "Play and…", icon: "play", run: () => andThen(false) },
+      { label: "Shuffle and…", icon: "shuffle", run: () => andThen(true) },
       ...(unsaved.length ? [{ label: "Add to Library", short: "Library", icon: "add" as const, run: () => run(() => addToLibrary(unsaved), "Added to library", false) }] : []),
       ...(!offlineActive() ? [{ label: "Add to Playlist", short: "Playlist", icon: "playlistAdd" as const, run: () => openPlaylistPicker(shown) }] : []),
     ];
   };
   const list = useRef<FlatList<Track>>(null);
   // Rows are one height, so the list's whole length is known before they're drawn.
-  const [frame, setFrame] = useState({ header: 0, viewport: 0 });
+  const [frame, setFrame] = useState({ header: 0, footer: 0, viewport: 0 });
   const insets = useSafeAreaInsets();
   const settled = useSettled();
   // The rows come a frame after the page: built first, they held the page's slide in for as long
@@ -126,6 +140,17 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     const frame = requestAnimationFrame(() => setRowsIn(true));
     return () => cancelAnimationFrame(frame);
   }, [rowsIn]);
+  // Desktop's reveal: scrolled to once, and shaded until the list is touched.
+  const [revealed, setRevealed] = useState(reveal);
+  const scrolledTo = useRef(false);
+  useEffect(() => {
+    if (!revealed || scrolledTo.current || !rowsIn || !frame.viewport || !frame.header) return;
+    const index = shown.findIndex(track => track.globalId === revealed);
+    if (index < 0) return;
+    scrolledTo.current = true;
+    // Rows are one height, so the offset is known before the row is drawn.
+    list.current?.scrollToOffset({ offset: Math.max(0, frame.header + ROW_HEIGHT * index - (frame.viewport - ROW_HEIGHT) / 2), animated: false });
+  }, [revealed, rowsIn, shown, frame]);
   const reorder = useReorder({
     data: shown,
     list: list as never,
@@ -204,7 +229,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         <Animated.View style={{ transformOrigin: "center bottom", transform: [{ scale: scroll.interpolate({ inputRange: [-240, 0], outputRange: [1.35, 1], extrapolateRight: "clamp" }) }] }}>{art}</Animated.View>
         <Text accessibilityRole="header" style={styles.title} numberOfLines={3} adjustsFontSizeToFit minimumFontScale={0.6}>{title}</Text>
         {subtitle && <Text style={styles.subtitle} numberOfLines={2}>{subtitle}</Text>}
-        <Text style={styles.summary}>{shown.length} {shown.length === 1 ? "song" : "songs"}{duration(shown)}</Text>
+        <Text style={styles.summary}>{loading && !shown.length ? " " : <>{shown.length} {shown.length === 1 ? "song" : "songs"}{duration(shown)}</>}</Text>
       </View>
       <View style={styles.actions}>
         <Touchable accessibilityRole="button" accessibilityLabel={`Play ${title}`} disabled={!shown.length} haptic="firm" scale={0.93} onPress={() => play(false)} style={styles.play}>
@@ -214,8 +239,9 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
           <Icon name="shuffle" size={18} /><Text style={styles.shuffleLabel}>Shuffle</Text>
         </Touchable>
         {!!(collectionActions?.length || shown.length) && <Touchable accessibilityRole="button" accessibilityLabel={`Options for ${title}`} haptic="select" scale={0.85}
-          onPress={event => openMenu({ anchor: anchorOf(event), title, subtitle, actions: [...wholeActions(), ...(collectionActions ?? []).map((action, at) => at === 0 && shown.length ? { ...action, section: true } : action)] })} style={styles.more}>
-          <Icon name="more" rotation={90} size={18} />
+          onPress={event => { const anchor = anchorOf(event); openMenu({ anchor, title, subtitle, actions: [...wholeActions(anchor), ...(collectionActions ?? []).map((action, at) => at === 0 && shown.length ? { ...action, section: true } : action)] }); }} style={styles.more}>
+          {/* Drawn, not the menu.svg icon: iOS redraws that tiny and stretched once the button has been pressed. */}
+          <View style={styles.dots}>{[0, 1, 2].map(dot => <View key={dot} style={styles.dot} />)}</View>
         </Touchable>}
       </View>
       {kept.length > 0 && <View style={styles.filter}><FilterField value={query} onChangeText={setQuery} placeholder={`Filter ${kept.length} ${kept.length === 1 ? "song" : "songs"}`} accessibilityLabel="Filter songs on this page" /></View>}
@@ -227,7 +253,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
 
   return (
     <GestureDetector gesture={reorder.scroller}>
-    <View style={styles.screen} {...reorder.containerProps} onLayout={event => { reorder.containerProps.onLayout(event); const viewport = event.nativeEvent.layout.height; setFrame(current => ({ ...current, viewport })); }}>
+    <View style={styles.screen} {...reorder.containerProps} onTouchStart={revealed && scrolledTo.current ? () => setRevealed(undefined) : undefined} onLayout={event => { reorder.containerProps.onLayout(event); const viewport = event.nativeEvent.layout.height; setFrame(current => ({ ...current, viewport })); }}>
       <FrontPageScroll
         as={AnimatedFlatList}
         list={list}
@@ -242,7 +268,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         contentContainerStyle={[styles.content, { paddingBottom: bottomInset + 16 }]}
         showsVerticalScrollIndicator={false}
         getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: frame.header + ROW_HEIGHT * index, index })}
-        extraData={`${nowId}:${playing}`}
+        extraData={`${nowId}:${playing}:${revealed}`}
         // Only what shows under the cover and buttons as the page slides in.
         initialNumToRender={7}
         // Small batches every frame rather than a screenful at once: each row sets up its gestures
@@ -255,14 +281,15 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         removeClippedSubviews={Platform.OS === "android"}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => { haptic.tap(); setRefreshing(true); Promise.resolve(onRefresh()).finally(() => setRefreshing(false)); }} tintColor={colors.text} colors={[colors.text]} progressBackgroundColor={colors.raised} /> : undefined}
         ListHeaderComponent={listHeader}
+        ListFooterComponent={footer ? <View onLayout={event => { const height = event.nativeEvent.layout.height; setFrame(current => ({ ...current, footer: height })); }}>{footer}</View> : undefined}
         ListEmptyComponent={!rowsIn ? undefined : terms.length && kept.length ? <Text style={styles.empty}>No songs match “{query.trim()}”.</Text> : !loading && !error && empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
         renderItem={({ item, index }) => {
           const active = nowId === item.globalId;
-          return <SongRow track={item} index={index} active={active} playing={active && playing} bound={bound.get(item.globalId)?.place} bind={bound.get(item.globalId)?.bind}
+          return <SongRow track={item} index={index} active={active} playing={active && playing} revealed={item.globalId === revealed} bound={bound.get(item.globalId)?.place} bind={bound.get(item.globalId)?.bind}
             reorder={rowReorder} drag={reorderable} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
         }}
       />
-      <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
+      <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + (footer ? frame.footer : 0) + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
       {reorder.overlay}
       <CompactBar title={title} scroll={scroll} threshold={300} />
     </View>
@@ -281,6 +308,8 @@ const styles = StyleSheet.create({
   play: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: colors.text, borderRadius: radius.pill, height: 48 },
   shuffle: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, borderColor: "rgba(255, 255, 255, 0.35)", borderWidth: 1, borderRadius: radius.pill, height: 48 },
   // Outlined as Shuffle beside it, so the two read as one set.
+  dots: { flexDirection: "row", gap: 3 },
+  dot: { width: 4, height: 4, borderRadius: 2, backgroundColor: colors.text },
   more: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.35)", alignItems: "center", justifyContent: "center" },
   playLabel: { color: colors.base, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.row },
   shuffleLabel: { color: colors.text, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.row },
