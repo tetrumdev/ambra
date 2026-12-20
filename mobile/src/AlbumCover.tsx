@@ -1,5 +1,5 @@
 import { Image, type ImageRef } from "expo-image";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PixelRatio, StyleSheet, type StyleProp, type ViewStyle } from "react-native";
 import Animated, {
   useAnimatedStyle,
@@ -136,7 +136,7 @@ function CoverGlow({ track, cornerStyle, style }: { track: Track | null; cornerS
 }
 
 /** One cover in both player sizes: directional slide for albums, fade for sharper copies. */
-export function AlbumCover({
+export const AlbumCover = memo(function AlbumCover({
   track,
   size,
   travel = size,
@@ -307,7 +307,18 @@ export function AlbumCover({
       <CoverLayer key={layer.id} layer={layer} size={travel} drop={drop} cornerStyle={cornerStyle} />
     ))}
   </>;
-}
+}, (before, after) => {
+  // The player re-renders with every session update, each with a new copy of the same song.
+  // `onShown` is read through a ref, so only whether there is one matters.
+  for (const key of Object.keys({ ...before, ...after }) as (keyof typeof before)[]) {
+    if (key === "track" ? !sameCover(before.track, after.track) : key === "onShown" ? !before.onShown !== !after.onShown : before[key] !== after[key]) return false;
+  }
+  return true;
+});
+
+/** The same song, its cover drawn the same way. */
+const sameCover = (a: Track | null, b: Track | null) => a === b || (!!a && !!b && a.globalId === b.globalId && a.provider === b.provider
+  && a.album === b.album && a.nativeCover === b.nativeCover && a.cover === b.cover && a.fullCover === b.fullCover);
 
 const styles = StyleSheet.create({
   glow: { borderRadius: 15 },

@@ -704,12 +704,17 @@ test("page history restores scroll positions and clears the page filter across v
   });
   const filter = () => viewport.querySelector(".pageFilter");
   const libraryPage = () => viewport.querySelector<HTMLDivElement>(".libraryView")!;
+  // As a browser does, a scroll position change is followed by a scroll event.
+  const scrollPage = (top: number) => {
+    libraryPage().scrollTop = top;
+    libraryPage().dispatchEvent(new dom.Event("scroll") as unknown as Event);
+  };
   scannedSongs = [song("Filter target")];
   try {
     await act(async () => root.render(<AudioSettingsProvider api={audio}><App localOnly /></AudioSettingsProvider>));
     await click(".sidebarHomeButton");
     await nextFrame();
-    libraryPage().scrollTop = 150;
+    scrollPage(150);
 
     const openSection = (label: string) => act(async () => {
       Array.from(viewport.querySelectorAll<HTMLButtonElement>(".sidebarLibrarySections button"))
@@ -719,7 +724,7 @@ test("page history restores scroll positions and clears the page filter across v
     await openSection("Tracks");
     await nextFrame();
     expect(libraryPage().querySelector("h1")?.textContent).toContain("Tracks");
-    libraryPage().scrollTop = 60;
+    scrollPage(60);
     await act(async () => {
       window.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "/", code: "Slash", cancelable: true }) as unknown as KeyboardEvent);
     });

@@ -526,7 +526,7 @@ export function showToast(text: string, error = false) {
   toastTimer = setTimeout(() => { toast = null; for (const listener of toastListeners) listener(); }, 2200);
 }
 
-export function ToastHost({ bottom }: { bottom: number }) {
+export const ToastHost = memo(function ToastHost({ bottom }: { bottom: number }) {
   const current = useSyncExternalStore(listener => { toastListeners.add(listener); return () => { toastListeners.delete(listener); }; }, () => toast);
   if (!current) return null;
   return (
@@ -537,7 +537,7 @@ export function ToastHost({ bottom }: { bottom: number }) {
       <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.toastText, current.error && { color: colors.error }]}>{current.text}</Text>
     </Animated.View>
   );
-}
+});
 
 export const reason = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 

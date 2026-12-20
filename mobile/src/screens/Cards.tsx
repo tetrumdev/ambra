@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { memo, useCallback, useEffect, useRef, type ReactElement } from "react";
 import { Animated, FlatList, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { GestureDetector, ScrollView, usePanGesture } from "react-native-gesture-handler";
 import Reanimated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fonts, space, textSize } from "../theme";
 import { LiftHold, STICKER_PAD, type Lifted } from "../shell/ContextMenu";
 import { ShapeHighlight, raiseOrder, useHoldCharge } from "../reorder";
-import { HOLD_MS, Touchable } from "../Touchable";
+import { MENU_HOLD_MS, PRESS_DELAY_MS, Touchable } from "../Touchable";
 import { Icon, type IconName } from "../Icons";
 import { claimTouch, noClaim, type TouchClaim } from "../shell/touches";
 
@@ -37,7 +37,7 @@ export function CardArt({ image, images, size, round = false, label, icon, fill 
   const frame = fill ? styles.fill : { width: size, height: size, borderRadius: round ? size / 2 : Math.max(8, size / 14) };
   if (!image && images && images.length >= 4) {
     return <View style={[styles.image, styles.mosaic, frame]}>
-      {images.slice(0, 4).map(url => <Image key={url} source={url} contentFit="cover" enforceEarlyResizing cachePolicy="disk" transition={0} style={styles.tile} />)}
+      {images.slice(0, 4).map(url => <Image key={url} source={url} contentFit="cover" enforceEarlyResizing cachePolicy="memory-disk" transition={0} style={styles.tile} />)}
     </View>;
   }
   const source = image ?? images?.[0] ?? null;
@@ -47,11 +47,12 @@ export function CardArt({ image, images, size, round = false, label, icon, fill 
   if (initial) return <View style={[styles.image, styles.emptyArt, styles.initialFrame, frame]}><Text style={[styles.initial, { fontSize: size * 0.38 }]}>{initial}</Text></View>;
   // Clipped by a plain view rather than the image's own corners: an image's rounding is lost at one corner while its card is scaled up for a hold.
   return <View style={[styles.image, frame, !source && styles.emptyArt]}>
-    <Image source={source || placeholder} contentFit={source ? "cover" : "contain"} enforceEarlyResizing cachePolicy="disk" transition={0} style={StyleSheet.absoluteFill} />
+    <Image source={source || placeholder} contentFit={source ? "cover" : "contain"} enforceEarlyResizing cachePolicy="memory-disk" transition={0} style={StyleSheet.absoluteFill} />
   </View>;
 }
 
-function CardView({ card, width, moving }: { card: Card; width: number; moving?: () => boolean }) {
+// Memoized: a grid re-renders every drawn cell as each batch of rows arrives.
+const CardView = memo(function CardView({ card, width, moving }: { card: Card; width: number; moving?: () => boolean }) {
   // Always as tall as a two-line title and its subtitle, so a row's (or grid's) cards stay aligned however their titles wrap.
   const caption = <View style={styles.caption}>
     <Text numberOfLines={2} style={[styles.title, card.round && styles.centered]}>{card.title}</Text>
@@ -63,11 +64,9 @@ function CardView({ card, width, moving }: { card: Card; width: number; moving?:
     <CardArt image={card.image} images={card.images} size={width} round={card.round} label={card.title} icon={card.icon} />
     {caption}
   </>;
-  // Caught while its row is still moving, the press never registers (the row takes the touch), so a longer hold lifts it instead.
-  const lifter = useRef<(() => void) | null>(null);
+  // Caught while its row is still moving, the press never registers (the row takes the touch), so the touch handler uses the same deadline.
+  const lifter = useRef<(() => boolean) | null>(null);
   const hold = useHoldCharge({ moving, onCatch: () => lifter.current?.() });
-  // The whole card's height (art and caption), for the sticker its hold highlight becomes.
-  const [height, setHeight] = useState(width);
   const { onLongPress } = card;
   /** This touch's finger (see touches.ts): a second finger, or two landing together, never lifts the card. */
   const claim = useRef<TouchClaim>(noClaim);
@@ -85,30 +84,25 @@ function CardView({ card, width, moving }: { card: Card; width: number; moving?:
   } : null;
   // Once it's held, the finger is the card's: moving it scrolls neither the row nor the page behind the menu.
   // The touch itself stays with the card's Touchable, whose hold opens the menu.
-  const keep = usePanGesture({ enabled: !!onLongPress, activateAfterLongPress: HOLD_MS, cancelsJSResponder: false });
+  const keep = usePanGesture({ enabled: !!onLongPress, activateAfterLongPress: MENU_HOLD_MS, cancelsJSResponder: false });
   return (
     <GestureDetector gesture={keep}>
-    <Reanimated.View {...handlers} onLayout={event => setHeight(event.nativeEvent.layout.height)} style={[{ width }, hold.lift]}>
-    <LiftHold style={{ width }} charge={hold.charge} holdRef={lifter} allow={() => claim.current.ok}
-      behind={<View pointerEvents="none" style={styles.sticker}><ShapeHighlight charge={hold.charge} width={width + STICKER_PAD * 2} height={height + STICKER_PAD * 2} corner={art.radius + STICKER_PAD} reach={CARD_REACH} /></View>} art={art} copy={() => <View style={{ width }}>{body}</View>} onHold={onLongPress && (lift => {
-        // A card is never dragged, so its menu opens the moment the hold takes: the copy picks up where its pop starts.
-        hold.held();
-        onLongPress(lift);
-      })}>
+    <Reanimated.View {...handlers} style={[{ width }, hold.lift]}>
+    <LiftHold style={{ width }} charge={hold.charge} holdRef={lifter} allow={() => claim.current.ok && hold.take()}
+      behind={<View pointerEvents="none" style={styles.sticker}><ShapeHighlight charge={hold.charge} corner={art.radius + STICKER_PAD} /></View>} art={art} copy={() => <View style={{ width }}>{body}</View>} onHold={onLongPress}>
       <Touchable accessibilityRole="button" accessibilityLabel={[card.title, card.subtitle].filter(Boolean).join(", ")} scale={0.94} haptic="select"
-        onPress={card.onPress} style={{ width }} liftShape={art} liftShadow={false} sinkOnHold={false}>
+        onPress={card.onPress} style={{ width }} liftShape={art} delayLongPress={MENU_HOLD_MS - PRESS_DELAY_MS} liftShadow={false} sinkOnHold={false}>
         {body}
       </Touchable>
     </LiftHold>
     </Reanimated.View>
     </GestureDetector>
   );
-}
+});
 
 const CARD = 144;
-/** How far a held card's glow starts past its sticker; the row leaves room for both above and below, so neither is cut off. */
-const CARD_REACH = 24;
-const HOLD_ROOM = STICKER_PAD + CARD_REACH;
+/** Keep the carousel's touch area and leave room for the highlight above and below. */
+const HOLD_ROOM = STICKER_PAD + 24;
 const GAP = 14;
 const TITLE_LINE = 18;
 const SUBTITLE_LINE = 16;
@@ -142,6 +136,7 @@ export function CardGrid({ cards, header, bottomInset, scroll }: { cards: Card[]
   const list = useRef<FlatList<Card>>(null);
   const bar = useScrollFrame();
   const insets = useSafeAreaInsets();
+  const renderItem = useCallback(({ item }: { item: Card }) => <CardView card={item} width={size} />, [size]);
   return <View style={styles.grid}>
     <FrontPageScroll
       as={Animated.FlatList<Card>}
@@ -162,19 +157,19 @@ export function CardGrid({ cards, header, bottomInset, scroll }: { cards: Card[]
       ListHeaderComponent={header}
       // The page header brings its own side inset.
       ListHeaderComponentStyle={styles.gridHeader}
-      renderItem={({ item }) => <CardView card={item} width={size} />}
+      renderItem={renderItem}
     />
     <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
   </View>;
 }
 
 const styles = StyleSheet.create({
-  sticker: { position: "absolute", top: -STICKER_PAD, left: -STICKER_PAD },
+  sticker: { position: "absolute", top: -STICKER_PAD, left: -STICKER_PAD, right: -STICKER_PAD, bottom: -STICKER_PAD },
   section: { paddingTop: 22 },
   grid: { flex: 1 },
   heading: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.heading, fontWeight: "600", paddingHorizontal: 20, paddingBottom: 12 },
   row: { gap: GAP, paddingHorizontal: 20, paddingVertical: HOLD_ROOM },
-  // Room above and below for a held card's sticker and glow, taken back so the row lays out as before.
+  // Room above and below for a held card's highlight, taken back so the row lays out as before.
   // Not clipped either (iOS): the glow's blurred edge runs on past that room.
   rowScroll: { marginVertical: -HOLD_ROOM, overflow: "visible" },
   gridRow: { gap: space.lg, marginBottom: 20 },

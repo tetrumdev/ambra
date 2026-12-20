@@ -360,8 +360,8 @@
     white-space: nowrap;
 }
 
-.searchAlbum:hover:not(:has(.entityLink:hover)) .searchEntityTitle strong,
-.searchArtist:hover .searchEntityInfo strong,
+.searchAlbum:hover:not(:has(.entityLink:hover)) .searchEntityName,
+.searchArtist:hover .searchEntityName,
 .searchEntityTitle:focus-visible strong {
     text-decoration: underline;
     text-underline-offset: 3px;

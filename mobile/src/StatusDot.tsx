@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { BlurView } from "expo-blur";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
@@ -17,7 +17,7 @@ function explain(message: string | null) {
  * (never over the open player). Tapped, it says what's going on. Playing downloads while the
  * server is away looks as playing always does: there's nothing to show then.
  */
-export function StatusDot({ message, offline, hidden }: { message: string | null; offline: boolean; hidden: boolean }) {
+export const StatusDot = memo(function StatusDot({ message, offline, hidden }: { message: string | null; offline: boolean; hidden: boolean }) {
   const insets = useSafeAreaInsets();
   const [opened, setOpen] = useState(false);
   const shown = !hidden && !offline && !!message;
@@ -43,7 +43,7 @@ export function StatusDot({ message, offline, hidden }: { message: string | null
       </Touchable>
     </Animated.View>}
   </>;
-}
+});
 
 const styles = StyleSheet.create({
   anchor: { position: "absolute", right: 6, zIndex: 20 },

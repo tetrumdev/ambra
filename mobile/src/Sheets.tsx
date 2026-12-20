@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, Keyboard, StyleSheet, Text, View } from "react-native";
 import type { AlbumInfo, CatalogAlbum } from "../../desktop/src/api/server";
 import type { Track } from "../../desktop/src/types/music";
@@ -54,7 +54,7 @@ export const openPrompt = (request: PromptRequest) => setPrompt(request);
 const subscribeSheets = (listener: () => void) => { downloadListeners.add(listener); return () => { downloadListeners.delete(listener); }; };
 
 /** Sheets any menu can open: Download (`desktop/src/components/DownloadDialog.tsx`), Add to Playlist, Credits, prompts. */
-export function SheetHosts() {
+export const SheetHosts = memo(function SheetHosts() {
   const request = useSyncExternalStore(subscribeSheets, () => downloadRequest);
   const open = useSyncExternalStore(subscribeSheets, () => picker);
   const asked = useSyncExternalStore(subscribeSheets, () => prompt);
@@ -64,7 +64,7 @@ export function SheetHosts() {
     {open?.kind === "credits" && <CreditsSheet key={open.id} request={open} onClose={() => setPicker(null)} />}
     {asked && <PromptSheet key={asked.id} {...asked} onClose={() => { if (prompt === asked) setPrompt(null); }} />}
   </>;
-}
+});
 
 function DownloadSheet({ request, onClose }: { request: DownloadRequest; onClose: () => void }) {
   const { jobs } = useDownloads();

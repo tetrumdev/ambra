@@ -98,6 +98,9 @@ type NativeAudioStatus = {
 
 /** How often a paused native engine is read while nothing has been asked of it. */
 const NATIVE_IDLE_READ_MS = 1000;
+/** Only skip the status read while a recent sample rules out a gapless handoff. */
+const NATIVE_SKIP_SAMPLE_MS = 350;
+const NATIVE_HANDOFF_MARGIN_SECONDS = 1.5;
 
 export function useAudioPlayer(
   tracks: Track[],
@@ -134,6 +137,7 @@ export function useAudioPlayer(
   const dashPlayersRef = useRef<Array<MediaPlayerClass | null>>([null, null]);
   const nativeLoadGenerationRef = useRef(0);
   const nativeReadyGenerationRef = useRef<number | null>(null);
+  const nativeSkipSample = useRef<{ generation: number; revision: number; safeUntil: number } | null>(null);
   const reportedPlayRef = useRef(false);
   const onTrackPlayedRef = useRef(onTrackPlayed);
   onTrackPlayedRef.current = onTrackPlayed;
@@ -579,6 +583,19 @@ export function useAudioPlayer(
   const next = useCallback(() => {
     if (expressiveMotion() && currentTrackIdRef.current) setNextActivation(activation => activation + 1);
     if (usesNativeAudio) {
+      const advance = () => {
+        const nextTrack = queueNavigationRef.current.next();
+        if (!nextTrack) return;
+        const nextIndex = trackPosition(tracksRef.current, nextTrack.globalId);
+        if (nextIndex >= 0) switchToTrack(nextIndex, nativePlayIntentRef.current);
+      };
+      const sample = nativeSkipSample.current;
+      if (sample && sample.generation === nativeLoadGenerationRef.current
+        && nativeCommandsRef.current.acceptsStatus(sample.revision)
+        && performance.now() < sample.safeUntil) {
+        advance();
+        return;
+      }
       void (async () => {
         try {
           const playback = await invoke<NativeAudioStatus>("native_audio_status");
@@ -595,12 +612,7 @@ export function useAudioPlayer(
           console.warn("Could not reconcile native audio before skipping:", error);
         }
 
-        const nextTrack = queueNavigationRef.current.next();
-        if (!nextTrack) return;
-        const nextIndex = trackPosition(tracksRef.current, nextTrack.globalId);
-        if (nextIndex >= 0) {
-          switchToTrack(nextIndex, nativePlayIntentRef.current);
-        }
+        advance();
       })();
       return;
     }
@@ -813,6 +825,7 @@ export function useAudioPlayer(
       // A WebView IPC reply can stall while the window is backgrounded. A new
       // read must be able to replace it, and its eventual reply must be ignored.
       timer = setTimeout(() => void poll(), 2000);
+      const askedAt = performance.now();
       try {
         const playback = await invoke<NativeAudioStatus>("native_audio_status");
         if (disposed || releasedRef.current || request !== requestRevision) return;
@@ -837,6 +850,15 @@ export function useAudioPlayer(
           timer = setTimeout(poll, 200);
           return;
         }
+        nativeSkipSample.current = !statusTrack.advanced && playback.isPlaying && !playback.buffering
+          && !playback.ended && !playback.error && Number.isFinite(playback.duration)
+          ? {
+            generation: statusGeneration,
+            revision: commandRevision,
+            safeUntil: askedAt + Math.min(NATIVE_SKIP_SAMPLE_MS,
+              (playback.duration - playback.currentTime - NATIVE_HANDOFF_MARGIN_SECONDS) * 1000),
+          }
+          : null;
 
         const apply = () => {
           if (statusTrack.advanced) {

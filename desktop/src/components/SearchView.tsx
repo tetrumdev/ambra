@@ -529,7 +529,7 @@ export function SearchView({
           {!artists.length && <p className="searchEntityEmpty uiMessage">{isSearching ? "Searching artists…" : "No artists found"}</p>}
           {shownArtists.map(artist => <button type="button" className="searchEntity searchArtist" key={artist.id} data-glide={`artist:${artist.id}`} onPointerEnter={() => prefetchArtistPage(artist)} onFocus={() => prefetchArtistPage(artist)} onClick={() => onOpenEntity({ kind: "artist", artist })}>
             <ArtistPortrait key={artist.id} artist={artist} />
-            <div className="searchEntityInfo"><strong>{artist.name}</strong><small>Artist</small></div>
+            <div className="searchEntityInfo"><strong className="searchEntityName">{artist.name}</strong><small>Artist</small></div>
           </button>)}
         </section>
         <section data-primary={order[0] === "albums"} style={sectionStyle("albums")} aria-labelledby="searchAlbumsHeading">
@@ -544,7 +544,7 @@ export function SearchView({
               onContextMenu={album.provider === "local" ? undefined : event => openAlbumMenu(event, album)}>
               <div className="searchEntityImage"><ArtworkImage src={album.imageUrl} alt={`${album.title} album cover`} loading="lazy" /></div>
               <div className="searchEntityInfo">
-                <button type="button" className="searchEntityTitle" onClick={(event) => { event.stopPropagation(); open(); }}><strong>{title}</strong></button>
+                <button type="button" className="searchEntityTitle" onClick={(event) => { event.stopPropagation(); open(); }}><strong className="searchEntityName">{title}</strong></button>
                 <span><AlbumArtistLinks album={album} onOpenEntity={onOpenEntity} /></span>
                 <small><ProviderIcon provider={album.provider} />{quality ? ` · ${quality}` : ""}{album.releaseDate ? ` · ${album.releaseDate.slice(0, 4)}` : ""}</small>
               </div>

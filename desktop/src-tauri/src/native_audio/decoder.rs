@@ -20,7 +20,7 @@ use symphonia::core::{
     formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType},
     io::{MediaSource, MediaSourceStream},
     meta::MetadataOptions,
-    units::{Time, Timestamp},
+    units::{Duration as MediaDuration, Time, TimeBase, Timestamp},
 };
 
 use super::{
@@ -32,6 +32,8 @@ const HTTP_INITIAL_CACHE_BYTES: u64 = 128 * 1024;
 const HTTP_STARTUP_WINDOW_BYTES: u64 = 1024 * 1024;
 const HTTP_CACHE_BYTES: u64 = 4 * 1024 * 1024;
 const HTTP_ATTEMPTS: usize = 3;
+const MP3_SEEK_PREROLL_MS: u64 = 500;
+const LOW_RATE_MP3_SEEK_PREROLL_MS: u64 = 3_000;
 
 struct CachedHttpRange {
     url: String,
@@ -162,6 +164,8 @@ struct FileDecodedSource {
     spec: StreamSpec,
     duration_seconds: f64,
     audio_quality: AudioQuality,
+    mp3_seek_time_base: Option<TimeBase>,
+    seek_target: Option<Timestamp>,
     scratch: Vec<f64>,
     scratch_pending: bool,
     loudness: LoudnessInfo,
@@ -286,6 +290,11 @@ impl FileDecodedSource {
             .or(codec_parameters.bits_per_sample)
             .filter(|depth| *depth > 0);
         let is_pcm = codec.starts_with("pcm");
+        let mp3_seek_time_base = track.time_base.filter(|time_base| {
+            codec == "mp3"
+                && !is_http_source(&source)
+                && Some(*time_base) == TimeBase::try_from_recip(sample_rate)
+        });
         // Output never exceeds 24 bits. Lossless integer sources up to 24 bits pass through
         // untouched; lossy float decodes and deeper masters sit on no 24-bit grid, so they
         // are dithered down to the device like processed audio.
@@ -340,6 +349,8 @@ impl FileDecodedSource {
             },
             duration_seconds,
             audio_quality,
+            mp3_seek_time_base,
+            seek_target: None,
             scratch: Vec::with_capacity(16_384 * channels),
             scratch_pending: false,
             loudness,
@@ -370,15 +381,35 @@ impl FileDecodedSource {
     pub fn seek(&mut self, position_seconds: f64) -> Result<(), String> {
         let time = Time::try_from_secs_f64(position_seconds.max(0.0))
             .ok_or_else(|| "The requested seek position is invalid".to_owned())?;
-        // A skipped stretch would make the measurement describe part of the song.
-        self.meter = None;
-        let seek_result = self.format.seek(
-            SeekMode::Accurate,
-            SeekTo::Time {
+        let seek_target = self
+            .mp3_seek_time_base
+            .filter(|_| self.duration_seconds == 0.0 || position_seconds <= self.duration_seconds)
+            .and_then(|time_base| time_base.calc_timestamp(time));
+        let seek_to = match seek_target {
+            Some(target) => {
+                // Very low bitrate MPEG-2 packets can contain only a few bytes
+                // of main data, so they need more time to refill the reservoir.
+                let preroll_ms = if self.spec.sample_rate < 32_000 {
+                    LOW_RATE_MP3_SEEK_PREROLL_MS
+                } else {
+                    MP3_SEEK_PREROLL_MS
+                };
+                let preroll = u64::from(self.spec.sample_rate) * preroll_ms / 1_000;
+                SeekTo::Timestamp {
+                    ts: target
+                        .saturating_sub(MediaDuration::from(preroll))
+                        .max(Timestamp::ZERO),
+                    track_id: self.track_id,
+                }
+            }
+            None => SeekTo::Time {
                 time,
                 track_id: Some(self.track_id),
             },
-        );
+        };
+        // A skipped stretch would make the measurement describe part of the song.
+        self.meter = None;
+        let seek_result = self.format.seek(SeekMode::Accurate, seek_to);
         if let Err(error) = seek_result {
             if is_http_source(&self.source) && source_path(&self.source).ends_with(".m3u8") {
                 return self.reopen_hls_at(position_seconds);
@@ -386,6 +417,7 @@ impl FileDecodedSource {
             return Err(format!("Could not seek {}: {error}", self.source));
         }
         self.decoder.reset();
+        self.seek_target = seek_target;
         self.scratch.clear();
         self.scratch_pending = false;
         Ok(())
@@ -422,6 +454,16 @@ impl FileDecodedSource {
             match self.decoder.decode(&packet) {
                 Ok(decoded) => {
                     decoded.copy_to_vec_interleaved(&mut self.scratch);
+                    if let Some(target) = self.seek_target {
+                        let frames = self.scratch.len() / self.spec.channels;
+                        let decoded_start = packet.pts.saturating_add(packet.trim_start);
+                        let to_discard = target.saturating_delta(decoded_start).get().max(0) as u64;
+                        if to_discard >= frames as u64 {
+                            continue;
+                        }
+                        self.scratch.drain(..to_discard as usize * self.spec.channels);
+                        self.seek_target = None;
+                    }
                     if !self.scratch.is_empty() {
                         if let Some(meter) = self.meter.as_mut()
                             && !meter.add(&self.scratch)

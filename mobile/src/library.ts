@@ -167,10 +167,22 @@ export function refreshLibrary(): Promise<void> {
   return refreshing;
 }
 
+const tracksById = new WeakMap<Track[], Map<string, Track>>();
+
 /** Songs of an AMBRA playlist, in its order; songs that can't be found are left out. */
 export function playlistSongs(playlist: Playlist, library = snapshot): Track[] {
-  const inLibrary = new Map(library.tracks.map(track => [track.globalId, track]));
-  return playlist.trackIds.flatMap(id => inLibrary.get(id) ?? library.playlistTracks.get(id) ?? []);
+  let inLibrary = tracksById.get(library.tracks);
+  if (!inLibrary) {
+    inLibrary = new Map();
+    for (const track of library.tracks) inLibrary.set(track.globalId, track);
+    tracksById.set(library.tracks, inLibrary);
+  }
+  const tracks: Track[] = [];
+  for (const id of playlist.trackIds) {
+    const track = inLibrary.get(id) ?? library.playlistTracks.get(id);
+    if (track) tracks.push(track);
+  }
+  return tracks;
 }
 
 export type ServicePlaylistContents = {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { configuredSearchProviders, loadAlbumTracks, resolveTrackPlayback, searchServerCatalog, type SearchProvider } from "../api/server";
+import { serverConnectionSignal } from "../api/serverConnection";
 import type { GlobalTrackId, Track } from "../types/music";
 import { leaderWarmup } from "../utils/searchWarmup";
 import { SearchSession, type SearchSnapshot } from "../utils/searchSession";
@@ -7,6 +8,9 @@ import { preloadArtwork } from "../utils/artworkImages";
 import { providerThumbnail } from "../utils/providerThumbnail";
 
 const empty: SearchSnapshot = { results: [], candidates: [], artists: [], albums: [], order: ["tracks", "artists", "albums"], isSearching: false, hasMore: false, error: null, canRetry: false };
+const SEARCH_DEBOUNCE_MS = 150;
+const SEARCH_IDLE_MS = 350;
+const hasResults = (snapshot: SearchSnapshot) => !!(snapshot.results.length || snapshot.artists.length || snapshot.albums.length);
 const resolvedTracks = new Map<string, { track: Track; expires: number }>();
 
 function cachedTrack(track: Track) {
@@ -33,7 +37,8 @@ async function resolvePlayback(track: Track, signal?: AbortSignal) {
  * search benchmark (bench/) runs exactly what the app runs.
  */
 export function startTrackSearch(query: string, provider: SearchProvider, sessionRef: { current: SearchSession | null },
-  setSnapshot: (snapshot: SearchSnapshot) => void, remember: (tracks: Track[]) => void): () => void {
+  setSnapshot: (snapshot: SearchSnapshot) => void, remember: (tracks: Track[]) => void,
+  debounceMs = SEARCH_DEBOUNCE_MS): () => void {
   const trimmedQuery = query.trim();
   const controller = new AbortController();
   let session: SearchSession | null = null;
@@ -51,7 +56,7 @@ export function startTrackSearch(query: string, provider: SearchProvider, sessio
   // Asked during the debounce rather than after it; usually answered from the last minute's list.
   const discovery = configuredSearchProviders(controller.signal);
   discovery.catch(() => {});
-  const timer = window.setTimeout(() => {
+  const start = () => {
     const discoveryTimeout = window.setTimeout(() => controller.abort(), 8000);
     void discovery.then(providers => {
       window.clearTimeout(discoveryTimeout);
@@ -79,8 +84,10 @@ export function startTrackSearch(query: string, provider: SearchProvider, sessio
         setSnapshot({ ...empty, error: controller.signal.aborted ? "Loading music services timed out." : String(error), canRetry: true });
       }
     }).finally(() => window.clearTimeout(discoveryTimeout));
-  }, 150);
+  };
   let disposed = false;
+  const timer = debounceMs === 0 ? undefined : window.setTimeout(start, debounceMs);
+  if (timer === undefined) start();
   return () => {
     disposed = true;
     window.clearTimeout(timer);
@@ -91,9 +98,12 @@ export function startTrackSearch(query: string, provider: SearchProvider, sessio
 }
 
 export function useTrackSearch(query: string, provider: SearchProvider) {
-  const [snapshot, setSnapshot] = useState<SearchSnapshot>(empty);
+  const connection = serverConnectionSignal();
+  const [display, setDisplay] = useState({ snapshot: empty, query, provider, connection });
+  const snapshot = display.provider === provider && display.connection === connection ? display.snapshot : empty;
   const [knownTracks, setKnownTracks] = useState<Track[]>([]);
   const sessionRef = useRef<SearchSession | null>(null);
+  const lastEdit = useRef<{ query: string; provider: SearchProvider; at: number } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   const remember = useCallback((tracks: Track[]) => {
@@ -119,7 +129,30 @@ export function useTrackSearch(query: string, provider: SearchProvider) {
   }, [knownTracks, remember, snapshot.candidates]);
 
   // `attempt` restarts the search after a failed service discovery.
-  useEffect(() => startTrackSearch(query, provider, sessionRef, setSnapshot, remember), [query, provider, attempt, remember]);
+  useEffect(() => {
+    const previous = lastEdit.current;
+    const now = performance.now();
+    const trimmed = query.trim();
+    lastEdit.current = { query: trimmed, provider, at: now };
+    // A single edit to an already settled query can go out immediately. Keep
+    // the debounce for the first search and for typing in bursts.
+    const resumed = previous?.query && previous.query !== trimmed && previous.provider === provider
+      && now - previous.at >= SEARCH_IDLE_MS;
+    return startTrackSearch(query, provider, sessionRef, next => {
+      setDisplay(previous => {
+        // Keep completed results and their original query together through the
+        // next pending request. The first usable reply replaces both at once.
+        if (trimmed && previous.provider === provider && previous.connection === connection
+          && hasResults(previous.snapshot) && next.isSearching && !hasResults(next)) {
+          return previous.snapshot.isSearching && !previous.snapshot.error ? previous : {
+            ...previous,
+            snapshot: { ...previous.snapshot, isSearching: true, error: null, hasMore: false, canRetry: false },
+          };
+        }
+        return { snapshot: next, query: trimmed, provider, connection };
+      });
+    }, remember, resumed ? 0 : SEARCH_DEBOUNCE_MS);
+  }, [query, provider, connection, attempt, remember]);
 
   const loadMore = useCallback(() => { void sessionRef.current?.loadMore(); }, []);
   const retry = useCallback(() => {
@@ -127,5 +160,5 @@ export function useTrackSearch(query: string, provider: SearchProvider) {
     else setAttempt(value => value + 1);
   }, []);
 
-  return { ...snapshot, knownTracks, resolveTrack, loadMore, retry };
+  return { ...snapshot, query: hasResults(snapshot) ? display.query : query, knownTracks, resolveTrack, loadMore, retry };
 }

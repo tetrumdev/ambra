@@ -58,7 +58,9 @@
         var(--library-duration-column) 40px;
 }
 
-.appViewport:has(> .playbackSidebar) .libraryView {
+/* Set by PlaybackSidebar while it is open; .appViewport:has(> .playbackSidebar) made every DOM change
+   anywhere in the app restyle every span and img. */
+.appViewport[data-playback-sidebar] .libraryView {
     container: library-tracks / inline-size;
 }
 
@@ -499,7 +501,8 @@
     min-height: calc(100cqw + var(--space-3) + var(--space-1) + 3.5rem);
 }
 
-.libraryEntityCard:has(.libraryAlbumCover) h2 {
+/* Siblings rather than `:has()`, which would restyle headings and paragraphs across the app (keyboardHover.ts). */
+.libraryEntityCard .libraryAlbumCover ~ h2 {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -508,7 +511,7 @@
     line-height: 1.25;
 }
 
-.libraryEntityCard:has(.libraryAlbumCover) p {
+.libraryEntityCard .libraryAlbumCover ~ p {
     line-height: 1.25;
 }
 
@@ -1106,7 +1109,7 @@
     visibility: hidden;
 }
 
-:is(.libraryItem:hover, .libraryItem[data-now-playing], .libraryItem[data-menu-open="true"]) .trackPlayButton[data-numbered]:not(:disabled) img,
+:is(.libraryItem:hover, .libraryItem[data-now-playing], .libraryItem[data-menu-open="true"]) .trackPlayButton[data-numbered]:not(:disabled) .trackPlayIcon,
 .trackPlayButton[data-numbered]:focus-visible img {
     visibility: visible;
 }

@@ -19,3 +19,20 @@ export const noteScroll = (by = 0) => {
   for (const watch of [...watchers]) watch();
 };
 export const listMoving = () => Date.now() - lastMoved < 100;
+/**
+ * When a finger last touched down, lifted or was taken by a gesture anywhere in the player. Building
+ * hidden lyrics stalls both threads for a moment, so it waits until nothing has been touched for a
+ * while and no list is still gliding: done mid-scrub or mid-swipe, it was a stutter under the finger.
+ * shortcut: a drag a gesture took over (no more touch events) and held past QUIET_MS isn't seen; track gesture state if that shows up.
+ */
+let touchedAt = 0;
+export const noteTouch = () => { touchedAt = Date.now(); };
+const QUIET_MS = 1500;
+/** Runs `work` after `wait`, or later once nothing has been touched for `quiet` ms; returns a cancel. */
+export function whenQuiet(work: () => void, wait: number, quiet = QUIET_MS) {
+  let timer = setTimeout(function check() {
+    if (Date.now() - touchedAt > quiet && !listMoving()) work();
+    else timer = setTimeout(check, 250);
+  }, wait);
+  return () => clearTimeout(timer);
+}

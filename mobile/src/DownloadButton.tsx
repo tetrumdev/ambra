@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { BlurView } from "expo-blur";
 import { Platform, StyleSheet } from "react-native";
 import Animated, { Easing, useAnimatedProps, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
@@ -40,7 +40,7 @@ export function useDownloadFraction() {
  * `reserve` is the room the bar gives up. Finished, the full ring holds a moment, then the
  * circle slips back out and the bar fills the row again.
  */
-export function DownloadButton({ reserve, edge, onOpen }: { reserve: SharedValue<number>; edge: number; onOpen: () => void }) {
+export const DownloadButton = memo(function DownloadButton({ reserve, edge, onOpen }: { reserve: SharedValue<number>; edge: number; onOpen: () => void }) {
   const fraction = useDownloadFraction();
   const busy = fraction !== null;
   const [shown, setShown] = useState(busy);
@@ -96,7 +96,7 @@ export function DownloadButton({ reserve, edge, onOpen }: { reserve: SharedValue
       </Touchable>
     </Animated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   // The tab bar's own body (shell/TabBar.tsx), as a circle.

@@ -1,4 +1,7 @@
-use std::{thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 use wasapi::{
     AudioClient, AudioRenderClient, DeviceEnumerator, Direction, SampleType, StreamMode,
@@ -11,9 +14,13 @@ use super::{NativeAudioDevice, normalized_to_signed};
 const POLLING_BUFFER_PERIODS: i64 = 8;
 /// Shared mode used to ask for a single engine period (~10 ms), so any stall of the playback
 /// thread longer than that, such as Windows reshuffling priorities when a fullscreen game
-/// loses focus, emptied the buffer and was heard as a stutter. Exclusive mode already keeps
-/// eight periods queued; shared mode now keeps the same margin.
+/// loses focus, emptied the buffer and was heard as a stutter. Shared mode retains eight
+/// periods of capacity for ordinary buffering.
 const SHARED_BUFFER_PERIODS: i64 = 8;
+// The mixer takes one whole period per pass. Keep other local audio in the
+// decoded queue so a transport change can replace it before submission.
+const INTERACTIVE_BUFFER_PERIODS: i64 = 1;
+const SPLICE_MILLISECONDS: usize = 4;
 /// The longest the writer sleeps while the buffer is full, so commands such as pause stay prompt
 /// even with the deeper shared buffer.
 const MAX_POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -99,11 +106,19 @@ impl DeviceSampleFormat {
 }
 
 pub struct PlatformOutput {
+    device_id: Option<String>,
     audio_client: AudioClient,
     render_client: AudioRenderClient,
     spec: StreamSpec,
     sample_format: DeviceSampleFormat,
     conversion_buffer: Vec<u8>,
+    buffer_frames: usize,
+    interactive_frames: Option<usize>,
+    interactive: bool,
+    last_write: Option<Instant>,
+    splice_from: Vec<f32>,
+    splice_frames: usize,
+    splice_remaining: usize,
     poll_interval: Duration,
     started: bool,
     presentation_latency: Duration,
@@ -168,7 +183,45 @@ impl AudioOutput for PlatformOutput {
         self.pause()?;
         self.audio_client.reset_stream().map_err(wasapi_error)?;
         self.written_frames = 0;
+        self.splice_remaining = 0;
+        self.last_write = None;
         Ok(())
+    }
+
+    fn supports_splice(&self) -> bool {
+        self.interactive_frames.is_some()
+    }
+
+    fn begin_splice(&mut self) {
+        let frame_bytes = self.spec.channels * size_of::<f32>();
+        self.splice_from.fill(0.0);
+        if let Some(start) = self.conversion_buffer.len().checked_sub(frame_bytes) {
+            for (sample, bytes) in self
+                .splice_from
+                .iter_mut()
+                .zip(self.conversion_buffer[start..].chunks_exact(4))
+            {
+                *sample = f32::from_le_bytes(bytes.try_into().expect("float sample"));
+            }
+        }
+        self.splice_remaining = self.splice_frames;
+    }
+
+    fn set_interactive_buffering(&mut self, enabled: bool) {
+        self.interactive = enabled;
+    }
+
+    fn matches_device(&self, device_id: Option<&str>) -> bool {
+        let Some(opened) = self.device_id.as_deref() else {
+            return false;
+        };
+        match device_id {
+            Some(requested) => requested == opened,
+            None => DeviceEnumerator::new()
+                .and_then(|enumerator| enumerator.get_default_device(&Direction::Render))
+                .and_then(|device| device.get_id())
+                .is_ok_and(|default| default == opened),
+        }
     }
 
     fn write(&mut self, first: &[f64], second: &[f64]) -> Result<usize, String> {
@@ -182,8 +235,27 @@ impl AudioOutput for PlatformOutput {
             .audio_client
             .get_available_space_in_frames()
             .map_err(wasapi_error)? as usize;
+        if self.splice_remaining == self.splice_frames
+            && available_frames == self.buffer_frames
+            && self.interactive_frames.is_some_and(|period| {
+                let two_periods = Duration::from_secs_f64(2.0 * period as f64 / f64::from(self.spec.sample_rate));
+                self.last_write.is_none_or(|at| at.elapsed() >= two_periods)
+            })
+        {
+            // Padding reaches zero when the mixer takes the last packet, even
+            // while that packet is still audible. A longer stall needs a fade-in from silence.
+            self.splice_from.fill(0.0);
+        }
+        let available_frames = match self.interactive_frames.filter(|_| self.interactive) {
+            Some(target) => available_frames.saturating_sub(self.buffer_frames - target),
+            None => available_frames,
+        };
         if available_frames == 0 {
-            thread::sleep(self.poll_interval);
+            thread::sleep(if self.interactive && self.interactive_frames.is_some() {
+                self.poll_interval.min(Duration::from_millis(2))
+            } else {
+                self.poll_interval
+            });
             return Ok(0);
         }
         let frames = writable_frames(
@@ -199,9 +271,19 @@ impl AudioOutput for PlatformOutput {
             self.sample_format,
             &mut self.conversion_buffer,
         );
+        if self.splice_remaining != 0 {
+            blend_splice(
+                &mut self.conversion_buffer,
+                &self.splice_from,
+                self.splice_frames - self.splice_remaining,
+                self.splice_frames,
+            );
+        }
         self.render_client
             .write_to_device(frames, &self.conversion_buffer, None)
             .map_err(wasapi_error)?;
+        self.last_write = Some(Instant::now());
+        self.splice_remaining = self.splice_remaining.saturating_sub(frames);
         self.written_frames += frames as u64;
         Ok(frames)
     }
@@ -270,6 +352,7 @@ impl PlatformOutput {
                 .get_default_device(&Direction::Render)
                 .map_err(wasapi_error)?,
         };
+        let device_id = device.get_id().ok();
         let mut audio_client = device.get_iaudioclient().map_err(wasapi_error)?;
         let (default_period, minimum_period) =
             audio_client.get_device_period().map_err(wasapi_error)?;
@@ -331,6 +414,12 @@ impl PlatformOutput {
         }
         let render_client = audio_client.get_audiorenderclient().map_err(wasapi_error)?;
         let buffer_frames = audio_client.get_buffer_size().map_err(wasapi_error)? as usize;
+        let interactive_frames = (!exclusive_mode && buffer_frames > 0).then(|| {
+            let period = default_period.max(1) as u64;
+            ((period * INTERACTIVE_BUFFER_PERIODS as u64 * u64::from(spec.sample_rate))
+                .div_ceil(10_000_000) as usize)
+                .clamp(1, buffer_frames)
+        });
         let poll_interval =
             Duration::from_secs_f64(buffer_frames as f64 / f64::from(spec.sample_rate) / 4.0)
                 .clamp(Duration::from_millis(1), MAX_POLL_INTERVAL);
@@ -346,6 +435,14 @@ impl PlatformOutput {
             .ok()
             .and_then(|clock| clock.get_frequency().ok().filter(|frequency| *frequency > 0).map(|frequency| (clock, frequency)));
         Ok(Self {
+            device_id,
+            buffer_frames,
+            interactive_frames,
+            interactive: false,
+            last_write: None,
+            splice_from: vec![0.0; spec.channels],
+            splice_frames: (spec.sample_rate as usize * SPLICE_MILLISECONDS / 1000).max(2),
+            splice_remaining: 0,
             clock,
             written_frames: 0,
             audio_client,
@@ -470,6 +567,22 @@ fn encode_sample_slices(
     append_samples(&second[..remaining], format, output);
 }
 
+/// Blend from the last submitted frame without adding or removing frames. Natural handoffs
+/// never arm the splice.
+fn blend_splice(output: &mut [u8], from: &[f32], offset: usize, frames: usize) {
+    for (i, frame) in output
+        .chunks_exact_mut(from.len() * size_of::<f32>())
+        .take(frames - offset)
+        .enumerate()
+    {
+        let into = (offset + i) as f32 / (frames - 1) as f32;
+        for (bytes, from) in frame.chunks_exact_mut(4).zip(from) {
+            let to = f32::from_le_bytes(bytes.try_into().expect("float sample"));
+            bytes.copy_from_slice(&(from * (1.0 - into) + to * into).to_le_bytes());
+        }
+    }
+}
+
 fn append_samples(samples: &[f64], format: DeviceSampleFormat, output: &mut Vec<u8>) {
     match format {
         DeviceSampleFormat::Float32 => {
@@ -502,6 +615,29 @@ fn append_samples(samples: &[f64], format: DeviceSampleFormat, output: &mut Vec<
                 output.extend_from_slice(&value.to_le_bytes());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DeviceSampleFormat, blend_splice, encode_sample_slices};
+
+    #[test]
+    fn splice_starts_at_the_old_frame_and_leaves_samples_after_the_ramp_untouched() {
+        let from = [0.5, -0.5];
+        let mut output = Vec::new();
+        encode_sample_slices(&[-0.5, 0.5], &[], 2, DeviceSampleFormat::Float32, &mut output);
+        blend_splice(&mut output, &from, 0, 3);
+        assert_eq!(decode(&output), from);
+
+        let next = [-0.25, 0.25, -0.5, 0.5, 0.75, -0.75];
+        encode_sample_slices(&next, &[], next.len(), DeviceSampleFormat::Float32, &mut output);
+        blend_splice(&mut output, &from, 1, 3);
+        assert_eq!(decode(&output), [0.125, -0.125, -0.5, 0.5, 0.75, -0.75]);
+    }
+
+    fn decode(bytes: &[u8]) -> Vec<f32> {
+        bytes.chunks_exact(4).map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap())).collect()
     }
 }
 

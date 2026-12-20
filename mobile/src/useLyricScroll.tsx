@@ -119,9 +119,25 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
   }, [goal, nativeOffset, followingUI, motion, appliedEpoch, scrolled, reduced, list, aligned]), false);
   useEffect(() => { frame.setActive(running && !plain); return () => frame.setActive(false); }, [frame, running, plain]);
 
+  /** Where the hidden list was last kept, so lines measuring themselves don't scroll it again. */
+  const hiddenAt = useRef(NaN);
   const align = useCallback(() => {
     const state = latest.current;
-    if (!state.running || state.plain || !state.following || state.focus < 0) return;
+    if (state.plain || !state.following || state.focus < 0) return;
+    const offsetAt = (top: number) => {
+      const block = state.blocks[state.focus];
+      const anchor = block.kind === "pause" ? 12 : state.fontSize * 1.27 / 2 + (block.rows[0]?.singer ? 31 : 0);
+      const wrapped = block.kind === "pause" || state.wrap.focus !== state.focus ? 0 : state.wrap.offset;
+      return lyricScrollTarget(top, anchor + wrapped, state.height, content.current);
+    };
+    if (!state.running) {
+      // Hidden, the list keeps to the sung line at once, so opening it finds that line in place.
+      const cell = measure.current.get(state.focus);
+      const offset = cell ? offsetAt(cell.top) : NaN;
+      if (cell && offset !== hiddenAt.current) list.current?.scrollToOffset({ offset, animated: false });
+      hiddenAt.current = offset;
+      return;
+    }
     // A distant line isn't laid out yet: the list glides toward where it should be, which brings
     // it into the list's window, and once it's measured the glide carries on to its exact place.
     const cell = measure.current.get(state.focus) ?? estimatedCell(measure.current, state.focus);
@@ -140,10 +156,7 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
     }
     if (retry.current) clearTimeout(retry.current);
     retry.current = null;
-    const block = state.blocks[state.focus];
-    const anchor = block.kind === "pause" ? 12 : state.fontSize * 1.27 / 2 + (block.rows[0]?.singer ? 31 : 0);
-    const wrapped = block.kind === "pause" || state.wrap.focus !== state.focus ? 0 : state.wrap.offset;
-    const next = lyricScrollTarget(cell.top, anchor + wrapped, state.height, content.current);
+    const next = offsetAt(cell.top);
     const last = target.current;
     if (!last.force && next === last.previousOffset && state.focus === last.previousFocus && last.epoch > 0) return;
     const direction = Math.sign(next - last.previousOffset);
@@ -168,7 +181,7 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
     alignSoon();
   }, [alignSoon]);
   const contentSize = useCallback((_width: number, height: number) => { content.current = height; alignSoon(); }, [alignSoon]);
-  useEffect(() => { if (running) target.current.force = true; }, [running]);
+  useEffect(() => { if (running) { target.current.force = true; hiddenAt.current = NaN; } }, [running]);
   useEffect(() => {
     const paint = requestAnimationFrame(align);
     return () => cancelAnimationFrame(paint);

@@ -25,6 +25,7 @@ import { VirtualSpacer } from "./VirtualSpacer";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
 import { TrackArtwork } from "./TrackArtwork";
 import { ListeningStats } from "./ListeningStats";
+import type { OnAction, SongMenuOptions } from "./HomeView";
 import type { ListeningEntry } from "../hooks/useListeningHistory";
 
 export type LibrarySection = "artists" | "albums" | "tracks" | "downloaded" | "stats";
@@ -37,6 +38,8 @@ type LibraryViewProps = Omit<
   loading: boolean;
   playlistStatsTracks: readonly Track[];
   listeningEntries: readonly ListeningEntry[];
+  onSongAction: OnAction;
+  songMenu: SongMenuOptions;
 };
 
 const VIRTUALIZE_AFTER_ENTITIES = 80;
@@ -211,6 +214,8 @@ export const LibraryView = memo(function LibraryView({
   loading,
   playlistStatsTracks,
   listeningEntries,
+  onSongAction,
+  songMenu,
   ...props
 }: LibraryViewProps) {
   const statsTracks = useMemo(() => {
@@ -222,7 +227,8 @@ export const LibraryView = memo(function LibraryView({
   const albums = useMemo(() => libraryAlbums(statsTracks), [statsTracks]);
   const durationTracks = section === "albums" ? statsTracks : props.tracks;
   const duration = useMemo(() => durationTracks.reduce((total, track) => total + track.durationSeconds, 0), [durationTracks]);
-  if (section === "stats") return <ListeningStats entries={listeningEntries} registerScrollElement={props.registerScrollElement} />;
+  if (section === "stats") return <ListeningStats entries={listeningEntries} registerScrollElement={props.registerScrollElement}
+    songs={{ onAction: onSongAction, onOpenEntity: props.onOpenEntity!, songMenu }} />;
   const empty = section === "artists" ? !artists.length : section === "albums" ? !albums.length : !props.tracks.length;
   const guidance = section === "downloaded"
     ? "To listen offline, open a song’s options and choose Download."

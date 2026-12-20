@@ -18,7 +18,7 @@ import { ListScrollbar } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { boundRows } from "../TrackBrowser";
 import { useTrackMenus, type RemoveAction } from "../TrackMenus";
-import { movedMany, rowKeys, useOptimisticOrder, useReorder } from "../reorder";
+import { movedMany, rowKeys, useLivePlaces, useOptimisticOrder, useReorder } from "../reorder";
 import { useSettled } from "../shell/chrome";
 import { CardArt } from "./Cards";
 import { SongRow } from "./SongRow";
@@ -85,6 +85,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   const terms = useMemo(() => filterTerms(query), [query]);
   const shown = useMemo(() => terms.length ? kept.filter(track => trackMatches(track, terms)) : kept, [kept, terms]);
   const keys = useMemo(() => rowKeys(shown.map(trackId)), [shown]);
+  // Rows take their place from here, so a drop's rows never jump (see `useLivePlaces`).
+  const placeOf = useLivePlaces(keys);
   const entries = useMemo<QueueItem[]>(() => packages
     ? playlistEntries({ id: source.id, name: title, trackIds: shown.map(track => track.globalId), packages }, shown)
     : shown.map((track, index) => ({ globalTrackId: track.globalId, source: { kind: source.kind, id: source.id, entryId: index + 1 } })),
@@ -215,6 +217,13 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     openSong(index, entries, shown, { frame, node: row });
   }, [openSong]);
   const swipes = useCallback((index: number) => songSwipes(index, latest.current.entries, latest.current.shown), [songSwipes]);
+  // Stable (with `strictMode` below), so the page re-rendering redraws no rows that didn't change.
+  const renderItem = useCallback(({ item, index }: { item: Track; index: number }) => {
+    const active = nowId === item.globalId;
+    const place = placeOf(keys[index], index);
+    return <SongRow track={item} index={place.index} held={place.held} active={active} playing={active && playing} revealed={item.globalId === revealed} bound={bound.get(item.globalId)?.place} bind={bound.get(item.globalId)?.bind}
+      reorder={rowReorder} drag={reorderable} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
+  }, [nowId, playing, revealed, bound, rowReorder, reorderable, onPress, onMenu, swipes, keys, placeOf]);
 
   const play = (shuffle: boolean) => {
     // Shuffled once, so a conflict retry keeps the same order.
@@ -283,11 +292,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
         ListHeaderComponent={listHeader}
         ListFooterComponent={footer ? <View onLayout={event => { const height = event.nativeEvent.layout.height; setFrame(current => ({ ...current, footer: height })); }}>{footer}</View> : undefined}
         ListEmptyComponent={!rowsIn ? undefined : terms.length && kept.length ? <Text style={styles.empty}>No songs match “{query.trim()}”.</Text> : !loading && !error && empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
-        renderItem={({ item, index }) => {
-          const active = nowId === item.globalId;
-          return <SongRow track={item} index={index} active={active} playing={active && playing} revealed={item.globalId === revealed} bound={bound.get(item.globalId)?.place} bind={bound.get(item.globalId)?.bind}
-            reorder={rowReorder} drag={reorderable} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
-        }}
+        renderItem={renderItem}
+        strictMode
       />
       <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + (footer ? frame.footer : 0) + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
       {reorder.overlay}

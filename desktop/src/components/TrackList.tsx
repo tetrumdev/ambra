@@ -580,7 +580,7 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
           onMouseEnter={nowPlaying ? undefined : event => onAction("warm", event, index)}
           onMouseLeave={nowPlaying ? undefined : event => onAction("cancelWarm", event, index)}>
           {(showRank || showTrackNumbers) && <span className="trackNumber" aria-hidden="true">{showRank ? position + 1 : <>{showDiscNumbers ? `${track.discNumber ?? 1}.` : ""}{track.trackNumber ?? position + 1}</>}</span>}
-          <img src={nowPlaying === "playing" ? "/pause.svg" : "/play.svg"} alt="" aria-hidden="true" />
+          <img className="trackPlayIcon" src={nowPlaying === "playing" ? "/pause.svg" : "/play.svg"} alt="" aria-hidden="true" />
         </button>
         {showArtwork && (
           // Only the play button plays; the cover opens the song's playback options.

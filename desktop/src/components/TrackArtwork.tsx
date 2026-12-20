@@ -6,6 +6,7 @@ import { whiteArtwork } from "../utils/artworkPlaceholder";
 import { cachedPlaylistArtwork } from "../utils/playlistArtworkCache";
 import { observeNearbyArtwork } from "../utils/nearbyArtwork";
 import { providerThumbnail } from "../utils/providerThumbnail";
+import { useArtworkArrival } from "./ArtworkImage";
 
 type TrackArtworkProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> & {
   track: Track;
@@ -24,6 +25,7 @@ export function TrackArtwork({ track, preferProviderThumbnail = false, holdPrevi
   const src = !loading ? (resolved?.key === key ? resolved!.src : primary) : holdPrevious && shown.current ? shown.current : whiteArtwork;
   if (!loading) shown.current = src;
   const imageRef = useRef<HTMLImageElement>(null);
+  useArtworkArrival(imageRef, src);
   const [nearby, setNearby] = useState(imageProps.loading === "eager");
   const candidates = useMemo(
     () => [...new Set([primary, thumbnail, track.cover].filter(source => source && source !== whiteArtwork))],

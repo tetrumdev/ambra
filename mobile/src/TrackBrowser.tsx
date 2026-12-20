@@ -17,8 +17,8 @@ import { Sheet, SheetFlatList } from "./Sheet";
 import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
 import { Touchable, type Frame, type RowLeave } from "./Touchable";
 import { Icon } from "./Icons";
-import { LeavingRows, TrackRow, ROW_HEIGHT, type Bound } from "./TrackRow";
-import { ReorderRow, arrivedNow, followKeys, movedMany, rowKeys, useReorder, type RowReorder } from "./reorder";
+import { LeavingRows, TrackRow, ROW_HEIGHT, rowAt, type Bound, type LivePlace, type RowIndex } from "./TrackRow";
+import { ReorderRow, arrivedNow, followKeys, movedMany, rowKeys, useLivePlaces, useReorder, type RowReorder } from "./reorder";
 import type { Swipes } from "./shell/SwipeRow";
 
 /** For the lifted copies of rows: they look like the rows, ⋯ included, but do nothing. */
@@ -54,7 +54,18 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
   const [error, setError] = useState<string | null>(null);
   const now = currentTrack(view);
   const playing = !!view?.playing;
-  const byId = useMemo(() => new Map(view?.queue.tracks?.map(track => [track.globalId, track])), [view?.queue.tracks]);
+  // A changed queue arrives as new copies of every song: the unchanged ones keep the copies their
+  // rows already have, so a reorder or a skip redraws only the rows that changed, not the whole list.
+  const tracks = view?.queue.tracks;
+  const [interned, setInterned] = useState(() => ({ tracks, byId: new Map(tracks?.map(track => [track.globalId, track])) }));
+  let byId = interned.byId;
+  if (interned.tracks !== tracks) {
+    byId = new Map(tracks?.map(track => {
+      const known = interned.byId.get(track.globalId);
+      return [track.globalId, known && JSON.stringify(known) === JSON.stringify(track) ? known : track];
+    }));
+    setInterned({ tracks, byId });
+  }
   const upcoming = useMemo(() => view?.queue.upcoming ?? [], [view?.queue.upcoming]);
   /**
    * Rows taken out of the queue, so no other copy of the song inherits their row. Filled before
@@ -68,6 +79,9 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
     keys = followKeys(keyed.upcoming.map(item => item.globalTrackId), keyed.keys, upcoming.map(item => item.globalTrackId), gone);
     setKeyed({ upcoming, keys });
   }
+  // Each row's place, by key, kept current rather than as a prop: a skip moves every row up one,
+  // which would otherwise redraw them all.
+  const placeOf = useLivePlaces(keys);
   // The song that just started was up next: it rises from its row into Now Playing, and the rest move up after it.
   const nowId = now?.globalId ?? null;
   const [playingNow, setPlayingNow] = useState({ id: nowId, upcoming, steps: 0 });
@@ -206,7 +220,7 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
   const forget = (historyId: string) => perform(() => changeQueue(queue => removeHistory(queue, historyId)));
   const toggle = useCallback(() => perform(() => command(latest.current?.playing ? "pause" : "play")), [perform]);
   /** The upcoming rows mounted now, so Clear can send off the ones in view. */
-  const rows = useRef(new Map<number, RowLeave>()).current;
+  const rows = useRef(new Map<RowIndex, RowLeave>()).current;
   const [clearing, setClearing] = useState(false);
   /**
    * The songs in view fly off one after another, top to bottom, the list held still meanwhile;
@@ -218,7 +232,8 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
     let done = (_ok: boolean) => {};
     const outcome = new Promise<boolean>(resolve => { done = resolve; });
     let longest = 0;
-    for (const [index, leave] of rows) {
+    for (const [at, leave] of rows) {
+      const index = rowAt(at);
       const step = index - Math.max(0, first);
       const delay = index > last || step < 0 ? 0 : step * 45;
       longest = Math.max(longest, delay);
@@ -262,9 +277,10 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
   const playedRows = useMemo(() => ({ from: playedReorder.from, to: playedReorder.to, controller: playedReorder.controller, ripple: playedReorder.ripple }),
     [playedReorder.from, playedReorder.to, playedReorder.controller, playedReorder.ripple]);
   // Stable, so a session update (a position report, many a second) redraws no rows at all.
-  const renderItem = useCallback(({ item, index }: { item: QueueItem; index: number }) =>
-    <LeavingRows.Provider value={rows}><QueueRow track={byId.get(item.globalTrackId)} index={index} reorder={rowReorder} onPress={onPress} onMenu={onMore} swipes={swipes} enter={arrivedNow(keys[index] ?? "")} /></LeavingRows.Provider>,
-  [rows, byId, rowReorder, onPress, onMore, swipes, keys]);
+  const renderItem = useCallback(({ item, index }: { item: QueueItem; index: number }) => {
+    const place = placeOf(keys[index], index);
+    return <LeavingRows.Provider value={rows}><QueueRow track={byId.get(item.globalTrackId)} index={place.index} held={place.held} reorder={rowReorder} onPress={onPress} onMenu={onMore} swipes={swipes} enter={arrivedNow(keys[index] ?? "")} /></LeavingRows.Provider>;
+  }, [rows, byId, rowReorder, onPress, onMore, swipes, keys, placeOf]);
 
   const scroll = useAnimatedValue(0);
   const [viewport, setViewport] = useState(0);
@@ -332,6 +348,8 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
           getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: header + ROW_HEIGHT * index, index })}
           keyExtractor={(_, index) => keys[index]}
           extraData={byId}
+          // Keeps each drawn row's cell from re-rendering with the sheet (as a drag moves).
+          strictMode
           ListHeaderComponent={<View style={styles.listTop} onLayout={event => setHeader(event.nativeEvent.layout.height)}>
             {playedOpen && played.map((entry, index) => {
               const { track, historyId } = entry;
@@ -384,15 +402,15 @@ function GhostRow({ track, top }: { track: Track; top: number }) {
 }
 
 /** One song in the queue, redrawn only when something about it changes. */
-const QueueRow = memo(function QueueRow({ track, index, reorder, onPress, onMenu, swipes, enter }: {
-  track?: Track; index: number; reorder: RowReorder;
+const QueueRow = memo(function QueueRow({ track, index, held, reorder, onPress, onMenu, swipes, enter }: {
+  track?: Track; index: LivePlace; held: number; reorder: RowReorder;
   onPress: (index: number) => void; onMenu: (index: number, frame: Frame) => void;
   swipes: (index: number) => Swipes;
   enter: boolean;
 }) {
-  return <ReorderRow index={index} reorder={reorder} onHold={onMenu}>
+  return <ReorderRow index={index} held={held} reorder={reorder} onHold={onMenu}>
     {track
-      ? <TrackRow track={track} index={index} active={false} playing={false} onPress={onPress} onMenu={onMenu} swipes={() => swipes(index)} enter={enter} />
+      ? <TrackRow track={track} index={index} active={false} playing={false} onPress={onPress} onMenu={onMenu} swipes={() => swipes(index.current)} enter={enter} />
       : <Text style={[styles.empty, styles.unavailable]}>Unavailable song</Text>}
   </ReorderRow>;
 });

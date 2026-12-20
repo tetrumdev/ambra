@@ -43,6 +43,16 @@ pub trait AudioOutput {
     fn start(&mut self) -> Result<(), String>;
     fn pause(&mut self) -> Result<(), String>;
     fn reset(&mut self) -> Result<(), String>;
+    /// Whether this stream can join a new region to its queued audio.
+    fn supports_splice(&self) -> bool {
+        false
+    }
+    fn begin_splice(&mut self) {}
+    fn set_interactive_buffering(&mut self, _enabled: bool) {}
+    /// Whether a device selector resolves to this already-open stream.
+    fn matches_device(&self, _device_id: Option<&str>) -> bool {
+        false
+    }
     fn set_gain(&mut self, _gain: f64) -> Result<(), String> {
         Ok(())
     }

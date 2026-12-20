@@ -17,6 +17,9 @@ import { cancelMotion, expressiveMotion, motion } from "../utils/motion";
 import { lowGraphics } from "../utils/graphicsTier";
 import { reducedMotion } from "../utils/reducedMotion";
 import { useSpotifyPlaybackOptions } from "../hooks/useSpotifyPlaybackOptions";
+import { preloadIcons } from "../utils/iconPreload";
+
+preloadIcons();
 
 type PlayerBarVariant = "expanded" | "compact";
 
@@ -160,7 +163,8 @@ export function NowPlayingBar({
     const step = direction?.() ?? 1;
     const expressive = expressiveMotion();
     const arrive = [
-      { opacity: expressive ? 0 : 0.6, transform: `translateX(${step * (expressive ? 14 : 6)}px)` },
+      // Never from nothing: the old details are gone already, and a title at 0 leaves frames with none.
+      { opacity: 0.6, transform: `translateX(${step * (expressive ? 14 : 6)}px)` },
       { opacity: 1, transform: "none" },
     ];
     const artists = (song: Track | undefined) => song?.artists.map((artist) => artist.name).join(", ") ?? song?.artist;

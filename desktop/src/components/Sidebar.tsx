@@ -73,6 +73,7 @@ function PlaylistRows({ label, playlists: givenPlaylists, activePlaylistId, onSe
     {firstRow}
     {playlists.map((playlist, index) => (
       <div key={playlist.id} className="sidebarPlaylistRow" data-track-id={playlist.id}
+        data-current={activePlaylistId === playlist.id || undefined}
         data-dragging={draggedTrackId === playlist.id ? "true" : undefined}
         onPointerDown={event => onPointerDown(event, index)}>
         <button
@@ -262,7 +263,7 @@ export function Sidebar({
             <h2 className="sidebarHeading uiSectionLabel">Your Library</h2>
             <PlaylistRows label="Your Library" playlists={visibleArtworkPlaylists} activePlaylistId={activePlaylistId}
               onSelectPlaylist={onSelectPlaylist} scrollRef={scrollRef} actions={playlistActions} artworkTracks={artworkTracks}
-              firstRow={matches("Downloaded") && <div className="sidebarPlaylistRow">
+              firstRow={matches("Downloaded") && <div className="sidebarPlaylistRow" data-current={activeLibrarySection === "downloaded" || undefined}>
                 <button type="button" className="sidebarBtn sidebarLibraryButton sidebarPlaylistName sidebarArtworkButton"
                   onClick={() => onOpenLibrarySection("downloaded")}
                   aria-current={activeLibrarySection === "downloaded" ? "page" : undefined}>

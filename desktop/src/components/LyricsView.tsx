@@ -1,6 +1,6 @@
 import { moveMenuFocus } from "../design-system/menuNavigation";
 import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import type { LyricAnnotation, LyricLine, LyricsSource, TrackLyrics } from "../types/lyrics";
 import { lyricsSources, needsLyricsRetry } from "../types/lyrics";
@@ -44,6 +44,7 @@ import "./LyricsView.css";
 import "./TrackMenus.css";
 import { useReducedMotion } from "../utils/reducedMotion";
 import { createFrameScheduler } from "../utils/frameRate";
+import { expressiveMotion, motion } from "../utils/motion";
 
 type LyricsViewProps = {
   track: Track | undefined;
@@ -710,7 +711,10 @@ function SyncedLyrics({
           const active = lyricActive(row.line, time) && time < row.until;
           const changed = active !== row.active;
           if (changed || discontinuity) {
-            row.element.dataset.active = String(active);
+            // Written only when it differs (unset reads as inactive): any data-active change restyles
+            // every letter of the line (BigscreenArtwork.css matches `[data-active] > *`), and the first
+            // frame would otherwise do that for the whole song.
+            if ((row.element.dataset.active === "true") !== active) row.element.dataset.active = String(active);
             if (active) row.element.setAttribute("aria-current", "true");
             else row.element.removeAttribute("aria-current");
           }
@@ -1205,6 +1209,37 @@ function SyncMenu({
 
 const NOTICE_MS = 4000;
 
+/** A status line. Replaced, a copy of it fades out where it was while its replacement rises (LyricsView.css). */
+function LyricsMessage({ kind = "line", children }: { kind?: "line" | "block" | "alert"; children: ReactNode }) {
+  const ref = useRef<HTMLParagraphElement & HTMLDivElement>(null);
+  useLayoutEffect(() => () => {
+    const element = ref.current;
+    const stage = element?.parentElement;
+    if (!element || !stage || !expressiveMotion()) return;
+    const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = element;
+    const opacity = getComputedStyle(element).opacity;
+    // Only a replacement fades: closing the lyrics removes the stage too, and StrictMode's rehearsal leaves the element.
+    queueMicrotask(() => {
+      if (element.isConnected || !stage.isConnected) return;
+      const copy = element.cloneNode(true) as HTMLElement;
+      copy.removeAttribute("role");
+      copy.setAttribute("aria-hidden", "true");
+      copy.inert = true;
+      Object.assign(copy.style, {
+        position: "absolute", left: `${offsetLeft}px`, top: `${offsetTop}px`, width: `${offsetWidth}px`, height: `${offsetHeight}px`,
+        margin: "0", boxSizing: "border-box", pointerEvents: "none", animation: "none",
+      });
+      stage.append(copy);
+      const remove = () => copy.remove();
+      // On the curve its replacement rises on (lyricsArrive), so one of the two is always readable.
+      copy.animate([{ opacity }, { opacity: 0 }], motion.smooth).finished.then(remove, remove);
+    });
+  }, []);
+  return kind === "line"
+    ? <p ref={ref} className="lyricsMessage" role="status">{children}</p>
+    : <div ref={ref} className="lyricsMessage" role={kind === "alert" ? "alert" : "status"}>{children}</div>;
+}
+
 export function LyricsView({
   track,
   clock,
@@ -1429,11 +1464,11 @@ export function LyricsView({
     >
       <section className="lyricsStage" aria-label="Song lyrics">
         {!track ? (
-          <p className="lyricsMessage" role="status">
+          <LyricsMessage key="idle">
             Play a song to see its lyrics.
-          </p>
+          </LyricsMessage>
         ) : error || unavailableDuringFailure ? (
-          <div className="lyricsMessage" role="alert">
+          <LyricsMessage key="error" kind="alert">
             <p>Could not load lyrics. Try again.</p>
             <button
               type="button"
@@ -1441,27 +1476,27 @@ export function LyricsView({
             >
               Retry
             </button>
-          </div>
+          </LyricsMessage>
         ) : !lyrics ? (
-          <p className="lyricsMessage" role="status">
+          <LyricsMessage key="loading">
             Loading lyrics…
-          </p>
+          </LyricsMessage>
         ) : lyrics.status === "instrumental" ? (
-          <p className="lyricsMessage" role="status">
+          <LyricsMessage key="instrumental">
             Instrumental — this song has no lyrics.
-          </p>
+          </LyricsMessage>
         ) : lyrics.status === "unavailable" ? (
           override?.source ? (
-            <div className="lyricsMessage" role="status">
+            <LyricsMessage key="unavailable-source" kind="block">
               <p>No lyrics from {sourceNames[override.source]} for this song.</p>
               <button type="button" onClick={() => chooseSource(undefined)}>
                 Use automatic source
               </button>
-            </div>
+            </LyricsMessage>
           ) : (
-            <p className="lyricsMessage" role="status">
+            <LyricsMessage key="unavailable">
               No lyrics available for this song.
-            </p>
+            </LyricsMessage>
           )
         ) : timed && !unsynced ? (
           <SyncedLyrics

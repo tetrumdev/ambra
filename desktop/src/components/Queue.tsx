@@ -275,8 +275,9 @@ type Placed = { top: number; element: HTMLElement };
  * added), rows glide from where they were to where they are, a song that left lifts away and fades
  * from its place, and a new one fades in. Positions are kept in the list's own coordinates, so
  * scrolling in between doesn't count as moving. A drag's drop animates itself (useTrackReorder).
+ * Without `ghosts`, a song that left goes at once (its lift-away needs a positioned scroller).
  */
-function useQueueMotion(scrollRef: React.RefObject<HTMLDivElement | null>, signature: string, draggedId: string | null) {
+export function useQueueMotion(scrollRef: React.RefObject<HTMLDivElement | null>, signature: string, draggedId: string | null, ghosts = true) {
   const placed = useRef<Map<string, Placed> | null>(null);
   const shown = useRef(signature);
   const previousScroller = useRef<HTMLDivElement | null>(null);
@@ -325,7 +326,7 @@ function useQueueMotion(scrollRef: React.RefObject<HTMLDivElement | null>, signa
       if (Math.abs(moved) > 0.5 && (seen(top) || seen(was.top))) element.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], glide);
     }
     for (const [id, { top, element }] of before) {
-      if (now.has(id) || !seen(top)) continue;
+      if (!ghosts || now.has(id) || !seen(top)) continue;
       // The row React let go of, set back where it was for a moment to fade out.
       const ghost = document.createElement("div");
       ghost.className = "queueEntries queueGhost";

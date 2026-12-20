@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { Canvas, Group, Path, Skia } from "@shopify/react-native-skia";
 import Animated, {
@@ -178,7 +178,7 @@ function ControlButton({
 }
 
 /** The open player's play button, also the mini-player's: the same morph, press and haptic. */
-export function PlayPauseButton({ playing, disabled, size, onToggle }: { playing: boolean; disabled: boolean; size: number; onToggle: () => void }) {
+export const PlayPauseButton = memo(function PlayPauseButton({ playing, disabled, size, onToggle }: { playing: boolean; disabled: boolean; size: number; onToggle: () => void }) {
   const progress = useSharedValue(playing ? 1 : 0);
   const shown = useRef(playing);
   const morphTo = useCallback((to: boolean) => {
@@ -193,9 +193,10 @@ export function PlayPauseButton({ playing, disabled, size, onToggle }: { playing
       <PlayPauseIcon progress={progress} size={size} />
     </ControlButton>
   );
-}
+});
 
-export function Controls({
+// Memoized: the player re-renders with every session update, and each button's icon is its own Skia canvas.
+export const Controls = memo(function Controls({
   playing,
   disabled,
   canGoBack,
@@ -242,7 +243,7 @@ export function Controls({
       </ControlButton>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: {

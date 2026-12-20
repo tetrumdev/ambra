@@ -1129,10 +1129,9 @@ impl<O: AudioOutput> PlaybackEngine<O> {
             signal_processed(&settings) != signal_processed(&self.audio_settings);
         let normalization_changed = settings.normalization != self.audio_settings.normalization
             || settings.normalization_target_lufs != self.audio_settings.normalization_target_lufs;
-        let output_changed = self.selected_device_id != device_id
-            || self.exclusive_mode != mode
-            || (mode && processing_changed);
-        if output_changed {
+        let selection_changed = self.selected_device_id != device_id;
+        let format_changed = self.exclusive_mode != mode || (mode && processing_changed);
+        if selection_changed || format_changed {
             if !settings.selected().enabled {
                 return Err("Enable this output in Settings before selecting it".into());
             }
@@ -1142,6 +1141,18 @@ impl<O: AudioOutput> PlaybackEngine<O> {
                 }
             }
         }
+        let same_endpoint = selection_changed
+            && !format_changed
+            && self.sync.is_none()
+            && settings.selected().resync_delay_ms == self.audio_settings.selected().resync_delay_ms
+            && settings.selected().latency_ms == self.audio_settings.selected().latency_ms
+            && self
+                .output
+                .as_ref()
+                .is_some_and(|output| output.matches_device(device_id.as_deref()));
+        // Choosing a name or System Default for the same endpoint can keep the
+        // queued frames and decoder. Commit the selected profile either way.
+        let output_changed = format_changed || (selection_changed && !same_endpoint);
         let preset_changed = settings.preset() != self.audio_settings.preset();
         let prepared_dsp = if preset_changed || output_changed {
             self.spec
@@ -1174,18 +1185,20 @@ impl<O: AudioOutput> PlaybackEngine<O> {
                 }
                 self.output = None;
                 self.output_retry = None;
-                self.selected_device_id = device_id;
-                self.exclusive_mode = mode;
             }
+            self.selected_device_id = device_id;
+            self.exclusive_mode = mode;
             if volume_changed || output_changed {
-                self.gain.set_volume(
-                    volume,
-                    if output_changed {
-                        None
-                    } else {
-                        self.spec.map(|spec| spec.sample_rate)
-                    },
-                )?;
+                let sample_rate = if output_changed {
+                    None
+                } else {
+                    self.spec.map(|spec| spec.sample_rate)
+                };
+                if self.local_interactive_output() {
+                    self.gain.set_volume_with_ramp(volume, sample_rate, 8)?;
+                } else {
+                    self.gain.set_volume(volume, sample_rate)?;
+                }
                 if output_changed {
                     // A new output must start at its own saved level, without the previous output's ramp.
                     self.gain.settle();
@@ -1197,8 +1210,7 @@ impl<O: AudioOutput> PlaybackEngine<O> {
             Ok(())
         })();
         if let Err(error) = applied {
-            let output_replaced =
-                self.selected_device_id != old_id || self.exclusive_mode != old_mode;
+            let output_replaced = output_changed && self.output.is_none();
             self.audio_settings = previous_settings;
             self.gain = previous_gain;
             self.selected_device_id = old_id;
@@ -1260,6 +1272,30 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         settings.discover(&O::list_devices()?);
         settings.selected_output_id = device_id.unwrap_or_default();
         self.apply_audio_settings(settings)
+    }
+
+    fn local_interactive(&self) -> bool {
+        self.sync.is_none()
+            && !self.resync.is_active()
+            && self.current_source.as_deref().is_some_and(|source| !is_network_source(source))
+    }
+
+    fn local_interactive_output(&self) -> bool {
+        self.local_interactive() && self.output.as_ref().is_some_and(AudioOutput::supports_splice)
+    }
+
+    fn finish_local_splice(&mut self) -> Result<(), String> {
+        let interactive = self.local_interactive();
+        if let Some(output) = self.output.as_mut() {
+            if interactive {
+                output.begin_splice();
+                self.rendering = true;
+            } else {
+                // A sync command can arrive while the new region is being decoded.
+                output.reset()?;
+            }
+        }
+        Ok(())
     }
 
     fn set_exclusive_mode(&mut self, enabled: bool) -> Result<(), String> {
@@ -1575,10 +1611,24 @@ impl<O: AudioOutput> PlaybackEngine<O> {
 
     /// Wait for decoder work without trapping newer playback intent behind a
     /// network read. The outer loop executes the interrupting command next.
-    fn await_preparation(&mut self, queued: &QueuedSource, deadline: Instant) -> Result<PreparedSource, String> {
+    fn await_preparation(
+        &mut self,
+        queued: &QueuedSource,
+        deadline: Instant,
+        render_previous: bool,
+    ) -> Result<PreparedSource, String> {
         queued.foreground.store(true, Ordering::Release);
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
+            // Refill the current stream while decoding a replacement locally.
+            // Close to the end, avoid starting a natural handoff during the command.
+            let refill = render_previous
+                && !remaining.is_zero()
+                && self.rendering
+                && self.local_interactive_output()
+                && self.unheard_handoff.is_none()
+                && self.spec.is_some_and(|spec| self.pcm.len() >= prebuffer_samples(spec, self.current_source.as_deref(), false));
+            let wait = if refill { Duration::ZERO } else { remaining };
             crossbeam_channel::select! {
                 recv(queued.receiver) -> result => return result.map_err(|_| "The native audio preloader stopped unexpectedly".to_owned())?,
                 recv(self.command_rx) -> command => match command {
@@ -1600,12 +1650,35 @@ impl<O: AudioOutput> PlaybackEngine<O> {
                     // Direct engine tests need no command producer.
                     Err(_) => return queued.wait_for_preparation(remaining),
                 },
-                default(remaining) => {
+                default(wait) => {
+                    if refill {
+                        self.pump()?;
+                        continue;
+                    }
                     queued.cancelled.store(true, Ordering::Release);
                     return Err("Audio loading timed out. Check the streaming service connection or try another track.".into());
                 }
             }
         }
+    }
+
+    fn prepare_load(
+        &mut self,
+        source: String,
+        position_seconds: f64,
+        speculative: Option<QueuedSource>,
+        deadline: Instant,
+        render_previous: bool,
+    ) -> Result<PreparedSource, String> {
+        if let Some(queued) = speculative {
+            match self.await_preparation(&queued, deadline, render_previous) {
+                Ok(prepared) => return Ok(prepared),
+                Err(error) if queued.cancelled.load(Ordering::Acquire) || error == AUDIO_SUPERSEDED => return Err(error),
+                Err(_) => {} // A failed speculative preparation can retry normally.
+            }
+        }
+        let queued = QueuedSource::prepare_at(source, position_seconds, false)?;
+        self.await_preparation(&queued, deadline, render_previous)
     }
 
     fn load(
@@ -1618,13 +1691,11 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         let preparation_deadline = Instant::now() + if decoder::is_live_source(&source) { Duration::from_secs(40) } else { AUDIO_PREPARE_TIMEOUT };
         let previous_spec = self.spec;
         let was_resyncing = self.resync.is_active();
-        self.output_retry = None;
-        let mut previous_output = self.output.take();
-        if let Some(output) = previous_output.as_mut() {
-            output.reset()?;
-        }
-        self.resync = ResyncDelay::default();
-        let prepared_next = if position_seconds == 0.0 {
+        let splice = autoplay
+            && self.rendering
+            && !is_network_source(&source)
+            && self.local_interactive_output();
+        let mut prepared = if position_seconds == 0.0 {
             self.ready_next
                 .take()
                 .filter(|(ready_source, _)| ready_source == &source)
@@ -1632,13 +1703,29 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         } else {
             None
         };
-        let queued_next = if prepared_next.is_none() && position_seconds == 0.0 {
+        let mut speculative = if prepared.is_none() && position_seconds == 0.0 {
             self.next_source
                 .take()
                 .filter(|queued| queued.source == source)
         } else {
             None
         };
+        // Reuse an in-flight hover preparation as well as completed queue audio.
+        if prepared.is_none() && speculative.is_none() && position_seconds == 0.0 {
+            speculative = self.warm_source.take().filter(|warm| warm.source == source);
+        }
+        self.warm_source = None;
+        if splice && prepared.is_none() {
+            prepared = Some(self.prepare_load(
+                source.clone(), position_seconds, speculative.take(), preparation_deadline, true,
+            )?);
+        }
+        self.output_retry = None;
+        let mut previous_output = self.output.take();
+        if !splice && let Some(output) = previous_output.as_mut() {
+            output.reset()?;
+        }
+        self.resync = ResyncDelay::default();
         self.decoder = None;
         self.spec = None;
         self.pcm.clear();
@@ -1658,7 +1745,6 @@ impl<O: AudioOutput> PlaybackEngine<O> {
             // files may not be available yet; decoding starts when the listener presses Play.
             drop(previous_output);
             self.defer_stream(position_seconds);
-            self.warm_source = None;
             update_status(&self.status, |status| {
                 *status = PlaybackStatus {
                     current_source: Some(source),
@@ -1671,34 +1757,9 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         }
         self.set_buffering(Some(source.clone()), position_seconds, 0.0);
 
-        // Reuse an in-flight hover preparation as well as completed queue audio.
-        let warmed = if prepared_next.is_none()
-            && queued_next.is_none()
-            && position_seconds == 0.0
-            && self
-                .warm_source
-                .as_ref()
-                .is_some_and(|warm| warm.source == source)
-        {
-            self.warm_source.take()
-        } else {
-            None
-        };
-        // Drop unrelated hover work when a user selects another song.
-        self.warm_source = None;
-        let reused = if let Some(queued) = queued_next.or(warmed) {
-            match self.await_preparation(&queued, preparation_deadline) {
-                Ok(prepared) => Some(prepared),
-                Err(error) if queued.cancelled.load(Ordering::Acquire) || error == AUDIO_SUPERSEDED => return Err(error),
-                Err(_) => None, // A failed speculative preparation can retry normally.
-            }
-        } else { None };
-        let prepared = match prepared_next.or(reused) {
+        let prepared = match prepared {
             Some(prepared) => prepared,
-            None => {
-                let queued = QueuedSource::prepare_at(source.clone(), position_seconds, false)?;
-                self.await_preparation(&queued, preparation_deadline)?
-            }
+            None => self.prepare_load(source.clone(), position_seconds, speculative, preparation_deadline, false)?,
         };
         let spec = prepared.decoder.spec();
         let duration = prepared.decoder.duration_seconds();
@@ -1707,6 +1768,9 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         self.next_source = self.deferred_next_source.take().map(QueuedSource::prepare).transpose()?;
         if autoplay && previous_spec == Some(spec) {
             self.output = previous_output.take();
+            if splice {
+                self.finish_local_splice()?;
+            }
             if self.output.is_some() && was_resyncing {
                 self.resync =
                     ResyncDelay::new(self.audio_settings.selected().resync_delay_ms, spec);
@@ -1847,7 +1911,18 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         let spec = self
             .spec
             .ok_or_else(|| "No native audio track is loaded".to_owned())?;
-        if let Some(output) = self.output.as_mut() {
+        let splice = self.rendering && self.desired_playing && self.local_interactive_output();
+        let source = self
+            .current_source
+            .clone()
+            .ok_or_else(|| "No native audio track is loaded".to_owned())?;
+        let prepared = if splice {
+            let queued = QueuedSource::prepare_at(source.clone(), position_seconds, false)?;
+            Some(self.await_preparation(&queued, Instant::now() + AUDIO_PREPARE_TIMEOUT, true)?)
+        } else {
+            None
+        };
+        if !splice && let Some(output) = self.output.as_mut() {
             output.reset()?;
         }
         if self.resync.is_active() {
@@ -1858,10 +1933,6 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         self.rendering = false;
         self.position_base = position_seconds;
         self.rendered_frames = 0;
-        let source = self
-            .current_source
-            .clone()
-            .ok_or_else(|| "No native audio track is loaded".to_owned())?;
         self.decoder = None;
         self.pcm.clear();
         self.reset_gain_buffer();
@@ -1870,13 +1941,25 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         if !self.desired_playing {
             update_status(&self.status, |status| status.buffering = false);
         }
-        let timeout = if decoder::is_live_source(&source) { Duration::from_secs(40) } else { AUDIO_PREPARE_TIMEOUT };
-        let queued = QueuedSource::prepare_at(source, position_seconds, false)?;
-        let prepared = self.await_preparation(&queued, Instant::now() + timeout)?;
+        let prepared = match prepared {
+            Some(prepared) => prepared,
+            None => {
+                let timeout = if decoder::is_live_source(&source) { Duration::from_secs(40) } else { AUDIO_PREPARE_TIMEOUT };
+                let queued = QueuedSource::prepare_at(source, position_seconds, false)?;
+                self.await_preparation(&queued, Instant::now() + timeout, false)?
+            }
+        };
+        let next_spec = prepared.decoder.spec();
         let audio_quality = self.install_prepared(prepared)?;
+        if next_spec != spec {
+            self.output = None;
+            self.output_retry = None;
+        } else if splice {
+            self.finish_local_splice()?;
+        }
         // A device still being waited for keeps its retries; seeking does not restart them.
         if self.desired_playing && self.output.is_none() && self.output_retry.is_none() {
-            self.open_output(spec)?;
+            self.open_output(next_spec)?;
         }
         update_status(&self.status, |status| {
             status.current_time = position_seconds;
@@ -1901,6 +1984,10 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         // The song keeps buffering while an exclusive device is waited for.
         if self.retry_output()? {
             return Ok(());
+        }
+        let interactive = self.local_interactive();
+        if let Some(output) = self.output.as_mut() {
+            output.set_interactive_buffering(interactive);
         }
 
         if !self.rendering && self.pcm.len() < prebuffer && !self.decoder_ended {
@@ -2520,7 +2607,7 @@ impl<O: AudioOutput> PlaybackEngine<O> {
                 thread::sleep(Duration::from_millis(250 * attempt as u64));
             }
             let queued = QueuedSource::prepare_at(source.clone(), position_seconds, false)?;
-            match self.await_preparation(&queued, Instant::now() + AUDIO_PREPARE_TIMEOUT) {
+            match self.await_preparation(&queued, Instant::now() + AUDIO_PREPARE_TIMEOUT, false) {
                 Ok(prepared) => {
                     let spec = prepared.decoder.spec();
                     let duration = prepared.decoder.duration_seconds();
