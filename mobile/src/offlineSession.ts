@@ -2,7 +2,7 @@ import { createAudioPlayer } from "expo-audio";
 import { useEffect } from "react";
 import type { Track } from "../../desktop/src/types/music";
 import { configureAudioSession } from "./audioSession";
-import { clearOfflineSession, handOverToServer, lastServerQueue, notifySession, setOfflineSession, type QueueItem, type QueueSnapshot, type SessionView } from "./client";
+import { clearOfflineSession, handOverToServer, lastServerPosition, lastServerQueue, notifySession, setOfflineSession, type QueueItem, type QueueSnapshot, type SessionView } from "./client";
 import { downloadsSnapshot, phoneDownloadUrl, phonePlayableDownload } from "./downloads";
 import { phoneEndpointInfo, phoneEngine, watchPhoneEngine } from "./phoneEndpoint";
 import { PHONE_DEVICE_ID, PhonePlayback } from "./phonePlayback";
@@ -34,7 +34,11 @@ export class OfflineSession {
   private current: SessionView;
   private stopWatching = () => {};
 
-  constructor(private urlFor: (id: string) => string | null, private changed: () => void, queue: QueueSnapshot | null = null, shared: PhonePlayback | null = null) {
+  /** Where the server's song had got to: it starts there, not from the top, when first played here. */
+  private resume: { id: string; positionSeconds: number } | null;
+
+  constructor(private urlFor: (id: string) => string | null, private changed: () => void, queue: QueueSnapshot | null = null, shared: PhonePlayback | null = null, resume: { id: string; positionSeconds: number } | null = null) {
+    this.resume = resume;
     this.owns = !shared;
     this.engine = shared ?? new PhonePlayback({
       create: source => createAudioPlayer(source, { updateInterval: 500, keepAudioSessionActive: true, allowsExternalPlayback: false }),
@@ -87,7 +91,7 @@ export class OfflineSession {
       instanceId: "offline",
       revision: this.revision,
       playing: status.isPlaying,
-      positionSeconds: status.currentTime,
+      positionSeconds: !status.currentSource && this.resume?.id === this.queue.current?.globalTrackId ? this.resume!.positionSeconds : status.currentTime,
       duration: status.duration || this.track()?.durationSeconds || 0,
       buffering: status.buffering,
       error: status.error,
@@ -156,6 +160,8 @@ export class OfflineSession {
     }
     const url = this.urlFor(track.globalId);
     if (!url) throw new Error(`${track.name} isn't downloaded to this phone.`);
+    if (this.resume?.id === track.globalId) position = this.resume.positionSeconds;
+    this.resume = null;
     this.loadedUrl = url;
     this.queuedUrl = null;
     this.endedSource = null;
@@ -216,13 +222,16 @@ export class OfflineSession {
   }
 
   /**
-   * The server is back. Unless something else is playing there, it takes on this phone's queue,
-   * with the phone as its output, at the phone's position: what was heard here carries on, not
-   * what the server last had. The phone's player plays on throughout.
+   * The server is back. Playing here, and unless something else is playing there, it takes on
+   * this phone's queue, with the phone as its output, at the phone's position: what is heard here
+   * carries on, not what the server last had. The phone's player plays on throughout. Paused
+   * here, the server's session stands and the player moves on to its song.
    */
   async handBack() {
     const phone = phoneEndpointInfo();
-    if (this.owns || !phone?.id || !this.engine.status().currentSource) return;
+    const status = this.engine.status();
+    const playing = status.isPlaying || (status.buffering && this.engine.wantsToPlay());
+    if (this.owns || !phone?.id || !status.currentSource || !playing) return;
     await handOverToServer(this.queue, { endpointId: phone.id, deviceId: PHONE_DEVICE_ID, endpointName: phone.name, deviceName: phone.name }, () => {
       const status = this.engine.status();
       return { positionSeconds: status.currentTime, playing: status.isPlaying || (status.buffering && this.engine.wantsToPlay()) };
@@ -244,7 +253,7 @@ export class OfflineSession {
 export function useOfflineSession(active: boolean) {
   useEffect(() => {
     if (!active || downloadsSnapshot().phone.size === 0) return;
-    const session = new OfflineSession(phoneDownloadUrl, notifySession, lastServerQueue(), phoneEngine());
+    const session = new OfflineSession(phoneDownloadUrl, notifySession, lastServerQueue(), phoneEngine(), lastServerPosition());
     setOfflineSession(session);
     return () => {
       void session.handBack().catch(() => {}).finally(() => {

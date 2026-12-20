@@ -107,3 +107,24 @@ test("song menus put playlist and download actions before details and removals",
   await act(async () => root.unmount());
   host.remove();
 });
+
+test("a menu item with a submenu opens it in place and goes back", async () => {
+  const chosen: string[] = [];
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(<TrackCollectionMenu trackId="" xPos={0} yPos={0} onClose={() => chosen.push("closed")} actions={[
+    { label: "Shuffle and…", icon: "/shuffle.svg", submenu: [
+      { label: "Play Next", icon: "/play-next.svg", onSelect: () => chosen.push("next") },
+      { label: "Add to Queue", icon: "/add-to-queue.svg", onSelect: () => chosen.push("queue") },
+    ] },
+  ]} />));
+  const item = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("#trackCollectionMenu .menuItem")].find(button => button.textContent?.includes(label));
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-submenu="Shuffle and…"]')!.click());
+  expect(item("Play Next")).toBeDefined();
+  await act(async () => document.querySelector<HTMLButtonElement>(".menuBack")!.click());
+  expect(item("Play Next")).toBeUndefined();
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-submenu="Shuffle and…"]')!.click());
+  await act(async () => item("Add to Queue")!.click());
+  expect(chosen).toEqual(["queue", "closed"]);
+  await act(async () => root.unmount());
+});

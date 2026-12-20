@@ -374,20 +374,49 @@ function entityId(id: string, provider: string) {
   return encodeURIComponent(id.startsWith(`${provider}:`) ? id.slice(provider.length + 1) : id);
 }
 
+/** Catalog pages, kept for the session: going back to one, or to one asked for ahead (see prefetchPages), shows at once. */
+const catalogPages = new Map<string, Promise<unknown>>();
+function catalogPage<T>(path: string, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+  let page = catalogPages.get(path) as Promise<T> | undefined;
+  if (!page) {
+    // Not the caller's signal: another page (or a prefetch) may be waiting on the same answer.
+    page = request<T>(path, { timeoutMs });
+    catalogPages.set(path, page);
+    page.catch(() => catalogPages.delete(path));
+    // shortcut: oldest page dropped past 100, by insertion order; switch to LRU if pages get re-fetched often.
+    if (catalogPages.size > 100) catalogPages.delete(catalogPages.keys().next().value!);
+  }
+  if (!signal) return page;
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) { reject(signal.reason); return; }
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    page.then(resolve, reject);
+  });
+}
+
 export async function albumTracks(album: CatalogAlbum, signal?: AbortSignal): Promise<Track[]> {
   if (album.provider === "local") return [];
-  const page = await request<{ tracks: RemoteTrack[] }>(`/api/providers/${album.provider}/albums/${entityId(album.id, album.provider)}/tracks`, { signal, timeoutMs: 60_000 });
+  const page = await catalogPage<{ tracks: RemoteTrack[] }>(`/api/providers/${album.provider}/albums/${entityId(album.id, album.provider)}/tracks`, 60_000, signal);
   return page.tracks.map(playableTrack);
 }
 
 export type ArtistProfile = { artist: CatalogArtist; biography: string | null; biographySource: string | null; popularTracks: Track[]; popularTracksError: string | null };
 export async function artistProfile(artist: CatalogArtist, signal?: AbortSignal): Promise<ArtistProfile> {
-  const profile = await request<Omit<ArtistProfile, "popularTracks"> & { popularTracks: RemoteTrack[] }>(`/api/providers/${artist.provider}/artists/${entityId(artist.id, artist.provider)}`, { signal, timeoutMs: 30_000 });
+  const profile = await catalogPage<Omit<ArtistProfile, "popularTracks"> & { popularTracks: RemoteTrack[] }>(`/api/providers/${artist.provider}/artists/${entityId(artist.id, artist.provider)}`, 30_000, signal);
   return { ...profile, popularTracks: profile.popularTracks.map(playableTrack) };
 }
 
 export async function artistAlbums(artist: CatalogArtist, offset = 0, signal?: AbortSignal) {
-  return request<{ albums: CatalogAlbum[]; nextOffset: number | null }>(`/api/providers/${artist.provider}/artists/${entityId(artist.id, artist.provider)}/albums?offset=${offset}&limit=30`, { signal, timeoutMs: 30_000 });
+  return catalogPage<{ albums: CatalogAlbum[]; nextOffset: number | null }>(`/api/providers/${artist.provider}/artists/${entityId(artist.id, artist.provider)}/albums?offset=${offset}&limit=30`, 30_000, signal);
+}
+
+/** Asks for the pages a song's Go to Album and Go to Artist open, so they're in by the time one is tapped. */
+export function prefetchPages(album: CatalogAlbum | null, artist: CatalogArtist | null) {
+  if (album) void albumTracks(album).catch(() => {});
+  if (artist) {
+    void artistProfile(artist).catch(() => {});
+    void artistAlbums(artist).catch(() => {});
+  }
 }
 
 export type CatalogPage = { tracks: Track[]; artists: CatalogArtist[]; albums: CatalogAlbum[] };

@@ -728,8 +728,28 @@ export async function handOverToServer(queue: QueueSnapshot, phone: Output, play
 /** A play or skip found the server gone: downloads take over at once, not after the usual wait. */
 let offlineWanted = false;
 export const wantsOffline = () => offlineWanted;
-/** The queue as the server last showed it, for downloads to carry on from. */
-export const lastServerQueue = () => view?.queue ?? null;
+/**
+ * The session as it was at the last launch (`lastSession.ts`), paused and on no output: shown
+ * until the server's arrives, so the app never opens to nothing playing.
+ */
+let remembered: SessionView | null = null;
+export const rememberedView = () => remembered;
+export function setRememberedView(next: SessionView | null) {
+  // The server's own arrived first: it stands.
+  if (view) return;
+  remembered = next;
+  if (!offline) show();
+}
+/** Whether the server's session has arrived since launch. */
+export const hasServerView = () => view !== null;
+/** The queue as the server last showed it (or the remembered one), for downloads to carry on from. */
+export const lastServerQueue = () => view?.queue ?? remembered?.queue ?? null;
+/** Where the last song shown had got to, for downloads to carry on from there. */
+export function lastServerPosition() {
+  const last = view ?? remembered;
+  const id = last?.queue.current?.globalTrackId;
+  return id ? { id, positionSeconds: last.positionSeconds + (last === view && last.playing ? sessionViewAge() : 0) } : null;
+}
 /**
  * Replays a listener's play or skip on the phone alone when the server didn't answer it (App.tsx
  * switches to downloads); the error stands when the server did answer, or nothing is downloaded.
@@ -750,7 +770,7 @@ export const offlineActive = () => offline !== null;
 /** Lets the offline session announce its changes to everything following the session. */
 export const notifySession = () => show();
 
-export const sessionView = () => offline ? offline.view() : shown;
+export const sessionView = () => offline ? offline.view() : shown ?? remembered;
 /** Seconds since the view's position was true. */
 export function sessionViewAge() {
   if (offline) return offline.age();
@@ -814,6 +834,7 @@ function accept(next: ArrivingView) {
     return true;
   }
   view = { ...rest, queue };
+  remembered = null;
   if (awaiting && (awaiting.trackId ?? null) === (queue.current?.globalTrackId ?? null)) caughtUp();
   // The server already shows this phone's only unanswered skip (its push came before the skip's own
   // answer): its queue is shown from now, rather than in one more redraw when the answer comes.

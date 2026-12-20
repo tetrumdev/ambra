@@ -20,6 +20,8 @@ export type MenuAction = {
   label: string; icon: IconName; destructive?: boolean; disabled?: boolean; run: () => unknown; section?: boolean;
   /** Takes the song out of the list it was opened from: its row flies off once the menu has gone. */
   removes?: boolean;
+  /** Opens another page: the held row's copy goes at once instead of settling over the page sliding in. */
+  leaves?: boolean;
   /** The main thing to do: a full-width button above everything else. */
   primary?: boolean;
   /** A shorter name for a half-width tile, where the full one would be cut off. */
@@ -302,6 +304,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
     ripple.at.set(ripple.index.get());
     ripple.clock.set(0);
     ripple.clock.set(withTiming(RIPPLE_MS, { duration: RIPPLE_MS, easing: Easing.linear }));
+    ripple.epoch.set(ripple.epoch.get() + 1);
     // Felt as it bottoms out in its slot, as a dragged row's drop is (reorder.tsx).
     scheduleOnRN(settleSoon);
     holding.set(1);
@@ -477,6 +480,7 @@ function MenuOptions({ actions, close, onRemove }: { actions: MenuAction[]; clos
   // The choice runs as the sheet falls, so its result (a sheet, a page) arrives right after.
   const choose = (action: MenuAction) => {
     if (action.removes && onRemove) { onRemove(action); close(); return; }
+    if (action.leaves) handedOff.set(1);
     close();
     setTimeout(action.run, 90);
   };

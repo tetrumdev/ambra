@@ -18,7 +18,7 @@ import { AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View, useW
 import { BlurTargetView, BlurView } from "expo-blur";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
-import { GestureDetector, useExclusiveGestures, useLongPressGesture, usePanGesture, type PanGestureConfig } from "react-native-gesture-handler";
+import { GestureDetector, useExclusiveGestures, useLongPressGesture, usePanGesture, useTapGesture, type PanGestureConfig } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
   interpolate,
@@ -88,7 +88,7 @@ import { HoldWarmup } from "./reorder";
 import { sheetDepth } from "./shell/chrome";
 import { morph, morphSheet, useFluid, useLag } from "./shell/fluid";
 import { TabBar } from "./shell/TabBar";
-import { editActions } from "./TrackMenus";
+import { albumRoute, artistRoute, editActions, prefetchTrackPages } from "./TrackMenus";
 import { rememberPlace, restoredPlace } from "./place";
 
 const PAUSED_COVER_SCALE = 0.9;
@@ -118,6 +118,8 @@ const HIDDEN_LYRICS_SETTLE_MS = 2500;
 const TEXT_MODES = ["mini", "expanded", "header"] as const;
 /** The open player's title and artist lines, stacked (styles.title and styles.artist). */
 const TEXT_HEIGHT = 24 + 6 + 20;
+/** Where the title's line ends and the artist's begins, within TEXT_HEIGHT (halfway through the gap). */
+const TITLE_LINE = 24 + 3;
 type TextMode = typeof TEXT_MODES[number];
 /**
  * Android before 12 has no live blur, so the mini-player and dock would show the page through a
@@ -210,7 +212,10 @@ function PlayerVolume({ view, active }: { view: SessionView | null; active: bool
 function PlayerSwirl({ track, playing, expansion }: { track: Track | null; playing: boolean; expansion: SharedValue<number> }) {
   const menuShown = useSyncExternalStore(subscribeMenu, menuOpen);
   const resting = useRestingOpen(expansion);
-  return <Swirl track={track} playing={playing && resting} still={!resting || menuShown} darkened />;
+  // Closed, a new song's colours swap at once: fading them unseen left the last song's showing as the player was pulled up.
+  const [closed, setClosed] = useState(() => expansion.get() < 0.001);
+  useAnimatedReaction(() => expansion.get() < 0.001, (now, before) => { if (now !== before) scheduleOnRN(setClosed, now); });
+  return <Swirl track={track} playing={playing && resting} still={!resting || menuShown} instant={closed} darkened />;
 }
 
 /**
@@ -912,8 +917,9 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     return () => clearTimeout(timer);
   }, [frozen, track, lastTrack, lyricsOpen]);
   const lyricTrack = lastTrack ?? track;
-  // The swirl's colours follow sooner: once a skip's strip has gone.
-  const swirlTrack = frozen ? lyricTrack : track ?? lyricTrack;
+  // The swirl's colours follow sooner: once a skip's strip has gone, or (closed) once it has landed, since the
+  // big cover that lets the strip go may not load until the player opens.
+  const swirlTrack = frozen && (expanded || !frozen.released) ? lyricTrack : track ?? lyricTrack;
   // The song whose cover the player's own cover last swapped to while hidden.
   const coverReady = useRef<string | null>(null);
   const holdStrip = (next: (SkipStrip & { released: boolean }) | null) => {
@@ -1116,7 +1122,15 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     onActivate: (event: { absoluteX: number; absoluteY: number }) => { haptic.hold(); coverMenuRef.current({ x: event.absoluteX, y: event.absoluteY }); },
   }), [hasTrack, expanded, lyricsOpen]);
   const coverHold = useLongPressGesture(coverHoldConfig);
-  const coverGestures = useExclusiveGestures(coverSkip, coverHold);
+  // The song's title opens its album at it, and the artist line the artist, as desktop's song info does.
+  const textTapRef = useRef<(y: number) => void>(() => {});
+  const coverTapConfig = useMemo(() => ({
+    runOnJS: true,
+    enabled: hasTrack && expanded && !lyricsOpen,
+    onActivate: (event: { y: number }) => textTapRef.current(event.y),
+  }), [hasTrack, expanded, lyricsOpen]);
+  const coverTap = useTapGesture(coverTapConfig);
+  const coverGestures = useExclusiveGestures(coverSkip, coverHold, coverTap);
 
   // Like Apple Music, the cover steps back while paused, but remains 44 points in the mini-player.
   const coverScale = useSharedValue(playing ? 1 : PAUSED_COVER_SCALE);
@@ -1380,6 +1394,24 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     ] });
   };
   useLayoutEffect(() => { coverMenuRef.current = coverMenu; });
+  useLayoutEffect(() => {
+    textTapRef.current = y => {
+      // The touch area runs from the cover's top down through the title and artist lines.
+      const below = y - layout.coverSize - TITLE_GAP;
+      if (!track || below < 0) return;
+      const song = track as unknown as Parameters<typeof editActions>[0];
+      const route = below < TITLE_LINE ? albumRoute(song) : artistRoute(song);
+      if (!route) return;
+      haptic.tap();
+      pushFromPlayer(route);
+    };
+  });
+  // Ready by the time the title is tapped; after a moment, so skipping through songs doesn't ask for each one.
+  useEffect(() => {
+    if (!expanded || !track) return;
+    const timer = setTimeout(() => prefetchTrackPages(track as unknown as Parameters<typeof editActions>[0]), 1500);
+    return () => clearTimeout(timer);
+  }, [expanded, track?.globalId]); // eslint-disable-line react-hooks/exhaustive-deps
   // Stable, so the memoized pages don't re-render with every session update the player gets.
   const changeServer = useRef(onChangeServer);
   useLayoutEffect(() => { changeServer.current = onChangeServer; });
@@ -1392,7 +1424,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
       case "section": return <SectionScreen section={route.section} />;
       case "playlist": return <PlaylistScreen id={route.id} provider={route.provider} name={route.name} />;
       case "mix": return <MixScreen provider={route.provider} mix={route.mix} />;
-      case "album": return <AlbumScreen album={route.album} />;
+      case "album": return <AlbumScreen album={route.album} reveal={route.revealTrack} />;
       case "artist": return <ArtistScreen artist={route.artist} />;
       case "downloads": return <DownloadsScreen collection={route.collection} />;
       case "downloadProgress": return <DownloadProgressScreen />;
@@ -1483,7 +1515,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
               {lyricsOpen && <View style={[styles.underLyrics, { top: layout.lyricsTop + layout.lyricsHeight }]} />}
               {/* The cover itself: swipe to skip, hold for the song's menu. */}
               {!lyricsOpen && <GestureDetector gesture={coverGestures}>
-                <View collapsable={false} accessible accessibilityLabel="Album cover" accessibilityHint="Swipe left or right to skip. Hold for options." style={[styles.coverTouch, { left: layout.coverLeft, top: layout.coverTop, width: layout.coverSize, height: layout.coverSize + TITLE_GAP + TEXT_HEIGHT }]} />
+                <View collapsable={false} accessible accessibilityLabel="Album cover" accessibilityHint="Swipe left or right to skip. Hold for options. Tap the title for its album, or the artist for theirs." style={[styles.coverTouch, { left: layout.coverLeft, top: layout.coverTop, width: layout.coverSize, height: layout.coverSize + TITLE_GAP + TEXT_HEIGHT }]} />
               </GestureDetector>}
               {/* In lyrics, the whole band above them closes the player; the lyrics themselves scroll. */}
               <Animated.View style={[lyricsOpen ? [styles.closeBand, { height: layout.lyricsTop, paddingTop: insets.top }] : [styles.collapseGesture, { top: insets.top }], detailItemStyle]}>
