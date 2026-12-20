@@ -99,12 +99,12 @@ export function useCoreQueue(availableTracks: Track[]): QueueController {
     change(state => replaceActiveQueue(state, shuffled));
     return shuffled[0];
   }, [change]);
-  const addShuffledToQueue = useCallback((context: QueueContext) => {
-    const shuffled = shuffledContextEntries(context.entries);
-    if (!shuffled.length) return;
+  /** Several songs, in order, at the end of the queue, as one change. */
+  const addAllToQueue = useCallback((entries: QueueItem[]) => {
+    if (!entries.length) return;
     change(state => state.current === null
-      ? { ...state, current: shuffled[0], upcoming: shuffled.slice(1) }
-      : { ...state, upcoming: [...state.upcoming, ...shuffled] });
+      ? { ...state, current: entries[0], upcoming: [...entries.slice(1), ...state.upcoming] }
+      : { ...state, upcoming: [...state.upcoming, ...entries] });
   }, [change]);
 
   const toggleShuffle = useCallback((reshuffle: boolean) => {
@@ -166,7 +166,7 @@ export function useCoreQueue(availableTracks: Track[]): QueueController {
     isRestored: true,
     shuffleActive: Boolean(state.current && state.shuffleActive),
     toggleShuffle,
-    playFromContext, playStandalone, addToQueue, playNext, playNextAll, shuffleContext, addShuffledToQueue,
+    playFromContext, playStandalone, addToQueue, playNext, playNextAll, shuffleContext, addAllToQueue,
     next, completeCurrent, previous, jumpTo, replayHistory, reorderEntries, removeHistoryEntries, removeEntries, peekNext,
   };
 }

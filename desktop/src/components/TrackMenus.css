@@ -29,10 +29,11 @@
 
 /* The chooser insets its list separately from the header and form. */
 #trackPlaybackMenu,
-#trackCollectionMenu:not(:has(.menuBack)) {
+#trackCollectionMenu:not(:has(.menuBack)),
+.menuSubList {
     padding: var(--menu-inset);
 }
-:is(#trackPlaybackMenu, #trackCollectionMenu:not(:has(.menuBack))) > .menuItem {
+:is(#trackPlaybackMenu, #trackCollectionMenu:not(:has(.menuBack)), .menuSubList) > .menuItem {
     grid-template-columns: 20px minmax(0, 1fr);
     padding: 6px 14px 6px 10px;
     white-space: normal;

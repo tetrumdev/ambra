@@ -4,7 +4,7 @@ import type { SharedValue } from "react-native-reanimated";
 
 /** The set-down ripple: how long it runs, and how far out (in rows) it reaches before it's gone. */
 export const RIPPLE_MS = 1200;
-const RIPPLE_ROWS = 6;
+export const RIPPLE_ROWS = 6;
 /** How long a dropped row takes to fly into its slot and shrink back: quick, so a drop feels instant. */
 export const LAND_MS = 200;
 /** How long a set-down row's bound wash takes to come back once it has landed, as its ripple runs. */

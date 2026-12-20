@@ -42,7 +42,7 @@ type Journey = { seed: number | null; seconds: number; speed: number; updatedAt:
 type Waker = { wake: () => void; halt: () => void };
 
 /** The desktop bigscreen's swirl (desktop/src/utils/swirlShader.ts), colored from the cover. */
-export function Swirl({ track, playing, darkened = false, still = false }: {
+export function Swirl({ track, playing, darkened = false, still = false, instant = false }: {
   track: Track | null;
   playing: boolean;
   /**
@@ -52,6 +52,8 @@ export function Swirl({ track, playing, darkened = false, still = false }: {
   still?: boolean;
   /** Lays the backdrop over the field, so white controls read against any cover. */
   darkened?: boolean;
+  /** A new palette swaps in without fading (nobody is looking). */
+  instant?: boolean;
 }) {
   const [palette, setPalette] = useState<Palette>(black);
   const provider = track?.provider;
@@ -89,6 +91,8 @@ export function Swirl({ track, playing, darkened = false, still = false }: {
   // A song change keeps the JS thread busy, and mixing the colors frame by frame there stuttered.
   const [fade, setFade] = useState(() => ({ faces: [target, target], drawn: [null, null] as (number[] | null)[], front: 0, fading: false }));
   const [opacity] = useState(() => new Animated.Value(0));
+  const instantRef = useRef(instant);
+  instantRef.current = instant;
   if (!fade.fading && fade.faces[fade.front] !== target) {
     const back = 1 - fade.front;
     if (fade.faces[back] !== target) setFade({ ...fade, faces: fade.faces.map((face, index) => index === back ? target : face) });
@@ -100,7 +104,7 @@ export function Swirl({ track, playing, darkened = false, still = false }: {
   useEffect(() => {
     if (!fade.fading) return;
     const back = 1 - fade.front;
-    const animation = Animated.timing(opacity, { toValue: back, duration: COLOR_TRANSITION_MS, easing: fadeEasing, useNativeDriver: true });
+    const animation = Animated.timing(opacity, { toValue: back, duration: instantRef.current ? 0 : COLOR_TRANSITION_MS, easing: fadeEasing, useNativeDriver: true });
     animation.start(({ finished }) => { if (finished) setFade(state => ({ ...state, front: back, fading: false })); });
     return () => animation.stop();
   }, [fade.fading, fade.front, opacity]);

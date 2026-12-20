@@ -334,6 +334,13 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
   useAnimatedReaction(() => plain ? -1 : focusBlock(lyrics, blocks, time.get()), (next, previous) => {
     if (next !== previous) scheduleOnRN(setFocus, next);
   });
+  // Shown again, the sung line is found in this render: the clock's own catch-up comes a render late, after the
+  // list has already jumped to the line it was hidden at, and the list then glided every line between.
+  const [wasRunning, setWasRunning] = useState(running);
+  if (running !== wasRunning) {
+    setWasRunning(running);
+    if (running && !plain) setFocus(focusBlock(lyrics, blocks, lyricPositionMs(view, sessionViewAge(), duration, lyrics.offsetMs)));
+  }
   const [following, setFollowing] = useState(true);
   // Opened mid-song, every line down to the sung one is laid out at once: starting the list at
   // that line left the ones above to arrive in batches, each moving everything on screen.

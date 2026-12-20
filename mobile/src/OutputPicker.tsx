@@ -11,7 +11,7 @@ import { Icon } from "./Icons";
 import { showToast } from "./navigation";
 import { phoneEndpointInfo, phoneLatencyMs, setPhoneLatencyMs, subscribePhoneEndpoint, subscribePhoneLatency } from "./phoneEndpoint";
 import { PHONE_DEVICE_ID } from "./phonePlayback";
-import { hideSystemVolumeOverlay, setSystemVolume } from "../modules/ambra-activity/src";
+import { RoutePicker, hideSystemVolumeOverlay, setSystemVolume } from "../modules/ambra-activity/src";
 import { Sheet, SheetScrollView } from "./Sheet";
 import { VolumeSlider } from "./shell/Slider";
 import { outputKey as key, useOutputVolumes } from "./useOutputVolumes";
@@ -196,6 +196,8 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
                 </View>
                 {waiting && <ActivityIndicator color={colors.text} size="small" />}
               </Touchable>
+              {/* AirPods or an AirPlay speaker for this phone, without Control Center. */}
+              {row.phone && RoutePicker && <RoutePicker accessibilityLabel="Choose AirPlay or Bluetooth device" tint={colors.secondary} activeTint={colors.accent} style={styles.toggle} />}
               {<GroupToggle on={on} disabled={row.offline || pending !== null || !row.syncs || (on && playing.length === 1)}
                 label={row.syncs ? `Play on ${row.output.deviceName} too` : `Update Ambra on ${row.output.endpointName} to play in step`} onPress={() => toggle(row.output)} />}
             </View>

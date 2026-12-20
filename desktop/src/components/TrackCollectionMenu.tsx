@@ -33,7 +33,9 @@ export type TrackCollectionAction = {
   disabled?: boolean;
   /** Still offered when the song's service is signed out, e.g. removing it. */
   whenUnavailable?: boolean;
-  onSelect: () => void;
+  onSelect?: () => void;
+  /** Opens these in the menu's place, as Add to Playlist opens its picker. */
+  submenu?: TrackCollectionAction[];
 };
 
 type TrackCollectionMenuProps = {
@@ -87,13 +89,21 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, son
     actions = [...actions, { label: "Remove from Server Downloads", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => void removeServerDownloads([trackId]) }];
   }
   const [choosingPlaylist, setChoosingPlaylist] = useState(startWithPlaylistPicker);
+  const [submenuLabel, setSubmenuLabel] = useState<string | null>(null);
+  const submenu = actions.find(action => action.submenu && action.label === submenuLabel);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const panel = useRef<HTMLDivElement>(null);
   const pickerTrigger = useRef<HTMLButtonElement>(null);
-  const returning = useRef(false);
+  /** The trigger to focus back on: the playlist picker's (true) or a submenu's label. */
+  const returning = useRef<boolean | string>(false);
   function backToActions() {
+    if (submenu) {
+      returning.current = submenu.label;
+      setSubmenuLabel(null);
+      return;
+    }
     if (startWithPlaylistPicker) return onClose();
     returning.current = true;
     setError(null);
@@ -142,23 +152,34 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, son
       observer.disconnect();
       window.removeEventListener("resize", reposition);
     };
-  }, [xPos, yPos, placement, flipY, alignEnd, choosingPlaylist]);
+  }, [xPos, yPos, placement, flipY, alignEnd, choosingPlaylist, submenuLabel]);
   useLayoutEffect(() => {
     const element = panel.current;
     if (!element) return;
-    const target = returning.current ? pickerTrigger.current
-      : choosingPlaylist ? element.querySelector<HTMLElement>(".playlistMenuGroup summary, input") : null;
+    const back = returning.current;
+    const target = typeof back === "string" ? [...element.querySelectorAll<HTMLElement>("[data-submenu]")].find(item => item.dataset.submenu === back) ?? null
+      : back ? pickerTrigger.current
+      : choosingPlaylist ? element.querySelector<HTMLElement>(".playlistMenuGroup summary, input")
+      : submenuLabel ? element.querySelector<HTMLElement>(".menuSubList .menuItem") : null;
     returning.current = false;
     (target ?? element).focus({ preventScroll: !target });
-  }, [choosingPlaylist]);
+  }, [choosingPlaylist, submenuLabel]);
   useEffect(() => () => {
     if (returnFocusTo?.isConnected) returnFocusTo.focus({ preventScroll: true });
   }, [returnFocusTo]);
-  function renderActions(group: TrackCollectionAction["group"]) {
-    return actions.filter(action => action.group === group).map(action => (
+  function renderActions(group: TrackCollectionAction["group"], list = actions) {
+    return list.filter(action => action.group === group).map(action => action.submenu ? (
+      <button type="button" role="menuitem" aria-haspopup="menu" key={action.id ?? action.label} className="menuItem playlistPickerTrigger"
+        data-submenu={action.label} data-group={group} disabled={action.disabled}
+        onClick={() => setSubmenuLabel(action.label)}>
+        <img className="menuIcon" src={action.icon} alt="" aria-hidden="true" />
+        <span className="menuItemLabel">{action.label}</span>
+        <DropdownChevron />
+      </button>
+    ) : (
       <button type="button" role="menuitem" key={action.id ?? action.label} className="menuItem"
         data-action={action.id} data-group={group} disabled={action.disabled}
-        onClick={() => { action.onSelect(); onClose(); }}>
+        onClick={() => { action.onSelect?.(); onClose(); }}>
         <img className="menuIcon" src={action.icon} alt="" aria-hidden="true" />
         <span className="menuItemLabel">{action.label}</span>
       </button>
@@ -173,14 +194,14 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, son
           if (event.key === "Tab" && !choosingPlaylist) {
             event.preventDefault();
             onClose();
-          } else if (event.key === "ArrowLeft" && choosingPlaylist && !(event.target as Element).matches("input")) {
+          } else if (event.key === "ArrowLeft" && (choosingPlaylist || submenu) && !(event.target as Element).matches("input")) {
             event.preventDefault();
             event.stopPropagation();
             backToActions();
-          } else if (event.key === "ArrowRight" && event.target === pickerTrigger.current) {
+          } else if (event.key === "ArrowRight" && (event.target === pickerTrigger.current || (event.target as HTMLElement).dataset.submenu)) {
             event.preventDefault();
             event.stopPropagation();
-            pickerTrigger.current?.click();
+            (event.target as HTMLElement).click();
           } else moveMenuFocus(event);
         }} style={{
         left: position.left, top: position.top, transformOrigin: `${Math.max(0, xPos - position.left)}px ${position.above ? "bottom" : "top"}`,
@@ -217,6 +238,9 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, son
             <button className="uiButton uiButtonPrimary" type="submit" disabled={!name.trim() || saving || (collection && !tracks?.length)}>{saving ? "Saving…" : "Create"}</button>
             {error && <span role="alert">{error}</span>}
           </form>
+        </> : submenu ? <>
+          <button type="button" className="menuItem menuBack" aria-label="Back to actions" onClick={backToActions}><DropdownChevron />{submenu.label}</button>
+          <div className="menuSubList">{renderActions(undefined, submenu.submenu)}</div>
         </> : <>
           {renderActions(undefined)}
           {playlistOptions && (

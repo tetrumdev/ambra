@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AppState, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { Unpaired, follow, restore, networkStatus, serverAnswering, subscribeReachability, wantsOffline } from "./src/client";
+import { Unpaired, follow, hasServerView, restore, networkStatus, serverAnswering, subscribe, subscribeReachability, wantsOffline } from "./src/client";
 import { deviceOnline, subscribeDevicePath } from "./modules/ambra-network/src";
 import { Pairing } from "./src/Pairing";
 import { useSustained } from "../desktop/src/hooks/useSustained";
@@ -15,6 +15,8 @@ import { followPhoneDownloads, refreshServerDownloads, startPhoneDownloads, useD
 import { refreshLibrary } from "./src/library";
 import { forgetState } from "./src/sharedState";
 import { useOfflineSession } from "./src/offlineSession";
+import { keepLastSession, restoreLastSession } from "./src/lastSession";
+import { StartupSplash } from "./src/StartupSplash";
 
 /**
  * The server counts as away after this long out of reach, and downloads play from the phone;
@@ -28,6 +30,11 @@ const TICK_MS = 2000;
  * looks connected meanwhile, as it nearly always is a moment later.
  */
 const CONNECT_GRACE_MS = 8_000;
+/**
+ * Opened, the logo stays up to this long while the server is reached. Not reached by then, the
+ * app opens on the song it last showed, its downloads playing from the phone until the server answers.
+ */
+const LAUNCH_CONNECT_MS = 2_500;
 
 
 type Saved = { address: string | null; paired: boolean };
@@ -51,7 +58,20 @@ export default function App() {
   const [wanted, setWanted] = useState(false);
   const { phone } = useDownloads();
   const prolongedLoss = useSustained(paired && unreachableSince !== null);
-  const offline = paired && unreachableSince !== null && phone.size > 0 && (wanted || cut || now - unreachableSince >= OFFLINE_AFTER_MS);
+  const [launching, setLaunching] = useState(true);
+  const [everConnected, setEverConnected] = useState(false);
+  const offline = paired && phone.size > 0 && (
+    (unreachableSince !== null && (wanted || cut || now - unreachableSince >= OFFLINE_AFTER_MS))
+    // Not reached while the logo was up: the remembered song plays from its download.
+    || (!launching && !everConnected));
+  useEffect(() => {
+    const timer = setTimeout(() => setLaunching(false), LAUNCH_CONNECT_MS);
+    void restoreLastSession();
+    const stop = keepLastSession();
+    // The server's session arriving ends the wait at once, ahead of the next status check.
+    const arrived = subscribe(() => { if (hasServerView()) { setEverConnected(true); setLaunching(false); } });
+    return () => { clearTimeout(timer); stop(); arrived(); };
+  }, []);
   useOfflineSession(offline);
   useEffect(() => { void startPhoneDownloads(); }, []);
   useEffect(() => {
@@ -108,6 +128,7 @@ export default function App() {
       // updater: the library publishing there updates other components mid-render.)
       if (connected && away) void refreshLibrary();
       away = !connected;
+      if (connected) { setEverConnected(true); setLaunching(false); }
       setUnreachableSince(current => connected ? null : current ?? Date.now());
     }).catch(error => { if (!disposed) { away = true; setNetworkError(String(error)); setUnreachableSince(current => current ?? Date.now()); } });
     // Every 3 s on screen; in the background, where only the switch to downloads depends on it,
@@ -143,6 +164,8 @@ export default function App() {
               void restore().then(value => { setSaved(value); setNetworkError(null); setChangingServer(false); }).catch(error => setNetworkError(String(error)));
             } : undefined}
             onPaired={() => { setNetworkError(null); setChangingServer(false); setSaved(current => ({ address: current?.address ?? null, paired: true })); }} />}
+        {/* Unpaired, there's no server to wait for. */}
+        <StartupSplash ready={!!saved && (fontsLoaded || !!fontError) && (!paired || !launching)} />
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
