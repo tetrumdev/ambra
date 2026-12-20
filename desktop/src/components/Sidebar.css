@@ -365,7 +365,9 @@
     margin-right: 0;
 }
 
-.sidebarPlaylistItems .sidebarPlaylistRow:has(> [aria-current="page"]) {
+/* data-current mirrors the row button's aria-current. Not :has(> [aria-current]): with aria-current in a
+   :has() argument, every lyric line change restyled every letter of the song. */
+.sidebarPlaylistItems .sidebarPlaylistRow[data-current] {
     background: var(--surface-selection);
 }
 
@@ -411,7 +413,7 @@
     background: var(--surface-hover);
 }
 
-.sidebarArtworkRows .sidebarPlaylistRow:has(> [aria-current="page"]) {
+.sidebarArtworkRows .sidebarPlaylistRow[data-current] {
     background: var(--surface-selection);
 }
 

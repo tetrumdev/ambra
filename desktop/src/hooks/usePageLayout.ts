@@ -13,6 +13,8 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue:
   const scrollPositionsRef = useRef(new Map<string, number>());
   const registeredScrollElementRef = useRef<HTMLDivElement | null>(null);
   const restoreScrollFrameRef = useRef<number | null>(null);
+  // Each page scroller's position as of its last scroll event, so leaving a page reads no layout.
+  const scrolledToRef = useRef(new WeakMap<HTMLElement, number>());
 
   const registerScrollElement = useCallback(
     (element: HTMLDivElement | null) => {
@@ -26,7 +28,7 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue:
         if (registeredElement) {
           scrollPositionsRef.current.set(
             viewKey,
-            registeredElement.scrollTop,
+            scrolledToRef.current.get(registeredElement) ?? 0,
           );
           registeredScrollElementRef.current = null;
         }
@@ -35,9 +37,17 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue:
       }
 
       registeredScrollElementRef.current = element;
+      const scrolledTo = scrolledToRef.current;
+      if (!scrolledTo.has(element)) {
+        scrolledTo.set(element, 0);
+        element.addEventListener("scroll", () => scrolledTo.set(element, element.scrollTop), { passive: true });
+      }
       const savedPosition = scrollPositionsRef.current.get(viewKey) ?? 0;
-      element.scrollTop = savedPosition;
       setActiveScrollElement(element);
+      // A page opening at the top is already there: writing scrollTop would lay the page out mid-commit.
+      if (savedPosition === 0 && scrolledTo.get(element) === 0) return;
+      element.scrollTop = savedPosition;
+      scrolledTo.set(element, savedPosition);
       restoreScrollFrameRef.current = requestAnimationFrame(() => {
         if (registeredScrollElementRef.current === element) {
           element.scrollTop = savedPosition;
@@ -58,33 +68,22 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue:
     };
 
     const verticalOnly = "#library, #search, #queue, .libraryView, .searchView, #queueList";
-    const resetHorizontalScroll = () => {
-      document.scrollingElement?.scrollTo({ left: 0 });
-      for (const element of document.querySelectorAll<HTMLElement>(verticalOnly)) {
-        if (element.scrollLeft !== 0) element.scrollLeft = 0;
-      }
-    };
     // Only the page and the listed areas: other scrollers, such as the lyrics, scroll every frame,
-    // and reading layout there forced a style pass over every lyric letter.
+    // and reading layout there forced a style pass over every lyric letter. This also covers drags:
+    // a drag that scrolls one of them sideways fires a scroll event here before the frame paints.
     const resetScrolled = (event: Event) => {
       const target = event.target;
       if (target === document) document.scrollingElement?.scrollTo({ left: 0 });
       else if (target instanceof HTMLElement && target.matches(verticalOnly) && target.scrollLeft !== 0) target.scrollLeft = 0;
     };
 
-    const keepDragVertical = (event: PointerEvent) => {
-      if (event.buttons !== 0) resetHorizontalScroll();
-    };
-
     window.addEventListener("contextmenu", disableContextMenu, true);
     window.addEventListener("dragstart", disableNativeDrag, true);
     window.addEventListener("scroll", resetScrolled, true);
-    window.addEventListener("pointermove", keepDragVertical, true);
     return () => {
       window.removeEventListener("contextmenu", disableContextMenu, true);
       window.removeEventListener("dragstart", disableNativeDrag, true);
       window.removeEventListener("scroll", resetScrolled, true);
-      window.removeEventListener("pointermove", keepDragVertical, true);
     };
   }, []);
 

@@ -105,6 +105,7 @@ import {
   configuredSearchProviders,
   loadRecommendationMix,
   resolveTrackPlayback,
+  thumbnailArtwork,
   type SearchProvider,
   type StreamingProvider,
 } from "./api/server";
@@ -134,7 +135,7 @@ import { setReducedMotion } from "./utils/reducedMotion";
 import { setExpressiveMotion } from "./utils/motion";
 import { installSmoothCaret } from "./utils/smoothCaret";
 import { setMaxAnimationFps } from "./utils/frameRate";
-import { preloadUpcomingBigscreenArtwork } from "./utils/artworkImages";
+import { preloadArtwork, preloadUpcomingBigscreenArtwork } from "./utils/artworkImages";
 import { preloadLyrics } from "./utils/lyricsCache";
 import { prepareLyricSync } from "./utils/lyricsOffset";
 
@@ -161,6 +162,8 @@ import { TrackCreditsDialog } from "./components/TrackCreditsDialog";
 import { TrackVersionsDialog } from "./components/TrackVersionsDialog";
 import { SongContextMenu } from "./utils/trackMenu";
 
+/** Longest the startup waits for the restored track's cover (typically ~150 ms from disk). */
+const STARTUP_COVER_WAIT_MS = 400;
 const preloads: (() => Promise<unknown>)[] = [];
 /**
  * Views the home screen never shows load apart from it, so startup parses less. Once the app
@@ -574,7 +577,27 @@ function App({
     player.isPlaying,
   );
   const audioSettings = useAudioSettings();
-  const startupReady = !library.isRestoring && !audioSettings?.loading && isFullscreen !== null && (!awaitingSharedPlayback || launchWaited);
+  // The app opens on the restored player with its cover drawn, not on "Nothing Playing" or a placeholder.
+  const playerRestored = queue.isRestored || awaitingSharedPlayback;
+  const restoredCover = playerRestored && player.currentTrack ? thumbnailArtwork(player.currentTrack) : null;
+  const [coverSettled, setCoverSettled] = useState(false);
+  useEffect(() => {
+    if (coverSettled || !playerRestored) return;
+    let waiting = true;
+    const settle = () => {
+      if (waiting) setCoverSettled(true);
+      waiting = false;
+    };
+    if (!restoredCover) return settle();
+    // A slow or missing cover only waits this long; the bar's own artwork then takes over.
+    const timer = setTimeout(settle, STARTUP_COVER_WAIT_MS);
+    void preloadArtwork(restoredCover, false, { fetchPriority: "high" }).catch(() => {}).finally(settle);
+    return () => {
+      waiting = false;
+      clearTimeout(timer);
+    };
+  }, [coverSettled, playerRestored, restoredCover]);
+  const startupReady = !library.isRestoring && !audioSettings?.loading && isFullscreen !== null && (!awaitingSharedPlayback || launchWaited) && coverSettled;
   useStartupSplashDone(startupReady);
   useEffect(() => {
     if (!startupReady) return;
@@ -1428,7 +1451,7 @@ function App({
                 <SearchView
                   onOpenEntity={openEntity}
                   playlistOptions={playlistOptions}
-                  query={searchQuery}
+                  query={search.query}
                   provider={searchProvider}
                   tracks={search.results}
                   order={search.order}
@@ -1615,6 +1638,8 @@ function App({
                   loading={library.isRestoring}
                   playlistStatsTracks={servicePlaylistStore.statsTracks}
                   listeningEntries={listeningHistory.entries}
+                  onSongAction={onEntityAction}
+                  songMenu={homeSongMenu}
                   section={librarySection}
                 />
               )}
