@@ -81,13 +81,14 @@ export function PlaybackProgress({
   seek.current = onSeek;
   const held = useLyricsHeldForSkip(songKey);
   const lastTime = useRef(playbackTime);
+  const lastScrub = useRef<number | null>(null);
   const shownTime = scrub ?? (held ? lastTime.current : playbackTime);
   const press = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const lastProgress = useRef<number | undefined>(undefined);
   const lastSong = useRef(songKey);
   const wipes = useRef<Wipe[]>([]);
-  const glide = useRef<{ from: number; start: number } | null>(null);
+  const glide = useRef<{ from: number; start: number; length: number } | null>(null);
   const paintedWipe = useRef(false);
   const reduced = reducedMotion();
   const expressive = expressiveMotion();
@@ -122,11 +123,16 @@ export function PlaybackProgress({
       } else wipes.current = [];
       lastSong.current = songKey;
     }
-    // The expressive style eases a seek from the currently drawn bar. Clock
-    // samples and an ongoing drag retarget it without restarting its timer.
-    if (expressive && !glide.current && !wipes.current.length && !disabled && !held && duration > 0
+    // The expressive style eases a seek from the currently drawn bar, a press on it included. Clock
+    // samples retarget it without restarting its timer. A drag never starts one, and cuts a press's
+    // short from where the fill is, so the fill catches up with the pointer and then stays under it.
+    const dragging = scrub !== null && lastScrub.current !== null;
+    lastScrub.current = scrub;
+    if (dragging && glide.current && glide.current.length > motion.feedback.duration && lastProgress.current !== undefined) {
+      glide.current = { from: lastProgress.current, start: now, length: motion.feedback.duration };
+    } else if (expressive && !dragging && !glide.current && !wipes.current.length && !disabled && !held && duration > 0
       && Math.abs(shownTime - lastTime.current) > 1.5 && lastProgress.current !== undefined) {
-      glide.current = { from: lastProgress.current, start: now };
+      glide.current = { from: lastProgress.current, start: now, length: motion.smooth.duration };
     }
     lastTime.current = shownTime;
 
@@ -136,7 +142,7 @@ export function PlaybackProgress({
       const seeking = glide.current;
       let progress = target;
       if (seeking) {
-        const elapsed = (now - seeking.start) / motion.smooth.duration;
+        const elapsed = (now - seeking.start) / seeking.length;
         if (!expressiveMotion() || document.hidden || elapsed >= 1 || wipes.current.length || held) glide.current = null;
         else progress = seeking.from + (target - seeking.from) * glideEase(Math.max(0, elapsed));
       }

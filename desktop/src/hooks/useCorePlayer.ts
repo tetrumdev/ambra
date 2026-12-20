@@ -47,6 +47,13 @@ type EngineStatus = {
   isPlaying: boolean;
   buffering: boolean;
 };
+type PendingSeek = {
+  instance: string;
+  track: string;
+  position: number;
+  startedAt: number;
+  confirmedAt: number | null;
+};
 /** The engine is followed only while it keeps reporting. */
 const ENGINE_FRESH_MS = 1500;
 /** How long a play, pause or skip shown at once waits for the server to agree. */
@@ -124,6 +131,27 @@ export function useCorePlayer(
     at: number;
   } | null>(null);
   const spotifySeek = useRef<object | null>(null);
+  const pendingSeek = useRef<PendingSeek | null>(null);
+  const acceptsSeekPosition = useCallback((position: number) => {
+    const seek = pendingSeek.current;
+    if (!seek) return true;
+    const now = performance.now();
+    if (coreView()?.instanceId !== seek.instance
+      || latestQueue.current.currentEntry?.track.globalId !== seek.track
+      || now - seek.startedAt > PENDING_MS) {
+      pendingSeek.current = null;
+      return true;
+    }
+    if (seek.confirmedAt === null) return false;
+    // A reply can beat both stream updates. Keep the target until a report is
+    // close to it, allowing for playback since the seek completed.
+    const tolerance = 0.35;
+    const elapsed = (now - seek.confirmedAt) / 1000;
+    if (position < seek.position - tolerance || position > seek.position + elapsed + tolerance) return false;
+    pendingSeek.current = null;
+    return true;
+  }, []);
+  useEffect(() => () => { pendingSeek.current = null; }, []);
   const followsEngine = useCallback(() => {
     const current = coreView();
     if (current?.spotifyConnect) {
@@ -199,8 +227,10 @@ export function useCorePlayer(
         clock.set(0);
       }
       if (!followsEngine()) return;
-      clock.set(payload.currentTime);
-      clock.setRunning(payload.isPlaying && !payload.buffering);
+      if (acceptsSeekPosition(payload.currentTime)) {
+        clock.set(payload.currentTime);
+        clock.setRunning(payload.isPlaying && !payload.buffering);
+      }
       // Reported ten times a second; only a change may rerender the app, never a repeat.
       const playing = payload.isPlaying || payload.buffering;
       const duration =
@@ -221,7 +251,7 @@ export function useCorePlayer(
       disposed = true;
       unlisten?.();
     };
-  }, [clock, followsEngine]);
+  }, [clock, followsEngine, acceptsSeekPosition]);
 
   // Otherwise the clock follows the server, sampled often enough to stay smooth between its updates.
   useEffect(() => {
@@ -233,7 +263,9 @@ export function useCorePlayer(
         setEnginePlaying((shownEngine.current.playing = null));
       if (shownEngine.current.duration !== null)
         setEngineDuration((shownEngine.current.duration = null));
-      clock.set(positionOf(view));
+      const position = positionOf(view);
+      if (!acceptsSeekPosition(position)) return;
+      clock.set(position);
       clock.setRunning(view.playing && !view.buffering && view.outputOnline);
     };
     sample();
@@ -245,7 +277,7 @@ export function useCorePlayer(
       return;
     const timer = setInterval(sample, 500);
     return () => clearInterval(timer);
-  }, [view, clock, followsEngine]);
+  }, [view, clock, followsEngine, acceptsSeekPosition]);
 
   const latestAudio = useRef(audio);
   latestAudio.current = audio;
@@ -385,7 +417,9 @@ export function useCorePlayer(
       // The clock's listeners run before the next render and publish to Now Playing. A stale
       // "playing" right after a headset pause makes macOS drop it from the AirPods' auto-resume.
       playingNow.current = playing;
-      clock.setRunning(playing && !!coreView()?.outputOnline);
+      // Pause freezes the display immediately. Resume waits for the output
+      // position so preparing audio cannot run the clock ahead of the sound.
+      if (!playing) clock.setRunning(false);
       return control(playing ? "play" : "pause");
     },
     [clock, control, ensureOutput],
@@ -398,9 +432,35 @@ export function useCorePlayer(
       clock.set(positionSeconds);
       const spotify = current?.spotifyConnect;
       if (!spotify) {
-        void control("seek", positionSeconds).catch(() => {});
+        const track = latestQueue.current.currentEntry?.track.globalId;
+        const pending: PendingSeek | null = current && track ? {
+          instance: current.instanceId, track, position: positionSeconds,
+          startedAt: performance.now(), confirmedAt: null,
+        } : null;
+        pendingSeek.current = pending;
+        const settle = (confirmed: boolean) => {
+          if (!pending || pendingSeek.current !== pending) return;
+          const latest = coreView();
+          if (latest?.instanceId !== pending.instance || latestQueue.current.currentEntry?.track.globalId !== pending.track) {
+            pendingSeek.current = null;
+            return;
+          }
+          const heard = followsEngine() ? engine.current?.status : null;
+          const position = heard?.currentTime ?? positionOf(latest);
+          if (confirmed) {
+            pending.confirmedAt = performance.now();
+            if (!acceptsSeekPosition(position)) return;
+          } else {
+            // A paused remote session has no position timer to undo a failed seek.
+            pendingSeek.current = null;
+          }
+          clock.set(position);
+          clock.setRunning(heard ? heard.isPlaying && !heard.buffering : latest.playing && !latest.buffering && latest.outputOnline);
+        };
+        void control("seek", positionSeconds).then(() => settle(true), () => settle(false));
         return;
       }
+      pendingSeek.current = null;
       const pending = {};
       spotifySeek.current = pending;
       clock.setRunning(current.playing && !current.buffering && current.outputOnline);
@@ -413,7 +473,7 @@ export function useCorePlayer(
         clock.setRunning(latest.playing && !latest.buffering && latest.outputOnline);
       });
     },
-    [clock, control],
+    [clock, control, followsEngine, acceptsSeekPosition],
   );
   /**
    * Silences the song being left on this device's engine while the core moves on, so a slow or

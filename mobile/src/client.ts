@@ -131,6 +131,7 @@ let directToken: string | null = null;
 let session = MAIN_SESSION;
 let pairingPayload: string | null = null;
 let connectionEpoch = 0;
+let sessionEpoch = 0;
 let pairingStorage = Promise.resolve();
 
 function writePairing<T>(work: () => Promise<T>): Promise<T> {
@@ -143,14 +144,30 @@ function assertConnection(epoch: number) {
   if (epoch !== connectionEpoch) throw Object.assign(new Error("The server connection changed. Try again."), { name: "AbortError" });
 }
 
+function assertSession(epoch: number, selection: number) {
+  assertConnection(epoch);
+  if (selection !== sessionEpoch) throw Object.assign(new Error("The playback session changed. Try again."), { name: "AbortError" });
+}
+
+function clearSessionView() {
+  sessionEpoch++;
+  view = null;
+  viewAt = Date.now();
+  playbackClock.reset();
+  local = null;
+  leadPlaying = null;
+  unansweredPlays = 0;
+  unansweredSkips = 0;
+  caughtUp();
+  commandChain = Promise.resolve();
+}
+
 /** A fresh native bridge must fetch its own queue before the player displays a song. */
 function resetSession() {
   connectionEpoch++;
   baseUrl = "";
   directToken = null;
-  view = null;
-  viewAt = Date.now();
-  playbackClock.reset();
+  clearSessionView();
   syncClock.reset();
   show();
 }
@@ -230,9 +247,7 @@ export function setSession(id: string) {
   if (id === session) return;
   session = id;
   void (id === MAIN_SESSION ? SecureStore.deleteItemAsync(SESSION_KEY) : SecureStore.setItemAsync(SESSION_KEY, id)).catch(() => {});
-  view = null;
-  viewAt = Date.now();
-  playbackClock.reset();
+  clearSessionView();
   wakeFollower();
   show();
 }
@@ -419,7 +434,7 @@ async function send<T>(path: string, init: RequestInit & { timeoutMs?: number } 
     return body as T;
   } catch (error) {
     // No answer at all, rather than one the caller stopped waiting for.
-    if (!init.signal?.aborted && (timeout.signal.aborted || noAnswer(error))) {
+    if (epoch === connectionEpoch && !init.signal?.aborted && (timeout.signal.aborted || noAnswer(error))) {
       answered(false);
       // No answer may mean a connection that died without closing; the bridge checks and replaces it.
       if (!directMode) void networkCall("resume").catch(() => {});
@@ -701,11 +716,17 @@ export function clearOfflineSession(session: Offline) {
  * True when the server took the phone's on.
  */
 export async function handOverToServer(queue: QueueSnapshot, phone: Output, playback: () => { positionSeconds: number; playing: boolean }): Promise<boolean> {
-  accept(await request<ArrivingView>(inSession("/api/session"), { timeoutMs: 10_000 }));
+  const epoch = connectionEpoch;
+  const selection = sessionEpoch;
+  const acceptCurrent = (next: ArrivingView) => {
+    assertSession(epoch, selection);
+    return accept(next);
+  };
+  acceptCurrent(await request<ArrivingView>(inSession("/api/session"), { timeoutMs: 10_000 }));
   if (view!.playing && playingOutputs(view).some(output => output.endpointId !== phone.endpointId)) return false;
   for (let attempt = 0; ; attempt++) {
     try {
-      accept(await request<ArrivingView>(inSession("/api/session/queue"), {
+      acceptCurrent(await request<ArrivingView>(inSession("/api/session/queue"), {
         method: "POST",
         body: forSharing(JSON.stringify({ base: view!.queueRevision, queue })),
         timeoutMs: 10_000,
@@ -713,11 +734,12 @@ export async function handOverToServer(queue: QueueSnapshot, phone: Output, play
       break;
     } catch (error) {
       const conflict = error as { status?: number; body?: { session?: ArrivingView } };
+      assertSession(epoch, selection);
       if (conflict.status !== 409 || attempt >= 2) throw error;
-      accept(conflict.body?.session ?? await request<ArrivingView>(inSession("/api/session")));
+      acceptCurrent(conflict.body?.session ?? await request<ArrivingView>(inSession("/api/session")));
     }
   }
-  const send = async (body: Record<string, unknown>) => accept(await request<ArrivingView>(inSession("/api/session/command"), { method: "POST", body: JSON.stringify(body), timeoutMs: 10_000 }));
+  const send = async (body: Record<string, unknown>) => acceptCurrent(await request<ArrivingView>(inSession("/api/session/command"), { method: "POST", body: JSON.stringify(body), timeoutMs: 10_000 }));
   if (!playingOutputs(view).some(output => output.endpointId === phone.endpointId)) await send({ action: "output", output: phone });
   // Read just before each is sent: the phone plays on meanwhile.
   await send({ action: "seek", positionSeconds: playback().positionSeconds });
@@ -806,8 +828,11 @@ export function subscribe(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
-function accept(next: ArrivingView) {
-  if (view && next.instanceId === view.instanceId && next.revision < view.revision) return true;
+function accept(next: ArrivingView, reproject = false) {
+  if (view && next.instanceId === view.instanceId && next.revision < view.revision) {
+    if (reproject) show();
+    return true;
+  }
   const { queue: arrived, queuePatch: patch, ...rest } = next;
   // Left out as unchanged, or sent as the step the server took through the queue this phone
   // has; a different server or any other revision has to be asked for in full.
@@ -830,7 +855,8 @@ function accept(next: ArrivingView) {
       target.serverTimeMs = rest.serverTimeMs;
       if (target === view || (!local && !skipQueue && !leadPlaying)) target.positionSeconds = rest.positionSeconds;
     }
-    for (const listener of positionListeners) listener();
+    if (reproject) show();
+    else for (const listener of positionListeners) listener();
     return true;
   }
   view = { ...rest, queue };
@@ -853,6 +879,7 @@ const STREAM_SILENCE_MS = 15_000;
 async function followStream(stop: AbortSignal): Promise<boolean> {
   const epoch = connectionEpoch;
   const asked = session;
+  const selection = sessionEpoch;
   const silence = new AbortController();
   const quit = () => silence.abort();
   stop.addEventListener("abort", quit);
@@ -866,7 +893,7 @@ async function followStream(stop: AbortSignal): Promise<boolean> {
       signal: silence.signal,
       headers: { ...(directMode ? serverApiHeaders : {}), ...(directToken ? { Authorization: `Bearer ${directToken}` } : {}) },
     });
-    assertConnection(epoch);
+    assertSession(epoch, selection);
     heard(response.status);
     if (response.status === 401) {
       await forget();
@@ -877,9 +904,12 @@ async function followStream(stop: AbortSignal): Promise<boolean> {
     if (!response.ok) throw Object.assign(new Error(serverRefusal(response.status)), { status: response.status });
     await readJsonLines<ArrivingView>(response.body, next => {
       lines++;
-      if (epoch !== connectionEpoch || asked !== session) { quit(); return; }
+      if (epoch !== connectionEpoch || selection !== sessionEpoch) { quit(); return; }
       // A queue this phone can't patch is asked for whole, as desktop does.
-      if (!accept(next)) void request<ArrivingView>(inSession("/api/session")).then(accept, () => {});
+      if (!accept(next)) void request<ArrivingView>(inSession("/api/session"), { signal: silence.signal }).then(
+        fresh => { if (epoch === connectionEpoch && selection === sessionEpoch && !silence.signal.aborted) accept(fresh); },
+        () => {},
+      );
     }, alive);
     return true;
   } catch (error) {
@@ -897,10 +927,11 @@ async function followStream(stop: AbortSignal): Promise<boolean> {
 /** One timed round trip to the server's clock, for carrying positions forward from when the server took them. */
 async function samplePlaybackClock(signal?: AbortSignal) {
   const instance = view?.instanceId;
+  const selection = sessionEpoch;
   const sent = Date.now();
   const report = await request<{ serverTimeMs: number }>(inSession("/api/session/clock"), { signal, timeoutMs: 3000 });
   const received = Date.now();
-  if (!signal?.aborted && instance === view?.instanceId) {
+  if (!signal?.aborted && selection === sessionEpoch && instance === view?.instanceId) {
     playbackClock.sample(report.serverTimeMs, sent, received);
   }
 }
@@ -945,9 +976,12 @@ export async function follow(signal: AbortSignal) {
         const background = AppState.currentState === "background";
         if (!streams || background || !await followStream(stop.signal)) {
           if (!background) streams = false;
-          const asked = session;
+          const selection = sessionEpoch;
           const next = await request<ArrivingView>(inSession(`/api/session${since}`), { signal: stop.signal, timeoutMs: 35_000 });
-          if (asked === session && !accept(next)) accept(await request<ArrivingView>(inSession("/api/session"), { signal }));
+          if (selection === sessionEpoch && !stop.signal.aborted && !accept(next)) {
+            const full = await request<ArrivingView>(inSession("/api/session"), { signal: stop.signal });
+            if (selection === sessionEpoch && !stop.signal.aborted) accept(full);
+          }
         }
       } catch (error) {
         if (error instanceof Unpaired) throw error;
@@ -992,6 +1026,7 @@ export function command(action: string, details: Record<string, unknown> = {}) {
   }
   const settle = typeof handled === "function" ? handled : null;
   const epoch = connectionEpoch;
+  const selection = sessionEpoch;
   const plays = !handled && !!view && (action === "play" || action === "pause" || action === "toggle");
   if (plays) {
     const now = shown ?? view!;
@@ -1016,16 +1051,20 @@ export function command(action: string, details: Record<string, unknown> = {}) {
   let settledAnswer = false;
   /** `quiet`: the caller shows the result itself (with the answer, in one redraw). */
   const answered = (quiet = false) => {
-    if (settledAnswer) return;
+    if (settledAnswer || selection !== sessionEpoch) return false;
     settledAnswer = true;
+    let changed = false;
     if (plays) {
       unansweredPlays -= 1;
-      if (unansweredPlays === 0) { leadPlaying = null; if (!quiet) show(); }
+      if (unansweredPlays === 0) { leadPlaying = null; changed = true; }
     }
-    if (!skip) return;
-    unansweredSkips -= 1;
-    // The last answer is in: the server's queue now includes every skip.
-    if (unansweredSkips === 0 && !awaiting) { skipQueue = null; if (!quiet) show(); }
+    if (skip) {
+      unansweredSkips -= 1;
+      // The last answer is in: the server's queue now includes every skip.
+      if (unansweredSkips === 0 && !awaiting && skipQueue) { skipQueue = null; changed = true; }
+    }
+    if (changed && !quiet) show();
+    return changed;
   };
   // This phone skipped by itself and the server hears of it only from the phone's report: a
   // command sent before then acts on the song the phone already left (a next landing on the
@@ -1033,18 +1072,22 @@ export function command(action: string, details: Record<string, unknown> = {}) {
   const behind = awaiting ? new Promise<void>(resolve => caughtUpWaiters.add(resolve)) : null;
   return inOrder(async () => {
     if (behind) await behind;
-    assertConnection(epoch);
+    assertSession(epoch, selection);
     const answer = await request<ArrivingView>(inSession(`/api/session/command${view ? `?queue=${view.queueRevision}&patches=1` : ""}`), {
       method: "POST",
       body: JSON.stringify({ action, ...details, ...(skip === "previous" ? { restart: restarts } : {}) }),
     });
     // Settled before the answer shows, so it shows once: showing it with this phone's own guess at
     // the queue, then again without it, redrew the player twice for every skip.
-    answered(true);
-    accept(answer);
-    // Shown even if the answer itself changed nothing on screen (only what this phone was holding did).
-    show();
-  }).then(() => { answered(); settle?.(view); }, reason => { answered(); settle?.(null); return offlineInstead(reason, session => session.command(action, details)); });
+    assertSession(epoch, selection);
+    const reproject = answered(true);
+    if (!accept(answer, reproject) && reproject) show();
+  }).then(() => { if (selection === sessionEpoch) settle?.(view); }, reason => {
+    if (selection !== sessionEpoch) throw reason;
+    answered();
+    settle?.(null);
+    return offlineInstead(reason, session => session.command(action, details));
+  });
 }
 
 export function endpoints(signal: AbortSignal) {
@@ -1058,7 +1101,14 @@ export function endpointRequest<T>(id: string, path: string, init: RequestInit =
 
 /** Re-anchor lyrics to a fresh session and compensate for delivery delay, as desktop does. */
 export async function refreshSession(signal: AbortSignal, options: { clock?: "recent" | "force" } = {}) {
-  if (options.clock && !view) accept(await request<ArrivingView>(inSession("/api/session"), { signal, timeoutMs: 10_000 }));
+  const epoch = connectionEpoch;
+  const selection = sessionEpoch;
+  const refresh = async (path: string) => {
+    const next = await request<ArrivingView>(inSession(path), { signal, timeoutMs: 10_000 });
+    assertSession(epoch, selection);
+    return accept(next);
+  };
+  if (options.clock && !view) await refresh("/api/session");
   const instance = view?.instanceId;
   if (options.clock && (options.clock === "force" || !playbackClock.recent(Date.now()))) {
     // One after another: readings taken together hold each other up, and only quick ones count.
@@ -1067,10 +1117,8 @@ export async function refreshSession(signal: AbortSignal, options: { clock?: "re
       catch (error) { if (signal.aborted) throw error; } // Older servers still support a fresh position report.
     }
   }
-  const path = inSession(`/api/session${view ? `?queue=${view.queueRevision}&patches=1` : ""}`);
-  if (!accept(await request<ArrivingView>(path, { signal, timeoutMs: 10_000 }))) {
-    accept(await request<ArrivingView>(inSession("/api/session"), { signal, timeoutMs: 10_000 }));
-  }
+  assertSession(epoch, selection);
+  if (!await refresh(`/api/session${view ? `?queue=${view.queueRevision}&patches=1` : ""}`)) await refresh("/api/session");
 }
 
 /** Keep the core's source unchanged in reports; authenticate/rebase only the native media URL. */
@@ -1116,6 +1164,7 @@ export function changeQueue(change: (queue: QueueSnapshot, revision: number) => 
   const held = play ? localControl?.("startTrack", {}) : false;
   const settle = typeof held === "function" ? held : null;
   const epoch = connectionEpoch;
+  const selection = sessionEpoch;
   // Shown at once, as desktop does: the chosen song is on screen before the server has answered.
   let previewed = false;
   if (view) {
@@ -1126,7 +1175,7 @@ export function changeQueue(change: (queue: QueueSnapshot, revision: number) => 
     } catch { /* A change that can't apply yet is shown once the server takes it. */ }
   }
   const answered = () => {
-    if (!previewed) return;
+    if (!previewed || selection !== sessionEpoch) return;
     unansweredSkips -= 1;
     if (unansweredSkips === 0 && !awaiting) { skipQueue = null; show(); }
   };
@@ -1134,13 +1183,17 @@ export function changeQueue(change: (queue: QueueSnapshot, revision: number) => 
   const behind = awaiting ? new Promise<void>(resolve => caughtUpWaiters.add(resolve)) : null;
   return inOrder(async () => {
     if (behind) await behind;
-    assertConnection(epoch);
+    const acceptCurrent = (next: ArrivingView) => {
+      assertSession(epoch, selection);
+      return accept(next);
+    };
+    assertSession(epoch, selection);
     for (let attempt = 0; attempt < 4; attempt++) {
-      if (!view) accept(await request<ArrivingView>(inSession("/api/session")));
+      if (!view) acceptCurrent(await request<ArrivingView>(inSession("/api/session")));
       const current = view!;
       const queue = change(current.queue, current.queueRevision);
       try {
-        accept(await request<ArrivingView>(inSession("/api/session/queue"), {
+        acceptCurrent(await request<ArrivingView>(inSession("/api/session/queue"), {
           method: "POST",
           // Media URLs carry only an ephemeral bridge capability, removed from shared state.
           body: JSON.stringify({ base: current.queueRevision, queue, ...(play ? { playTrackId: queue.current?.globalTrackId } : {}) })
@@ -1149,12 +1202,22 @@ export function changeQueue(change: (queue: QueueSnapshot, revision: number) => 
         return;
       } catch (error) {
         const conflict = error as { status?: number; body?: { session?: ArrivingView } };
+        assertSession(epoch, selection);
         if (conflict.status !== 409) throw error;
-        accept(conflict.body?.session ?? await request<ArrivingView>(inSession("/api/session")));
+        acceptCurrent(conflict.body?.session ?? await request<ArrivingView>(inSession("/api/session")));
       }
     }
     throw new Error("The queue keeps changing on another device. Please try again.");
-  }).then(() => { answered(); settle?.(view); }, reason => { answered(); settle?.(null); return offlineInstead(reason, session => session.change(change, play)); });
+  }).then(() => {
+    if (selection !== sessionEpoch) return;
+    answered();
+    settle?.(view);
+  }, reason => {
+    if (selection !== sessionEpoch) throw reason;
+    answered();
+    settle?.(null);
+    return offlineInstead(reason, session => session.change(change, play));
+  });
 }
 
 export type MobilePlaylist = { id: string; name: string; trackIds: string[]; packages?: string[][] };

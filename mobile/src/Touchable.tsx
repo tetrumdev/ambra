@@ -7,6 +7,8 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const press = { duration: motion.press.duration, easing: Easing.bezier(...motion.press.curve) };
 /** Long enough that a resting thumb doesn't open menus, short enough to feel deliberate. */
 export const HOLD_MS = 323;
+/** Draggable rows can be picked up 100 ms before the common menu deadline. */
+export const MENU_HOLD_MS = HOLD_MS + 100;
 /**
  * How long a touch waits before it shows as a press, as iOS lists do: one that turns into a
  * scroll or a swipe meanwhile never sinks or buzzes. A quick tap still lands at once.
@@ -56,7 +58,7 @@ type Props = Omit<PressableProps, "style" | "children" | "onLongPress"> & {
  * with haptic feedback. One you can hold dips, then rises off the page as the hold builds,
  * bigger and casting a shadow, and stays up until the finger lets go.
  */
-export function Touchable({ style, children, scale = 0.95, highlight = false, bleed = false, haptic = "tap", disabled, onPressIn, onPressOut, onPress, onLongPress, liftShape, liftShadow = true, restKey, sinkOnHold = true, ...rest }: Props) {
+export function Touchable({ style, children, scale = 0.95, highlight = false, bleed = false, haptic = "tap", disabled, onPressIn, onPressOut, onPress, onLongPress, liftShape, liftShadow = true, restKey, sinkOnHold = true, delayLongPress = HOLD_MS - PRESS_DELAY_MS, ...rest }: Props) {
   const down = useAnimatedValue(0);
   /** A tap's sink, for a control that doesn't sink while pressed (`sinkOnHold` false). */
   const tap = useAnimatedValue(0);
@@ -106,7 +108,7 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, bl
       // Anything that might be scrolled past waits, so a touch that turns into a scroll never sinks or buzzes.
       unstable_pressDelay={PRESS_DELAY_MS}
       // A hold counts from the touch, as a held row's does (ReorderRow), not from when the press shows.
-      delayLongPress={HOLD_MS - PRESS_DELAY_MS}
+      delayLongPress={delayLongPress}
       onPressIn={event => {
         if (bleed) {
           const { pageX, locationX } = event.nativeEvent;
@@ -120,7 +122,7 @@ export function Touchable({ style, children, scale = 0.95, highlight = false, bl
           // A quick dip, then a slow squeeze that builds toward the hold.
           Animated.sequence([
             Animated.timing(down, { toValue: 1, ...press, useNativeDriver: true, isInteraction: false }),
-            ...(onLongPress ? [Animated.timing(down, { toValue: 2, duration: HOLD_MS - PRESS_DELAY_MS - motion.press.duration, easing: Easing.in(Easing.quad), useNativeDriver: true, isInteraction: false })] : []),
+            ...(onLongPress ? [Animated.timing(down, { toValue: 2, duration: Math.max(0, delayLongPress - motion.press.duration), easing: Easing.in(Easing.quad), useNativeDriver: true, isInteraction: false })] : []),
           ]).start();
         }
         onPressIn?.(event);
