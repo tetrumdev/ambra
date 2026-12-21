@@ -48,7 +48,12 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
   const list = useAnimatedRef<FlatList<LyricBlock>>();
   const nativeOffset = useScrollOffset(list);
   const goal = useSharedValue<LyricScrollGoal>({ offset: 0, focus: -1, origin: -1, epoch: 0, snap: true });
-  const motion = useSharedValue<LyricScrollMotion>({ offset: 0, ripples: blocks.map(lyricRipple) });
+  // Reserve the opening break before the first paint, including on a cached skip.
+  const [initialMotion] = useState<LyricScrollMotion>(() => ({
+    offset: 0,
+    ripples: blocks.map((_, index) => ({ ...lyricRipple(), gap: blocks[focus]?.kind === "pause" && index > focus ? PAUSE_SLOT : 0 })),
+  }));
+  const motion = useSharedValue(initialMotion);
   const appliedEpoch = useSharedValue(-1);
   /** Where the list was last scrolled to while following. */
   const scrolled = useSharedValue(-1);
@@ -83,12 +88,24 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
     if (steps) for (const step of steps) if (at >= step.startMs) offset = step.offset;
     return `${line}:${offset}`;
   }, (next, previous) => { if (next !== previous) scheduleOnRN(showWrap, next); });
+  // A mount reports every word separately. Sort each line and send its wrap
+  // points to the UI thread only once per layout frame.
+  const pending = useRef(new Map<number, number>());
+  const wrapFrame = useRef(0);
+  useEffect(() => () => { cancelAnimationFrame(wrapFrame.current); wrapFrame.current = 0; }, []);
   const recordWord = useCallback<WordRecorder>((block, word, top, startMs, lineHeight) => {
     const measured = words.current.get(block) ?? new Map<number, { top: number; startMs: number | null }>();
     words.current.set(block, measured);
     measured.set(word, { top, startMs });
-    const steps = wrapSteps(measured, lineHeight);
-    wraps.modify(all => { "worklet"; all[block] = steps; return all; });
+    pending.current.set(block, lineHeight);
+    if (wrapFrame.current) return;
+    wrapFrame.current = requestAnimationFrame(() => {
+      wrapFrame.current = 0;
+      const updates: Record<number, WrapStep[]> = {};
+      for (const [index, height] of pending.current) updates[index] = wrapSteps(words.current.get(index)!, height);
+      pending.current.clear();
+      wraps.modify(all => { "worklet"; return Object.assign(all, updates); });
+    });
   }, [wraps]);
   const latest = useRef({ focus, height, fontSize, running, following, reduced, plain, blocks, wrap });
   useEffect(() => { latest.current = { focus, height, fontSize, running, following, reduced, plain, blocks, wrap }; });
@@ -174,7 +191,7 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
   const alignSoon = useCallback(() => {
     if (!alignFrame.current) alignFrame.current = requestAnimationFrame(() => { alignFrame.current = 0; align(); });
   }, [align]);
-  useEffect(() => () => cancelAnimationFrame(alignFrame.current), []);
+  useEffect(() => () => { cancelAnimationFrame(alignFrame.current); alignFrame.current = 0; }, []);
   const record = useCallback((index: number, top: number | null, height: number) => {
     if (top === null) { measure.current.delete(index); return; }
     measure.current.set(index, { top, height });

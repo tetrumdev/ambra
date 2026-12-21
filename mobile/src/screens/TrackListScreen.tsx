@@ -48,11 +48,14 @@ export function CollectionArt({ tracks, image, round = false, size = 200 }: { tr
 const noop = () => {};
 const trackId = (track: Track) => track.globalId;
 
-export function TrackListScreen({ title, subtitle, art, tracks, source, packages, loading = false, error, onRefresh, remove, collectionActions, empty, header, footer, onReorder, reveal }: {
+export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, deferRows = false, source, packages, loading = false, error, onRefresh, remove, collectionActions, empty, header, footer, onReorder, reveal }: {
   title: string;
   subtitle?: string;
   art: ReactNode;
   tracks: Track[];
+  /** A tall header already fills the viewport during navigation. */
+  deferRows?: boolean;
+  albumLayout?: (track: Track) => string | null;
   source: { kind: "library" | "playlist" | "search"; id: string };
   /** Bound songs play and shuffle together. */
   packages?: string[][];
@@ -138,10 +141,10 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   // as they took to build. By then the page is only starting to come in from the right.
   const [rowsIn, setRowsIn] = useState(settled);
   useEffect(() => {
-    if (rowsIn) return;
+    if (rowsIn || (!settled && deferRows)) return;
     const frame = requestAnimationFrame(() => setRowsIn(true));
     return () => cancelAnimationFrame(frame);
-  }, [rowsIn]);
+  }, [rowsIn, settled, deferRows]);
   // Desktop's reveal: scrolled to once, and shaded until the list is touched.
   const [revealed, setRevealed] = useState(reveal);
   const scrolledTo = useRef(false);
@@ -191,7 +194,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
       setDropped(ids);
       run(() => onReorder!(ids).catch(error => { setDropped(current => current === ids ? null : current); throw error; }), undefined, false);
     },
-    renderLifted: index => shown[index] ? <TrackRow track={shown[index]} index={index} active={nowId === shown[index].globalId} playing={playing} bound={bound.get(shown[index].globalId)?.place} bind={bound.get(shown[index].globalId)?.bind} lifted onPress={noop} onMenu={noop} /> : null,
+    renderLifted: index => shown[index] ? <TrackRow track={shown[index]} index={index} active={nowId === shown[index].globalId} playing={playing} albumByline={albumLayout?.(shown[index])} onPress={noop} onMenu={noop} /> : null,
   });
 
   // What a row needs of the reorder never changes, so rows can skip redrawing.
@@ -200,8 +203,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
   // Rows keep stable handlers, so a session update only redraws the rows whose state changed.
   // Every list lifts and sets rows down the same way; only a reorderable one lets them be dragged.
   const reorderable = !!onReorder && !terms.length;
-  const latest = useRef({ entries, shown, bound });
-  useLayoutEffect(() => { latest.current = { entries, shown, bound }; });
+  const latest = useRef({ entries, shown });
+  useLayoutEffect(() => { latest.current = { entries, shown }; });
   const onPress = useCallback((index: number) => {
     const { entries, shown } = latest.current;
     const view = sessionView();
@@ -213,17 +216,17 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
     const track = shown[index];
     if (!track) return;
     // The lifted copy matches the row exactly, so it can stand in for it without a visible change.
-    const row = <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} bound={latest.current.bound.get(track.globalId)?.place} bind={latest.current.bound.get(track.globalId)?.bind} lifted onPress={noop} onMenu={noop} />;
+    const row = <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} albumByline={albumLayout?.(track)} onPress={noop} onMenu={noop} />;
     openSong(index, entries, shown, { frame, node: row });
-  }, [openSong]);
+  }, [openSong, albumLayout]);
   const swipes = useCallback((index: number) => songSwipes(index, latest.current.entries, latest.current.shown), [songSwipes]);
   // Stable (with `strictMode` below), so the page re-rendering redraws no rows that didn't change.
   const renderItem = useCallback(({ item, index }: { item: Track; index: number }) => {
     const active = nowId === item.globalId;
     const place = placeOf(keys[index], index);
-    return <SongRow track={item} index={place.index} held={place.held} active={active} playing={active && playing} revealed={item.globalId === revealed} bound={bound.get(item.globalId)?.place} bind={bound.get(item.globalId)?.bind}
+    return <SongRow albumByline={albumLayout?.(item)} track={item} index={place.index} held={place.held} active={active} playing={active && playing} revealed={item.globalId === revealed} bound={bound.get(item.globalId)?.place} bind={bound.get(item.globalId)?.bind}
       reorder={rowReorder} drag={reorderable} onPress={onPress} onMenu={onMenu} swipes={swipes} />;
-  }, [nowId, playing, revealed, bound, rowReorder, reorderable, onPress, onMenu, swipes, keys, placeOf]);
+  }, [nowId, playing, revealed, bound, albumLayout, rowReorder, reorderable, onPress, onMenu, swipes, keys, placeOf]);
 
   const play = (shuffle: boolean) => {
     // Shuffled once, so a conflict retry keeps the same order.
@@ -262,7 +265,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, source, packages
 
   return (
     <GestureDetector gesture={reorder.scroller}>
-    <View style={styles.screen} {...reorder.containerProps} onTouchStart={revealed && scrolledTo.current ? () => setRevealed(undefined) : undefined} onLayout={event => { reorder.containerProps.onLayout(event); const viewport = event.nativeEvent.layout.height; setFrame(current => ({ ...current, viewport })); }}>
+    <View style={styles.screen} {...reorder.containerProps} onTouchStart={revealed ? () => { if (scrolledTo.current) setRevealed(undefined); } : undefined} onLayout={event => { reorder.containerProps.onLayout(event); const viewport = event.nativeEvent.layout.height; setFrame(current => ({ ...current, viewport })); }}>
       <FrontPageScroll
         as={AnimatedFlatList}
         list={list}

@@ -167,7 +167,8 @@ function SidebarTracks({
   const { shown: matched, count: matchCount, revealedId, revealKey } = useEntryFilter(searchable, query);
   const shownHistory = useMemo(() => !historyOpen ? [] : matched ? history.filter(entry => matched.has(entry.id)) : history, [historyOpen, history, matched]);
   const shownUpcoming = useMemo(() => matched ? upcoming.filter(entry => matched.has(entry.id)) : upcoming, [upcoming, matched]);
-  const filtering = query.trim() !== "";
+  // A single match shows in context with the whole queue, so it can still be rearranged.
+  const filtering = matched !== null;
   const allEntries = useMemo(() => [...shownHistory, ...(current ? [current] : []), ...shownUpcoming], [shownHistory, current, shownUpcoming]);
 
   const upcomingIds = useMemo(() => upcoming.map(entry => entry.id), [upcoming]);

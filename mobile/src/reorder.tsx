@@ -812,7 +812,12 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
     rowClock.set(withTiming(RIPPLE_MS, { duration: Math.max(0, RIPPLE_MS - rippleClock.get()), easing: Easing.linear }));
   });
   // Set down here, the row's wash stays off until it has landed, then comes back with the ripple.
-  const wash = useDerivedValue(() => place.get() === rippleAt.get() ? interpolate(rowClock.get(), [LAND_MS, LAND_MS + WASH_RETURN_MS], [0, 1], "clamp") : 1);
+  const wash = useDerivedValue(() => {
+    // The list row owns the binding through both the drag and the menu handoff.
+    const index = place.get();
+    if (lifting.hidden.get() || index === from.get() || index === landing.get()) return 0;
+    return index === rippleAt.get() ? interpolate(rowClock.get(), [LAND_MS, LAND_MS + WASH_RETURN_MS], [0, 1], "clamp") : 1;
+  });
   /** Progress of the highlight under the finger. */
   const charge = useSharedValue(0);
   const activationMs = reorder ? HOLD_MS : MENU_HOLD_MS;

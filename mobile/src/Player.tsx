@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -45,6 +46,7 @@ import {
   sessionView,
   sessionViewAge,
   subscribe,
+  subscribePosition,
   type SessionView,
   type Track,
 } from "./client";
@@ -153,15 +155,19 @@ function useOnScreen() {
 }
 
 /** Where the song is now: the last report carried forward while playing. */
-function usePosition(playing: boolean, reported: number, duration: number) {
+function usePosition(active: boolean, view: SessionView | null, duration: number) {
   const [, tick] = useState(0);
   const onScreen = useOnScreen();
+  const playing = !!view?.playing && !view.buffering;
   useEffect(() => {
-    if (!playing || !onScreen) return;
-    const timer = setInterval(() => tick((value) => value + 1), 250);
+    if (!active || !onScreen) return;
+    const update = () => tick(value => value + 1);
+    // Reports update the session in place. A paused seek needs a tick too.
+    if (!playing) return subscribePosition(update);
+    const timer = setInterval(update, 250);
     return () => clearInterval(timer);
-  }, [playing, onScreen]);
-  return Math.min(duration, reported + (playing ? sessionViewAge() : 0));
+  }, [active, playing, onScreen]);
+  return Math.min(duration, (view?.positionSeconds ?? 0) + (active && playing ? sessionViewAge() : 0));
 }
 
 /** The clock ticks here alone, and only while the player is open, so the rest of the screen stays still. */
@@ -172,7 +178,7 @@ function LiveProgress({ view, duration, active, disabled, onSeek }: {
   disabled: boolean;
   onSeek: (seconds: number) => void;
 }) {
-  const position = usePosition(active && !!view?.playing && !view.buffering, view?.positionSeconds ?? 0, duration);
+  const position = usePosition(active, view, duration);
   // How the queue got to this song, worked out once when it changes.
   const queue = view?.queue ?? null;
   const songKey = queue?.current?.globalTrackId;
@@ -840,8 +846,9 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const queueTracks = view?.queue.tracks;
   const byId = useMemo(() => new Map(queueTracks?.map(item => [item.globalId, item])), [queueTracks]);
   const nextTrack = byId.get(view?.queue.upcoming[0]?.globalTrackId ?? "") ?? null;
-  // Lyrics load with the song, not when opened: the playing song's, then the next one's.
-  useEffect(() => { prefetchLyrics(track); prefetchLyrics(nextTrack); }, [track?.globalId, nextTrack?.globalId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A second skip can land before the first song finishes loading.
+  const afterNext = lyricsOpen ? byId.get(view?.queue.upcoming[1]?.globalTrackId ?? "") : null;
+  useEffect(() => { prefetchLyrics(track); prefetchLyrics(nextTrack); prefetchLyrics(afterNext); }, [track?.globalId, nextTrack?.globalId, afterNext?.globalId]); // eslint-disable-line react-hooks/exhaustive-deps
   const queueHistory = view?.queue.history;
   const queueUpcoming = view?.queue.upcoming;
   const liveStrip = useMemo<SkipStrip>(() => {
@@ -913,17 +920,19 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   // rebuilding them (a view per letter, and their whole timing sent to the UI thread) for every
   // song passed through was most of the work of skipping song after song.
   const [lastTrack, setLastTrack] = useState(track);
+  if (lyricsOpen && shownTrack && shownTrack.globalId !== lastTrack?.globalId) setLastTrack(shownTrack);
   useEffect(() => {
-    if (frozen || !track || track === lastTrack) return;
-    if (!lyricsOpen) return whenQuiet(() => setLastTrack(track), HIDDEN_LYRICS_SETTLE_MS);
-    const timer = setTimeout(() => setLastTrack(track), 0);
-    return () => clearTimeout(timer);
+    if (lyricsOpen || frozen || !track || track.globalId === lastTrack?.globalId) return;
+    return whenQuiet(() => setLastTrack(track), HIDDEN_LYRICS_SETTLE_MS);
   }, [frozen, track, lastTrack, lyricsOpen]);
-  const lyricTrack = lastTrack ?? track;
+  // Commit the controls and remove stale lyrics together. A further skip can interrupt
+  // building the new song's letters without ever showing them under another title.
+  const lyricId = useDeferredValue(lastTrack?.globalId);
+  const lyricTrack = shownTrack ?? lastTrack;
+  const lyricsCurrent = lyricTrack?.globalId === lyricId;
   // Built ahead for this song, they open at once; built just now (or still the last song's, as
   // they follow a new song only once it has stayed a while), the move waits until they're drawn,
   // as building them mid-move was a stutter.
-  const lyricsCurrent = !track || lyricTrack?.globalId === track.globalId;
   const lyricsAhead = useRef(false);
   useEffect(() => {
     if (!lyricsOpen) { lyricsAhead.current = lyricsReady && lyricsCurrent; return; }
@@ -1543,7 +1552,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
             {/* Only the placement a swipe can happen in: each copy is restyled every frame of an open or close. */}
             <TextStrip key={stripMode} strip={strip} pos={skipPos} active={skipActive} frame={frame} lyrics={lyricsMode} laid={TEXT_MODES.indexOf(stripMode)} place={textFrame} mini={width - 16} step={carouselStep} veil={skipVeil} width={textWidth(stripMode)} />
             <Animated.View pointerEvents={expanded && lyricsOpen ? "auto" : "none"} accessibilityElementsHidden={!expanded || !lyricsOpen} importantForAccessibility={expanded && lyricsOpen ? "auto" : "no-hide-descendants"} style={[styles.lyrics, { top: layout.lyricsTop, width, height: layout.lyricsHeight }, lyricsStyle]}>
-              {lyricsBuilt && <LyricsView key={lyricTrack?.globalId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && !covered} height={layout.lyricsHeight} disabled={disabled || !!spotify?.disallowed.includes("seeking")} onSeek={actions.seek} />}
+              {lyricsBuilt && lyricsCurrent && <LyricsView key={lyricId ?? "empty"} track={lyricTrack} view={view} active={expanded && lyricsOpen && !covered} height={layout.lyricsHeight} disabled={disabled || !!spotify?.disallowed.includes("seeking")} onSeek={actions.seek} />}
             </Animated.View>
             {/* In lyrics, everything but the lyrics themselves drags the player: down to close, up for the queue. */}
             <GestureDetector gesture={headerPan}>

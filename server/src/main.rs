@@ -37,6 +37,7 @@ mod soloist;
 mod live_pcm;
 mod storage;
 mod tray;
+mod update;
 mod user_state;
 mod vocal_timing;
 mod write_behind;

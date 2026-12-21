@@ -1,3 +1,4 @@
+import { Image } from "expo-image";
 import { useCallback } from "react";
 import type { Track } from "../../desktop/src/types/music";
 import { albumForTrack, artistForTrack } from "../../desktop/src/utils/browse";
@@ -37,7 +38,12 @@ export const artistRoute = (track: Track): Route | null =>
 export function prefetchTrackPages(track: Track) {
   const album = albumRoute(track);
   const artist = artistRoute(track);
-  prefetchPages(album?.kind === "album" ? album.album : null, artist?.kind === "artist" ? artist.artist : null);
+  const portrait = artist?.kind === "artist" ? artist.artist.imageUrl : null;
+  if (portrait) void Image.prefetch(portrait, "memory-disk").catch(() => {});
+  void prefetchPages(album?.kind === "album" ? album.album : null, artist?.kind === "artist" ? artist.artist : null)?.then(profile => {
+    const url = profile.artist.imageUrl;
+    if (url && url !== portrait) return Image.prefetch(url, "memory-disk");
+  }).catch(() => {});
 }
 
 /** Desktop's edit menu (TrackCollectionMenu, with Download). */

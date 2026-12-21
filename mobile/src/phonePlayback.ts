@@ -113,6 +113,7 @@ export class PhonePlayback {
    * that restarts). A skip lost to latency then can't leave the old song playing on.
    */
   private skipping = false;
+  private localSeek: { position: number } | null = null;
   private previous: { position: number; at: number; playing: boolean } | null = null;
   private volume = 100;
   private metadataSignature = "";
@@ -475,6 +476,7 @@ export class PhonePlayback {
     this.queued = null;
     this.next = null;
     this.source = source;
+    if (this.localSeek) { this.localSeek = null; this.busy = false; }
     this.ended = false;
     this.skipping = false;
     this.previous = null;
@@ -483,8 +485,8 @@ export class PhonePlayback {
     this.host.changed();
   }
 
-  /** Where the current song is, in seconds. */
-  position() { return this.player?.currentTime ?? 0; }
+  /** Preview a local seek immediately. Reports to the server still use the actual audio clock. */
+  position() { return this.localSeek?.position ?? this.player?.currentTime ?? 0; }
 
   /** Pauses the current song while a skip goes to the core; false if nothing plays here. */
   holdForSkip() {
@@ -521,12 +523,24 @@ export class PhonePlayback {
     if (action === "seek") {
       const position = Number(positionSeconds);
       if (!Number.isFinite(position) || position < 0) return;
+      const seek = { position };
+      this.localSeek = seek;
       this.changedHere(this.intendedPlaying);
       this.busy = true;
       this.ended = false;
       this.host.changed();
-      try { await player.seekTo(position, 0, 0); } finally { this.busy = false; this.previous = null; this.host.changed(); }
-      if (held && this.player === player && this.intendedPlaying) player.play();
+      try {
+        await player.seekTo(position, 0, 0);
+        if (this.localSeek === seek && held && this.intendedPlaying) player.play();
+      } finally {
+        // A later tap or a new song owns the clock now.
+        if (this.localSeek === seek) {
+          this.localSeek = null;
+          this.busy = false;
+          this.previous = null;
+          this.host.changed();
+        }
+      }
       return;
     }
     const playing = action === "play";
@@ -785,6 +799,7 @@ export class PhonePlayback {
     const player = this.player;
     this.player = null;
     this.source = null;
+    this.localSeek = null;
     this.next = null;
     this.queued = null;
     this.native = null;

@@ -648,7 +648,7 @@ function show() {
     const moved = skipQueue.current?.globalTrackId !== shown.queue.current?.globalTrackId;
     // A new song's position and length don't belong to the old one's; this phone's own player
     // already reports the new song's. A change that keeps the song (a reorder) moves nothing.
-    shown = { ...shown, queue: skipQueue, ...(!moved ? {} : local ? { positionSeconds: 0, duration: 0 } : { positionSeconds: 0, duration: 0, playing: false }) };
+    shown = { ...shown, queue: skipQueue, ...(!moved ? {} : { positionSeconds: 0, duration: 0, buffering: true, playing: !!local?.playing }) };
   }
   // The same as what's on screen apart from the position (a skip's last answer often is): the
   // shown view is updated in place, as `accept` does for position reports, and nothing redraws.

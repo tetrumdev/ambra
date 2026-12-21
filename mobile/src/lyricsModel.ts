@@ -39,7 +39,7 @@ export function hyphenPoint(letters: { text: string; motion: { segment: unknown 
 export type LyricRow = { id: string; line: LyricLine; kind: "lead" | "background" | "romanization"; alternate: boolean; singer: string; words: LyricWord[]; until: number };
 type FocusTimeline = { times: number[]; blocks: number[] };
 export type LyricBlock = ({ kind: "lines"; id: string; line: number; rows: LyricRow[] } | { kind: "pause"; id: string; startMs: number; endMs: number }) & {
-  /** Kept on the first block so it is serialized along with the blocks to the UI worklet. */
+  /** Only this compact index needs to cross to the display-rate clock. */
   focus?: FocusTimeline;
 };
 
@@ -217,10 +217,15 @@ function focusTimeline(lyrics: TrackLyrics, blocks: LyricBlock[]): FocusTimeline
   return { times, blocks: focused };
 }
 
+export function timelineFocus(timeline: FocusTimeline, timeMs: number) {
+  "worklet";
+  return timeline.blocks[upperBound(timeline.times, timeMs) - 1] ?? 0;
+}
+
 export function focusBlock(lyrics: TrackLyrics, blocks: LyricBlock[], timeMs: number) {
   "worklet";
   const timeline = blocks[0]?.focus;
-  if (timeline && Number.isFinite(timeMs)) return timeline.blocks[upperBound(timeline.times, timeMs) - 1] ?? 0;
+  if (timeline && Number.isFinite(timeMs)) return timelineFocus(timeline, timeMs);
   const pause = blocks.findIndex(block => block.kind === "pause" && timeMs >= block.startMs && timeMs < block.endMs);
   if (pause >= 0) return pause;
   const lead = blocks.findIndex(block => block.kind === "lines" && block.rows[0].line.text.trim() && lyricActive(block.rows[0].line, timeMs));

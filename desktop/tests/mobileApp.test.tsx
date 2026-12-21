@@ -14,6 +14,7 @@ mock.module("../../mobile/node_modules/expo-font", () => ({ useFonts: () => [tru
 mock.module("../src/assets/fonts/SourceSerif4Variable-Roman.ttf", () => ({ default: 1 }));
 mock.module("../src/assets/fonts/StackSansText-VariableFont_wght.ttf", () => ({ default: 2 }));
 mock.module("../../mobile/src/theme", () => ({ colors: { black: "#000" } }));
+mock.module("../../mobile/src/SearchScreen", () => ({ TextInputWarmup: () => null }));
 mock.module("../../mobile/src/Player", () => ({ Player: ({ connectionError, onChangeServer }: { connectionError: string | null; onChangeServer: () => void }) => <main data-player data-connection-error={connectionError ?? ""} style={{ flex: 1 }}><button data-change-server onClick={onChangeServer} /></main> }));
 mock.module("../../mobile/src/Pairing", () => ({ Pairing: ({ initialError, onPaired, onCancel }: { initialError: string | null; onPaired: () => void; onCancel?: () => void }) => <><button data-pairing data-error={initialError ?? ""} onClick={onPaired}>Pair</button>{onCancel && <button data-cancel-server onClick={onCancel}>Cancel</button>}</> }));
 

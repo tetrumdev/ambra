@@ -19,7 +19,7 @@ import {
 } from "./playerMotion";
 
 const placeholder = require("../assets/ambra.png");
-const COVER_WAIT_MS = 500;
+const COVER_WAIT_MS = 100;
 type Layer = {
   id: number;
   source: ImageRef | number;
@@ -261,7 +261,10 @@ export const AlbumCover = memo(function AlbumCover({
       if (!cancelled && !fullReady)
         show(placeholder, "", key, "Artwork unavailable", step, song ?? null);
     };
+    let requestedThumbnail = false;
     const fallback = async () => {
+      if (cancelled || requestedThumbnail) return;
+      requestedThumbnail = true;
       if (!thumbnail || thumbnail === full) {
         unavailable();
         return;
@@ -273,7 +276,7 @@ export const AlbumCover = memo(function AlbumCover({
         unavailable();
       }
     };
-    // Keep the old cover while decoding; use the thumbnail if the full cover takes too long.
+    // Give a cached full cover a head start, then show the thumbnail during the skip.
     const timer = setTimeout(() => {
       if (full && thumbnail && thumbnail !== full) void fallback();
     }, COVER_WAIT_MS);

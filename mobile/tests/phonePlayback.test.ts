@@ -114,3 +114,28 @@ test("a lyric line not laid out yet is glided toward from the spacing of the one
   expect(estimatedCell(measured, 20)).toEqual({ top: 2000, height: 90 });
   expect(estimatedCell(new Map(), 3)).toBeUndefined();
 });
+
+test("rapid lyric taps preview only the latest seek and keep reports on the audio clock", async () => {
+  const created: { source: string; player: PhonePlayer; emit: Listener }[] = [];
+  const playback = new PhonePlayback(host(created, []));
+  await playback.execute("load_native_audio", { source: "/api/a", positionSeconds: 0, autoplay: true });
+  created[0].emit({ isLoaded: true, playing: true, currentTime: 0 });
+  const finish: (() => void)[] = [];
+  const player = created[0].player;
+  player.seekTo = () => new Promise<void>(resolve => finish.push(resolve));
+  const first = playback.local("seek", 81);
+  expect(playback.position()).toBe(81);
+  const second = playback.local("seek", 132);
+  expect(playback.position()).toBe(132);
+  expect(playback.status().currentTime).toBe(0);
+  finish[0]();
+  await first;
+  expect(playback.status().buffering).toBe(true);
+  expect(playback.position()).toBe(132);
+  Object.assign(player, { currentTime: 132.1 });
+  finish[1]();
+  await second;
+  expect(playback.status().buffering).toBe(false);
+  expect(playback.position()).toBe(132.1);
+  playback.release();
+});

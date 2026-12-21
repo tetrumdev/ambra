@@ -4,7 +4,7 @@ import { Artwork } from "./Artwork";
 import type { Track } from "./client";
 import { useDownloadMark } from "./downloads";
 import { Icon } from "./Icons";
-import Animated, { interpolate, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { interpolate, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, type SharedValue } from "react-native-reanimated";
 import { SettleWash } from "./ripple";
 import { SwipeOffset, SwipeRow, type Swipes } from "./shell/SwipeRow";
 import { LiftMark, RowRemoval } from "./shell/ContextMenu";
@@ -38,8 +38,7 @@ export const PressShown = createContext<(() => void) | null>(null);
 
 /**
  * Which binding is stepping back, and how far (0 to 1): while one of its songs is swiped or held,
- * the line leaves every song in it. `owner` is the line driving it. One gesture at a time, app-wide,
- * since a held song's lifted copy is drawn outside its list.
+ * the line leaves every song in it. Only the original row drives the fade.
  */
 const bindFade = makeMutable({ bind: "", level: 0, owner: 0 });
 let lines = 0;
@@ -66,15 +65,12 @@ function NowPlayingShade() {
  * Desktop's binding connector (.trackBinding): a warm line down the bound songs at the row's end,
  * ringed at the first and the last. It steps back with the binding while one of its songs is swiped or held.
  */
-function BoundLine({ bound, bind, lifted }: { bound: Bound; bind: string; lifted: boolean }) {
+function BoundLine({ bound, bind }: { bound: Bound; bind: string }) {
   const [me] = useState(() => ++lines);
   const offset = useContext(SwipeOffset);
-  // A held row's lifted copy loses its line as it rises; the row it lands back as brings it back.
   const settle = useContext(SettleWash);
-  const rise = useSharedValue(1);
-  useEffect(() => { if (lifted) rise.set(withTiming(0, { duration: 150 })); }, [lifted, rise]);
   // This song's own stepping back, which the rest of its binding follows.
-  const own = useDerivedValue(() => (offset ? interpolate(Math.abs(offset.get()), [0, 32], [1, 0], "clamp") : 1) * (settle ? settle.get() : 1) * rise.get());
+  const own = useDerivedValue(() => (offset ? interpolate(Math.abs(offset.get()), [0, 32], [1, 0], "clamp") : 1) * (settle ? settle.get() : 1));
   useAnimatedReaction(() => own.get(), now => {
     if (now < 1) bindFade.set({ bind, level: 1 - now, owner: me });
     else if (bindFade.get().owner === me) bindFade.set({ bind: "", level: 0, owner: 0 });
@@ -106,7 +102,7 @@ function DownloadMark({ id }: { id: string }) {
  * A song in a list. Tap plays it; swipe it aside for quick actions (see `SwipeRow`). Holding
  * it (see `ReorderRow`) lifts it and opens its menu beside it.
  */
-export const TrackRow = memo(function TrackRow({ track, index, active, playing, bound, bind = "", lifted = false, detail, revealed = false, swipes, onPress, onMenu, enter, shade = true }: {
+export const TrackRow = memo(function TrackRow({ track, index, active, playing, bound, bind = "", albumByline, detail, revealed = false, swipes, onPress, onMenu, enter, shade = true }: {
   track: Track;
   index: RowIndex;
   active: boolean;
@@ -115,8 +111,8 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
   bound?: Bound;
   /** Which binding the song is in, so the whole binding steps back together. */
   bind?: string;
-  /** A held row's lifted copy, whose binding line goes as it rises. */
-  lifted?: boolean;
+  /** Album rows omit artwork. A null byline also omits the repeated artist. */
+  albumByline?: string | null;
   /** A small note under the artist, like the song's service in search. */
   detail?: string;
   /** The song a page was opened at (Go to Album): shaded until the list is touched, as desktop's revealed row. */
@@ -176,14 +172,14 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
       >
         {revealed && <View pointerEvents="none" style={styles.revealed} />}
         {active && shade && <NowPlayingShade />}
-        {bound && <BoundLine bound={bound} bind={bind} lifted={lifted} />}
-        <Artwork track={track} />
+        {bound && <BoundLine bound={bound} bind={bind} />}
+        {albumByline === undefined && <Artwork track={track} />}
         <View style={styles.text}>
           <Text numberOfLines={1} style={[styles.name, active && styles.activeName]}>{track.name.replace(/\s+/g, " ")}</Text>
-          <View style={styles.byline}>
-            <DownloadMark id={track.globalId} />
-            <Text numberOfLines={1} style={styles.artist}>{detail ? `${track.artist}  ·  ${detail}` : track.artist}</Text>
-          </View>
+          {albumByline !== null && <View style={styles.byline}>
+            {albumByline === undefined && <DownloadMark id={track.globalId} />}
+            <Text numberOfLines={1} style={styles.artist}>{albumByline ?? (detail ? `${track.artist}  ·  ${detail}` : track.artist)}</Text>
+          </View>}
         </View>
         <Text style={styles.duration}>{clock(track.durationSeconds)}</Text>
       </Touchable>

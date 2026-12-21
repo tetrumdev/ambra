@@ -953,9 +953,14 @@ impl Core {
                     upcoming_unshift: Vec::new(),
                 }
             };
-            Ok((true, Some(patch)))
+            let duration = track_of(queue, &queue["current"]).and_then(|track| track["durationSeconds"].as_f64()).unwrap_or(0.0);
+            Ok((true, Some((patch, duration))))
         }).await?;
-        let patch = patch.map(Arc::new);
+        // Publish the new song's length with the queue, even before the output loads it.
+        let patch = patch.map(|(patch, duration)| {
+            self.transport().duration = duration;
+            Arc::new(patch)
+        });
         if let (Some(patch), Ok(mut latest)) = (&patch, self.queue_patch.lock()) {
             *latest = Some(patch.clone());
         }
@@ -2115,6 +2120,9 @@ async fn step(core: &Core) -> Result<(), String> {
             transport.set_audio_quality(upcoming, output_audio_quality(core, upcoming, false, status["audioQuality"].clone()));
         }
         transport.queued_next = None;
+        if let Some(duration) = status["duration"].as_f64().filter(|duration| *duration > 0.0) {
+            transport.duration = duration;
+        }
         transport.set_position(status["currentTime"].as_f64().unwrap_or(0.0));
         let count = transport.playing && is_audible_report(&status);
         if count { transport.counted = Some((playing_source.unwrap_or_default(), transport.generation)); }
@@ -3673,9 +3681,11 @@ mod driver_tests {
         eventually!("the play to count", h.history().await.is_some_and(|history| history.contains("\"a\"")));
 
         // The output moves to the queued song without a gap; the queue follows.
-        h.report(json!({ "currentSource": source("b"), "currentTime": 0.5, "duration": 200.0, "isPlaying": true, "buffering": false, "ended": false })).await;
+        h.report(json!({ "currentSource": source("b"), "currentTime": 0.5, "duration": 178.0, "isPlaying": true, "buffering": false, "ended": false })).await;
         eventually!("the queue to advance", h.queue().await["current"]["globalTrackId"] == "b");
         assert_eq!(h.queue().await["history"][0]["globalTrackId"], "a");
+
+        eventually!("the new output duration to follow the queue", h.core.transport().duration == 178.0);
 
         // Pausing reaches the output, and every app sees it.
         let paused = h.post("/api/session/command", json!({ "action": "pause" })).await;

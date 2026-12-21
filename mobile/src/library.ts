@@ -413,9 +413,21 @@ export async function albumTracks(album: CatalogAlbum, signal?: AbortSignal): Pr
 }
 
 export type ArtistProfile = { artist: CatalogArtist; biography: string | null; biographySource: string | null; popularTracks: Track[]; popularTracksError: string | null };
+const artistPath = (artist: CatalogArtist) => `/api/providers/${artist.provider}/artists/${entityId(artist.id, artist.provider)}`;
+// Keep the resolved profile only as long as its catalog request is cached.
+const profiles = new WeakMap<Promise<unknown>, ArtistProfile>();
+export function cachedArtistProfile(artist: CatalogArtist) {
+  const page = catalogPages.get(artistPath(artist));
+  return page && profiles.get(page);
+}
 export async function artistProfile(artist: CatalogArtist, signal?: AbortSignal): Promise<ArtistProfile> {
-  const profile = await catalogPage<Omit<ArtistProfile, "popularTracks"> & { popularTracks: RemoteTrack[] }>(`/api/providers/${artist.provider}/artists/${entityId(artist.id, artist.provider)}`, 30_000, signal);
-  return { ...profile, popularTracks: profile.popularTracks.map(playableTrack) };
+  const path = artistPath(artist);
+  const request = catalogPage<Omit<ArtistProfile, "popularTracks"> & { popularTracks: RemoteTrack[] }>(path, 30_000, signal);
+  const page = catalogPages.get(path)!;
+  const profile = await request;
+  const result = profiles.get(page) ?? { ...profile, popularTracks: profile.popularTracks.map(playableTrack) };
+  profiles.set(page, result);
+  return result;
 }
 
 export async function artistAlbums(artist: CatalogArtist, offset = 0, signal?: AbortSignal) {
@@ -426,8 +438,9 @@ export async function artistAlbums(artist: CatalogArtist, offset = 0, signal?: A
 export function prefetchPages(album: CatalogAlbum | null, artist: CatalogArtist | null) {
   if (album) void albumTracks(album).catch(() => {});
   if (artist) {
-    void artistProfile(artist).catch(() => {});
+    const profile = artistProfile(artist);
     void artistAlbums(artist).catch(() => {});
+    return profile;
   }
 }
 

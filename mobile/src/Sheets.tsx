@@ -223,7 +223,7 @@ export function CreditsSheet({ request, onClose }: { request: CreditsRequest; on
     return () => abort.abort();
   }, [request]);
   return (
-    <Sheet label="Credits" onClose={onClose} grip={<View style={styles.heading}>
+    <Sheet label="Credits" recede={false} onClose={onClose} grip={<View style={styles.heading}>
       <Text style={styles.title} numberOfLines={2}>{request.title}</Text>
       <Text style={styles.detail} numberOfLines={1}>{request.detail}</Text>
     </View>}>
