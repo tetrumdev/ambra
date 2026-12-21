@@ -7,7 +7,7 @@ if [[ "$mode" != "working-tree" && "$mode" != "--staged" && "$mode" != "--histor
   exit 2
 fi
 
-history_baseline="5b939b6f852d3396d469d38716e71e14c71bd5b1"
+history_baseline="3b77a3609ede2517b7ea949a94a988fd8b80bb0a"
 blocked_path='(^|/)(\.env(\.[^/]*)?|[^/]*(credential|session|secret)s?\.(json|ya?ml|toml)|[^/]*metadata-cache[^/]*\.json|\.?streaming-library\.json|\.?library-track-ids\.json|desktop-state\.json|server-link\.json|server-endpoints\.json|user-state\.v[^/]*\.json|spotify/(oauth|connect-web)\.json)$|(^|/)(\.?spotify-cache|server-endpoints)/|^docs/(networking|p2p)/results/|\.(har|pcap|pcapng|key|pem|p8|pk8|p12|pfx|jks|keystore|mobileprovision)$'
 secret_content='-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}|sk-(proj-)?[A-Za-z0-9_-]{20,}'
 assigned_secret="(\"?(access_token|refresh_token|user_auth_token|client_secret|password|auth_data)\"?[[:space:]]*[:=][[:space:]]*(\"[A-Za-z0-9_+/.=-]{16,}\"|'[A-Za-z0-9_+/.=-]{16,}'|[A-Za-z0-9_+/.=-]{16,}[[:space:]]*$))"

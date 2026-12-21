@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { memo, useEffect, useInsertionEffect, useRef, useState, type RefObject } from "react";
 import { useLyricsAvailability } from "../hooks/useLyricsAvailability";
 import { useLyricsRest } from "../hooks/useLyricsRest";
 import type { Track } from "../types/music";
@@ -101,8 +101,9 @@ export const PlayerStage = memo(function PlayerStage({
   // Idle timers read the latest duration without restarting on track changes.
   const playerDurationRef = useRef(duration);
   playerDurationRef.current = duration;
-  // Before paint, so a player opened from the keyboard is never seen with its controls showing.
-  useLayoutEffect(() => {
+  // Before paint, so a player opened from the keyboard is never seen with its controls showing, and before
+  // any layout effect measures: these root attributes restyle the whole page, which would then happen twice.
+  useInsertionEffect(() => {
     const root = document.documentElement;
     if (!isPlayerView) {
       root.removeAttribute("data-bigscreen-idle");

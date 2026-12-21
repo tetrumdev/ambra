@@ -17,10 +17,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    env:
-      AMBRA_CONFIG_DIR: ${{ runner.temp }}/ambra-server-tests/config
-      AMBRA_DATA_DIR: ${{ runner.temp }}/ambra-server-tests/data
-      AMBRA_CACHE_DIR: ${{ runner.temp }}/ambra-server-tests/cache
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -32,6 +28,10 @@ jobs:
         with:
           workspaces: server
       - name: Test normal release server
+        env:
+          AMBRA_CONFIG_DIR: ${{ runner.temp }}/ambra-server-tests/config
+          AMBRA_DATA_DIR: ${{ runner.temp }}/ambra-server-tests/data
+          AMBRA_CACHE_DIR: ${{ runner.temp }}/ambra-server-tests/cache
         run: cargo test --manifest-path server/Cargo.toml --locked --release
       - name: Validate optional driver installer script
         if: runner.os == 'Windows'

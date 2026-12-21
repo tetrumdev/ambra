@@ -1,4 +1,4 @@
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { ListeningEntry } from "../hooks/useListeningHistory";
 import { useRangeSelection } from "../hooks/useRangeSelection";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
@@ -74,7 +74,11 @@ export function PlaybackSidebar({
 }: PlaybackSidebarProps) {
   const tabs = useLens<HTMLDivElement>('[aria-selected="true"]');
   const aside = useRef<HTMLElement>(null);
-  // Tells the track list's container query the sidebar is open (LibraryView.css), in the same commit.
+  // Tells the track list's container query the sidebar is open (LibraryView.css), in the same commit;
+  // first before the list measures itself, as SidebarResize does with the width.
+  useInsertionEffect(() => {
+    document.querySelector(".appViewport")?.toggleAttribute("data-playback-sidebar", true);
+  }, []);
   useLayoutEffect(() => {
     const viewport = aside.current?.parentElement;
     if (!viewport?.matches(".appViewport")) return;

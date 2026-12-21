@@ -8,7 +8,7 @@ import type { SettingsTab } from "../components/SettingsSidebar";
 import { entityKey, type BrowseEntity } from "../utils/browse";
 import { isTypingTarget, wasKeyHandled } from "../utils/keyboard";
 import { isPlayerScreen, type AppPreferences, type AppScreen, type PlayerView, type ServerTab } from "../utils/preferences";
-import { announceShortcut, matchesShortcut, matchingShortcut } from "../utils/shortcuts";
+import { announceShortcut, isMac, matchesShortcut, matchingShortcut } from "../utils/shortcuts";
 import { usePageNavigation, type AppPage } from "./usePageNavigation";
 import { useStableCallback } from "./useStableCallback";
 
@@ -349,7 +349,8 @@ export function useAppNavigation({
 
       if (event.repeat) return;
 
-      if (!isTauri()) {
+      // Only macOS sends Fn+F (its fullscreen key) as F; asking there costs a native round trip.
+      if (!isTauri() || !isMac) {
         event.preventDefault();
         event.stopPropagation();
         toggleBigscreen();

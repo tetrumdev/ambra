@@ -448,7 +448,8 @@ function SyncedLyrics({
     wake.current();
   }, [playing, frozen]);
 
-  useEffect(() => {
+  // Before paint, so the lyrics are never seen unscrolled before they jump to the current line.
+  useLayoutEffect(() => {
     const container = viewport.current;
     if (!container) return;
     const linesElement = container.querySelector<HTMLElement>(".lyricsLines")!;
@@ -953,7 +954,7 @@ function SyncedLyrics({
     container.addEventListener("keydown", onKey);
     container.addEventListener("focusin", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
-    schedule();
+    paint(performance.now());
     return () => {
       unsubscribe();
       frames.cancel();

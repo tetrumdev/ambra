@@ -36,6 +36,7 @@ const dom = new Window({ url: "http://localhost/" });
 const frames = new Map<number, FrameRequestCallback>();
 let frameId = 0;
 let now = 0;
+const realNow = performance.now;
 let wordSplits = 0;
 let segmenters = 0;
 const Segmenter = Intl.Segmenter;
@@ -63,8 +64,11 @@ beforeAll(() => {
     },
   });
   Object.defineProperty(dom.document, "hidden", { value: false });
+  // Lyrics draw once as they mount, on the same clock as the frames after it.
+  performance.now = () => now;
 });
 afterAll(() => {
+  performance.now = realNow;
   Object.defineProperty(Intl, "Segmenter", { configurable: true, value: Segmenter });
   dom.happyDOM.abort();
 });
@@ -114,6 +118,20 @@ test("only singing and settling rows animate, including after seeking backward",
     await paint(clock, 0.516);
     expect(new Set(animatedRows)).toEqual(new Set(["0"]));
     expect(container.querySelector('[data-row="0"]')?.getAttribute("aria-current")).toBe("true");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test("lyrics open on the current line without waiting for a frame", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    frames.clear();
+    await act(async () => root.render(<LyricsView track={track} clock={clockAt(200.5)} playing autoSync={false} />));
+    expect(container.querySelector('[data-row="50"]')?.getAttribute("aria-current")).toBe("true");
   } finally {
     await act(async () => root.unmount());
     container.remove();
@@ -184,6 +202,8 @@ test("frozen lyrics stay idle on clock updates and catch up when shown", async (
     await act(async () => root.render(<LyricsView track={track} clock={clock} playing shown={false} autoSync={false} />));
     await paint(clock, 0.5);
     expect(container.querySelector('[data-row="0"]')?.getAttribute("aria-current")).toBe("true");
+    // The held letters finish easing first.
+    for (let frame = 0; frames.size && frame < 200; frame++) await paint(clock, 0.5);
     await act(async () => clock.set(200.5));
     expect(frames.size).toBe(0);
     await act(async () => root.render(<LyricsView track={track} clock={clock} playing autoSync={false} />));

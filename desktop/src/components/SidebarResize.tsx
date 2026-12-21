@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useInsertionEffect, useLayoutEffect, useRef, useState } from "react";
 import "./SidebarResize.css";
 
 const MIN_PAGE_WIDTH = 500;
@@ -35,6 +35,11 @@ export function SidebarResize({ edge, property, label, controls, min: minWidth, 
     window.addEventListener("resize", syncWindowWidth);
     return () => window.removeEventListener("resize", syncWindowWidth);
   }, []);
+  // A sidebar opening beside a page already there sets its width before the page's lists measure themselves,
+  // which would otherwise lay the page out at its old width first. The app's own first render has no viewport yet.
+  useInsertionEffect(() => {
+    document.querySelector<HTMLElement>(".appViewport")?.style.setProperty(property, `${width}px`);
+  }, [property, width]);
   useLayoutEffect(() => {
     const viewport = handle.current?.closest<HTMLElement>(".appViewport");
     viewport?.style.setProperty(property, `${width}px`);
