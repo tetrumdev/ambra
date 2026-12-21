@@ -18,6 +18,7 @@ USAGE:
     ambra stop                                    Stop the local background server
     ambra serve [--bind <address>]                Run in this terminal (Ctrl+C to stop)
     ambra status                                  Is it running, and where
+    ambra update                                  Install the latest release and restart the server
     ambra config show                             Current settings
     ambra set bind <address>                      Listen on lan, local, an IP, or IP:port
     ambra set name <name>                         The name clients see
@@ -92,6 +93,7 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
     match words.as_slice() {
         ["help" | "--help" | "-h"] => Ok(HELP.into()),
         ["status"] => status().await,
+        ["update"] => crate::update::run().await,
         ["desktop-config"] => crate::network::offline_config(None),
         ["desktop-config", "save"] => {
             use std::io::Read;
@@ -443,7 +445,7 @@ fn local_url(path: &str) -> String {
 const SOLOIST_SETUP_PATH: &str = "/api/local/spotify/playback?waitForInstall=true";
 
 /// A local-only API call; `Err` says whether the server is running at all.
-async fn local(method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+pub(crate) async fn local(method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -483,7 +485,7 @@ async fn local(method: &str, path: &str, body: Option<Value>) -> Result<Value, S
     }
 }
 
-const NOT_RUNNING: &str =
+pub(crate) const NOT_RUNNING: &str =
     "The Ambra server isn't running on this machine. Start it with `ambra start`.";
 async fn status() -> Result<String, String> {
     match local("GET", "/api/local/config", None).await {
