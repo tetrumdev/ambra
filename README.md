@@ -1,7 +1,5 @@
 # AMBRA
 
-A Much Better Roon Alternative
-
 > [!IMPORTANT]
 > We are targeting a **Christmas full release on December 25th, 2026**. All builds and releases are not v1 and are missing features. Feel free to contribute or build from source to see what we have cooking up so far.
 
@@ -43,8 +41,8 @@ See them in full size later in the MD [here](#screenshots)
 - [ ] Mobile Apps
 - [ ] Server UI
 - [x] Home Page
-- [ ] Recommendations from services
-  - [ ] Be able to select recommendation engine
+- [x] Recommendations from services
+  - [x] Be able to select recommendation engine
 
 <b>Future Features</b>
 
@@ -69,6 +67,20 @@ See them in full size later in the MD [here](#screenshots)
   - [ ] Deezer
   - [ ] Pandora
   - [ ] Youtube Music
+
+## Screenshots
+
+### Lyrics
+
+<img width="2560" height="1440" alt="7b883d18-1e17-4ee0-aa21-23a53b205f09" src="https://github.com/user-attachments/assets/0c5ae64e-53ad-4c66-8c70-744ae68852d7" />
+
+### Playlist
+
+<img width="2559" height="1439" alt="image" src="https://github.com/user-attachments/assets/f59cd9d6-74f3-4979-8ab9-db97ae304472" />
+
+### Search
+
+<img width="2328" height="1174" alt="image" src="https://github.com/user-attachments/assets/48165221-9540-4336-8088-06cc7d02fdcd" />
 
 ## Tech Stack
 
@@ -95,17 +107,3 @@ This is under the GPL-3.0 license because we believe in the continuation of OSS.
 https://github.com/tetrumdev/ambra/issues
 <br>
 Email: <a href="mailto:contact@tetrum.dev">contact@tetrum.dev</a>
-
-## Screenshots
-
-### Lyrics
-
-<img width="2560" height="1440" alt="7b883d18-1e17-4ee0-aa21-23a53b205f09" src="https://github.com/user-attachments/assets/0c5ae64e-53ad-4c66-8c70-744ae68852d7" />
-
-### Playlist
-
-<img width="2559" height="1439" alt="image" src="https://github.com/user-attachments/assets/f59cd9d6-74f3-4979-8ab9-db97ae304472" />
-
-### Search
-
-<img width="2328" height="1174" alt="image" src="https://github.com/user-attachments/assets/48165221-9540-4336-8088-06cc7d02fdcd" />
