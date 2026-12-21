@@ -112,8 +112,12 @@ export function useMenuHighlight(openId: string | null | undefined) {
   }, [openId]);
   useLayoutEffect(() => {
     if (!held) return;
-    const release = () => setHeld(null);
-    document.addEventListener("pointermove", release, { once: true });
+    // Release only once the pointer leaves the held row: WebKit restores :hover a few frames late.
+    const release = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-menu-open]")) return;
+      setHeld(null);
+    };
+    document.addEventListener("pointermove", release);
     return () => document.removeEventListener("pointermove", release);
   }, [held]);
   return openId ?? held;

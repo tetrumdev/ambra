@@ -199,9 +199,9 @@
     }
 }
 
-.homeCardButton:hover .homeCardTitle,
+.homeCardButton:hover ~ .homeCardTitle,
 .homeCard[data-menu-open] .homeCardTitle,
-.homeCardButton:focus-visible .homeCardTitle {
+.homeCardButton:focus-visible ~ .homeCardTitle {
     text-decoration: underline;
     text-underline-offset: 3px;
 }

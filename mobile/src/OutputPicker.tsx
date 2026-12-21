@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import {
   GENERAL_STAGE, MAIN_SESSION, command, createSession, endpointRequest, currentSession, endpoints, offlineActive, playingOutputs, removeSession, renameSession, sessions, setSession, setStages,
@@ -15,7 +15,7 @@ import { RoutePicker, hideSystemVolumeOverlay, setSystemVolume } from "../module
 import { Sheet, SheetScrollView } from "./Sheet";
 import { VolumeSlider } from "./shell/Slider";
 import { outputKey as key, useOutputVolumes } from "./useOutputVolumes";
-import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
+import { colors, fonts, haptic, radius, space, springs, textSize } from "./theme";
 import { Touchable } from "./Touchable";
 import { Button, Field } from "./DesignControls";
 
@@ -159,20 +159,14 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
       <Text style={styles.subtitle} numberOfLines={1}>{playing.length > 1 ? `Playing on ${playing.length} outputs in step` : playing[0] ? `Playing on ${playing[0].deviceName}` : "Choose where to play"}</Text>
     </View>}>
       {() => <SheetScrollView scrollsToTop={false} style={styles.list} contentContainerStyle={styles.listContent}>
-        {list.length > 0 && !offlineActive() && <>
-          <SectionBar title="Session" onNew={() => setNaming({ kind: "session", id: null, name: "" })}
-            onEdit={current ? () => setNaming({ kind: "session", id: session, name: current.name }) : undefined} />
-          {list.length > 1 && <Chips items={list.map(item => ({ id: item.id, label: item.name, detail: item.playing ? "Playing" : undefined }))} selected={session} onSelect={id => { haptic.tick(); setSession(id); }} />}
-          {naming?.kind === "session" && <NameEditor naming={naming} onChange={setNaming} onSave={saveNaming} onRemove={naming.id && naming.id !== MAIN_SESSION ? removeNamed : undefined} />}
-        </>}
         {stages && <>
-          <SectionBar title="Stage" onNew={playing.length ? () => setNaming({ kind: "stage", id: null, name: "" }) : undefined}
-            onEdit={activeStage !== GENERAL_STAGE ? () => setNaming({ kind: "stage", id: activeStage, name: stages.find(stage => stage.id === activeStage)?.name ?? "" }) : undefined} />
-          {stages.length > 1 && <Chips items={stages.map(stage => ({ id: stage.id, label: stage.name }))} selected={activeStage} busy={pending} onSelect={id => { const stage = stages.find(item => item.id === id); if (stage) void playStage(stage); }} />}
+          <Chips items={stages.map(stage => ({ id: stage.id, label: stage.name }))} selected={activeStage} busy={pending} what="stage" style={styles.stages}
+            onSelect={id => { const stage = stages.find(item => item.id === id); if (stage) void playStage(stage); }}
+            onHold={id => { if (id !== GENERAL_STAGE) setNaming({ kind: "stage", id, name: stages.find(stage => stage.id === id)?.name ?? "" }); }}
+            onNew={playing.length ? () => setNaming({ kind: "stage", id: null, name: "" }) : undefined} />
           {naming?.kind === "stage" && <NameEditor naming={naming} onChange={setNaming} onSave={saveNaming} onRemove={naming.id ? removeNamed : undefined} />}
         </>}
         {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-        <Text style={styles.section}>Outputs</Text>
         {rows.map(row => {
           const on = playing.some(same(row.output));
           const waiting = pending?.split("|").includes(key(row.output)) ?? false;
@@ -208,6 +202,14 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
         })}
         {loading && !rows.length && <ActivityIndicator color={colors.muted} style={styles.loading} />}
         {!loading && !rows.length && <Text style={styles.empty}>No outputs are online. Open Ambra on a computer to play there.</Text>}
+        {list.length > 0 && !offlineActive() && <>
+          <Text style={styles.section}>Session</Text>
+          <Chips items={list.map(item => ({ id: item.id, label: item.name, detail: item.playing ? "Playing" : undefined }))} selected={session} what="session"
+            onSelect={id => setSession(id)}
+            onHold={id => setNaming({ kind: "session", id, name: list.find(item => item.id === id)?.name ?? "" })}
+            onNew={() => setNaming({ kind: "session", id: null, name: "" })} />
+          {naming?.kind === "session" && <NameEditor naming={naming} onChange={setNaming} onSave={saveNaming} onRemove={naming.id && naming.id !== MAIN_SESSION ? removeNamed : undefined} />}
+        </>}
       </SheetScrollView>}
     </Sheet>
   );
@@ -255,15 +257,6 @@ function OutputDelay({ output }: { output: Output }) {
   }} />;
 }
 
-/** A section's title, with New and Edit for the one selected. */
-function SectionBar({ title, onNew, onEdit }: { title: string; onNew?: () => void; onEdit?: () => void }) {
-  return <View style={styles.sectionBar}>
-    <Text style={[styles.section, styles.sectionTitle]}>{title}</Text>
-    {onEdit && <Touchable accessibilityRole="button" accessibilityLabel={`Edit ${title.toLowerCase()}`} haptic="tick" onPress={onEdit} style={styles.sectionAction}><Text style={styles.sectionActionText}>Edit</Text></Touchable>}
-    {onNew && <Touchable accessibilityRole="button" accessibilityLabel={`New ${title.toLowerCase()}`} haptic="tick" onPress={onNew} style={styles.sectionAction}><Text style={styles.sectionActionText}>New</Text></Touchable>}
-  </View>;
-}
-
 function NameEditor({ naming, onChange, onSave, onRemove }: { naming: Naming; onChange(next: Naming | null): void; onSave(): void; onRemove?: () => void }) {
   const what = naming.kind === "session" ? "Session" : "Stage";
   return <View style={styles.editor}>
@@ -279,16 +272,23 @@ function NameEditor({ naming, onChange, onSave, onRemove }: { naming: Naming; on
   </View>;
 }
 
-/** A row of choices with a pill that springs from one to the next. */
-function Chips({ items, selected, busy, onSelect }: { items: { id: string; label: string; detail?: string }[]; selected: string; busy?: string | null; onSelect(id: string): void }) {
-  return <ScrollView horizontal scrollsToTop={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+/** A row of choices; hold one to rename it, and + makes a new one. */
+function Chips({ items, selected, busy, what, style, onSelect, onHold, onNew }: {
+  items: { id: string; label: string; detail?: string }[]; selected: string; busy?: string | null; what: string; style?: StyleProp<ViewStyle>;
+  onSelect(id: string): void; onHold(id: string): void; onNew?: () => void;
+}) {
+  return <ScrollView horizontal scrollsToTop={false} showsHorizontalScrollIndicator={false} style={style} contentContainerStyle={styles.chips}>
     {items.map(item => {
       const on = item.id === selected;
-      return <Touchable key={item.id} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={item.label} haptic="tick" scale={0.92} onPress={() => onSelect(item.id)} style={[styles.chip, on && styles.chipOn]}>
+      return <Touchable key={item.id} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={item.label} accessibilityHint={`Hold to rename this ${what}`}
+        haptic="tick" scale={0.92} onPress={() => { if (!on) onSelect(item.id); }} onLongPress={() => onHold(item.id)} style={[styles.chip, on && styles.chipOn]}>
         <Text numberOfLines={1} style={[styles.chipText, on && styles.chipTextOn]}>{item.label}</Text>
         {busy === item.id ? <ActivityIndicator size="small" color={on ? colors.base : colors.text} /> : item.detail && <View style={[styles.dot, on && styles.dotOn]} />}
       </Touchable>;
     })}
+    {onNew && <Touchable accessibilityRole="button" accessibilityLabel={`New ${what}`} haptic="tick" scale={0.9} onPress={onNew} style={[styles.chip, styles.chipNew]}>
+      <Icon name="add" size={16} color={colors.secondary} />
+    </Touchable>}
   </ScrollView>;
 }
 
@@ -311,22 +311,20 @@ const styles = StyleSheet.create({
   list: { flex: 1 },
   listContent: { paddingBottom: 24, gap: space.sm },
   section: { fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600", letterSpacing: 0.7, textTransform: "uppercase", color: colors.secondary, paddingHorizontal: 8, paddingTop: 14 },
-  sectionBar: { flexDirection: "row", alignItems: "flex-end", gap: space.sm },
-  sectionTitle: { flex: 1 },
-  sectionAction: { minHeight: 32, justifyContent: "flex-end", paddingHorizontal: 8 },
-  sectionActionText: { fontFamily: fonts.sans, color: colors.accent, fontSize: textSize.detail, fontWeight: "600" },
-  editor: { gap: space.sm, paddingHorizontal: 4, paddingTop: 4 },
+  editor: { gap: space.sm, paddingHorizontal: 4, paddingTop: 4, paddingBottom: space.md },
   editorButtons: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  stages: { flexGrow: 0, marginBottom: space.md },
   chips: { gap: space.sm, paddingHorizontal: 4, paddingVertical: 4 },
   chip: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 38, paddingHorizontal: 16, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, backgroundColor: colors.raised },
+  chipNew: { width: 38, paddingHorizontal: 0, justifyContent: "center", backgroundColor: "transparent" },
   chipOn: { backgroundColor: colors.text, borderColor: colors.text },
   chipText: { fontFamily: fonts.sans, color: colors.secondary, fontSize: textSize.detail, fontWeight: "600", maxWidth: 160 },
   chipTextOn: { color: colors.base },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent },
   dotOn: { backgroundColor: colors.base },
-  card: { borderRadius: radius.lg, borderCurve: "continuous", paddingHorizontal: 6, paddingBottom: 2, borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
+  card: { borderRadius: radius.lg, borderCurve: "continuous", paddingHorizontal: 6, paddingBottom: 2 },
   // Same inset as the plain rows, so selecting an output does not shift its icon and name.
-  cardOn: { backgroundColor: colors.raised, borderColor: glass.border, paddingBottom: 6 },
+  cardOn: { backgroundColor: colors.raised, paddingBottom: 6 },
   rowLine: { flexDirection: "row", alignItems: "center" },
   row: { flex: 1, minHeight: 60, flexDirection: "row", alignItems: "center", gap: space.md, borderRadius: radius.md },
   deviceIcon: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: "#151515" },
