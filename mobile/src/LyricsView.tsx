@@ -311,7 +311,7 @@ function useRippleStyle(index: number, motion: SharedValue<LyricScrollMotion>, f
     const state = motion.get();
     const ripple = state.ripples[index];
     if (!ripple) return { transform: [{ translateY: 0 }] };
-    return { transform: [{ translateY: (!followingUI.get() || reduced || ripple.epoch < 0 ? 0 : state.offset - ripple.value) + ripple.gap }] };
+    return { transform: [{ translateY: !followingUI.get() || reduced || ripple.epoch < 0 ? ripple.slot.value : state.offset - ripple.value + ripple.gap }] };
   });
 }
 

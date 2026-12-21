@@ -1,5 +1,5 @@
 import { requireNativeViewManager, requireOptionalNativeModule } from "expo-modules-core";
-import { Platform, type ViewProps } from "react-native";
+import { AppState, Platform, type ViewProps } from "react-native";
 
 /** The downloads Live Activity (Dynamic Island, Lock Screen); absent in Expo Go and on Android. */
 const native = requireOptionalNativeModule<{
@@ -56,6 +56,18 @@ export const BlurView = Platform.OS === "ios" && requireOptionalNativeModule("Am
  * iOS's AirPlay and Bluetooth output picker as a button; null in Expo Go, on Android, and in
  * builds made before this view existed.
  */
-export const RoutePicker = Platform.OS === "ios" && requireOptionalNativeModule("AmbraRoutePicker")
+const routePicker = Platform.OS === "ios" ? requireOptionalNativeModule<{
+  outputName?(): string | null;
+  addListener(event: "onRouteChange", listener: () => void): { remove(): void };
+}>("AmbraRoutePicker") : null;
+export const RoutePicker = routePicker
   ? requireNativeViewManager<ViewProps & { tint?: string; activeTint?: string }>("AmbraRoutePicker")
   : null;
+
+export const systemOutputName = () => routePicker?.outputName?.()?.trim() || null;
+export function subscribeSystemOutput(listener: () => void) {
+  if (!routePicker?.outputName) return () => {};
+  const route = routePicker.addListener("onRouteChange", listener);
+  const app = AppState.addEventListener("change", state => { if (state === "active") listener(); });
+  return () => { route.remove(); app.remove(); };
+}

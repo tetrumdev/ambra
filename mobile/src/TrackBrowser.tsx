@@ -46,7 +46,6 @@ export function boundRows(contents: Pick<PlaylistContents, "playlist" | "tracks"
  * The shared queue, laid out like desktop's: what's playing, then what's next. Swipe a song
  * right to play it next, left to remove it; hold and drag to move it.
  */
-const EMPTY: never[] = [];
 type PlayedEntry = { key: string; track: Track; historyId?: string };
 
 export function QueueSheet({ view, onClose, push, origin }: { view: SessionView | null; onClose: () => void; /** Opens a page from a song's menu (Go to Album…). */ push: (route: Route) => void; /** Where it ripples out from (see Sheet). */ origin?: { x: number; y: number } }) {
@@ -89,12 +88,6 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
     const steps = playingNow.id !== nowId ? playingNow.upcoming.findIndex(entry => entry.globalTrackId === nowId) + 1 : playingNow.steps;
     setPlayingNow({ id: nowId, upcoming, steps });
   }
-  // The rows come a frame after the sheet: built with it, they held its rise up until they were built.
-  const [rowsIn, setRowsIn] = useState(false);
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => setRowsIn(true));
-    return () => cancelAnimationFrame(frame);
-  }, []);
   const settle = useSharedValue(0);
   const moving = useRef<{ key: string; from: number } | null>(null);
   const movedRow = useSharedValue({ from: -1, to: -1 });
@@ -227,17 +220,18 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
    * then the queue is cleared. If that fails, they come back.
    */
   const clear = () => {
-    const first = Math.floor((offset.current - header) / ROW_HEIGHT);
+    const first = Math.max(0, Math.floor((offset.current - header) / ROW_HEIGHT));
     const last = Math.ceil((offset.current + viewport - header) / ROW_HEIGHT);
     let done = (_ok: boolean) => {};
     const outcome = new Promise<boolean>(resolve => { done = resolve; });
     let longest = 0;
     for (const [at, leave] of rows) {
       const index = rowAt(at);
-      const step = index - Math.max(0, first);
-      const delay = index > last || step < 0 ? 0 : step * 45;
+      // The last index is exclusive. Only visible rows need a flight or a haptic.
+      if (index < first || index >= last) continue;
+      const delay = (index - first) * 45;
       longest = Math.max(longest, delay);
-      if (delay || step === 0) setTimeout(() => haptic.tick(), delay);
+      setTimeout(() => haptic.tick(), delay);
       leave(() => outcome, { fold: false, delay });
     }
     setClearing(true);
@@ -339,9 +333,10 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
           // Runs on under the home indicator, so the last song can scroll clear of the fade.
           contentContainerStyle={{ paddingBottom: foot, paddingHorizontal: space.lg }}
           style={styles.list}
-          data={rowsIn ? upcoming : EMPTY}
-          initialNumToRender={10}
-          maxToRenderPerBatch={8}
+          data={upcoming}
+          initialNumToRender={3}
+          maxToRenderPerBatch={settled ? 6 : 2}
+          updateCellsBatchingPeriod={settled ? 50 : 24}
           // A screenful while the sheet rises, then a few ahead: building many rows at once stalls touches.
           windowSize={settled ? 9 : 1}
           // Every row is the same height, so the list knows its whole length before drawing it.
@@ -377,7 +372,7 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
             </View>
             <Text onLayout={event => { riseFrom.current = event.nativeEvent.layout.height; }} style={styles.section}>Up Next{upcoming.length ? `  ·  ${upcoming.length}` : ""}</Text>
           </View>}
-          ListEmptyComponent={rowsIn ? <Text style={styles.empty}>Nothing up next</Text> : undefined}
+          ListEmptyComponent={<Text style={styles.empty}>Nothing up next</Text>}
           renderItem={renderItem}
         />
         {ghosts.map(ghost => <GhostRow key={ghost.key} track={ghost.track} top={ghost.top} />)}

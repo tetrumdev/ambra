@@ -129,7 +129,7 @@ export function SheetFlatList<T>(props: ComponentProps<typeof FlatList<T>>) {
  * it can scroll back up (see useSheetScroll). Children get `close` so a choice can dismiss it in the
  * same motion.
  */
-export function Sheet({ label, onClose, grip, children, tall = false, behind, dock, reserve = 0, recede = true, origin: from }: {
+export function Sheet({ label, onClose, grip, children, tall = false, behind, dock, reserve = 0, recede = true, returningCard = false, origin: from }: {
   label: string;
   onClose: () => void;
   /** Header content beside the handle, also a place to drag the sheet from. */
@@ -145,6 +145,8 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, do
   reserve?: number;
   /** Push the app back a step while open. Off where something floats in place over the app. */
   recede?: boolean;
+  /** A menu choice returns a thumbnail to its card before the sheet unmounts. */
+  returningCard?: boolean;
   /** Where on screen the sheet ripples out from as it opens, instead of rising from the bottom. */
   origin?: { x: number; y: number };
   /** Accepted for older callers; every sheet now looks the same. */
@@ -207,10 +209,16 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, do
     closing.set(true);
     catchable.set(!chosen);
     scheduleOnRN(release);
-    // The sheet sits at travel·(1 − shown) + drag·shown, so the finger's speed in points becomes speed in `shown`.
+    if (chosen && returningCard) {
+      // The card uses the first 70% of this travel, then hands back to its source.
+      // A fast exit spring used up that whole stretch in about a tenth of a second.
+      shown.set(withTiming(0, { duration: 360, easing: Easing.linear }, done => { if (done) scheduleOnRN(finish); }));
+      return;
+    }
+    // Convert finger velocity to the fraction of the remaining travel per second.
     const span = Math.max(1, height.get() + OVERDRAW - drag.get());
     shown.set(withSpring(0, { ...(gentle ? motion.sheetAway : motion.sheetOut), velocity: -Math.max(0, velocity) / span }, done => { if (done) scheduleOnRN(finish); }));
-  }, [closing, catchable, release, height, drag, shown, finish]);
+  }, [closing, catchable, release, height, drag, shown, finish, returningCard]);
   const close = useCallback(() => fallAway(0, true), [fallAway]);
   const dismiss = useCallback(() => fallAway(0, false, true), [fallAway]);
   useEffect(() => {
@@ -298,8 +306,9 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, do
     const pull = drag.get();
     const { corner, scaleX } = morphSheet(speed.get(), radius.sheet);
     return {
-      borderTopLeftRadius: corner,
-      borderTopRightRadius: corner,
+      // The bottom corners stay below the viewport in the overdraw. Uniform radii let iOS
+      // clip the blur and content together without rebuilding two masks on every frame.
+      borderRadius: corner,
       transform: [
         { translateY: top.get() },
         // Pulled up past its height, it swells a touch, as if stretched.
@@ -310,10 +319,6 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, do
   const dockStyle = useAnimatedStyle(() => ({ opacity: keyboard.height.get() > 0 ? 1 : 0, transform: [{ translateY: -keyboard.height.get() }] }));
   const lag = useLag(top);
   const bodyStyle = useAnimatedStyle(() => ({ transform: [{ translateY: Math.max(-40, Math.min(40, lag.get() * TRAIL)) }] }));
-  const materialStyle = useAnimatedStyle(() => {
-    const { corner } = morphSheet(speed.get(), radius.sheet);
-    return { borderTopLeftRadius: corner, borderTopRightRadius: corner };
-  });
   const backdropStyle = useAnimatedStyle(() => ({
     opacity: shown.get() * Math.min(1, reveal.get() * 1.6) * (1 - Math.min(1, Math.max(0, drag.get()) / Math.max(1, height.get()))),
   }));
@@ -367,7 +372,7 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, do
         onLayout={event => { height.set(event.nativeEvent.layout.height - OVERDRAW); rise(); }}
         style={[styles.sheet, tall ? { height: maxHeight + OVERDRAW } : { maxHeight: maxHeight + OVERDRAW }, { paddingBottom: Math.max(insets.bottom, space.md) + OVERDRAW, marginBottom: -OVERDRAW }, sheetStyle]}
       >
-        {FROSTED && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.material, materialStyle]}><BlurView tint="dark" intensity={60} style={StyleSheet.absoluteFill} /></Animated.View>}
+        {FROSTED && <BlurView pointerEvents="none" tint="dark" intensity={60} style={StyleSheet.absoluteFill} />}
         <SettledContext.Provider value={settled}><SheetScroll.Provider value={scrollContext}><ScrollbarBlocks.Provider value={pan}><SheetSpeed.Provider value={lag}>
           <GestureDetector gesture={pan}><Animated.View collapsable={false} style={[styles.body, bodyStyle]}><View style={styles.grip} onLayout={event => { gripHeight.set(event.nativeEvent.layout.height); }}><View style={styles.handle} />{grip}</View>{content}</Animated.View></GestureDetector>
         </SheetSpeed.Provider></ScrollbarBlocks.Provider></SheetScroll.Provider></SettledContext.Provider>
@@ -384,11 +389,9 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     backgroundColor: FROSTED ? glass.sheet : glass.solid,
-    borderTopLeftRadius: radius.sheet,
-    borderTopRightRadius: radius.sheet,
+    borderRadius: radius.sheet,
     borderCurve: "continuous",
     borderWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: 0,
     borderColor: fill.edge,
     paddingHorizontal: space.lg,
     overflow: "hidden",
@@ -397,7 +400,6 @@ const styles = StyleSheet.create({
   },
   rim: { position: "absolute", width: RIM_SIZE, height: RIM_SIZE },
   dock: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: space.lg, paddingVertical: space.sm, backgroundColor: glass.solid, borderTopWidth: StyleSheet.hairlineWidth, borderColor: fill.edge },
-  material: { borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, overflow: "hidden" },
   // Sizes as the ScrollView alone would: grows into room it's given, shrinks under a capped sheet.
   scrollArea: { flexGrow: 1, flexShrink: 1 },
   // Lets a tall sheet's list fill the room left under the grip.

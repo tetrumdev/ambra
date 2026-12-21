@@ -3,10 +3,49 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { swirlPalette } from "../src/utils/artworkPalette";
+import { coverRim, swirlPalette } from "../src/utils/artworkPalette";
+import { swirlShares } from "../src/utils/swirlProportions";
 import {
   SWIRL_SHADE_MIN, SWIRL_SHADE_RANGE, fragmentShaderSource, paletteComponents, vertexShaderSource,
 } from "../src/utils/swirlShader";
+
+test("small accents remain visible while the dominant color keeps the largest share", () => {
+  const shares = swirlShares([0.78, 0.17, 0.027, 0.021]);
+  expect(shares[2] + shares[3]).toBeGreaterThan(0.14);
+  expect(shares[0]).toBeGreaterThan(0.55);
+  expect(shares.reduce((a, b) => a + b)).toBeCloseTo(1);
+  swirlShares([78, 17, 2.7, 2.1]).forEach((share, i) => expect(share).toBeCloseTo(shares[i]));
+});
+
+test("equal shares and unused slots stay stable", () => {
+  expect(swirlShares([1, 1, 1, 1])).toEqual([0.25, 0.25, 0.25, 0.25]);
+  expect(swirlShares([1, 0, 0, 0])).toEqual([1, 0, 0, 0]);
+});
+
+const boundary = (value: number) => Array(96).fill(value);
+
+test("near-black edges get a halo even when slightly lighter than the field", () => {
+  const rim = coverRim({ colors: ["#090909", "#262626", "#863125", "#4d1d17"],
+    weights: [0.78, 0.17, 0.027, 0.021], edgeColors: boundary(0.08) });
+  expect(rim.halo[0]).toBeGreaterThan(rim.shadow[0]);
+});
+
+test("white edges get a shadow and absent boundary data keeps the conservative shadow", () => {
+  const palette = { colors: ["#eeeeee", "#ffffff", "#dddddd", "#cccccc"], weights: [0.4, 0.3, 0.2, 0.1] };
+  const rim = coverRim({ ...palette, edgeColors: boundary(1) });
+  expect(rim.shadow[0]).toBeGreaterThan(rim.halo[0]);
+  expect(coverRim(palette).halo.every(value => value === 0)).toBe(true);
+});
+
+test("a matching moving patch needs separation even when the mean differs", () => {
+  const rim = coverRim({ colors: ["#101010", "#eeeeee", "#101010", "#eeeeee"],
+    weights: [0.5, 0.5, 0, 0], edgeColors: boundary(0.06) });
+  expect(rim.halo[0] + rim.shadow[0]).toBeGreaterThan(0.9);
+  for (const value of [...rim.shadow, ...rim.halo, ...rim.shadowTint, ...rim.haloTint]) {
+    expect(value).toBeGreaterThanOrEqual(0);
+    expect(value).toBeLessThanOrEqual(1);
+  }
+});
 
 // Real server palettes, edge samples included, that the old edge-contrast solver crushed or muddied.
 const covers = {

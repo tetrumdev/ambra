@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { memo, useCallback, useEffect, useRef, type ReactElement } from "react";
+import { memo, useCallback, useContext, useEffect, useRef, type ReactElement } from "react";
 import { Animated, FlatList, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { GestureDetector, ScrollView, usePanGesture } from "react-native-gesture-handler";
 import Reanimated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
@@ -13,6 +13,7 @@ import { LiftHold, STICKER_PAD, type Lifted } from "../shell/ContextMenu";
 import { ShapeHighlight, raiseOrder, useHoldCharge } from "../reorder";
 import { MENU_HOLD_MS, PRESS_DELAY_MS, Touchable } from "../Touchable";
 import { Icon, type IconName } from "../Icons";
+import { LiftedArtworkContext } from "../Artwork";
 import { claimTouch, noClaim, type TouchClaim } from "../shell/touches";
 
 const placeholder = require("../../assets/ambra.png");
@@ -34,10 +35,11 @@ export type Card = {
 
 /** A cover, or desktop's four-cover mosaic. */
 export function CardArt({ image, images, size, round = false, label, icon, fill = false }: { image: string | null; images?: string[]; size: number; round?: boolean; label?: string; icon?: IconName; /** Fills its parent, which clips and rounds it (a lifted card's art as it resizes). */ fill?: boolean }) {
+  const lifted = useContext(LiftedArtworkContext);
   const frame = fill ? styles.fill : { width: size, height: size, borderRadius: round ? size / 2 : Math.max(8, size / 14) };
   if (!image && images && images.length >= 4) {
     return <View style={[styles.image, styles.mosaic, frame]}>
-      {images.slice(0, 4).map(url => <Image key={url} source={url} contentFit="cover" enforceEarlyResizing cachePolicy="memory-disk" transition={0} style={styles.tile} />)}
+      {images.slice(0, 4).map(url => <Image key={url} source={url} contentFit="cover" enforceEarlyResizing={!lifted} allowDownscaling={!lifted} cachePolicy="memory-disk" transition={0} style={styles.tile} />)}
     </View>;
   }
   const source = image ?? images?.[0] ?? null;
@@ -47,7 +49,7 @@ export function CardArt({ image, images, size, round = false, label, icon, fill 
   if (initial) return <View style={[styles.image, styles.emptyArt, styles.initialFrame, frame]}><Text style={[styles.initial, { fontSize: size * 0.38 }]}>{initial}</Text></View>;
   // Clipped by a plain view rather than the image's own corners: an image's rounding is lost at one corner while its card is scaled up for a hold.
   return <View style={[styles.image, frame, !source && styles.emptyArt]}>
-    <Image source={source || placeholder} contentFit={source ? "cover" : "contain"} enforceEarlyResizing cachePolicy="memory-disk" transition={0} style={StyleSheet.absoluteFill} />
+    <Image source={source || placeholder} contentFit={source ? "cover" : "contain"} enforceEarlyResizing={!lifted} allowDownscaling={!lifted} cachePolicy="memory-disk" transition={0} style={StyleSheet.absoluteFill} />
   </View>;
 }
 

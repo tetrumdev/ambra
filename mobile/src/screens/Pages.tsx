@@ -35,6 +35,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CardArt, CardGrid, CardRow, type Card } from "./Cards";
 import { CollectionArt, TrackListScreen } from "./TrackListScreen";
 import { exportPlaylist, importMusic, improvePlaylist } from "../playlistTools";
+import { StatusDot } from "../StatusDot";
 
 const noop = () => {};
 
@@ -562,6 +563,7 @@ export function LibraryScreen() {
       <PageHeader title="Library" scroll={scroll}
         right={<View style={styles.headerButtons}>
           {!offline && <RoundButton icon="add" label="New playlist" onPress={() => openPrompt({ title: "New playlist", initial: "", confirmLabel: "Create", onSubmit: value => createPlaylist(value) })} />}
+          <StatusDot />
           <RoundButton icon="settings" label="Settings" onPress={() => push({ kind: "settings" })} />
         </View>} />
       {!offline && <>
@@ -715,7 +717,10 @@ export function HomeScreen() {
       <FrontPageScroll as={Animated.ScrollView} list={list} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}>
         <PageHeader title="Home" scroll={scroll}
-          right={<RoundButton icon="settings" label="Settings" onPress={() => push({ kind: "settings" })} />} />
+          right={<View style={styles.homeHeaderButtons}>
+            <StatusDot />
+            <RoundButton icon="settings" label="Settings" onPress={() => push({ kind: "settings" })} />
+          </View>} />
         {!offline && connected.length > 0 && <Segmented<"ambra" | Service> label="Recommendations from" value={shownSource} onChange={pick}
           items={[{ value: "ambra" as const, label: "AMBRA" }, ...connected.map(service => ({ value: service, label: musicProviderName(service) }))]} />}
         {offline ? <CardRow title="Downloads" cards={trackCards(downloaded, "downloads")} />
@@ -752,6 +757,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.base },
   hidden: { display: "none" },
   headerButtons: { flexDirection: "row", gap: 8, paddingBottom: 6 },
+  homeHeaderButtons: { flexDirection: "row", gap: 8 },
   roundButton: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   overview: { flexDirection: "row", gap: 10, paddingHorizontal: 20, marginBottom: 14 },
   overviewCard: { flex: 1, borderRadius: radius.lg, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, backgroundColor: colors.raised, padding: 14, gap: 2 },

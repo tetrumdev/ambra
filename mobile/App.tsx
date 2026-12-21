@@ -18,6 +18,7 @@ import { forgetState } from "./src/sharedState";
 import { useOfflineSession } from "./src/offlineSession";
 import { keepLastSession, restoreLastSession } from "./src/lastSession";
 import { StartupSplash } from "./src/StartupSplash";
+import { serverConnectionNotice } from "./src/connectionNotices";
 
 /**
  * The server counts as away after this long out of reach, and downloads play from the phone;
@@ -124,7 +125,9 @@ export default function App() {
       const connected = !noNetwork && status.state.startsWith("Connected") && serverAnswering();
       setCut(noNetwork);
       setWanted(!connected && wantsOffline());
-      setNetworkError(connected ? null : noNetwork ? "No network" : status.error ?? (status.state.startsWith("Connected") ? "The server isn't answering" : `Server ${status.state.toLowerCase()}`));
+      const notice = serverConnectionNotice(status, connected, noNetwork);
+      // Keep a confirmed failure visible across automatic retries, until a connection succeeds.
+      if (notice !== undefined) setNetworkError(notice);
       // Back from being away: what changed meanwhile is loaded again. (Not inside the state
       // updater: the library publishing there updates other components mid-render.)
       if (connected && away) void refreshLibrary();

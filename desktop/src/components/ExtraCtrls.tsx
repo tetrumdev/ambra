@@ -16,7 +16,7 @@ import { moveMenuFocus } from "../design-system/menuNavigation";
 import { ConnectDevices } from "./ConnectDevices";
 import { Segmented } from "./settings/SettingsControls";
 import { useAudioSettings } from "../hooks/AudioSettingsContext";
-import { visibleOutputs, type AudioSettings } from "../utils/audioSettings";
+import { formatOutputName, visibleOutputs, type AudioSettings } from "../utils/audioSettings";
 import { acceptsPlaybackShortcut } from "../utils/keyboard";
 import { reducedMotion } from "../utils/reducedMotion";
 import { spring } from "../utils/spring";
@@ -505,11 +505,21 @@ export function ExtraCtrls({
             : [...current.outputs, output],
         },
     );
+  const localName = (id: string, name: string) => formatOutputName(
+    { id, name, defaultName: audio?.devices.find(device => device.id === id)?.name },
+    serverConnection?.clientName,
+  );
+  const outputName = (output: CoreOutput) => {
+    const { endpointId, deviceId: id, deviceName: name, endpointName } = output;
+    if (isOnThisComputer(output)) return localName(id, audio?.settings.outputs.find(device => device.id === id)?.name ?? name);
+    const endpoint = endpoints.find(endpoint => endpoint.id === endpointId);
+    const device = (endpoint?.availableDevices ?? endpoint?.devices)?.find(device => device.id === id);
+    return formatOutputName(device ?? { id, name }, endpoint?.name ?? endpointName);
+  };
   // On General, the row plays there alone and the box beside it adds or removes the output; on
   // another stage, the rows only show its outputs and their volumes.
   const groupRow = (
     output: CoreOutput,
-    label: string,
     {
       syncs,
       disabled = false,
@@ -521,11 +531,13 @@ export function ExtraCtrls({
     const picking = !fixed && general !== null;
     const exclusive = isExclusive(output);
     const level = memberVolume(output);
+    const displayName = outputName(output);
+    const label = displayName === output.deviceName ? `${displayName} on ${output.endpointName}` : displayName;
     const name = (
       <>
         <span className="uiMenuCheck" aria-hidden="true" />
         <span className="audioDeviceName" data-tooltip={label}>
-          {offline ? `${output.deviceName} (offline)` : output.deviceName}
+          {offline ? `${displayName} (offline)` : displayName}
         </span>
       </>
     );
@@ -904,13 +916,14 @@ export function ExtraCtrls({
                           .map((output) => ({ output, syncs: true })),
                       ].map(({ output, syncs }) => {
                         const picked = editing.outputs.some(sameOutput(output));
+                        const name = outputName(output);
                         return (
                           <button
                             key={outputKey(output)}
                             className="audioStageChip"
                             type="button"
                             aria-pressed={picked}
-                            aria-label={`${output.deviceName} on ${output.endpointName}`}
+                            aria-label={name === output.deviceName ? `${name} on ${output.endpointName}` : name}
                             data-tooltip={
                               syncs
                                 ? output.endpointName
@@ -919,7 +932,7 @@ export function ExtraCtrls({
                             disabled={!syncs && !picked}
                             onClick={() => toggleDrafted(output)}
                           >
-                            {output.deviceName}
+                            {name}
                           </button>
                         );
                       })}
@@ -1040,7 +1053,6 @@ export function ExtraCtrls({
                     activeStage.outputs.map((output) =>
                       groupRow(
                         output,
-                        `${output.deviceName} on ${output.endpointName}`,
                         {
                           syncs: true,
                           fixed: true,
@@ -1052,34 +1064,31 @@ export function ExtraCtrls({
                       ),
                     )
                   ) : here ? (
-                    outputRows.map(({ output, ...state }) =>
-                      groupRow(
-                        output,
-                        `${output.deviceName} on ${output.endpointName}`,
-                        state,
-                      ),
-                    )
+                    outputRows.map(({ output, ...state }) => groupRow(output, state))
                   ) : (
-                    audioDevices.map((device) => (
-                      <button
-                        key={device.id || "system-default"}
-                        className="uiMenuOption"
-                        type="button"
-                        role="radio"
-                        aria-checked={isPlayingHere(device.id)}
-                        disabled={isChangingDevice}
-                        onClick={() => pickHere(device.id, device.name)}
-                      >
-                        <span className="uiMenuCheck" aria-hidden="true" />
-                        <span
-                          className="audioDeviceName"
-                          data-tooltip={device.name}
-                          data-tooltip-overflow=""
+                    audioDevices.map((device) => {
+                      const name = localName(device.id, device.name);
+                      return (
+                        <button
+                          key={device.id || "system-default"}
+                          className="uiMenuOption"
+                          type="button"
+                          role="radio"
+                          aria-checked={isPlayingHere(device.id)}
+                          disabled={isChangingDevice}
+                          onClick={() => pickHere(device.id, device.name)}
                         >
-                          {device.name}
-                        </span>
-                      </button>
-                    ))
+                          <span className="uiMenuCheck" aria-hidden="true" />
+                          <span
+                            className="audioDeviceName"
+                            data-tooltip={name}
+                            data-tooltip-overflow=""
+                          >
+                            {name}
+                          </span>
+                        </button>
+                      );
+                    })
                   )}
                 </div>
               </>

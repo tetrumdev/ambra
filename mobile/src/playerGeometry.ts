@@ -4,6 +4,7 @@ export const TAB_BAR_HEIGHT = 58;
 /** The phone's screen corner radius, as far as the safe area tells (React Native exposes no real one). */
 export const screenCorner = (topInset: number) => Math.min(56, Math.max(24, topInset));
 export const MINI_ART_SIZE = 44;
+export const PLAYER_HANDLE_HEIGHT = 44;
 /** The song's title sits this far under the open cover: nearer it than the progress bar below. */
 export const TITLE_GAP = 24;
 
@@ -21,7 +22,7 @@ export function playerLayout(width: number, height: number, topInset: number, bo
   const miniBottom = navigationMargin + TAB_BAR_HEIGHT + 14;
   const miniTop = Math.max(0, height - miniBottom - MINI_HEIGHT);
   const coverSize = Math.max(1, Math.min(width - 60, height - topInset - bottomInset - 380));
-  const coverTop = topInset + 44;
+  const coverTop = topInset + PLAYER_HANDLE_HEIGHT;
   const coverLeft = (width - coverSize) / 2;
   const infoTop = coverTop + coverSize + TITLE_GAP;
   const progressTop = coverTop + coverSize + 118;
@@ -34,7 +35,7 @@ export function playerLayout(width: number, height: number, topInset: number, bo
   const lyricsVolumeTop = height - bottomInset - 108;
   const lyricsControlsTop = centredControls(lyricsProgressTop, lyricsVolumeTop);
   const lyricsHeight = Math.max(80, lyricsProgressTop - lyricsTop - 18);
-  return { width, height, navigationMargin, navigationHeight, miniBottom, miniTop, coverSize, coverTop, coverLeft, infoTop, progressTop, controlsTop, volumeTop, lyricsTop, lyricsProgressTop, lyricsControlsTop, lyricsVolumeTop, lyricsHeight };
+  return { width, height, topInset, navigationMargin, navigationHeight, miniBottom, miniTop, coverSize, coverTop, coverLeft, infoTop, progressTop, controlsTop, volumeTop, lyricsTop, lyricsProgressTop, lyricsControlsTop, lyricsVolumeTop, lyricsHeight };
 }
 
 export type PlayerLayout = ReturnType<typeof playerLayout>;
@@ -71,17 +72,27 @@ export function playerFrame(layout: PlayerLayout, expansion: number, pausedScale
   // overlap and the card is never left with only the artwork: the small player's line rides the
   // artwork's right edge out as the open player's title rises in under it.
   // The two cross at about 0.84 each, so one is always readable.
-  const open = smooth((p - 0.12) / 0.2);
+  const height = mix(MINI_HEIGHT, layout.height, p);
+  const top = mix(layout.miniTop, 0, p);
+  const titleTop = slotBottom + mix(8, TITLE_GAP, p);
+  // Keep the mini label beside the cover until both lines fit below it. The cover
+  // leads the card, so this point depends on the screen's aspect ratio.
+  const handoff = Math.min((p - 0.12) / 0.2, (height - titleTop - 50) / 40);
+  const open = smooth(handoff);
   const header = smooth((l - 0.3) / 0.4);
-  const textLeft = [artLeft + artSize + 12, 30, 100];
-  const textTop = [artTop + 4, slotBottom + mix(8, TITLE_GAP, p), layout.coverTop + 7];
-  const textOpacity = [1 - smooth((p - 0.22) / 0.2), open * (1 - header), open * header];
+  // The lyrics header already sits beside the artwork as the small player's line does, so it rides
+  // the artwork down the whole way and hands over only in the last moment, where the two coincide.
+  const hand = smooth(p / 0.04);
+  const textLeft = [artLeft + artSize + 12, 30, mix(10 + MINI_ART_SIZE + 12, 100, lead)];
+  const textTop = [artTop + 4, titleTop, mix(14, layout.coverTop + 7, lead)];
+  const textOpacity = [mix(1 - smooth(handoff - 0.5), 1 - hand, header), open * (1 - header), hand * header];
   return {
     expansion: p,
     left: mix(8, 0, p),
-    top: mix(layout.miniTop, 0, p),
+    top,
+    handleInset: Math.max(0, layout.topInset - top),
     width,
-    height: mix(MINI_HEIGHT, layout.height, p),
+    height,
     artLeft,
     artTop,
     artSize,
@@ -90,5 +101,16 @@ export function playerFrame(layout: PlayerLayout, expansion: number, pausedScale
     textLeft,
     textTop,
     textOpacity,
+  };
+}
+
+/** Fit a screen-sized layer to the card using transforms about the layer's centre. */
+export function playerBackdrop(layout: PlayerLayout, frame: ReturnType<typeof playerFrame>) {
+  "worklet";
+  return {
+    opacity: smooth((frame.expansion - 0.32) / 0.64),
+    translateY: frame.top + (frame.height - layout.height) / 2,
+    scaleX: frame.width / layout.width,
+    scaleY: frame.height / layout.height,
   };
 }

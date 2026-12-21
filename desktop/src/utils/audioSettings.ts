@@ -14,7 +14,7 @@ export type OutputSettings = { id: string; name: string; enabled: boolean; exclu
 export type NormalizationMode = "off" | "track" | "album";
 export type AudioSettings = { version: 1; selectedOutputId: string; outputs: OutputSettings[]; presets: DspPreset[]; normalization: NormalizationMode; normalizationTargetLufs: number };
 /** `volume` is the output's own level, as an output reports it to the server (absent from older ones). */
-export type NativeAudioDevice = { id: string; name: string; isDefault: boolean; volume?: number };
+export type NativeAudioDevice = { id: string; name: string; isDefault: boolean; volume?: number; defaultName?: string | null };
 export type DspStatus = { presetName: string | null; active: boolean; sampleRate: number | null; peakDbfs: number | null; clippedSamples: number; warnings: string[] };
 
 
@@ -75,6 +75,12 @@ export function enabledOutputsFirst(outputs: readonly OutputSettings[]) {
 export function visibleOutputs(settings: AudioSettings, devices: NativeAudioDevice[]) {
   const available = new Set(["", ...devices.map(device => device.id)]);
   return settings.outputs.filter(output => output.enabled && available.has(output.id));
+}
+
+export function formatOutputName(device: Pick<NativeAudioDevice, "id" | "name" | "defaultName">, computerName?: string) {
+  const system = device.id === "" && (device.name === "System Default" || device.name === "System Output");
+  if (!computerName || (!system && device.name !== device.defaultName)) return device.name;
+  return `${system ? "System Output" : device.name} (${computerName})`;
 }
 export function newPreset(name = "New preset"): DspPreset {
   return { id: crypto.randomUUID(), name, enabled: true, headroomDb: 0, bands: [], convolution: [] };

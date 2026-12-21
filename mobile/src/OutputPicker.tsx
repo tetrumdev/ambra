@@ -31,7 +31,7 @@ const message = (reason: unknown, fallback: string) => reason instanceof Error ?
  * circle beside it to play there too, in step. Each output playing has its own volume. Stages
  * (named groups of outputs, made on desktop) and the server's other sessions sit above.
  */
-export function OutputPicker({ view, onClose }: { view: SessionView | null; onClose: () => void }) {
+export function OutputPicker({ view, routeName, onClose }: { view: SessionView | null; routeName: string | null; onClose: () => void }) {
   const phone = useSyncExternalStore(subscribePhoneEndpoint, phoneEndpointInfo);
   const [devices, setDevices] = useState<Endpoint[]>([]);
   const [list, setList] = useState<Session[]>([]);
@@ -72,8 +72,9 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
   const rows: Row[] = [];
   // Playing downloads, the offline session's output is this phone: one row, already selected.
   const offlineOutput = offlineActive() ? view?.output ?? null : null;
-  if (phone?.id || offlineOutput) rows.push({
-    output: offlineOutput ? { ...offlineOutput, deviceName: "This phone" } : { endpointId: phone!.id, endpointName: phone!.name, deviceId: PHONE_DEVICE_ID, deviceName: "This phone" },
+  const localOutput = offlineOutput ?? (phone?.id ? { endpointId: phone.id, endpointName: phone.name, deviceId: PHONE_DEVICE_ID, deviceName: "This phone" } : null);
+  if (localOutput) rows.push({
+    output: localOutput,
     // This phone can always play: out of reach of the server it plays its downloads.
     syncs: true, offline: !phone?.ready && !offlineActive(), phone: true, detail: offlineActive() ? "Playing downloads" : !phone?.ready ? "Waiting for the server" : undefined,
   });
@@ -90,6 +91,8 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
   }
   others.sort((a, b) => a.output.deviceName.localeCompare(b.output.deviceName, undefined, { sensitivity: "base", numeric: true }) || a.output.endpointName.localeCompare(b.output.endpointName));
   rows.push(...others);
+  const lead = playing[0];
+  const leadName = lead && localOutput && same(localOutput)(lead) ? routeName ?? lead.deviceName : lead?.deviceName;
 
   const run = async (id: string, work: () => Promise<unknown>) => {
     setPending(id);
@@ -156,7 +159,7 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
   return (
     <Sheet label="Audio outputs" tall onClose={onClose} grip={<View style={styles.heading}>
       <Text style={styles.title}>Output</Text>
-      <Text style={styles.subtitle} numberOfLines={1}>{playing.length > 1 ? `Playing on ${playing.length} outputs in step` : playing[0] ? `Playing on ${playing[0].deviceName}` : "Choose where to play"}</Text>
+      <Text style={styles.subtitle} numberOfLines={1}>{playing.length > 1 ? `Playing on ${playing.length} outputs in step` : leadName ? `Playing on ${leadName}` : "Choose where to play"}</Text>
     </View>}>
       {() => <SheetScrollView scrollsToTop={false} style={styles.list} contentContainerStyle={styles.listContent}>
         {stages && <>
@@ -171,11 +174,12 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
           const on = playing.some(same(row.output));
           const waiting = pending?.split("|").includes(key(row.output)) ?? false;
           const level = levelOf(row.output);
+          const name = (row.phone ? routeName : null) ?? row.output.deviceName;
           return <View key={key(row.output)} style={[styles.card, on && styles.cardOn]}>
             <View style={styles.rowLine}>
               <Touchable
                 accessibilityRole="radio"
-                accessibilityLabel={`Play only on ${row.output.deviceName}${row.detail ? `, ${row.detail}` : ""}`}
+                accessibilityLabel={`Play only on ${name}${row.detail ? `, ${row.detail}` : ""}`}
                 accessibilityState={{ checked: on && playing.length === 1, disabled: row.offline || pending !== null }}
                 disabled={row.offline || pending !== null}
                 scale={0.97}
@@ -185,7 +189,7 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
               >
                 <View style={[styles.deviceIcon, on && styles.deviceIconOn]}><Icon name="output" size={15} color={on ? colors.base : colors.secondary} /></View>
                 <View style={styles.name}>
-                  <Text numberOfLines={1} style={[styles.device, on && styles.deviceOn]}>{row.output.deviceName}</Text>
+                  <Text numberOfLines={1} style={[styles.device, on && styles.deviceOn]}>{name}</Text>
                   {row.detail && <Text numberOfLines={1} style={styles.detail}>{row.detail}</Text>}
                 </View>
                 {waiting && <ActivityIndicator color={colors.text} size="small" />}
@@ -193,9 +197,9 @@ export function OutputPicker({ view, onClose }: { view: SessionView | null; onCl
               {/* AirPods or an AirPlay speaker for this phone, without Control Center. */}
               {row.phone && RoutePicker && <RoutePicker accessibilityLabel="Choose AirPlay or Bluetooth device" tint={colors.secondary} activeTint={colors.accent} style={styles.toggle} />}
               {<GroupToggle on={on} disabled={row.offline || pending !== null || !row.syncs || (on && playing.length === 1)}
-                label={row.syncs ? `Play on ${row.output.deviceName} too` : `Update Ambra on ${row.output.endpointName} to play in step`} onPress={() => toggle(row.output)} />}
+                label={row.syncs ? `Play on ${name} too` : `Update Ambra on ${row.output.endpointName} to play in step`} onPress={() => toggle(row.output)} />}
             </View>
-            {((on && !row.offline) || (row.phone && setSystemVolume)) && <VolumeSlider value={level} label={`${row.output.deviceName} volume`} onChange={value => setVolume(row.output, value)} />}
+            {((on && !row.offline) || (row.phone && setSystemVolume)) && <VolumeSlider value={level} label={`${name} volume`} onChange={value => setVolume(row.output, value)} />}
             {row.phone && setSystemVolume && <SystemVolumeOverlayHidden />}
             {on && !row.offline && playing.length > 1 && (row.phone ? <PhoneDelay /> : <OutputDelay output={row.output} />)}
           </View>;

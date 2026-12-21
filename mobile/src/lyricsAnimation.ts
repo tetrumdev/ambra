@@ -63,10 +63,13 @@ export function advanceNativeLetter(letter: NativeLetter, time: number, active: 
 }
 
 export type LyricScrollGoal = { offset: number; focus: number; origin: number; epoch: number; snap: boolean };
-/** `gap` is how far an open instrumental break above pushes the row down, drawn as a transform so the layout never moves. */
-export type LyricRipple = Spring & { goal: number; pending: number; releaseAt: number; epoch: number; gap: number };
+/**
+ * `gap` is how far an open instrumental break above pushes the row down, drawn as a transform so the layout never moves.
+ * `slot` glides to `gap` while the lyrics aren't followed, where no ripple carries the change.
+ */
+export type LyricRipple = Spring & { goal: number; pending: number; releaseAt: number; epoch: number; gap: number; slot: Spring };
 export type LyricScrollMotion = { offset: number; ripples: LyricRipple[] };
-export const lyricRipple = (): LyricRipple => ({ value: 0, velocity: 0, goal: 0, pending: 0, releaseAt: 0, epoch: -1, gap: 0 });
+export const lyricRipple = (): LyricRipple => ({ value: 0, velocity: 0, goal: 0, pending: 0, releaseAt: 0, epoch: -1, gap: 0, slot: { value: 0, velocity: 0 } });
 
 /**
  * Desktop's break slot: it opens and closes in one step, and each row below is first drawn where
@@ -81,6 +84,12 @@ export function openLyricPause(state: LyricScrollMotion, pauses: boolean[], focu
     ripple.value += gap - ripple.gap;
     ripple.gap = gap;
   }
+}
+
+/** Whether every row not being followed has reached its break slot. */
+export function lyricSlotsSettled(state: LyricScrollMotion) {
+  "worklet";
+  return state.ripples.every(ripple => ripple.slot.value === ripple.gap && ripple.slot.velocity === 0);
 }
 
 /** Settled rows need no new shared snapshot or native view updates until the next target. */
@@ -127,7 +136,10 @@ export function advanceLyricScrollMotion(state: LyricScrollMotion, target: Lyric
   "worklet";
   const current = following ? target.offset : nativeOffset;
   for (let index = 0; index < state.ripples.length; index++) {
-    advanceLyricRipple(state.ripples[index], target, index, now, seconds, current, !following || reduced);
+    const ripple = state.ripples[index];
+    advanceLyricRipple(ripple, target, index, now, seconds, current, !following || reduced);
+    if (following || reduced) { ripple.slot.value = ripple.gap; ripple.slot.velocity = 0; }
+    else advanceSpring(ripple.slot, ripple.gap, rippleSpring, seconds);
   }
   const lead = state.ripples[Math.min(state.ripples.length - 1, Math.max(0, target.origin))];
   state.offset = following && lead ? lead.value : current;

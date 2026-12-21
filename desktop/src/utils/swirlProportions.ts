@@ -7,8 +7,8 @@
 export const SWIRL_SHARPNESS = 9;
 const LATTICE_SIZE = 256;
 const SAMPLE_COUNT = 1500;
-/** Proportions are slightly tempered so a small accent still reads as part of the cover. */
-const SHARE_EXPONENT = 0.9;
+/** Compress coverage differences so small accents survive without equalizing the palette. */
+const SHARE_EXPONENT = 0.6;
 const MINIMUM_SHARE = 0.04;
 /** Puts an unused palette slot (zero coverage) out of reach of the blend. */
 const UNUSED_BIAS = -1;

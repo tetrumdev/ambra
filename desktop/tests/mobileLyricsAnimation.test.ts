@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { advanceSpring, letterMotion, rippleSpring } from "../src/utils/lyricsMotion";
-import { advanceLyricRipple, advanceLyricScrollMotion, advanceNativeDot, advanceNativeLetter, lyricClockStep, lyricFontSize, lyricRipple, lyricScrollSettled, lyricScrollTarget, nativeDot, nativeLetter, shouldAdvanceLyricRow, type LyricScrollGoal, type LyricScrollMotion } from "../../mobile/src/lyricsAnimation";
+import { advanceLyricRipple, advanceLyricScrollMotion, advanceNativeDot, advanceNativeLetter, lyricClockStep, lyricFontSize, lyricRipple, lyricScrollSettled, lyricScrollTarget, lyricSlotsSettled, openLyricPause, nativeDot, nativeLetter, shouldAdvanceLyricRow, type LyricScrollGoal, type LyricScrollMotion } from "../../mobile/src/lyricsAnimation";
 
 const heldLetter = () => nativeLetter(letterMotion({ text: "Oh", startMs: 1000, endMs: 3000, singer: null, granularity: "word" }, 0, 2));
 
@@ -98,6 +98,23 @@ describe("continuous mobile lyric motion", () => {
     expect(first.velocity).toBe(0);
     for (let frame = 0; frame < 600; frame++) advanceLyricRipple(first, { ...target, offset: 0, epoch: 3 }, 0, 100 + frame * 1000 / 120, 1 / 120, 87, false);
     expect(first.value).toBe(0);
+  });
+
+  test("while browsing, rows below a break glide out of its slot instead of jumping", () => {
+    const state: LyricScrollMotion = { offset: 0, ripples: [lyricRipple(), lyricRipple(), lyricRipple()] };
+    const goal: LyricScrollGoal = { offset: 0, focus: 1, origin: 1, epoch: 1, snap: false };
+    openLyricPause(state, [true, false, false], 0, 56);
+    advanceLyricScrollMotion(state, goal, 0, 1 / 120, 0, false, false);
+    expect(state.ripples[1].slot.value).toBeGreaterThan(0);
+    for (let frame = 0; frame < 600; frame++) advanceLyricScrollMotion(state, goal, frame * 1000 / 120, 1 / 120, 0, false, false);
+    expect(lyricSlotsSettled(state)).toBe(true);
+    openLyricPause(state, [true, false, false], 1, 56);
+    advanceLyricScrollMotion(state, goal, 6000, 1 / 120, 0, false, false);
+    // One frame after the break closes the row has barely moved, not jumped the whole slot.
+    expect(state.ripples[1].slot.value).toBeGreaterThan(50);
+    expect(lyricSlotsSettled(state)).toBe(false);
+    advanceLyricScrollMotion(state, goal, 6010, 1 / 120, 0, true, false);
+    expect(state.ripples[1].slot.value).toBe(0);
   });
 
   test("wrapped stanzas anchor on their first visual line and scroll limits stay inside content", () => {

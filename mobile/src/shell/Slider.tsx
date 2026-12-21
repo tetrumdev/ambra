@@ -4,8 +4,8 @@ import { GestureDetector, usePanGesture, type PanGestureConfig } from "react-nat
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { Icon } from "../Icons";
-import { colors, rubberBand, springs } from "../theme";
-import { feelGrab, feelMove, type SliderFeel } from "./sliderFeel";
+import { colors, haptic, rubberBand, springs } from "../theme";
+import { feelGrab, feelMove, SLIDER_STEP_PERCENT, type SliderFeel } from "./sliderFeel";
 
 const HEIGHT = 30;
 /** The thin bar's height, as the player's progress bar: it doubles while held. */
@@ -45,13 +45,16 @@ export function VolumeSlider({ value, disabled = false, label, thin = false, onC
     enabled: !disabled,
     activeOffsetX: [-4, 4],
     failOffsetY: [-14, 14],
-    onBegin: () => { "worklet"; held.set(withSpring(1, springs.snappy)); },
+    onBegin: () => {
+      "worklet";
+      feelGrab(feel, level.get());
+      held.set(withSpring(1, springs.snappy));
+    },
     onActivate: () => {
       "worklet";
       holding.set(true);
       start.set(level.get());
       lastSent.set(Math.round(level.get() * 100));
-      feelGrab(feel, level.get());
     },
     onUpdate: event => {
       "worklet";
@@ -91,8 +94,16 @@ export function VolumeSlider({ value, disabled = false, label, thin = false, onC
   return (
     <GestureDetector gesture={pan}>
       <View collapsable={false} accessible accessibilityRole="adjustable" accessibilityLabel={label} accessibilityValue={{ min: 0, max: 100, now: Math.round(value) }}
+        accessibilityState={{ disabled }}
         accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-        onAccessibilityAction={event => onChange(Math.min(100, Math.max(0, value + (event.nativeEvent.actionName === "increment" ? 10 : -10))))}
+        onAccessibilityAction={event => {
+          if (disabled) return;
+          const step = event.nativeEvent.actionName === "increment" ? SLIDER_STEP_PERCENT : -SLIDER_STEP_PERCENT;
+          const next = Math.min(100, Math.max(0, value + step));
+          if (next === value) return;
+          haptic.tick();
+          onChange(next);
+        }}
         onLayout={thin ? undefined : event => width.set(Math.max(1, event.nativeEvent.layout.width))}
         style={[styles.frame, thin && styles.thinFrame, disabled && styles.disabled]}>
         {thin ? <>

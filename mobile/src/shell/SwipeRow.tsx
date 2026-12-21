@@ -225,6 +225,15 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
   const leave = (side: number, index: number, closeGap = true, delay = 0) => {
     "worklet";
     const width = rowWidth.get();
+    // Clear keeps every slot open. Skip the swipe button animation, fold state and
+    // extra React commit per row. Finish before the list removes its data.
+    if (!closeGap) {
+      const flight = withTiming(side * width * 1.3, { duration: 230, easing: Easing.out(Easing.cubic) }, done => {
+        if (done) scheduleOnRN(removed, side, index);
+      });
+      x.set(delay ? withDelay(delay, flight) : flight);
+      return;
+    }
     const from = x.get();
     const count = Math.max(1, side > 0 ? counts.get().start : counts.get().end);
     const full = index === 0 ? outerWidth(side * from, width, count, gutterOf(edges.get(), side)) : BUTTON;
@@ -240,11 +249,9 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
       impact.set(withSequence(withTiming(1, { duration: 60, easing: Easing.out(Easing.quad) }), withSpring(0, springs.bouncy)));
       // The snap's speed as it shuts carries on into the flight.
       const speed = Math.max(1400, reach > 4 ? reach * 3 / snapSeconds : 0);
-      const flight = withSpring(side * width * 1.3, { damping: 24, stiffness: 150, mass: 1, velocity: side * speed, overshootClamping: true }, done => {
-        if (done && !closeGap) scheduleOnRN(removed, side, index);
-      });
+      const flight = withSpring(side * width * 1.3, { damping: 24, stiffness: 150, mass: 1, velocity: side * speed, overshootClamping: true });
       x.set(delay ? withDelay(delay, flight) : flight);
-      if (closeGap) fold.set(withDelay(delay + 110, withSpring(1, springs.settle, done => {
+      fold.set(withDelay(delay + 110, withSpring(1, springs.settle, done => {
         if (done) scheduleOnRN(removed, side, index);
       })));
     };
@@ -260,7 +267,16 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
     scheduleOnUI(leave, side, (side > 0 ? sides?.start : sides?.end)?.indexOf(action) ?? 0);
   };
   useLayoutEffect(() => {
-    if (leaveRef) leaveRef.current = (run, options) => { pending.current = run; scheduleOnUI(leave, -1, -1, options?.fold ?? true, options?.delay ?? 0); };
+    if (leaveRef) leaveRef.current = (run, options) => {
+      pending.current = run;
+      if (options?.fold === false) {
+        removedAs.current = {};
+        // Don't reveal a previously opened row's buttons as the song slides away.
+        if (openRow?.token === token) openRow = null;
+        if (current.current) { current.current = null; setActions(null); setOpen(false); }
+      }
+      scheduleOnUI(leave, -1, -1, options?.fold ?? true, options?.delay ?? 0);
+    };
   });
   const opens = () => { openRow = { token, close }; setOpen(true); };
   const arming = (on: boolean) => { if (on) haptic.firm(); else haptic.tick(); };

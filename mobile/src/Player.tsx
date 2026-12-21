@@ -43,6 +43,7 @@ import {
   currentTrack,
   offlineActive,
   playingOutputs,
+  serverAnswering,
   sessionView,
   sessionViewAge,
   subscribe,
@@ -50,10 +51,11 @@ import {
   type SessionView,
   type Track,
 } from "./client";
-import { phoneEndpointInfo } from "./phoneEndpoint";
+import { phoneEndpointInfo, subscribePhoneEndpoint } from "./phoneEndpoint";
+import { playbackNotice } from "./connectionNotices";
 import { Controls, PlayPauseButton } from "./Controls";
 import { usePlaybackNotice } from "../../desktop/src/hooks/useSustained";
-import { StatusDot } from "./StatusDot";
+import { ConnectionStatus } from "./StatusDot";
 import { AlbumCover } from "./AlbumCover";
 import { Artwork } from "./Artwork";
 import { LyricsView } from "./LyricsView";
@@ -78,10 +80,10 @@ import { OutputPicker } from "./OutputPicker";
 import { VolumeSlider } from "./shell/Slider";
 import { useOutputVolumes } from "./useOutputVolumes";
 import { PHONE_DEVICE_ID } from "./phonePlayback";
-import { hideSystemVolumeOverlay } from "../modules/ambra-activity/src";
+import { hideSystemVolumeOverlay, subscribeSystemOutput, systemOutputName } from "../modules/ambra-activity/src";
 import { colors, fonts, haptic, radius, rubberBand, space, springs, textSize, fill, glass } from "./theme";
 import { HOLD_MS, Touchable } from "./Touchable";
-import { MINI_ART_SIZE, MINI_HEIGHT, playerFrame, playerLayout, screenCorner, TITLE_GAP } from "./playerGeometry";
+import { MINI_ART_SIZE, MINI_HEIGHT, PLAYER_HANDLE_HEIGHT, playerBackdrop, playerFrame, playerLayout, screenCorner, TITLE_GAP } from "./playerGeometry";
 import { SearchScreen } from "./SearchScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { loadServicePreferences } from "./servicePreferences";
@@ -219,10 +221,12 @@ function PlayerVolume({ view, active }: { view: SessionView | null; active: bool
 const PlayerSwirl = memo(function PlayerSwirl({ track, playing, expansion }: { track: Track | null; playing: boolean; expansion: SharedValue<number> }) {
   const menuShown = useSyncExternalStore(subscribeMenu, menuOpen);
   const resting = useRestingOpen(expansion);
+  const [behindSheet, setBehindSheet] = useState(false);
+  useAnimatedReaction(() => sheetDepth.get() > 0.001, (covered, before) => { if (covered !== before) scheduleOnRN(setBehindSheet, covered); });
   // Closed, a new song's colours swap at once: fading them unseen left the last song's showing as the player was pulled up.
   const [closed, setClosed] = useState(() => expansion.get() < 0.001);
   useAnimatedReaction(() => expansion.get() < 0.001, (now, before) => { if (now !== before) scheduleOnRN(setClosed, now); });
-  return <Swirl track={track} playing={playing && resting} still={!resting || menuShown} instant={closed} darkened />;
+  return <Swirl track={track} playing={playing && resting} still={!resting || menuShown || behindSheet} instant={closed} darkened />;
 });
 
 /**
@@ -510,7 +514,7 @@ const ModeText = memo(function ModeText({ laid, unit = 1, frame, lyrics, pos, ve
     // never trails up into it (the cover itself doesn't trail).
     const open = Math.min(1, Math.max(0, (f.expansion - 0.15) / 0.5));
     const trailing = Math.max(-40, Math.min(40, lag.get() * 0.3 * 0.8)) * open;
-    const trail = laid === 1 ? Math.max(trailing, f.artTop + f.artSize + 8 - f.textTop[1]) : trailing;
+    const trail = laid === 1 ? Math.max(Math.min(trailing, f.height - f.textTop[1] - 50), f.artTop + f.artSize + 8 - f.textTop[1]) : trailing;
     const placed = place(f, lyrics.get(), laid, -pos.get() * (f.expansion < 0.5 ? mini : step), trail) as { opacity: number; transform: Record<string, number>[] };
     const transform = unit === 1 ? placed.transform : placed.transform.map(step => "scale" in step ? { scale: step.scale / unit } : step);
     return { ...placed, transform, opacity: placed.opacity * (1 - v) };
@@ -531,17 +535,23 @@ function TextStrip(props: { strip: SkipStrip } & Omit<Parameters<typeof StripTex
  * sheet's rise up by half a second. The player hears it is covered once the sheet is up.
  */
 function QueueHost({ view, openerRef, onCovered, push }: { view: SessionView | null; openerRef: RefObject<((origin: QueueOrigin) => void) | null>; onCovered: (covered: boolean) => void; push: (route: Route) => void }) {
-  const [open, setOpen] = useState<QueueOrigin | false>(false);
-  useLayoutEffect(() => { openerRef.current = origin => setOpen(origin); }, [openerRef]);
+  const [open, setOpen] = useState<{ id: number; origin: QueueOrigin } | null>(null);
+  const nextId = useRef(0);
+  useLayoutEffect(() => {
+    // The footer can be tapped while the old sheet is still falling.
+    openerRef.current = origin => setOpen({ id: ++nextId.current, origin });
+    return () => { openerRef.current = null; };
+  }, [openerRef]);
   useEffect(() => {
     if (!open) { onCovered(false); return; }
     const timer = setTimeout(() => onCovered(true), 600);
     return () => clearTimeout(timer);
   }, [open, onCovered]);
-  const close = useCallback(() => setOpen(false), []);
+  // A close callback already queued by the old sheet can arrive after a reopen.
+  const close = useCallback(() => setOpen(current => current === open ? null : current), [open]);
   // A page opened from a song's menu takes the queue down with it.
   const openPage = useCallback((route: Route) => { close(); push(route); }, [close, push]);
-  return open ? <QueueSheet view={view} onClose={close} push={openPage} origin={open} /> : null;
+  return open ? <QueueSheet key={open.id} view={view} onClose={close} push={openPage} origin={open.origin} /> : null;
 }
 
 /** Where on screen the queue ripples out from: the pull's pill, or the queue button. */
@@ -607,6 +617,13 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const [queueOpen, setQueueOpen] = useState(false);
   const queueOpener = useRef<((origin: QueueOrigin) => void) | null>(null);
   const [outputOpen, setOutputOpen] = useState(false);
+  const [routeName, setRouteName] = useState(systemOutputName);
+  useEffect(() => {
+    const refresh = () => setRouteName(systemOutputName());
+    const stop = subscribeSystemOutput(refresh);
+    refresh();
+    return stop;
+  }, []);
   const libraryBackdrop = useRef<ComponentRef<typeof View>>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>(restoredPlace.tab ?? "Home");
@@ -832,7 +849,11 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
       swipeHold.current = null;
       setSkipHold(null);
       haptic.error();
-      setError(failure instanceof Error ? failure.message : "Couldn't update playback. Please try again.");
+      const serverReportedError = failure instanceof Error && "body" in failure && failure.body !== null;
+      if (offlineActive() || serverAnswering() || serverReportedError) {
+        const message = failure instanceof Error ? failure.message : "Couldn't update playback. Please try again.";
+        setError(playbackNotice(message, view?.output, phoneEndpointInfo()?.id) ?? null);
+      }
     });
   };
   const sendLatest = useRef(send);
@@ -1346,9 +1367,10 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const detailMotion = useDerivedValue(() => rising(frame.get().expansion, pull.get(), trail(1), 0.25, 0.75, 1));
   const controlsMotion = useDerivedValue(() => rising(frame.get().expansion, pull.get(), trail(1.5), 0.32, 0.82, 1.5));
   const footerMotion = useDerivedValue(() => rising(frame.get().expansion, pull.get(), trail(2), 0.4, 0.9, 2));
-  const detailItemStyle = useAnimatedStyle(() => {
-    const { opacity, y } = detailMotion.get();
-    return opacity > 0 ? { opacity, transform: [{ translateY: y }] } : { opacity: 0 };
+  // The handle follows the card edge, with just enough inset to clear the status bar.
+  const handleStyle = useAnimatedStyle(() => {
+    const f = frame.get();
+    return { opacity: interpolate(f.expansion, [0.25, 0.75], [0, 1], "clamp"), transform: [{ translateY: f.handleInset }] };
   });
   const footerStyle = useAnimatedStyle(() => {
     const { opacity, y } = footerMotion.get();
@@ -1385,8 +1407,8 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   });
   // Gone before its line of text, riding out beside the growing cover, reaches it.
   const miniStyle = useAnimatedStyle(() => ({ opacity: 1 - Math.min(1, frame.get().expansion / 0.12) }));
-  // The tab bar stays put and frosted, darkening with the app, as the player rises over it; hidden only once covered.
-  const dockStyle = useAnimatedStyle(() => ({ opacity: frame.get().expansion > 0.999 ? 0 : 1 }));
+  // Bring the masked blur back after the first frames of a close.
+  const dockStyle = useAnimatedStyle(() => ({ opacity: interpolate(frame.get().expansion, [0.55, 0.85], [1, 0], "clamp") }));
   // The tabs themselves drift down a little and fade over the first part of the open; the frost behind them stays.
   const tabsStyle = useAnimatedStyle(() => {
     const t = interpolate(frame.get().expansion, [0, 0.35], [0, 1], "clamp");
@@ -1395,15 +1417,22 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   // The library steps back and darkens as the player covers it, and returns as it contracts.
   const libraryStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 - frame.get().expansion * 0.06 }] }));
   const shadeStyle = useAnimatedStyle(() => ({ opacity: frame.get().expansion * 0.7 }));
-  // Fixed rather than animated: reclipping the swirl's GL surface every frame is what stuttered.
-  // Reveal its fixed viewport only near fullscreen; artwork and surface stay continuous underneath.
-  // Eased in from a little earlier, so it comes up with the surface's last stretch instead of popping on at its end.
+  // Keep the GL viewport fixed. Move its composited image with the card, so a fast
+  // close doesn't lose the entire album colour in the first few frames.
   const swirlStyle = useAnimatedStyle(() => {
-    const t = interpolate(frame.get().expansion, [0.85, 1], [0, 1], "clamp");
-    const corner = squared.get() ? 0 : screenCornerRadius;
-    // Phones with a home button have square screen corners at the bottom.
-    const corners = insets.bottom > 0 ? { borderRadius: corner } : { borderTopLeftRadius: corner, borderTopRightRadius: corner };
-    return { opacity: t * t * (3 - 2 * t), ...corners };
+    const f = frame.get();
+    const layer = playerBackdrop(layout, f);
+    if (!layer.opacity) return { opacity: 0 };
+    const { scaleX, corner } = morphSheet(lift.get(), 1);
+    return {
+      opacity: layer.opacity,
+      borderRadius: squared.get() ? 0 : (18 + (screenCornerRadius - 18) * f.expansion) * corner / layer.scaleY,
+      transform: [
+        { translateY: layer.translateY },
+        { scaleX: layer.scaleX * scaleX },
+        { scaleY: layer.scaleY },
+      ],
+    };
   });
   // Sheets push everything back a step, as a card behind them.
   const recedeStyle = useAnimatedStyle(() => {
@@ -1414,22 +1443,40 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   // drawn offscreen first on iOS, which left the player coarse until the depth settled back to 0.
   const recedeDimStyle = useAnimatedStyle(() => ({ opacity: Math.min(1, sheetDepth.get()) * 0.25 }));
 
-  // The connection's state is the corner dot's (StatusDot); this is playback's own.
-  // The server waiting for this very phone to reconnect reads as nonsense here: the phone plays on.
-  const self = !!view?.output && view.output.endpointId === phoneEndpointInfo()?.id;
-  const shownError = usePlaybackNotice(error ?? (self && view?.error?.startsWith("Waiting for") ? "Reconnecting to the server…" : view?.error));
+  const phoneId = useSyncExternalStore(subscribePhoneEndpoint, () => phoneEndpointInfo()?.id);
+  const shownError = usePlaybackNotice(playbackNotice(error, view?.output, phoneId) ?? playbackNotice(view?.error, view?.output, phoneId));
   const outputs = playingOutputs(view);
-  const outputName = spotify?.deviceName ?? (outputs.length > 1 ? `${outputs[0].deviceName} + ${outputs.length - 1}` : view?.output?.deviceName);
+  const lead = outputs[0] ?? view?.output;
+  const leadName = lead?.deviceId === PHONE_DEVICE_ID && (offlineActive() || lead.endpointId === phoneId)
+    ? routeName ?? lead.deviceName
+    : lead?.deviceName;
+  const outputName = spotify?.deviceName ?? (outputs.length > 1 ? `${leadName} + ${outputs.length - 1}` : leadName);
   const shownArtist = (!expanded && shownError) || (shownTrack?.artist ?? (expanded
     ? (view && !hasOutput ? "Choose an output below" : " ")
     : outputName ?? "Choose an output"));
   const dockHeight = layout.miniBottom + MINI_HEIGHT + 8;
   // Typing (Search, a filter), the tab bar and slim player ride just above the keyboard, sitting 8 over it
   // instead of their usual corner margin; opening the player brings it back down to fill the screen.
-  const keyboard = useAnimatedKeyboard();
-  const keyboardLiftStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: -Math.max(0, keyboard.height.get() - layout.navigationMargin + 8) * (1 - frame.get().expansion) }],
-  }));
+  const { height: keyboardHeight } = useAnimatedKeyboard();
+  const dismissingKeyboardHeight = useSharedValue<number | null>(null);
+  useEffect(() => {
+    if (Platform.OS !== "ios") return;
+    // Reanimated can skip intermediate heights on iOS dismissal. Start the dock's
+    // descent on willHide, while its current position and the keyboard's duration are known.
+    const hide = Keyboard.addListener("keyboardWillHide", ({ duration }) => {
+      scheduleOnUI((ms: number) => {
+        "worklet";
+        dismissingKeyboardHeight.set(dismissingKeyboardHeight.get() ?? keyboardHeight.get());
+        dismissingKeyboardHeight.set(withTiming(0, { duration: ms, easing: Easing.out(Easing.cubic) }));
+      }, duration);
+    });
+    const show = Keyboard.addListener("keyboardWillShow", () => dismissingKeyboardHeight.set(null));
+    return () => { hide.remove(); show.remove(); };
+  }, [dismissingKeyboardHeight, keyboardHeight]);
+  const keyboardLiftStyle = useAnimatedStyle(() => {
+    const height = dismissingKeyboardHeight.get() ?? keyboardHeight.get();
+    return { transform: [{ translateY: -Math.max(0, height - layout.navigationMargin + 8) * (1 - frame.get().expansion) }] };
+  });
   const miniBlur = <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={55} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" />;
   const coverMenu = (anchor?: { x: number; y: number }) => {
     if (!track) return;
@@ -1484,6 +1531,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   }, []);
   return (
     <View style={styles.screen} onTouchStart={noteTouch} onTouchEnd={noteTouch} onTouchCancel={noteTouch}>
+      <ConnectionStatus message={expanded ? null : connectionError}>
       <Animated.View style={[styles.recede, recedeStyle]}>
         <OpenGate open={expandedUI} side={false} pointerEvents="auto" style={[styles.library, libraryStyle]}>
           <BlurTargetView ref={libraryBackdrop} collapsable={false} style={StyleSheet.absoluteFill}>
@@ -1531,7 +1579,9 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
             <GestureDetector gesture={pan}>
               <Animated.View collapsable={false} style={[styles.surfaceContent, { width, height }, surfaceContentStyle]} onAccessibilityEscape={expanded ? closePlayer : undefined}>
             {/* Mini-player swipes reveal the neighbouring songs beside it. */}
-            <WhileNotRestingOpen expansion={expansion}><GhostStrip strip={strip} pos={skipPos} width={width - 16} veil={skipVeil} /></WhileNotRestingOpen>
+            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, miniStyle]}>
+              <GhostStrip strip={strip} pos={skipPos} width={width - 16} veil={skipVeil} />
+            </Animated.View>
             {expanded && stripBuilt && !lyricsOpen && <Animated.View pointerEvents="none" style={[styles.carousel, { top: layout.coverTop }, carouselStyle]}>
               <CoverStrip strip={strip} pos={skipPos} step={carouselStep} left={layout.coverLeft} size={layout.coverSize} scale={coverScale} veil={skipVeil} />
             </Animated.View>}
@@ -1563,9 +1613,11 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
                 <View collapsable={false} accessible accessibilityLabel="Album cover" accessibilityHint="Swipe left or right to skip. Hold for options. Tap the title for its album, or the artist for theirs." style={[styles.coverTouch, { left: layout.coverLeft, top: layout.coverTop, width: layout.coverSize, height: layout.coverSize + TITLE_GAP + TEXT_HEIGHT }]} />
               </GestureDetector>}
               {/* In lyrics, the whole band above them closes the player; the lyrics themselves scroll. */}
-              <Animated.View style={[lyricsOpen ? [styles.closeBand, { height: layout.lyricsTop, paddingTop: insets.top }] : [styles.collapseGesture, { top: insets.top }], detailItemStyle]}>
-                <Touchable accessibilityRole="button" accessibilityLabel="Close player" accessibilityHint="You can also swipe down" haptic="tap" scale={0.85} onPress={closePlayer} style={styles.collapse}><View style={styles.grabHandle} /></Touchable>
-              </Animated.View>
+              <View pointerEvents={lyricsOpen ? "auto" : "box-none"} style={[styles.closeBand, { height: lyricsOpen ? layout.lyricsTop : layout.topInset + PLAYER_HANDLE_HEIGHT }]}>
+                <Animated.View style={handleStyle}>
+                  <Touchable accessibilityRole="button" accessibilityLabel="Close player" accessibilityHint="You can also swipe down" haptic="tap" scale={0.85} onPress={closePlayer} style={styles.collapse}><View style={styles.grabHandle} /></Touchable>
+                </Animated.View>
+              </View>
               <Animated.View style={[styles.progress, { top: layout.progressTop, width: width - 60 }, progressStyle]}>
                 <LiveProgress view={view} duration={duration} active={expanded} disabled={disabled} onSeek={actions.seek} />
               </Animated.View>
@@ -1611,13 +1663,13 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.recedeDim, recedeDimStyle]} />
       </Animated.View>
       <QueueHost view={view} openerRef={queueOpener} onCovered={setQueueOpen} push={pushFromPlayer} />
-      {outputOpen && <OutputPicker view={view} onClose={closeOutput} />}
+      {outputOpen && <OutputPicker view={view} routeName={routeName} onClose={closeOutput} />}
       {/* Under the sheets a menu opens, so its row settling back goes beneath them. */}
       <ContextMenuHost under={expanded ? 0 : layout.miniBottom + MINI_HEIGHT} />
       <HoldWarmup />
       <SheetHosts />
-      <ToastHost bottom={expanded ? insets.bottom + 72 : dockHeight + 8} />
-      <StatusDot message={connectionError} offline={offlineActive()} hidden={expanded} />
+      <ToastHost bottom={dockHeight + 8} openBottom={insets.bottom + 72} expansion={expansion} />
+      </ConnectionStatus>
     </View>
   );
 });
@@ -1637,11 +1689,10 @@ const styles = StyleSheet.create({
   surfaceClip: { position: "absolute", left: 0, top: 0, overflow: "hidden" },
   surfaceContent: { position: "absolute", left: 0, top: 0 },
   miniGlass: { position: "absolute", left: 0, top: 0, height: MINI_HEIGHT, borderRadius: 18, borderCurve: "continuous", overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge, transformOrigin: "top left" },
-  collapseGesture: { position: "absolute", alignSelf: "center", height: 44, width: 72, zIndex: 2 },
   closeBand: { position: "absolute", left: 0, right: 0, top: 0, alignItems: "center", zIndex: 2 },
   // Lyrics open: the room under them, so a drag there (not only on the controls) moves the player.
   underLyrics: { position: "absolute", left: 0, right: 0, bottom: 0 },
-  collapse: { height: 44, width: 72, alignItems: "center", justifyContent: "center" },
+  collapse: { height: PLAYER_HANDLE_HEIGHT, width: 72, alignItems: "center", justifyContent: "center" },
   coverTouch: { position: "absolute" },
   lyrics: { position: "absolute", left: 0 },
   lyricsSelected: { backgroundColor: fill.pressed, borderRadius: radius.md },

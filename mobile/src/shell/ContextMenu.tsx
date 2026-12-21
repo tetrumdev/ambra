@@ -4,7 +4,7 @@ import Animated, { Easing, FadeInDown, makeMutable, type SharedValue, useAnimate
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { scrolledBy } from "./scrolling";
-import { Artwork } from "../Artwork";
+import { Artwork, LiftedArtworkContext } from "../Artwork";
 import { LAND_MS, RIPPLE_MS, rippleScale } from "../ripple";
 import type { Track } from "../client";
 import { Icon, type IconName } from "../Icons";
@@ -165,13 +165,18 @@ function MenuSheet({ request, under, onClosed }: { request: MenuRequest; under: 
   /** A removal chosen from a lifted row: the row goes once the menu has set it back in its place. */
   const removal = useRef<MenuAction | null>(null);
   const leave = lifted?.frame.leave;
+  const returningCard = !!(lifted?.art && lifted.row);
   return (
     // A held song floats above its menu, so it is the heading; the sheet keeps room for it.
-    <Sheet label={title ? `Options for ${title}` : "Options"} onClose={() => { onClosed(); if (removal.current && leave) leave(removal.current.run); }} recede={!lifted}
+    <Sheet label={title ? `Options for ${title}` : "Options"} onClose={() => { onClosed(); if (removal.current && leave) leave(removal.current.run); }} recede={!lifted} returningCard={returningCard}
       // Cut off at the slim player's top: an item held behind it rises out from behind it, rather than popping in front (it never ends up there).
       behind={lifted ? motion => <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: under, overflow: "hidden" }]}>
         {/* Under the page's top bar, as the item was: near the top it stays faded behind it rather than popping in front. */}
-        <UnderTopBar><LiftedRow frame={lifted.frame} art={lifted.art} row={lifted.row} shaded={lifted.shaded} motion={motion}>{lifted.node}</LiftedRow></UnderTopBar>
+        <UnderTopBar>
+          <LiftedArtworkContext.Provider value={true}>
+            <LiftedRow frame={lifted.frame} art={lifted.art} row={lifted.row} shaded={lifted.shaded} motion={motion}>{lifted.node}</LiftedRow>
+          </LiftedArtworkContext.Provider>
+        </UnderTopBar>
       </View> : undefined}
       // Room for the held item below the page's top bar, where it can be read, not under the bar's fade.
       reserve={lifted ? (lifted.row ? ROW_HEIGHT : lifted.frame.height) + space.lg + space.sm + TOP_BAR_CLEAR : 0}
@@ -182,7 +187,7 @@ function MenuSheet({ request, under, onClosed }: { request: MenuRequest; under: 
           {subtitle ? <Text numberOfLines={1} style={styles.subtitle}>{subtitle}</Text> : null}
         </View>
       </View> : undefined}>
-      {close => <MenuOptions actions={request.actions} close={close} onRemove={leave ? action => { removal.current = action; } : undefined} />}
+      {close => <MenuOptions actions={request.actions} close={close} returningCard={returningCard} onRemove={leave ? action => { removal.current = action; } : undefined} />}
     </Sheet>
   );
 }
@@ -350,21 +355,17 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
   const card = useAnimatedStyle(() => morphs
     ? { borderRadius: artRadius + STICKER_PAD + (radius.md - artRadius - STICKER_PAD) * shape.get(), borderColor: `rgba(255, 255, 255, ${Math.round(140 * raised.get()) / 1000})` }
     : art ? {} : ({ borderRadius: radius.md * raised.get(), borderColor: `rgba(255, 255, 255, ${Math.round(140 * raised.get()) / 1000})` }));
-  /**
-   * Morphing, the card's art is one piece, resized (never scaled, which iOS draws as a stretched
-   * bitmap) from the card's art into the row's thumbnail, in its place; it stays over the row
-   * throughout, so the row's own thumbnail beneath never shows doubled. Only the words cross-fade:
-   * the caption goes early, where it is, and the row's text comes in after.
-   */
+  // Keep the image decoded at its grid size throughout. Resizing its native view
+  // with the sheet can leave a small thumbnail visible until the next layout commit.
   const coverBox = useAnimatedStyle(() => {
     const m = shape.get();
-    const size = artHeight + (ROW_ART - artHeight) * m;
+    const at = STICKER_PAD + (ROW_ART_AT - STICKER_PAD) * m;
+    const scale = 1 + (ROW_ART / artHeight - 1) * m;
     return {
-      left: STICKER_PAD + (ROW_ART_AT - STICKER_PAD) * m,
-      top: STICKER_PAD + (ROW_ART_AT - STICKER_PAD) * m,
-      width: size,
-      height: size,
-      borderRadius: artRadius + (ROW_ART_RADIUS - artRadius) * m,
+      transform: [{ translateX: at }, { translateY: at }, { scale }],
+      borderRadius: (artRadius + (ROW_ART_RADIUS - artRadius) * m) / scale,
+      // The row's thumbnail takes over once the animated copy reaches its bounds.
+      opacity: Math.min(1, (1 - m) / 0.02),
     };
   });
   const smooth = (t: number) => {
@@ -386,7 +387,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
   const captionCopy = useAnimatedStyle(() => {
     const m = shape.get();
     const at = STICKER_PAD + (ROW_ART_AT - STICKER_PAD) * m;
-    return { left: at, top: at + artHeight + (ROW_ART - artHeight) * m, opacity: 1 - words.get() };
+    return { transform: [{ translateX: at }, { translateY: at + artHeight + (ROW_ART - artHeight) * m }], opacity: 1 - words.get() };
   });
   const rowCopy = useAnimatedStyle(() => ({ opacity: words.get() }));
   const wash = useAnimatedStyle(() => ({ opacity: raised.get() }));
@@ -398,7 +399,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
         {shaded && <View style={[StyleSheet.absoluteFill, styles.liftedWash]} />}
         <Animated.View style={[styles.morphCaption, { width: frame.width }, captionCopy]}>{art?.caption}</Animated.View>
         <Animated.View style={[styles.morphRow, { width: rowWidth }, rowCopy]}>{row}</Animated.View>
-        <Animated.View style={[styles.morphCover, coverBox]}>{art?.cover}</Animated.View>
+        <Animated.View style={[styles.morphCover, { width: artHeight, height: artHeight }, coverBox]}>{art?.cover}</Animated.View>
         <Animated.View style={[StyleSheet.absoluteFill, styles.liftedWash, wash]} />
       </Animated.View>
     </Animated.View>
@@ -454,14 +455,27 @@ function blocks(actions: MenuAction[]): Block[] {
   return out;
 }
 
-function MenuOptions({ actions, close, onRemove }: { actions: MenuAction[]; close: () => void; onRemove?: (action: MenuAction) => void }) {
+function MenuOptions({ actions, close, onRemove, returningCard }: { returningCard: boolean; actions: MenuAction[]; close: () => void; onRemove?: (action: MenuAction) => void }) {
   useEffect(() => {
     dismiss = () => close();
     return () => { dismiss = null; };
   }, [close]);
-  // The choice runs as the sheet falls, so its result (a sheet, a page) arrives right after.
+  // Queue updates rebuild the player. Wait until the card is back in the grid.
+  // Unmount also covers a second menu replacing this one during the return.
+  const afterReturn = useRef<MenuAction | null>(null);
+  useEffect(() => () => {
+    const action = afterReturn.current;
+    afterReturn.current = null;
+    action?.run();
+  }, []);
   const choose = (action: MenuAction) => {
+    if (afterReturn.current) return;
     if (action.removes && onRemove) { onRemove(action); close(); return; }
+    if (returningCard && (action.icon === "playNext" || action.icon === "addToQueue")) {
+      afterReturn.current = action;
+      close();
+      return;
+    }
     if (action.leaves) handedOff.set(1);
     close();
     setTimeout(action.run, 90);
@@ -657,7 +671,7 @@ const styles = StyleSheet.create({
   liftedArt: { overflow: "visible", borderWidth: 0 },
   liftedWash: { backgroundColor: fill.faint },
   // A morphing card's two forms, laid over each other in its box.
-  morphCaption: { position: "absolute" },
-  morphCover: { position: "absolute", overflow: "hidden", borderCurve: "continuous" },
+  morphCaption: { position: "absolute", left: 0, top: 0 },
+  morphCover: { position: "absolute", left: 0, top: 0, transformOrigin: "top left", overflow: "hidden", borderCurve: "continuous" },
   morphRow: { position: "absolute", top: 0, left: 0, height: ROW_HEIGHT },
 });

@@ -415,14 +415,17 @@ async fn refresh_devices(agent: std::sync::Arc<Agent>) {
         if let (Ok(devices), Ok(settings)) = (devices, settings) {
             // System Default is a virtual output, so hardware enumeration never includes it.
             // Keep disabled outputs in this snapshot for remote settings; the server filters pickers.
-            let outputs: Vec<Value> = settings.outputs.iter().filter(|output|
-                output.id.is_empty() || devices.iter().any(|device| device.id == output.id))
-                .map(|output| json!({
+            let outputs: Vec<Value> = settings.outputs.iter().filter_map(|output| {
+                let device = devices.iter().find(|device| device.id == output.id);
+                if !output.id.is_empty() && device.is_none() { return None; }
+                Some(json!({
                     "id": output.id, "name": output.name, "enabled": output.enabled,
+                    "defaultName": device.map(|device| device.name.as_str()),
                     // Lets other clients show this output's level as it changes, without asking it.
                     "volume": output.volume,
-                    "isDefault": output.id.is_empty() || devices.iter().any(|device| device.id == output.id && device.is_default),
-                })).collect();
+                    "isDefault": output.id.is_empty() || device.is_some_and(|device| device.is_default),
+                }))
+            }).collect();
             let body = json!({ "devices": outputs, "selectedDeviceId": settings.selected_output_id });
             let updated = if let Ok(mut report) = agent.device_report.lock() {
                 let updated = *report != body;

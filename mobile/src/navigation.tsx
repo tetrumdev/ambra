@@ -526,15 +526,17 @@ export function showToast(text: string, error = false) {
   toastTimer = setTimeout(() => { toast = null; for (const listener of toastListeners) listener(); }, 2200);
 }
 
-export const ToastHost = memo(function ToastHost({ bottom }: { bottom: number }) {
+export const ToastHost = memo(function ToastHost({ bottom, openBottom, expansion }: { bottom: number; openBottom: number; expansion: SharedValue<number> }) {
+  // Move the parent so the toast keeps its own entrance transform.
+  const position = useAnimatedStyle(() => ({ transform: [{ translateY: (bottom - openBottom) * expansion.get() }] }));
   const current = useSyncExternalStore(listener => { toastListeners.add(listener); return () => { toastListeners.delete(listener); }; }, () => toast);
-  if (!current) return null;
   return (
-    // Springs up from the mini player with a check popping in, so a tap that missed is noticed by its absence.
-    <Animated.View key={current.id} entering={ZoomInDown.springify().damping(springs.bouncy.damping).stiffness(springs.bouncy.stiffness).mass(springs.bouncy.mass)} exiting={FadeOut.duration(160)} pointerEvents="none" style={[styles.toast, { bottom }]}>
-      {Platform.OS === "ios" && <BlurView tint="dark" intensity={40} style={StyleSheet.absoluteFill} />}
-      {!current.error && <Animated.View entering={ZoomIn.delay(120).springify().damping(14).stiffness(320)}><Icon name="check" size={14} /></Animated.View>}
-      <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.toastText, current.error && { color: colors.error }]}>{current.text}</Text>
+    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, position]}>
+      {current && <Animated.View key={current.id} entering={ZoomInDown.springify().damping(springs.bouncy.damping).stiffness(springs.bouncy.stiffness).mass(springs.bouncy.mass)} exiting={FadeOut.duration(160)} pointerEvents="none" style={[styles.toast, { bottom }]}>
+        {Platform.OS === "ios" && <BlurView tint="dark" intensity={40} style={StyleSheet.absoluteFill} />}
+        {!current.error && <Animated.View entering={ZoomIn.delay(120).springify().damping(14).stiffness(320)}><Icon name="check" size={14} /></Animated.View>}
+        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.toastText, current.error && { color: colors.error }]}>{current.text}</Text>
+      </Animated.View>}
     </Animated.View>
   );
 });

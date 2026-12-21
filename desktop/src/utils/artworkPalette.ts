@@ -1,5 +1,6 @@
 import { parseColor, separateCollapsedPalette, type Rgb } from "./backgroundPalette";
 import { SWIRL_SHADE_MIN, SWIRL_SHADE_RANGE } from "./swirlShader";
+import { swirlShares } from "./swirlProportions";
 
 export type ArtworkPalette = {
   colors: string[];
@@ -60,7 +61,7 @@ export function swirlPalette(palette: ArtworkPalette): ArtworkPalette {
   return { ...palette, colors: separateCollapsedPalette(palette.colors) };
 }
 
-/** OKLab lightness over which a stretch of rim crossfades from halo to shadow, around the field's own. */
+/** Difference in achievable OKLab contrast over which halo crossfades to shadow. */
 const RIM_CROSSFADE = 0.02;
 
 /**
@@ -118,21 +119,33 @@ export type CoverRim = {
 
 /**
  * How the cover is lifted off the swirl at each point of its rim (BigscreenArtwork.css). Each
- * stretch of rim gets whichever pushes the field away from its own shade: a shadow beside a
- * stretch lighter than the field, a halo beside a darker one, crossfading where the rim changes
- * so the two never meet at a hard line. Neither ever brings the field to the cover's shade.
- * A stretch whose color already stands apart from the field, by hue as much as by lightness,
+ * stretch of rim gets whichever translucent treatment creates more lightness separation,
+ * crossfading where the rim changes so the two never meet at a hard line.
+ * A stretch whose color already stands apart from the field's range, by hue as much as lightness,
  * needs only a trace of either. Both are tinted with the field's hue, so they read as the field
  * itself darkening or catching the cover's light, not as a grey outline.
  */
 export function coverRim(palette: ArtworkPalette): CoverRim {
-  const total = palette.weights.reduce((sum, weight) => sum + weight, 0);
+  const weights = swirlShares(palette.weights);
   const shade = SWIRL_SHADE_MIN + SWIRL_SHADE_RANGE / 2;
-  const field = swirlPalette(palette).colors.reduce<Rgb>((sum, color, index) => {
-    const share = palette.weights[index] / total * shade;
-    return sum.map((channel, at) => channel + parseColor(color)[at] * share) as Rgb;
+  const colors = swirlPalette(palette).colors.map(color => parseColor(color).map(c => c * shade) as Rgb);
+  const field = colors.reduce<Rgb>((sum, color, index) => {
+    return sum.map((channel, at) => channel + color[at] * weights[index]) as Rgb;
   }, [0, 0, 0]);
   const fieldLab = toOklab(field);
+  const [fieldLightness, a, b] = fieldLab;
+  const shadowTint = fromOklab([Math.min(0.16, fieldLightness * 0.4), a * 0.7, b * 0.7]);
+  const haloTint = fromOklab([Math.min(0.86, fieldLightness + 0.3), a * 0.6, b * 0.6]);
+  // Estimate the visible, translucent treatment, rather than choosing a shadow just because
+  // a nearly black edge happens to be slightly lighter than a nearly black background.
+  const treatedLightness = (tint: Rgb, opacity: number) =>
+    toOklab(field.map((c, i) => c + (tint[i] - c) * opacity) as Rgb)[0];
+  const shadowLightness = treatedLightness(shadowTint, 0.4);
+  const haloLightness = treatedLightness(haloTint, 0.25);
+  // The mean alone can hide a matching moving patch. Include occupied colors and their
+  // blends with the mean when deciding whether the edge needs separation.
+  const fieldLabs = [fieldLab, ...colors.flatMap((color, i) => weights[i] > 0
+    ? [toOklab(color), toOklab(color.map((c, at) => (c + field[at]) / 2) as Rgb)] : [])];
   const edges = palette.edgeColors;
   const rim = RIM_SAMPLES.map(({ index }) => (edges
     ? [edges[3 * index], edges[3 * index + 1], edges[3 * index + 2]]
@@ -141,25 +154,25 @@ export function coverRim(palette: ArtworkPalette): CoverRim {
   const local = rim.map((color, at) => color.map((channel, c) =>
     (rim[(at + rim.length - 1) % rim.length][c] + 2 * channel + rim[(at + 1) % rim.length][c]) / 4) as Rgb);
   const shares = local.map(color => {
-    // The glow always pushes the field away from the rim's shade, never toward it: a halo beside
-    // a stretch lighter than the field would lift the field through that shade, and the two
-    // would blend where they cross. So lighter stretches get a shadow, darker ones a halo.
-    return smoothstep(-RIM_CROSSFADE, RIM_CROSSFADE, toOklab(color)[0] - fieldLab[0]);
+    if (!edges) return 1;
+    const lightness = toOklab(color)[0];
+    return smoothstep(-RIM_CROSSFADE, RIM_CROSSFADE,
+      Math.abs(lightness - shadowLightness) - Math.abs(lightness - haloLightness));
   });
   const needs = local.map(color => {
     if (!edges) return 1;
     const lab = toOklab(color);
-    const distance = Math.hypot(lab[0] - fieldLab[0], lab[1] - fieldLab[1], lab[2] - fieldLab[2]);
+    const distance = Math.min(...fieldLabs.map(background =>
+      Math.hypot(lab[0] - background[0], lab[1] - background[1], lab[2] - background[2])));
     return 1 - 0.65 * smoothstep(0.08, 0.3, distance);
   });
-  const [fieldLightness, a, b] = fieldLab;
   return {
     shadow: shares.map((share, at) => share * needs[at]),
     halo: shares.map((share, at) => (1 - share) * needs[at]),
     // Well below the field even when the field is already dark, so the shadow still deepens it.
-    shadowTint: fromOklab([Math.min(0.16, fieldLightness * 0.4), a * 0.7, b * 0.7]),
+    shadowTint,
     // A step above the field rather than near-white: over a dark field, white reads as a frame.
-    haloTint: fromOklab([Math.min(0.86, fieldLightness + 0.3), a * 0.6, b * 0.6]),
+    haloTint,
   };
 }
 

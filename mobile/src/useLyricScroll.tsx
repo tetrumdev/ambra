@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRe
 import { FlatList, View, type FlatListProps } from "react-native";
 import Animated, { scrollTo, useAnimatedReaction, useAnimatedRef, useFrameCallback, useScrollOffset, useSharedValue, type FrameInfo, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import { advanceLyricScrollMotion, estimatedCell, lyricRipple, openLyricPause, lyricScrollSettled, lyricScrollTarget, type LyricScrollGoal, type LyricScrollMotion } from "./lyricsAnimation";
+import { advanceLyricScrollMotion, estimatedCell, lyricRipple, lyricSlotsSettled, openLyricPause, lyricScrollSettled, lyricScrollTarget, type LyricScrollGoal, type LyricScrollMotion } from "./lyricsAnimation";
 import type { LyricBlock } from "./lyricsModel";
 
 // Use RN's cell renderer API so measured content coordinates include wrapping and singer labels.
@@ -51,7 +51,7 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
   // Reserve the opening break before the first paint, including on a cached skip.
   const [initialMotion] = useState<LyricScrollMotion>(() => ({
     offset: 0,
-    ripples: blocks.map((_, index) => ({ ...lyricRipple(), gap: blocks[focus]?.kind === "pause" && index > focus ? PAUSE_SLOT : 0 })),
+    ripples: blocks.map((_, index) => ({ ...lyricRipple(), ...(blocks[focus]?.kind === "pause" && index > focus ? { gap: PAUSE_SLOT, slot: { value: PAUSE_SLOT, velocity: 0 } } : {}) })),
   }));
   const motion = useSharedValue(initialMotion);
   const appliedEpoch = useSharedValue(-1);
@@ -116,7 +116,7 @@ export function useLyricScroll({ blocks, focus, time, height, fontSize, running,
     if (next.focus < 0) return;
     const following = followingUI.get();
     if (following && appliedEpoch.get() === next.epoch && lyricScrollSettled(motion.get(), next)) return;
-    if (!following && appliedEpoch.get() === -1 && motion.get().offset === nativeOffset.get()) return;
+    if (!following && appliedEpoch.get() === -1 && motion.get().offset === nativeOffset.get() && lyricSlotsSettled(motion.get())) return;
     // The real scroll glides with the wave's leading line; each line's transform carries its lag.
     // Advance every line in the same UI frame, without waiting for scroll events.
     motion.modify(state => {

@@ -79,6 +79,8 @@ float fbm(vec2 point) {
 void main() {
   vec2 point = gl_FragCoord.xy / u_resolution.xy - 0.5;
   point.x *= u_resolution.x / max(u_resolution.y, 1.0);
+  // A portrait display sees a full field width, rather than a narrow crop that can lose accents.
+  point *= max(1.0, u_resolution.y / max(u_resolution.x, 1.0));
   float time = u_time * 0.055;
 
   vec2 firstWarp = vec2(

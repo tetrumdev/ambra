@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { defaultAudioSettings, enabledOutputsFirst, visibleOutputs, type OutputSettings } from "../src/utils/audioSettings";
+import { defaultAudioSettings, enabledOutputsFirst, formatOutputName, visibleOutputs, type OutputSettings } from "../src/utils/audioSettings";
 
 function output(id: string, enabled: boolean): OutputSettings {
   return { ...defaultAudioSettings().outputs[0], id, name: id || "System Default", enabled };
@@ -33,4 +33,13 @@ test("player picker excludes disabled and disconnected devices", () => {
   const settings = { ...defaultAudioSettings(), outputs: [output("", true), output("hdmi", false), output("headphones", true), output("disconnected", true)] };
   const devices = [{ id: "hdmi", name: "HDMI", isDefault: true }, { id: "headphones", name: "Headphones", isDefault: false }];
   expect(visibleOutputs(settings, devices).map(item => item.id)).toEqual(["", "headphones"]);
+});
+
+test("unrenamed desktop outputs show the computer name", () => {
+  const computer = "Sam's Laptop";
+  expect(formatOutputName({ id: "", name: "System Default" }, computer)).toBe("System Output (Sam's Laptop)");
+  expect(formatOutputName({ id: "", name: "System Output" }, computer)).toBe("System Output (Sam's Laptop)");
+  expect(formatOutputName({ id: "", name: "Desk speakers" }, computer)).toBe("Desk speakers");
+  expect(formatOutputName({ id: "usb", name: "USB Audio", defaultName: "USB Audio" }, computer)).toBe("USB Audio (Sam's Laptop)");
+  expect(formatOutputName({ id: "usb", name: "Studio", defaultName: "USB Audio" }, computer)).toBe("Studio");
 });

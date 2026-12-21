@@ -4,12 +4,13 @@ import { haptic } from "../theme";
 
 /**
  * How every bar you drag feels (the progress bar, volume): a soft lift as it takes the finger, a
- * detent at each tenth along it, and a firmer bump on reaching either end. Worked out on the UI
+ * detent every 5%, and a firmer bump on reaching either end. Worked out on the UI
  * thread with the drag, so the taps keep pace with the finger rather than with JavaScript.
  */
 export type SliderFeel = { edge: number; detent: number };
 
-const DETENTS = 10;
+export const SLIDER_STEP_PERCENT = 5;
+const DETENTS = 100 / SLIDER_STEP_PERCENT;
 const detentOf = (value: number) => {
   "worklet";
   return Math.min(DETENTS - 1, Math.max(0, Math.floor(value * DETENTS)));
