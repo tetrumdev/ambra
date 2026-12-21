@@ -2,14 +2,14 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import { AccessibilityInfo, ActivityIndicator, AppState, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent, type TextStyle, type ViewProps } from "react-native";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
-import Animated, { Easing, useAnimatedReaction, withDelay, type EntryAnimationsValues, type ExitAnimationsValues, useAnimatedStyle, useFrameCallback, useSharedValue, withTiming, type FrameInfo, type SharedValue } from "react-native-reanimated";
+import Animated, { Easing, useAnimatedReaction, useAnimatedStyle, useFrameCallback, useSharedValue, withTiming, type FrameInfo, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { needsLyricsRetry, type TrackLyrics } from "../../desktop/src/utils/lyricsWire";
 import { lyricActive } from "../../desktop/src/utils/lyricsTiming";
 import { sessionViewAge, subscribePosition, type SessionView, type Track } from "./client";
 import { whenQuiet } from "./shell/scrolling";
 import { refreshLyricPlayback } from "./lyricsPlayback";
-import { focusBlock, lyricBlocks, lyricSeekSeconds, lyricWordRuns, hyphenPoint, type LyricBlock, type LyricWord, type LyricRow } from "./lyricsModel";
+import { focusBlock, timelineFocus, lyricBlocks, lyricSeekSeconds, lyricWordRuns, hyphenPoint, type LyricBlock, type LyricWord, type LyricRow } from "./lyricsModel";
 import { useLyrics } from "./useLyrics";
 import { lyricPositionMs, nudgeLyricSync } from "./lyricSync";
 import { useLyricSource, useLyricSync } from "./useLyricSync";
@@ -29,41 +29,6 @@ const sources = { amll: "AMLL TTML DB", "lrc.red": "lrc.red", lrclib: "LRCLIB" }
 const BLUR_STEPS = [0, 0, 0.8, 1.4, 2];
 // CSS `ease`, matching the desktop line and group fades.
 const lyricEase = Easing.bezier(0.25, 0.1, 0.25, 1);
-// Desktop's change of song (LyricsView.css): the old lyrics drift up and fade while the new ones
-// rise into place a beat later, on the app's smooth curve, whichever way the queue moved.
-const songEase = Easing.bezier(0.4, 0, 0, 1);
-const songEnter = (values: EntryAnimationsValues) => {
-  "worklet";
-  return {
-    initialValues: { opacity: 0.001, transform: [{ translateY: values.targetHeight * 0.06 }] },
-    animations: {
-      opacity: withDelay(120, withTiming(1, { duration: 500, easing: songEase })),
-      transform: [{ translateY: withDelay(120, withTiming(0, { duration: 500, easing: songEase })) }],
-    },
-  };
-};
-/** Desktop's lyricsArrive: the new song's rise, without its wait. */
-const lyricsArrive = (values: EntryAnimationsValues) => {
-  "worklet";
-  return {
-    initialValues: { opacity: 0.001, transform: [{ translateY: values.targetHeight * 0.06 }] },
-    animations: {
-      opacity: withTiming(1, { duration: 500, easing: songEase }),
-      transform: [{ translateY: withTiming(0, { duration: 500, easing: songEase }) }],
-    },
-  };
-};
-const songExit = (values: ExitAnimationsValues) => {
-  "worklet";
-  return {
-    initialValues: { opacity: 1, transform: [{ translateY: 0 }] },
-    animations: {
-      opacity: withTiming(0, { duration: 450, easing: lyricEase }),
-      transform: [{ translateY: withTiming(-values.currentHeight * 0.05, { duration: 500, easing: songEase }) }],
-    },
-  };
-};
-
 /**
  * How often hidden lyrics catch up with the song, once nothing has been touched for HIDDEN_QUIET_MS:
  * a catch-up redraws the lines it passes, a stutter if a touch lands then, so it waits for real idle.
@@ -80,15 +45,26 @@ function useLyricClock(view: SessionView | null, duration: number, offset: numbe
   const initialized = useSharedValue(false);
   const activation = useRef({ shown: false, offset });
   const resyncAbort = useRef<AbortController | null>(null);
-  const held = useRef<{ seconds: number; at: number; revision: number } | null>(null);
+  const held = useRef<{ seconds: number; at: number } | null>(null);
   const trackId = view?.queue.current?.globalTrackId;
   const [previewRevision, setPreviewRevision] = useState(0);
+  // Queue and volume revisions can arrive before the seek. Only a matching
+  // position or the timeout releases the preview for this song.
+  useEffect(() => {
+    if (!held.current) return;
+    const timer = setTimeout(() => {
+      if (!held.current) return;
+      held.current = null;
+      setPreviewRevision(value => value + 1);
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [previewRevision]);
   const position = useCallback(() => {
     const candidate = held.current;
     // Held only until the view shows the seek: a phone playing it reports it before the server
     // moves on, and after the wait for audio, which this guess would otherwise run ahead of.
     if (candidate && view && Math.abs(view.positionSeconds - candidate.seconds) < 1.5) held.current = null;
-    const pending = held.current && held.current.revision === view?.revision && Date.now() - held.current.at < 5000 ? held.current : null;
+    const pending = held.current;
     return lyricPositionMs(pending && view ? { ...view, positionSeconds: pending.seconds } : view,
       pending ? (Date.now() - pending.at) / 1000 : sessionViewAge(), duration, offset);
   }, [view, duration, offset]);
@@ -112,7 +88,11 @@ function useLyricClock(view: SessionView | null, duration: number, offset: numbe
     }
     activation.current = { shown, offset };
     // The stream's position reports change the view in place; each one corrects the clock.
-    return subscribePosition(() => sample.set({ ...report, time: position(), wall: Date.now() }));
+    return subscribePosition(() => {
+      const at = position();
+      sample.set({ ...report, time: at, wall: Date.now() });
+      if (shown && !report.playing) time.set(at);
+    });
   }, [view, duration, offset, position, sample, time, initialized, previewRevision, active, foreground]);
   useEffect(() => {
     if (!active || !foreground) return;
@@ -134,8 +114,8 @@ function useLyricClock(view: SessionView | null, duration: number, offset: numbe
   const playing = !!view?.playing && !view.buffering;
   useEffect(() => { clock.setActive(active && foreground && playing); return () => clock.setActive(false); }, [clock, active, foreground, playing]);
   // Read through a ref, so a session update doesn't hand every lyric row a new seek handler.
-  const latest = useRef({ position, revision: view?.revision ?? 0 });
-  useLayoutEffect(() => { latest.current = { position, revision: view?.revision ?? 0 }; });
+  const latest = useRef(position);
+  useLayoutEffect(() => { latest.current = position; });
   const followed = useRef(onFollow);
   useLayoutEffect(() => { followed.current = onFollow; });
   // Hidden, the clock still follows the song now and then, at quiet moments, so opening the lyrics
@@ -144,19 +124,19 @@ function useLyricClock(view: SessionView | null, duration: number, offset: numbe
   useEffect(() => {
     if (active || !foreground) return;
     let cancel = () => {};
-    const follow = () => { cancel = whenQuiet(() => { const at = latest.current.position(); time.set(at); followed.current(at); follow(); }, HIDDEN_FOLLOW_MS, HIDDEN_QUIET_MS); };
+    const follow = () => { cancel = whenQuiet(() => { const at = latest.current(); time.set(at); followed.current(at); follow(); }, HIDDEN_FOLLOW_MS, HIDDEN_QUIET_MS); };
     follow();
     return () => cancel();
   }, [active, foreground, time]);
   const preview = useCallback((seconds: number) => {
-    held.current = { seconds, at: Date.now(), revision: latest.current.revision };
-    const at = latest.current.position();
+    held.current = { seconds, at: Date.now() };
+    const at = lyricPositionMs({ positionSeconds: seconds, playing: false, buffering: false }, 0, duration, offset);
     time.set(at);
     // The running clock starts from the tapped line too; otherwise its next frame takes the
     // lyrics back to the old line before the seek arrives, and the list turns round mid-glide.
     sample.set({ ...sample.get(), time: at, wall: Date.now() });
     setPreviewRevision(value => value + 1);
-  }, [time, sample]);
+  }, [time, sample, duration, offset]);
   const resync = useCallback(async () => {
     resyncAbort.current?.abort();
     const abort = new AbortController();
@@ -252,7 +232,7 @@ const Row = memo(function Row({ row, time, fontSize, animate, near, past, plain,
   /** The block whose scroll follows this lead line's wrapped rows. */
   wrapBlock?: number;
 }) {
-  const letters = useSharedValue(row.words.flatMap(word => word.letters.map(letter => nativeLetter(letter.motion))));
+  const letters = useSharedValue<NativeLetter[]>([]);
   const runs = useMemo(() => lyricWordRuns(row.words), [row.words]);
   // Where each word's letters start in the row's shared letter list.
   const starts = useMemo(() => runs.map((_, index) => runs.slice(0, index).reduce((sum, run) => sum + run.letters.length, 0)), [runs]);
@@ -262,9 +242,10 @@ const Row = memo(function Row({ row, time, fontSize, animate, near, past, plain,
   const last = useSharedValue({ time: NaN, moving: true });
   // A provider retry may replace text/timings under the same row ID. Reset its physics when content changes.
   useEffect(() => {
+    if (!near || plain) return;
     letters.set(row.words.flatMap(word => word.letters.map(letter => nativeLetter(letter.motion))));
     last.set({ time: NaN, moving: true });
-  }, [row.words, reduced, letters, last]);
+  }, [row.words, reduced, letters, last, near, plain]);
   // Lit until it hands on to the next line (desktop's rowHandoff), not past it beside that line.
   const timing = useMemo(() => ({ startMs: row.line.startMs, endMs: row.until === Infinity ? row.line.endMs : Math.min(row.line.endMs ?? Infinity, row.until) }), [row.line, row.until]);
   const frame = useFrameCallback(useCallback((info: FrameInfo) => {
@@ -309,7 +290,7 @@ const Row = memo(function Row({ row, time, fontSize, animate, near, past, plain,
   const style = row.kind === "lead" ? undefined : { marginTop: row.kind === "background" ? 10 : 9 };
   const seekable = !disabled && !plain && row.kind !== "romanization" && row.line.startMs !== null;
   return seekable
-    ? <Touchable accessibilityRole="button" accessibilityLabel={row.line.text} accessibilityHint="Play from this lyric" scale={0.985} onPress={() => onSeek(lyricSeekSeconds(row.line.startMs!, offset))} style={style}>{content}</Touchable>
+    ? <Touchable accessibilityRole="button" accessibilityLabel={row.line.text} accessibilityHint="Play from this lyric" scale={1} onPress={() => onSeek(lyricSeekSeconds(row.line.startMs!, offset))} style={style}>{content}</Touchable>
     : <View accessible accessibilityRole="text" accessibilityLabel={row.line.text} style={style}>{content}</View>;
 });
 
@@ -347,13 +328,14 @@ const Group = memo(function Group({ block, index, distance, side, following, tim
   blurred: boolean;
   scrollMotion: SharedValue<LyricScrollMotion>; followingUI: SharedValue<boolean>;
 }) {
-  const fade = useSharedValue(0.38);
+  const timings = useMemo(() => block.kind === "lines" ? block.rows.map(({ line: { startMs, endMs } }) => ({ startMs, endMs })) : [], [block]);
+  const fade = useSharedValue(0);
   const rippleStyle = useRippleStyle(index, scrollMotion, followingUI, reduced);
   useAnimatedReaction(() => {
-    const active = block.kind === "lines" && block.rows.some(row => lyricActive(row.line, time.get()));
+    const active = timings.some(timing => lyricActive(timing, time.get()));
     return plain ? 1 : !following ? 0.75 : active || side === 0 ? 1 : side < 0 ? 0.28 : Math.max(0.24, 0.72 - distance * 0.13);
   }, (target, previous) => {
-    if (target !== previous) fade.set(withTiming(target, { duration: reduced ? 150 : 500, easing: lyricEase }));
+    if (target !== previous) fade.set(withTiming(target, { duration: previous === null || reduced ? 150 : 500, easing: lyricEase }));
   });
   const style = useAnimatedStyle(() => ({ opacity: fade.get() }));
   // A break's dots keep animating until they've faded out.
@@ -372,7 +354,8 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
   const [focus, setFocus] = useState(() => plain ? -1 : focusBlock(lyrics, blocks, lyricPositionMs(view, sessionViewAge(), duration, lyrics.offsetMs)));
   const { time, reduced, running, preview, resync } = useLyricClock(view, duration, lyrics.offsetMs, active, at => { if (!plain) setFocus(focusBlock(lyrics, blocks, at)); });
   // Only line changes cross to React; the display-rate clock and letter physics stay on the UI thread.
-  useAnimatedReaction(() => plain ? -1 : focusBlock(lyrics, blocks, time.get()), (next, previous) => {
+  const timeline = blocks[0]?.focus;
+  useAnimatedReaction(() => plain ? -1 : timeline ? timelineFocus(timeline, time.get()) : 0, (next, previous) => {
     if (next !== previous) scheduleOnRN(setFocus, next);
   });
   // Shown again, the sung line is found in this render: the clock's own catch-up comes a render late, after the
@@ -433,21 +416,19 @@ export function LyricsView({ track, view, active, height, disabled, onSeek }: { 
   const sync = useLyricSync(track, result.lyrics ?? null);
   const shiftMs = sync.value.correctionMs + sync.globalMs;
   const lyrics = useMemo(() => result.lyrics && shiftMs ? { ...result.lyrics, offsetMs: result.lyrics.offsetMs + shiftMs } : result.lyrics, [result.lyrics, shiftMs]);
-  // Lyrics (or a message) that had to load rise in over the loading text, as on desktop; ones
-  // already loaded arrive with the song.
-  const [late, setLate] = useState<string | null>(null);
-  if (track && result.loading && late !== track.globalId) setLate(track.globalId);
-  if (!(lyrics?.status === "lyrics" && lyrics.lines.length) && !active && !result.lyrics && !result.error) return null;
-  // Between songs the old lyrics drift up and away while the new ones rise into place.
-  return <View style={styles.fill}>
-    <Animated.View key={track?.globalId ?? "none"} entering={songEnter} exiting={songExit} style={StyleSheet.absoluteFill}>
-      <Animated.View key={result.loading ? "loading" : "loaded"} entering={!result.loading && late === track?.globalId ? lyricsArrive : undefined} style={styles.fill}>
-        {lyrics?.status === "lyrics" && lyrics.lines.length
-          ? <LyricLines key={result.key} lyrics={lyrics} view={view} duration={view?.duration || track?.durationSeconds || 0} {...{ active, height, disabled, onSeek, sync }} retry={result.retry} />
-          : <LyricsMessage track={track} result={result} />}
-      </Animated.View>
-    </Animated.View>
-  </View>;
+  // The player keys this component by song. Never retain an outgoing native list
+  // over a new one, or animate the entire masked text surface as a bitmap.
+  const [showLoading, setShowLoading] = useState(false);
+  useEffect(() => {
+    if (!result.loading) return;
+    const timer = setTimeout(() => setShowLoading(true), 250);
+    return () => clearTimeout(timer);
+  }, [result.loading]);
+  if (lyrics?.status === "lyrics" && lyrics.lines.length) {
+    return <LyricLines key={result.key} lyrics={lyrics} view={view} duration={view?.duration || track?.durationSeconds || 0} {...{ active, height, disabled, onSeek, sync }} retry={result.retry} />;
+  }
+  if (!active || (result.loading && !showLoading)) return null;
+  return <LyricsMessage track={track} result={result} />;
 }
 
 function LyricsMessage({ track, result }: { track: Track | null; result: ReturnType<typeof useLyrics> }) {

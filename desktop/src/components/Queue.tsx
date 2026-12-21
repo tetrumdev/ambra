@@ -17,7 +17,6 @@ import { reducedMotion } from "../utils/reducedMotion";
 import { lowGraphics } from "../utils/graphicsTier";
 import { expressiveMotion, motion } from "../utils/motion";
 import { VirtualSpacer } from "./VirtualSpacer";
-import { trackArtistNames } from "../utils/trackArtists";
 import { albumForTrack, type BrowseEntity } from "../utils/browse";
 import { ArtistLinks } from "./ArtistLinks";
 import { DropdownChevron } from "../design-system/DropdownChevron";
@@ -93,7 +92,8 @@ function Queue({ open, ...props }: QueueProps & { open: boolean }) {
   const { shown: matched, count: matchCount, revealedId, revealKey } = useEntryFilter(searchable, query);
   const shownHistory = useMemo(() => !historyOpen ? [] : matched ? history.filter(entry => matched.has(entry.id)) : history, [historyOpen, history, matched]);
   const shownUpcoming = useMemo(() => matched ? upcoming.filter(entry => matched.has(entry.id)) : upcoming, [upcoming, matched]);
-  const filtering = query.trim() !== "";
+  // A single match shows in context with the whole queue, so it can still be rearranged.
+  const filtering = matched !== null;
   const visible = useMemo(() => [...shownHistory, ...shownUpcoming], [shownHistory, shownUpcoming]);
   const upcomingIds = useMemo(() => upcoming.map(entryId), [upcoming]);
   const selectableIds = useMemo(() => visible.filter(entry => isTrackAvailable(entry.track, connectedServices)).map(entryId), [visible, connectedServices]);
@@ -410,7 +410,6 @@ const QueueRow = memo(function QueueRow({ entry, index, selecting: selectionActi
   const available = isTrackAvailable(entry.track, connected);
   const selecting = selectionActive && available;
   const collectionMenuOpen = menuOpen && menuKind === "collection";
-  const artists = trackArtistNames(entry.track);
   return (
     <div className="libraryItem queueItem" role="listitem" data-virtual-item="" data-track-id={entry.id}
       data-unavailable={!available ? "true" : undefined}
@@ -431,11 +430,11 @@ const QueueRow = memo(function QueueRow({ entry, index, selecting: selectionActi
         <div className="coverImgContainer"><TrackArtwork track={entry.track} alt={`${entry.track.album} album cover`} className="coverImg" draggable={false} /></div>
       </div>
       <span className="trackName trackDescriptor" inert={!available}>
-        <span className="trackTitleText" title={entry.track.name}>{entry.track.name}</span>
+        <span className="trackTitleText">{entry.track.name}</span>
         <small className="queueTrackArtist"><ArtistLinks track={entry.track} onOpenEntity={onOpenEntity} /></small>
       </span>
-      <span className="artistName trackDescriptor" title={artists} inert={!available}><ArtistLinks track={entry.track} onOpenEntity={onOpenEntity} /></span>
-      <span className="albumName trackDescriptor" title={entry.track.album} inert={!available}>
+      <span className="artistName trackDescriptor" inert={!available}><ArtistLinks track={entry.track} onOpenEntity={onOpenEntity} /></span>
+      <span className="albumName trackDescriptor" inert={!available}>
         <button type="button" className="entityLink" onClick={event => { event.stopPropagation(); onOpenEntity({ kind: "album", album: albumForTrack(entry.track) }); }}>{entry.track.album}</button>
       </span>
       <TrackExtraCells track={entry.track} />

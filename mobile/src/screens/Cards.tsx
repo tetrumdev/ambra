@@ -122,9 +122,14 @@ export function CardRow({ title, cards, empty, size = CARD }: { title: string; c
   return (
     <Reanimated.View onTouchStart={() => order.set(raiseOrder())} style={[styles.section, lift]}>
       <Text accessibilityRole="header" style={styles.heading}>{title}</Text>
-      {cards.length ? <ScrollView horizontal scrollsToTop={false} block={page ?? undefined} showsHorizontalScrollIndicator={false} decelerationRate="fast" snapToInterval={size + GAP} snapToAlignment="start" onScroll={() => { movedAt.set(Date.now()); noteScroll(); }} scrollEventThrottle={16} style={styles.rowScroll} contentContainerStyle={styles.row}>
-        {cards.map(card => <CardView key={card.key} card={card} width={size} moving={moving} />)}
-      </ScrollView> : empty ? <Text style={styles.empty}>{empty}</Text> : null}
+      {cards.length ? <FlatList horizontal data={cards} scrollsToTop={false}
+        renderScrollComponent={props => <ScrollView {...props} block={page ?? undefined} />}
+        initialNumToRender={4} maxToRenderPerBatch={4} windowSize={5}
+        showsHorizontalScrollIndicator={false} decelerationRate="fast" snapToInterval={size + GAP} snapToAlignment="start"
+        onScroll={() => { movedAt.set(Date.now()); noteScroll(); }} scrollEventThrottle={16}
+        style={styles.rowScroll} contentContainerStyle={styles.row}
+        renderItem={({ item }) => <CardView card={item} width={size} moving={moving} />}
+      /> : empty ? <Text style={styles.empty}>{empty}</Text> : null}
     </Reanimated.View>
   );
 }

@@ -124,14 +124,14 @@ export function SearchScreen() {
     const view = sessionView();
     const track = results[index];
     if (!track) return;
-    openSong(index, entries, results, { frame, node: <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} detail={musicProviderName(track.provider)} lifted onPress={noop} onMenu={noop} /> });
+    openSong(index, entries, results, { frame, node: <TrackRow track={track} index={index} active={currentTrack(view)?.globalId === track.globalId} playing={!!view?.playing} detail={musicProviderName(track.provider)} onPress={noop} onMenu={noop} /> });
   }, [openSong]);
   // Results can't be reordered, but a held song lifts and sets back down as one in an album does.
   const reorder = useReorder({
     list: list as never, data: results, count: results.length, onMove: () => false,
     // The sections after the first few songs push the songs below them down.
     rowOffset: index => index * ROW_HEIGHT + (below.length && index > belowAt ? belowHeight.current : 0),
-    renderLifted: index => results[index] ? <TrackRow track={results[index]} index={index} active={nowId === results[index].globalId} playing={playing} detail={musicProviderName(results[index].provider)} lifted onPress={noop} onMenu={noop} /> : null,
+    renderLifted: index => results[index] ? <TrackRow track={results[index]} index={index} active={nowId === results[index].globalId} playing={playing} detail={musicProviderName(results[index].provider)} onPress={noop} onMenu={noop} /> : null,
   });
   const { from, to, controller, ripple, scrollsWith } = reorder;
   const rowReorder = useMemo(() => ({ from, to, controller, ripple, scrollsWith }), [from, to, controller, ripple, scrollsWith]);
