@@ -183,3 +183,19 @@ test("service adds update counts immediately, deduplicate pending taps and roll 
   await expect(saving).rejects.toThrow();
   expect(count()).toBe(2);
 });
+
+test("the prefetched portrait is available synchronously on the artist page's first render", async () => {
+  const artist = { id: "tidal:12345", provider: "tidal" as const, name: "Ada", imageUrl: null };
+  const portrait = "https://example.org/portrait.jpg";
+  let requests = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input).includes("/albums?")) return respond({ albums: [], nextOffset: null });
+    requests++;
+    return respond({ artist: { ...artist, imageUrl: portrait }, popularTracks: [] });
+  }) as typeof globalThis.fetch;
+  expect(library.cachedArtistProfile(artist)).toBeUndefined();
+  await library.prefetchPages(null, artist);
+  expect(library.cachedArtistProfile({ ...artist })?.artist.imageUrl).toBe(portrait);
+  await library.artistProfile(artist);
+  expect(requests).toBe(1);
+});

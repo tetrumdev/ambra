@@ -9,7 +9,7 @@ import { pickCover, type PickedCover } from "../coverPicker";
 import { phoneTrack, removePhoneDownloads, useDownloads, type DownloadedCollection } from "../downloads";
 import { Icon, type IconName } from "../Icons";
 import {
-  cachedPlaylist, usePendingSongs, albumInfo, albumTracks, artistAlbums, artistProfile, createPlaylist, deletePlaylist, deleteServicePlaylist, discover, duplicatePlaylist,
+  cachedArtistProfile, cachedPlaylist, usePendingSongs, albumInfo, albumTracks, artistAlbums, artistProfile, createPlaylist, deletePlaylist, deleteServicePlaylist, discover, duplicatePlaylist,
   libraryAlbums, libraryArtists, librarySnapshot, playlistSongs, providerRecommendations, recommendationArtwork, recommendationMix, refreshLibrary, removeFromLibrary,
   removeFromPlaylist, removeFromServicePlaylist, renamePlaylist, renameServicePlaylist, reorderLibrary, reorderPlaylists, setServicePlaylistCover, reorderPlaylist, servicePlaylistContents, useLibrary,
   type ArtistProfile, type Discover, type ProviderRecommendations, type RecommendationMix, type ServicePlaylistContents,
@@ -18,6 +18,8 @@ import { CompactBar, PageHeader, reason, showToast, FrontPageScroll, useNavigati
 import { enqueueEntries, playEntries, shuffledEntries } from "../queueModel";
 import { services, type Service } from "../servicePreferences";
 import { openMenu, type Lifted, type MenuAction } from "../shell/ContextMenu";
+import { useSettled } from "../shell/chrome";
+import { albumLayout } from "../albumLayout";
 import { Segmented } from "../shell/Segmented";
 import { openAlbumCredits, openDownloadSheet, openPrompt } from "../Sheets";
 import { artistBiography } from "../../../desktop/src/utils/artistBiography";
@@ -245,6 +247,7 @@ export function AlbumScreen({ album, reveal }: { album: CatalogAlbum; reveal?: s
   const release = [info?.label, info?.copyright].filter(Boolean).join(" · ");
   return <TrackListScreen
     title={album.title}
+    albumLayout={albumLayout(album, shown)}
     subtitle={[album.artist, album.releaseDate?.slice(0, 4)].filter(Boolean).join(" · ")}
     art={<CollectionArt image={album.imageUrl ?? (shown[0] ? thumbnailArtwork(shown[0]) : null)} size={220} />}
     tracks={shown}
@@ -269,13 +272,19 @@ export function AlbumScreen({ album, reveal }: { album: CatalogAlbum; reveal?: s
 export function ArtistScreen({ artist }: { artist: CatalogArtist }) {
   const { push } = useNavigation();
   const run = useRun();
-  const [profile, setProfile] = useState<ArtistProfile | null>(null);
+  const settled = useSettled();
+  const [profile, setProfile] = useState<ArtistProfile | null>(() => cachedArtistProfile(artist) ?? null);
   const [albums, setAlbums] = useState<CatalogAlbum[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     const abort = new AbortController();
     void artistProfile(artist, abort.signal).then(setProfile).catch(failure => { if (!abort.signal.aborted) setError(reason(failure, "Couldn't load this artist.")); });
+    return () => abort.abort();
+  }, [artist]);
+  useEffect(() => {
+    if (!settled) return;
+    const abort = new AbortController();
     // Every release, a page at a time (as desktop's More releases), so each kind gets its own row.
     void (async () => {
       let offset: number | null = 0;
@@ -283,12 +292,14 @@ export function ArtistScreen({ artist }: { artist: CatalogArtist }) {
       for (let page = 0; offset !== null && page < 8; page++) {
         const next: Awaited<ReturnType<typeof artistAlbums>> = await artistAlbums(artist, offset, abort.signal);
         found.push(...next.albums);
-        if (!abort.signal.aborted) setAlbums([...found]);
+        if (abort.signal.aborted) return;
+        const batch = [...found];
+        startTransition(() => setAlbums(batch));
         offset = next.nextOffset;
       }
     })().catch(() => {});
     return () => abort.abort();
-  }, [artist]);
+  }, [artist, settled]);
   const shown = profile?.artist ?? artist;
   const popular = profile?.popularTracks ?? [];
   const library = useLibrary();
@@ -296,13 +307,15 @@ export function ArtistScreen({ artist }: { artist: CatalogArtist }) {
   const sections = useMemo(() => artistReleaseSections(albums), [albums]);
   // Desktop's Saved songs: this artist's songs in the library.
   const saved = useMemo(() => {
+    if (!settled) return [];
     const name = shown.name.toLowerCase();
     return library.tracks.filter(track => trackArtistCredits(track).some(credit => credit.name.toLowerCase() === name));
-  }, [library.tracks, shown.name]);
+  }, [library.tracks, shown.name, settled]);
   return <TrackListScreen
     title={shown.name}
     subtitle={musicProviderName(shown.provider === "local" ? "tidal" : shown.provider)}
-    art={<CollectionArt image={shown.imageUrl} round size={180} />}
+    art={<CardArt image={shown.imageUrl ?? artist.imageUrl} label={shown.name} round size={180} />}
+    deferRows
     tracks={popular}
     source={{ kind: "search", id: `artist:${artist.id}` }}
     loading={!profile && !error}
@@ -313,7 +326,7 @@ export function ArtistScreen({ artist }: { artist: CatalogArtist }) {
       </Touchable>}
       {sections.map(section => <View key={section.title} style={styles.bleed}><CardRow title={section.title} cards={section.albums.map(album => albumCard(album, push, run))} /></View>)}
       {saved.length > 0 && <View style={styles.bleed}><CardRow title="In Your Library" cards={trackCards(saved, `artist-saved:${artist.id}`)} /></View>}
-      {popular.length > 0 && <Text style={styles.listHeading}>Popular</Text>}
+      {settled && popular.length > 0 && <Text style={styles.listHeading}>Popular</Text>}
     </>}
   />;
 }
@@ -416,6 +429,7 @@ export function DownloadsScreen({ collection: collectionKey }: { collection?: st
   }
   const size = sizeOf(tracks);
   return <TrackListScreen
+    albumLayout={opened?.kind === "album" ? albumLayout(opened, tracks) : undefined}
     title={opened?.title ?? "All Downloaded"}
     subtitle={`${gigabytes(size)}${!opened && active ? ` · ${active.done + 1} of ${active.total}` : ""}`}
     art={<CollectionArt tracks={tracks} />}

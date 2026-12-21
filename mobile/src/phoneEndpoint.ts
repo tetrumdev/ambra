@@ -160,11 +160,12 @@ export function followPhoneOutput() {
       // Loading or skipping while paused stays paused on screen.
       const playing = status.isPlaying || (status.buffering && player!.wantsToPlay());
       const buffering = status.buffering;
+      const positionSeconds = player!.position();
       const at = Date.now();
       const expected = shownLocal ? shownLocal.positionSeconds + (shownLocal.playing && !shownLocal.buffering ? (at - shownLocal.at) / 1000 : 0) : NaN;
       if (shownLocal && shownLocal.playing === playing && shownLocal.buffering === buffering
-        && Math.abs(expected - status.currentTime) < LOCAL_DRIFT_SECONDS) return;
-      shownLocal = { playing, buffering, positionSeconds: status.currentTime, at };
+        && Math.abs(expected - positionSeconds) < LOCAL_DRIFT_SECONDS) return;
+      shownLocal = { playing, buffering, positionSeconds, at };
       setLocalPlayback(shownLocal);
     };
     const changed = () => {
