@@ -7,7 +7,7 @@ import { useAudioSettings } from "../hooks/AudioSettingsContext";
 import { automaticUpdateChecks, checkForUpdate, installUpdate, setAutomaticUpdateChecks, updatesSupported, useAppUpdate } from "../hooks/useAppUpdate";
 import { enabledOutputsFirst, MAX_OUTPUT_LATENCY_MS, MAX_TARGET_LUFS, MIN_TARGET_LUFS, type AudioSettings, type DspPreset, type NormalizationMode, type OutputSettings } from "../utils/audioSettings";
 import { ANIMATION_FPS_OPTIONS } from "../utils/frameRate";
-import { MAX_LYRICS_OFFSET_MS, type AppPreferences, type ServerTab, type Theme } from "../utils/preferences";
+import { MAX_LYRICS_OFFSET_MS, type AppPreferences, type Theme } from "../utils/preferences";
 import { setVocalTiming, vocalTimingStatus, type StreamingProvider, type VocalTimingStatus } from "../api/server";
 import { musicProviderName } from "../utils/musicProviderName";
 import type { SettingsTab } from "./SettingsSidebar";
@@ -17,7 +17,10 @@ import { Dropdown } from "../design-system/Dropdown";
 import { LocalSettings } from "./settings/LocalSettings";
 import { Segmented, SettingRow, Toggle } from "./settings/SettingsControls";
 import "./SettingsView.css";
-import { LocalServerSettings, useLocalServer } from "./settings/LocalServerSettings";
+import { LocalServerSettings } from "./settings/LocalServerSettings";
+import { useManagedServer } from "./settings/ManagedServer";
+import { ServerDevicesPage } from "./settings/ServerDeviceSettings";
+import { ServerConfigurationPage } from "./settings/ServerNetworkSettings";
 import { ServerSettings } from "./settings/ServerSettings";
 import { KeyboardSettings } from "./settings/KeyboardSettings";
 import { invokeOn, useEndpoints, type RemoteEndpoint } from "../utils/playbackTarget";
@@ -104,8 +107,6 @@ type SettingsPreferences = Pick<AppPreferences["ui"],
 type SettingsViewProps = {
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
-  serverTab: ServerTab;
-  onServerTabChange: (tab: ServerTab) => void;
   preferences: SettingsPreferences;
   onPreferencesChange: (patch: Partial<SettingsPreferences>) => void;
   onServicePlaylistVisibilityChange: (provider: StreamingProvider, visible: boolean) => void;
@@ -118,7 +119,7 @@ const DESKTOP_ONLY = "Desktop app only";
 const ANIMATION_LEVELS = ["Reduced", "Simplified", "Default"];
 
 export function SettingsView({
-  tab, onTabChange: setTab, serverTab, onServerTabChange, preferences, onPreferencesChange, onServicePlaylistVisibilityChange,
+  tab, onTabChange: setTab, preferences, onPreferencesChange, onServicePlaylistVisibilityChange,
   onRescanLocalMusic, onServiceConnected, registerScrollElement,
 }: SettingsViewProps) {
   const {
@@ -130,9 +131,8 @@ export function SettingsView({
   const { connected, sharedPlayback } = useClientConnection();
   // Following a server, the target loudness is the playing stage's.
   const { activeStage, save: saveStages } = useStages(sharedPlayback);
-  const visibleServerTab = connected ? serverTab : "connection";
-  const connectionActive = tab === "server" && visibleServerTab === "connection";
-  const localSetup = useLocalServer(connectionActive && !connected);
+  const managed = useManagedServer(["services", "server", "devices", "configuration"].includes(tab));
+  const openConnection = () => setTab("server");
   const targetLufs = activeStage?.targetLufs ?? audio.settings.normalizationTargetLufs;
   const [presetId, setPresetId] = useState<string | null>(null);
   const setNormalization = (normalization: NormalizationMode) => void audio.update(current => ({ ...current, normalization }));
@@ -239,6 +239,10 @@ export function SettingsView({
             </div>
           </div>
         </SettingRow>
+        <SettingRow label="Animation frame rate" help="Caps how often lyrics and the swirl redraw. A lower cap saves power on high refresh rate displays.">
+          <Segmented label="Animation frame rate" value={String(maxAnimationFps)} onChange={fps => onPreferencesChange({ maxAnimationFps: Number(fps) })}
+            options={ANIMATION_FPS_OPTIONS.map(fps => ({ value: String(fps), label: fps ? `${fps}` : "Unlimited" }))} />
+        </SettingRow>
         <SettingRow label="Animate swirl" help="Moves the swirl behind the player at any Animations level.">
           <Toggle label="Animate swirl" checked={animateSwirl} onChange={animateSwirl => onPreferencesChange({ animateSwirl })} />
         </SettingRow>
@@ -251,10 +255,6 @@ export function SettingsView({
         <SettingRow label="Lyric motion" help="Default follows the Reduced setting in Appearance. Full always animates lyrics. Reduced keeps them still.">
           <Segmented label="Lyric motion" value={lyricMotion} onChange={lyricMotion => onPreferencesChange({ lyricMotion })}
             options={[{ value: "system", label: "Default" }, { value: "full", label: "Full" }, { value: "reduced", label: "Reduced" }]} />
-        </SettingRow>
-        <SettingRow label="Animation frame rate" help="Caps how often lyrics and the swirl redraw. A lower cap saves power on high refresh rate displays.">
-          <Segmented label="Animation frame rate" value={String(maxAnimationFps)} onChange={fps => onPreferencesChange({ maxAnimationFps: Number(fps) })}
-            options={ANIMATION_FPS_OPTIONS.map(fps => ({ value: String(fps), label: fps ? `${fps}` : "Unlimited" }))} />
         </SettingRow>
         <SettingRow label="Auto-sync lyrics" hint={audio.native ? undefined : DESKTOP_ONLY} help="Lines lyrics up with the vocals of the song playing.">
           <Toggle label="Auto-sync lyrics" checked={autoSyncLyrics} disabled={!audio.native} onChange={autoSyncLyrics => onPreferencesChange({ autoSyncLyrics })} />
@@ -272,6 +272,7 @@ export function SettingsView({
             <small>ms</small>
           </span>
         </SettingRow>
+        {connected && tab === "lyrics" && <VocalTimingSetting key={serverConnection?.server?.id} />}
       </div>
     </section>
 
@@ -295,26 +296,24 @@ export function SettingsView({
       <DspPanel active={tab === "dsp"} presetId={presetId} onPresetChange={setPresetId} />
     </section>
 
+    <section id="settings-panel-services" role="region" aria-labelledby="settings-tab-services" hidden={tab !== "services"}>
+      <ServiceSettings active={tab === "services"} managed={managed} onServiceConnected={onServiceConnected} onOpenConnection={openConnection} />
+      <PreferredServiceSetting />
+    </section>
+
     <section id="settings-panel-server" role="region" aria-labelledby="settings-tab-server" hidden={tab !== "server"}>
-      <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">{visibleServerTab === "connection" ? "Connection" : "Server settings"}</h1></header>
-      <div className="settingsServerPanel" id="settings-server-panel-connection" role="region"
-        aria-label="Connection" hidden={visibleServerTab !== "connection"}>
-        <ServerSettings active={connectionActive} onManage={connected ? () => {
-          onServerTabChange("settings");
-          document.getElementById("settings-tab-server")?.focus();
-        } : undefined}>
-          {!connected && <LocalServerSettings active={connectionActive} local={localSetup} onConnected={onServiceConnected} connectionOnly />}
-        </ServerSettings>
-      </div>
-      {connected && <div className="settingsServerPanel" id="settings-server-panel-settings" role="region"
-        aria-label="Server settings" hidden={visibleServerTab !== "settings"}>
-        <ServiceSettings active={tab === "server" && visibleServerTab === "settings"} onServiceConnected={onServiceConnected} />
-        <PreferredServiceSetting />
-        {tab === "server" && visibleServerTab === "settings" && <div className="settingsGroup">
-          <h2 className="uiSectionLabel">Lyrics</h2>
-          <VocalTimingSetting key={serverConnection?.server?.id} />
-        </div>}
-      </div>}
+      <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Connection</h1></header>
+      <ServerSettings active={tab === "server"}>
+        <LocalServerSettings active={tab === "server"} local={managed.local} onConnected={onServiceConnected} />
+      </ServerSettings>
+    </section>
+
+    <section id="settings-panel-devices" role="region" aria-labelledby="settings-tab-devices" hidden={tab !== "devices"}>
+      <ServerDevicesPage active={tab === "devices"} managed={managed} onOpenConnection={openConnection} />
+    </section>
+
+    <section id="settings-panel-configuration" role="region" aria-labelledby="settings-tab-configuration" hidden={tab !== "configuration"}>
+      <ServerConfigurationPage active={tab === "configuration"} managed={managed} onOpenConnection={openConnection} />
     </section>
 
     <section id="settings-panel-local" role="region" aria-labelledby="settings-tab-local" hidden={tab !== "local"}>

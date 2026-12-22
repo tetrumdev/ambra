@@ -47,6 +47,14 @@ const { signInService } = await import("../src/utils/serviceSignIn");
 const { connectToServer } = await import("../src/api/serverConnection");
 const { ServiceSettings } = await import("../src/components/ServiceSettings");
 const { ClientConnectionContext } = await import("../src/hooks/ClientConnectionContext");
+const { useManagedServer } = await import("../src/components/settings/ManagedServer");
+const { ServerUpdate } = await import("../src/components/settings/ServerUpdate");
+function Services({ onConnected }: { onConnected: () => void }) {
+  return <ServiceSettings active managed={useManagedServer(true)} onServiceConnected={onConnected} onOpenConnection={() => {}} />;
+}
+let version = "0.6.2";
+/** The server's answer to an update check; null stands for a server without the route. */
+let update: { version: string; latest: string; available: boolean; blocked: string | null } | null = null;
 beforeAll(() => {
   Object.assign(globalThis, {
     window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
@@ -57,6 +65,11 @@ beforeAll(() => {
     const body = init?.body ? JSON.parse(String(init.body)) : {};
     requests.push({ url, body });
     if (url.endsWith("/api/auth/status")) return Response.json(connected);
+    if (url.endsWith("/api/server/info")) return Response.json({ version });
+    if (url.endsWith("/api/local/update")) {
+      if (init?.method === "POST") { version = update!.latest; update = { ...update!, version, available: false }; return Response.json({ version }); }
+      return update ? Response.json(update) : new Response(null, { status: 404 });
+    }
     const provider = url.match(/\/api\/auth\/(tidal|qobuz|spotify)\//)?.[1] as StreamingProvider;
     if (url.endsWith("/start?browser=true")) return Response.json({ status: "callbackRequired", loginUrl: `https://login.example/${provider}`, attemptId: "a".repeat(32) });
     if (url.endsWith("/complete")) { connected[provider] = true; return Response.json({ status: "connected" }); }
@@ -120,7 +133,7 @@ test("Services completes automatic sign-in with optional callback entry availabl
     await act(async () => root.render(<ClientConnectionContext.Provider value={{
       connected: true, sharedPlayback: false, network: { state: "ConnectedLocal" },
       setSharedPlayback: async () => {}, reconnect: () => {},
-    }}><ServiceSettings active onServiceConnected={onConnected} /></ClientConnectionContext.Provider>));
+    }}><Services onConnected={onConnected} /></ClientConnectionContext.Provider>));
     const button = container.querySelector<HTMLButtonElement>('[aria-label="Sign in to Tidal"]')!;
     await act(async () => { button.click(); });
     expect(container.textContent).toContain("Waiting for sign-in");
@@ -147,9 +160,9 @@ test("local account sign-out is routed to this computer when another server is s
     await act(async () => root.render(<ClientConnectionContext.Provider value={{
       connected: true, sharedPlayback: false, network: { state: "ConnectedLocal" },
       setSharedPlayback: async () => {}, reconnect: () => {},
-    }}><ServiceSettings active onServiceConnected={onConnected} /></ClientConnectionContext.Provider>));
+    }}><Services onConnected={onConnected} /></ClientConnectionContext.Provider>));
     expect(button("Sign out of Tidal")).toBeUndefined();
-    await act(async () => { button("Account server: first").click(); });
+    await act(async () => { button("Server: first").click(); });
     await act(async () => { button("This computer").click(); });
     await act(async () => { button("Sign out of Tidal").click(); });
     await act(async () => { document.querySelector<HTMLButtonElement>("dialog .uiButtonPrimary")!.click(); });
@@ -158,6 +171,42 @@ test("local account sign-out is routed to this computer when another server is s
     expect(localAccounts.tidal).toBe(false);
     expect(requests.some(request => request.url.endsWith("/disconnect"))).toBe(false);
     expect(onConnected).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test("a paired device installs the server's update and sees the new version", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter(item => item.textContent === label).at(-1);
+  const render = (key: string) => act(async () => {
+    root.render(<ClientConnectionContext.Provider value={{
+      connected: true, starting: false, sharedPlayback: false, network: { state: "ConnectedLocal" },
+      setSharedPlayback: async () => {}, reconnect: () => {},
+    }}><ServerUpdate key={key} active name="Home" /></ClientConnectionContext.Provider>);
+    await flush();
+  });
+  try {
+    version = "0.6.2"; update = null;
+    await render("old");
+    expect(container.textContent).toContain("Too old to update from here");
+    expect(button("Update server")).toBeUndefined();
+
+    update = { version, latest: "0.6.3", available: true, blocked: "Run `ambra update` on its computer." };
+    await render("blocked");
+    expect(container.textContent).toContain("0.6.3 is available. Run `ambra update`");
+    expect(button("Update server")).toBeUndefined();
+
+    update = { ...update, blocked: null };
+    await render("available");
+    await act(async () => { button("Update server")!.click(); });
+    expect(version).toBe("0.6.2");
+    await act(async () => { document.querySelector<HTMLButtonElement>("dialog .uiButtonPrimary")!.click(); await flush(); await flush(); });
+    expect(container.textContent).toContain("Ambra Server 0.6.3");
+    expect(container.textContent).toContain("Up to date");
   } finally {
     await act(async () => root.unmount());
     container.remove();

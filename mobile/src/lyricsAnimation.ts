@@ -16,8 +16,17 @@ export function nativeLetter(motion: LetterMotion): NativeLetter {
   return { motion, lift: { value: 0, velocity: 0 }, scale: { value: 1, velocity: 0 }, glow: { value: 0, velocity: 0 }, head: 0 };
 }
 
-export type NativeDot = { appear: Spring; fill: Spring; opacity: number; scale: number; x: number; y: number };
-export const nativeDot = (): NativeDot => ({ appear: { value: 0, velocity: 0 }, fill: { value: 0, velocity: 0 }, opacity: 0, scale: 0.55, x: 0, y: 0 });
+/** Critically damped, and quick enough to keep the breath's full swing. */
+const DOT_SWAY = { stiffness: 196, damping: 28 };
+/** `breath` and `wave` follow the song's time on springs, so a clock correction or a seek never pops a dot to another size. */
+export type NativeDot = { appear: Spring; fill: Spring; breath: Spring; wave: Spring; opacity: number; scale: number; x: number; y: number };
+export const nativeDot = (): NativeDot => ({ appear: { value: 0, velocity: 0 }, fill: { value: 0, velocity: 0 }, breath: { value: 0, velocity: 0 }, wave: { value: 0, velocity: 0 }, opacity: 0, scale: 0.55, x: 0, y: 0 });
+/** Faded out and not due: nothing to draw. */
+export function nativeDotResting(dot: NativeDot, time: number, start: number, end: number) {
+  "worklet";
+  return (time < start || time >= end) && dot.opacity === 0 && dot.appear.value === 0 && dot.appear.velocity === 0
+    && dot.fill.value === 0 && dot.breath.value === 0 && dot.wave.value === 0;
+}
 export function advanceNativeDot(dot: NativeDot, index: number, time: number, start: number, end: number, seconds: number, reduced: boolean) {
   "worklet";
   const elapsed = time - start;
@@ -35,9 +44,16 @@ export function advanceNativeDot(dot: NativeDot, index: number, time: number, st
   }
   const appear = Math.max(0, dot.appear.value);
   const filled = Math.min(1, Math.max(0, dot.fill.value));
-  const breath = !reduced && active ? (1 - Math.cos(elapsed / 2400 * Math.PI * 2)) / 2 : 0;
-  const spread = 1 + 0.16 * breath;
-  const wave = !reduced && active ? Math.sin(elapsed / 1500 * Math.PI * 2 - index * 0.85) : 0;
+  const breathe = !reduced && active ? (1 - Math.cos(elapsed / 2400 * Math.PI * 2)) / 2 : 0;
+  const roll = !reduced && active ? Math.sin(elapsed / 1500 * Math.PI * 2 - index * 0.85) : 0;
+  if (reduced) {
+    dot.breath.value = dot.wave.value = dot.breath.velocity = dot.wave.velocity = 0;
+  } else {
+    advanceSpring(dot.breath, breathe, DOT_SWAY, seconds);
+    advanceSpring(dot.wave, roll, DOT_SWAY, seconds);
+  }
+  const wave = dot.wave.value;
+  const spread = 1 + 0.16 * dot.breath.value;
   dot.opacity = Math.min(1, appear) * (0.3 + 0.7 * filled);
   dot.scale = (0.55 + 0.45 * appear) * (0.85 + 0.15 * filled) * spread * (1 + 0.08 * appear * (0.5 + 0.5 * wave));
   dot.x = reduced ? 0 : index * 22 * (spread - 1);

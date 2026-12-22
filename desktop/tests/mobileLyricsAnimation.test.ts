@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { advanceSpring, letterMotion, rippleSpring } from "../src/utils/lyricsMotion";
-import { advanceLyricRipple, advanceLyricScrollMotion, advanceNativeDot, advanceNativeLetter, lyricClockStep, lyricFontSize, lyricRipple, lyricScrollSettled, lyricScrollTarget, lyricSlotsSettled, openLyricPause, nativeDot, nativeLetter, shouldAdvanceLyricRow, type LyricScrollGoal, type LyricScrollMotion } from "../../mobile/src/lyricsAnimation";
+import { advanceLyricRipple, advanceLyricScrollMotion, advanceNativeDot, advanceNativeLetter, lyricClockStep, lyricFontSize, lyricRipple, lyricScrollSettled, lyricScrollTarget, lyricSlotsSettled, openLyricPause, nativeDot, nativeDotResting, nativeLetter, shouldAdvanceLyricRow, type LyricScrollGoal, type LyricScrollMotion } from "../../mobile/src/lyricsAnimation";
 
 const heldLetter = () => nativeLetter(letterMotion({ text: "Oh", startMs: 1000, endMs: 3000, singer: null, granularity: "word" }, 0, 2));
 
@@ -176,5 +176,28 @@ describe("continuous mobile lyric motion", () => {
     expect(last.opacity).toBeGreaterThan(0.3);
     expect(last.x).toBe(0);
     expect(last.y).toBeCloseTo(0, 6);
+  });
+
+  test("a jump in the song's clock never pops a break's dot to another size, and it rests once gone", () => {
+    const dot = nativeDot();
+    let time = 0;
+    let scale = NaN;
+    let largest = 0;
+    const step = () => {
+      advanceNativeDot(dot, 0, time, 0, 12_000, 1 / 120, false);
+      if (Number.isFinite(scale)) largest = Math.max(largest, Math.abs(dot.scale - scale));
+      scale = dot.scale;
+      time += 1000 / 120;
+    };
+    for (let frame = 0; frame < 480; frame++) step();
+    largest = 0;
+    // From rest to the top of a breath, then right out of the break.
+    time = 4800; for (let frame = 0; frame < 60; frame++) step();
+    time = 6000; for (let frame = 0; frame < 60; frame++) step();
+    time = 60_000; step();
+    expect(largest).toBeLessThan(0.02);
+    expect(nativeDotResting(dot, time, 0, 12_000)).toBe(false);
+    for (let frame = 0; frame < 600; frame++) step();
+    expect(nativeDotResting(dot, time, 0, 12_000)).toBe(true);
   });
 });

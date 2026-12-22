@@ -77,8 +77,11 @@ function useSheetScroll<P extends {
   onMomentumScrollEnd?: ((event: NativeSyntheticEvent<NativeScrollEvent>) => void) | null;
   onScrollEndDrag?: ((event: NativeSyntheticEvent<NativeScrollEvent>) => void) | null;
   bounces?: boolean;
-}>(props: P) {
+}>(props: P, front = true) {
   const sheet = useContext(SheetScroll);
+  /** How far this list is scrolled, which the sheet goes by while it is the one in front. */
+  const at = useRef(0);
+  useEffect(() => { if (front) sheet?.onScrolled(at.current); }, [front, sheet]);
   const [bouncy, setBouncy] = useState(false);
   const rest = (event: NativeSyntheticEvent<NativeScrollEvent>) => { if (event.nativeEvent.contentOffset.y <= 0.5) setBouncy(false); };
   return {
@@ -88,7 +91,8 @@ function useSheetScroll<P extends {
     scrollEventThrottle: 16,
     onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const offset = event.nativeEvent.contentOffset.y;
-      sheet?.onScrolled(offset);
+      at.current = offset;
+      if (front) sheet?.onScrolled(offset);
       if (offset > 0.5) setBouncy(true);
       props.onScroll?.(event);
     },
@@ -116,9 +120,9 @@ export function SheetScrollView({ style, ...props }: ComponentProps<typeof Scrol
   </View>;
 }
 
-/** A sheet's scrolling list; see useSheetScroll. */
-export function SheetFlatList<T>(props: ComponentProps<typeof FlatList<T>>) {
-  const scroll = useSheetScroll(props);
+/** A sheet's scrolling list; see useSheetScroll. `front`: the one showing, where a sheet has several. */
+export function SheetFlatList<T>({ front = true, ...props }: ComponentProps<typeof FlatList<T>> & { front?: boolean }) {
+  const scroll = useSheetScroll(props, front);
   return <FlatList<T> {...props} {...scroll} />;
 }
 
@@ -191,8 +195,13 @@ export function Sheet({ label, onClose, grip, children, tall = false, behind, do
     // Closed before it ever measured: it stays down.
     if (risen.current || closing.get()) return;
     risen.current = true;
-    if (origin) reveal.set(withTiming(1, REVEAL));
-    shown.set(withSpring(1, motion.sheetIn, done => { if (done) scheduleOnRN(setSettled, true); }));
+    // A frame on, once its views are up: started before them, the time they took to mount was skipped,
+    // and the sheet (and a row lifted above it) began with a leap.
+    requestAnimationFrame(() => {
+      if (closing.get()) return;
+      if (origin) reveal.set(withTiming(1, REVEAL));
+      shown.set(withSpring(1, motion.sheetIn, done => { if (done) scheduleOnRN(setSettled, true); }));
+    });
   };
   useEffect(() => {
     uncover.current = recede ? coverWithSheet() : () => {};

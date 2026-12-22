@@ -60,20 +60,15 @@ test("the library sidebar defaults to Default and remembers the Spotify style", 
   }
 });
 
-test("Server remembers its subtab in the device view and migrates the old Services tab", () => {
+test("the device view remembers each server page", () => {
   const deviceViewKey = "ambra.device-view.v1";
   const previousView = getPersistentItem(deviceViewKey);
   const previousPreferences = getPersistentItem(preferencesKey);
   try {
-    setPersistentItem(deviceViewKey, JSON.stringify({ version: 4, ui: { navigation: { settingsTab: "server" } } }));
-    const preferences = loadPreferences();
-    const navigation = preferences.ui.navigation!;
-    expect(navigation.serverTab).toBe("connection");
-    savePreferences({ ...preferences, ui: { ...preferences.ui, navigation: { ...navigation, serverTab: "settings" } } });
-    expect(loadPreferences().ui.navigation?.serverTab).toBe("settings");
-
-    setPersistentItem(deviceViewKey, JSON.stringify({ version: 4, ui: { navigation: { settingsTab: "services" } } }));
-    expect(loadPreferences().ui.navigation).toMatchObject({ settingsTab: "server", serverTab: "settings" });
+    for (const settingsTab of ["services", "server", "devices", "configuration"] as const) {
+      setPersistentItem(deviceViewKey, JSON.stringify({ version: 4, ui: { navigation: { settingsTab } } }));
+      expect(loadPreferences().ui.navigation?.settingsTab).toBe(settingsTab);
+    }
   } finally {
     if (previousView === null) removePersistentItem(deviceViewKey);
     else setPersistentItem(deviceViewKey, previousView);

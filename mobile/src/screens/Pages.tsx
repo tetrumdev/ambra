@@ -468,11 +468,13 @@ function PlaylistLine({ entry }: { entry: PlaylistEntry }) {
   </View>;
 }
 
-function PlaylistRow({ entry, index, held, reorder, onPress, onMenu }: { entry: PlaylistEntry; index: LivePlace; held: number; reorder: RowReorder; onPress(): void; onMenu(entry: PlaylistEntry, frame: Frame): void }) {
-  return <ReorderRow index={index} held={held} reorder={reorder} onHold={(_, frame) => onMenu(entry, frame)}>
-    <PlaylistTouch entry={entry} onPress={onPress} />
+/** Memoized, with `PlaylistGroup`: a hold re-renders the page, and every row setting up its gestures again stalled the lift. */
+const PlaylistRow = memo(function PlaylistRow({ entry, index, held, reorder, push }: { entry: PlaylistEntry; index: LivePlace; held: number; reorder: RowReorder; push(route: Route): void }) {
+  const { id, name, provider, editable } = entry;
+  return <ReorderRow index={index} held={held} reorder={reorder} onHold={(_, frame: Frame) => openPlaylistMenu({ id, name, provider, editable }, { frame, node: <PlaylistLine entry={entry} /> })}>
+    <PlaylistTouch entry={entry} onPress={() => push(provider ? { kind: "playlist", id, provider, name } : { kind: "playlist", id, name })} />
   </ReorderRow>;
-}
+});
 /** Inside its ReorderRow, so the row hears when the touch shows as a press (its hold's highlight starts then). */
 function PlaylistTouch({ entry, onPress }: { entry: PlaylistEntry; onPress(): void }) {
   const pressShown = useContext(PressShown);
@@ -483,7 +485,7 @@ function PlaylistTouch({ entry, onPress }: { entry: PlaylistEntry; onPress(): vo
 }
 
 /** One group of playlists, held and dragged into the order every device shares (desktop's sidebar). */
-function PlaylistGroup({ group, entries, push, menu, onDragging }: { group: "ambra" | Service; entries: PlaylistEntry[]; push(route: Route): void; menu: ReturnType<typeof usePlaylistMenu>; onDragging(dragging: boolean): void }) {
+const PlaylistGroup = memo(function PlaylistGroup({ group, entries, push, onDragging }: { group: "ambra" | Service; entries: PlaylistEntry[]; push(route: Route): void; onDragging(dragging: boolean): void }) {
   const [shown, setPending] = useOptimisticOrder(entries, entry => entry.key);
   // Rows take their place from here, so a drop's rows never jump (see `useLivePlaces`).
   const placeOf = useLivePlaces(useMemo(() => shown.map(entry => entry.key), [shown]));
@@ -500,13 +502,11 @@ function PlaylistGroup({ group, entries, push, menu, onDragging }: { group: "amb
   const { from, to, controller, ripple, dragging } = reorder;
   const rowReorder = useMemo(() => ({ from, to, controller, ripple }), [from, to, controller, ripple]);
   useEffect(() => { onDragging(dragging !== null); }, [dragging, onDragging]);
-  const open = (entry: PlaylistEntry, frame: Frame) => menu.open({ id: entry.id, name: entry.name, provider: entry.provider, editable: entry.editable }, { frame, node: <PlaylistLine entry={entry} /> });
   return <View {...reorder.containerProps} style={styles.playlists}>
-    {shown.map((entry, index) => <PlaylistRow key={entry.key} entry={entry} {...placeOf(entry.key, index)} reorder={rowReorder} onMenu={open}
-      onPress={() => push(entry.provider ? { kind: "playlist", id: entry.id, provider: entry.provider, name: entry.name } : { kind: "playlist", id: entry.id, name: entry.name })} />)}
+    {shown.map((entry, index) => <PlaylistRow key={entry.key} entry={entry} {...placeOf(entry.key, index)} reorder={rowReorder} push={push} />)}
     {reorder.overlay}
   </View>;
-}
+});
 
 function RoundButton({ icon, label, onPress }: { icon: IconName; label: string; onPress(): void }) {
   return <Touchable accessibilityRole="button" accessibilityLabel={label} haptic="tap" scale={0.82} onPress={onPress} style={styles.roundButton}><Icon name={icon} size={18} /></Touchable>;
@@ -517,30 +517,26 @@ type PlaylistTarget = { id: string; name: string; provider?: Service; editable: 
  * Desktop's playlist menu (PlaylistActions), for holding a playlist in a list: rename, duplicate,
  * download and delete without opening it.
  */
-function usePlaylistMenu() {
-  const open = (playlist: PlaylistTarget, lifted: Lifted) => {
-    if (offlineActive()) return;
-    const { id, name, provider, editable } = playlist;
-    const ambra = provider ? undefined : librarySnapshot().playlists.find(item => item.id === id);
-    const tracks = ambra ? playlistSongs(ambra) : [];
-    openMenu({ lifted, title: name, subtitle: provider ? musicProviderName(provider) : "AMBRA playlist", actions: [
-      ...(editable ? [{ label: "Rename Playlist", icon: "edit" as const, run: () => openPrompt({ title: "Rename playlist", initial: name, confirmLabel: "Save",
-        onSubmit: (value: string) => (provider ? renameServicePlaylist(provider, id, value).then(refreshLibrary) : renamePlaylist(id, value)) }) }] : []),
-      ...(ambra ? [
-        { label: "Duplicate Playlist", icon: "duplicate" as const, run: () => void duplicatePlaylist(name, tracks).then(() => showToast("Playlist duplicated")).catch(failure => showToast(reason(failure, "Couldn't duplicate this playlist."), true)) },
-        { label: "Download Playlist", icon: "download" as const, disabled: !tracks.length, run: () => openDownloadSheet(tracks, name, { id, kind: "playlist" as const }) },
-      ] : []),
-      ...(editable ? [{ label: "Delete Playlist", icon: "remove" as const, destructive: true, run: () => openPrompt({ title: "Delete playlist?", message: `Delete “${name}”? This can't be undone.`, confirmLabel: "Delete", destructive: true,
-        onSubmit: () => (provider ? deleteServicePlaylist(provider, id).then(refreshLibrary) : deletePlaylist(id)) }) }] : []),
-    ] });
-  };
-  return { open };
+function openPlaylistMenu(playlist: PlaylistTarget, lifted: Lifted) {
+  if (offlineActive()) return;
+  const { id, name, provider, editable } = playlist;
+  const ambra = provider ? undefined : librarySnapshot().playlists.find(item => item.id === id);
+  const tracks = ambra ? playlistSongs(ambra) : [];
+  openMenu({ lifted, title: name, subtitle: provider ? musicProviderName(provider) : "AMBRA playlist", actions: [
+    ...(editable ? [{ label: "Rename Playlist", icon: "edit" as const, run: () => openPrompt({ title: "Rename playlist", initial: name, confirmLabel: "Save",
+      onSubmit: (value: string) => (provider ? renameServicePlaylist(provider, id, value).then(refreshLibrary) : renamePlaylist(id, value)) }) }] : []),
+    ...(ambra ? [
+      { label: "Duplicate Playlist", icon: "duplicate" as const, run: () => void duplicatePlaylist(name, tracks).then(() => showToast("Playlist duplicated")).catch(failure => showToast(reason(failure, "Couldn't duplicate this playlist."), true)) },
+      { label: "Download Playlist", icon: "download" as const, disabled: !tracks.length, run: () => openDownloadSheet(tracks, name, { id, kind: "playlist" as const }) },
+    ] : []),
+    ...(editable ? [{ label: "Delete Playlist", icon: "remove" as const, destructive: true, run: () => openPrompt({ title: "Delete playlist?", message: `Delete “${name}”? This can't be undone.`, confirmLabel: "Delete", destructive: true,
+      onSubmit: () => (provider ? deleteServicePlaylist(provider, id).then(refreshLibrary) : deletePlaylist(id)) }) }] : []),
+  ] });
 }
 
 /** Desktop's library overview and sidebar playlists, together on one page. */
 export function LibraryScreen() {
   const library = useLibrary();
-  const playlistMenu = usePlaylistMenu();
   const downloaded = useDownloaded();
   const { phone } = downloaded;
   const { push, bottomInset } = useNavigation();
@@ -555,7 +551,15 @@ export function LibraryScreen() {
   const offline = offlineActive();
   const artists = useMemo(() => libraryArtists(library.tracks).length, [library.tracks]);
   const albums = useMemo(() => libraryAlbums(library.tracks).length, [library.tracks]);
-  const covers = (trackIds: string[]) => trackIds.map(id => library.playlistTracks.get(id) ?? library.tracks.find(track => track.globalId === id)).map(track => thumbnailArtwork(track)).filter((url): url is string => !!url).slice(0, 4);
+  const ambraEntries = useMemo(() => {
+    const byId = new Map(library.tracks.map(track => [track.globalId, track]));
+    const covers = (trackIds: string[]) => trackIds.map(id => thumbnailArtwork(library.playlistTracks.get(id) ?? byId.get(id))).filter((url): url is string => !!url).slice(0, 4);
+    return library.playlists.map((playlist): PlaylistEntry => ({ key: playlist.id, id: playlist.id, name: playlist.name, detail: `AMBRA · ${songs(playlist.trackIds.length)}`, editable: true,
+      art: <CardArt image={playlist.artwork?.[0] ?? null} images={covers(playlist.trackIds)} size={48} /> }));
+  }, [library.playlists, library.playlistTracks, library.tracks]);
+  const serviceEntries = useMemo(() => services.map(service => ({ service, entries: library.servicePlaylists[service].map((playlist): PlaylistEntry => ({
+    key: `service:${service}:${playlist.id}`, id: playlist.id, name: playlist.name, detail: songs(playlist.trackCount), provider: service, editable: playlist.editable,
+    art: <CardArt image={null} images={playlist.artwork?.map(url => playlistArtwork(service, url))} size={48} icon={service} /> })) })), [library.servicePlaylists]);
   return <View style={styles.screen}>
     <FrontPageScroll as={Animated.ScrollView} list={list} scrollEnabled={!dragging} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
       onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
@@ -591,14 +595,10 @@ export function LibraryScreen() {
       {!offline && <>
         <Text style={styles.group}>Playlists</Text>
         {library.loading && !library.loadedAt && <ActivityIndicator color={colors.muted} style={styles.loading} />}
-        <PlaylistGroup group="ambra" push={push} menu={playlistMenu} onDragging={setDragging}
-          entries={library.playlists.map(playlist => ({ key: playlist.id, id: playlist.id, name: playlist.name, detail: `AMBRA · ${songs(playlist.trackIds.length)}`, editable: true,
-            art: <CardArt image={playlist.artwork?.[0] ?? null} images={covers(playlist.trackIds)} size={48} /> }))} />
-        {services.map(service => library.servicePlaylists[service].length > 0 && <View key={service}>
+        <PlaylistGroup group="ambra" push={push} onDragging={setDragging} entries={ambraEntries} />
+        {serviceEntries.map(({ service, entries }) => entries.length > 0 && <View key={service}>
           <Text style={styles.group}>{musicProviderName(service)}</Text>
-          <PlaylistGroup group={service} push={push} menu={playlistMenu} onDragging={setDragging}
-            entries={library.servicePlaylists[service].map(playlist => ({ key: `service:${service}:${playlist.id}`, id: playlist.id, name: playlist.name, detail: songs(playlist.trackCount), provider: service, editable: playlist.editable,
-              art: <CardArt image={null} images={playlist.artwork?.map(url => playlistArtwork(service, url))} size={48} icon={service} /> }))} />
+          <PlaylistGroup group={service} push={push} onDragging={setDragging} entries={entries} />
         </View>)}
       </>}
       {/* Away from the server, what's on this phone stands where the library's playlists would. */}
@@ -668,7 +668,6 @@ function useTrackCards() {
 /** Desktop's home: what you played, your playlists, what to discover; or a service's own home. */
 export function HomeScreen() {
   const library = useLibrary();
-  const playlistMenu = usePlaylistMenu();
   const { phone } = useDownloads();
   const { push, bottomInset } = useNavigation();
   const scroll = useAnimatedValue(0);
@@ -733,10 +732,10 @@ export function HomeScreen() {
             <CardRow title="Your Playlists" cards={[
               ...library.playlists.map(playlist => ({ key: playlist.id, title: playlist.name, subtitle: songs(playlist.trackIds.length), image: playlist.artwork?.[0] ?? null, images: covers(playlist.trackIds), onPress: () => push({ kind: "playlist", id: playlist.id, name: playlist.name }),
                 // The card turns into its row in the library as its menu opens, as it is held there.
-                onLongPress: (lift: Lifted) => playlistMenu.open({ id: playlist.id, name: playlist.name, editable: true }, { ...lift, row: <PlaylistLine entry={{ key: playlist.id, id: playlist.id, name: playlist.name, detail: `AMBRA · ${songs(playlist.trackIds.length)}`, editable: true,
+                onLongPress: (lift: Lifted) => openPlaylistMenu({ id: playlist.id, name: playlist.name, editable: true }, { ...lift, row: <PlaylistLine entry={{ key: playlist.id, id: playlist.id, name: playlist.name, detail: `AMBRA · ${songs(playlist.trackIds.length)}`, editable: true,
                   art: <CardArt image={playlist.artwork?.[0] ?? null} images={covers(playlist.trackIds)} size={48} /> }} /> }) })),
               ...services.flatMap(service => library.servicePlaylists[service].map(playlist => ({ key: `${service}:${playlist.id}`, title: playlist.name, subtitle: musicProviderName(service), image: null, images: playlist.artwork?.map(url => playlistArtwork(service, url)), icon: service, onPress: () => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name }),
-                onLongPress: (lift: Lifted) => playlistMenu.open({ id: playlist.id, name: playlist.name, provider: service, editable: playlist.editable }, { ...lift, row: <PlaylistLine entry={{ key: `service:${service}:${playlist.id}`, id: playlist.id, name: playlist.name, detail: songs(playlist.trackCount), provider: service, editable: playlist.editable,
+                onLongPress: (lift: Lifted) => openPlaylistMenu({ id: playlist.id, name: playlist.name, provider: service, editable: playlist.editable }, { ...lift, row: <PlaylistLine entry={{ key: `service:${service}:${playlist.id}`, id: playlist.id, name: playlist.name, detail: songs(playlist.trackCount), provider: service, editable: playlist.editable,
                   art: <CardArt image={null} images={playlist.artwork?.map(url => playlistArtwork(service, url))} size={48} icon={service} /> }} /> }) }))),
             ]} />
             {older.length > 0 && <CardRow title="Haven’t Played in a While" cards={trackCards(older, "older")} />}

@@ -218,7 +218,16 @@ pub fn local_router<S: Clone + Send + Sync + 'static>(network: SharedNetwork) ->
         .route("/api/local/pairing/revoke", post(revoke))
         .route("/api/local/config", get(show_config).post(change_config))
         .route("/api/local/stop", post(stop_server))
+        .route("/api/local/update", get(update_status).post(install_update))
         .with_state(network)
+}
+
+async fn update_status() -> Response {
+    crate::update::check().await.map_or_else(|message| error(StatusCode::BAD_GATEWAY, message), |status| Json(status).into_response())
+}
+
+async fn install_update() -> Response {
+    crate::update::install_and_restart().await.map_or_else(|message| error(StatusCode::BAD_GATEWAY, message), |status| Json(status).into_response())
 }
 
 async fn stop_server() -> Json<serde_json::Value> {
@@ -610,6 +619,7 @@ async fn revoke(State(network): State<SharedNetwork>, Json(body): Json<ClientBod
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ConfigView {
+    version: &'static str,
     id: String,
     name: String,
     bind: String,
@@ -640,6 +650,7 @@ fn config_view(network: &Network) -> ConfigView {
 
 fn view_config(config: ServerConfig, listening: Option<SocketAddr>) -> ConfigView {
     ConfigView {
+        version: VERSION,
         id: config.id,
         name: config.name,
         bind: config.bind,

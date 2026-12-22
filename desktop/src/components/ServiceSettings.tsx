@@ -1,14 +1,13 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { localServerAction, selectedServerAction } from "../api/localServer";
 import type { ServiceAuthStatus, StreamingProvider } from "../api/server";
-import { getServerConnection, subscribeServerConnection } from "../api/serverConnection";
+import { getServerConnection } from "../api/serverConnection";
 import { localServiceAuth, signInService } from "../utils/serviceSignIn";
 import { markServiceConnected, updateServiceAvailability, useServiceStatus } from "../hooks/useServiceAvailability";
 import { useClientConnection } from "../hooks/ClientConnectionContext";
-import { Dropdown } from "../design-system/Dropdown";
 import { SpotifyPlaybackSettings } from "./SpotifyPlaybackSettings";
-import { LocalServerSettings, SelectedServerSettings, useLocalServer } from "./settings/LocalServerSettings";
+import { ManagedServerHeader, ServerUnavailable, type ManagedServer } from "./settings/ManagedServer";
 import { ServerActionDialog } from "./settings/ServerActionDialog";
 import { SettingRow } from "./settings/SettingsControls";
 
@@ -17,21 +16,16 @@ const names = { tidal: "Tidal", qobuz: "Qobuz", spotify: "Spotify" };
 
 type Props = {
   active: boolean;
+  managed: ManagedServer;
   onServiceConnected: () => void;
+  onOpenConnection: () => void;
 };
 
-export function ServiceSettings({ active, onServiceConnected }: Props) {
+export function ServiceSettings({ active, managed, onServiceConnected, onOpenConnection }: Props) {
   const { connected } = useClientConnection();
-  const connection = useSyncExternalStore(subscribeServerConnection, getServerConnection);
-  const local = useLocalServer(active);
+  const { local, localRunning, manageLocal, selected } = managed;
   const config = local.overview?.config;
-  const localRunning = Boolean(config?.listening);
-  const selected = connection?.server;
-  const localSelected = Boolean(config && selected?.id === config.id);
-  const [accountTarget, setAccountTarget] = useState<"selected" | "local">("selected");
-  const separateTargets = Boolean(localRunning && selected && !localSelected);
-  const manageLocal = localRunning && (!selected || localSelected || (separateTargets && accountTarget === "local"));
-  const accountsAvailable = manageLocal || connected;
+  const accountsAvailable = managed.available;
   const status = useServiceStatus(active && connected && !manageLocal);
   const [localStatus, setLocalStatus] = useState<ServiceAuthStatus | null>(null);
   const [statusError, setStatusError] = useState("");
@@ -112,18 +106,11 @@ export function ServiceSettings({ active, onServiceConnected }: Props) {
   };
   const accounts = manageLocal ? localStatus : status;
   return <>
-    <LocalServerSettings active={active} local={local} onConnected={onServiceConnected} />
-    {connected && selected && !localSelected && <SelectedServerSettings key={selected.id} active={active} name={selected.name} />}
-    <div className="settingsGroup">
-      <h2 className="uiSectionLabel">Streaming accounts</h2>
-      {separateTargets && <SettingRow label="Account server">
-        <Dropdown label="Account server" value={manageLocal ? "local" : "selected"} options={[
-          { value: "selected", label: selected?.name ?? "Selected server" },
-          { value: "local", label: "This computer" },
-        ]} disabled={Boolean(busy || signingOut)} onChange={value => setAccountTarget(value)} />
-      </SettingRow>}
-      {!accountsAvailable && <p className="settingsMuted">Start the local server or connect to a server on another device to use streaming services.</p>}
-      {accountsAvailable && providers.map(provider => <SettingRow key={provider} label={names[provider]}
+    <ManagedServerHeader title="Services" managed={managed} disabled={Boolean(busy || signingOut)} />
+    {!accountsAvailable && <ServerUnavailable managed={managed} purpose="use streaming services" onOpenConnection={onOpenConnection} />}
+    {accountsAvailable && <div className="settingsGroup">
+      <h2 className="uiSectionLabel">Accounts</h2>
+      {providers.map(provider => <SettingRow key={provider} label={names[provider]}
         hint={accounts?.[provider] ? "Connected" : !accounts ? "Checking account…" : "Signed out"}>
         {accounts?.[provider] && (manageLocal || connected)
           ? <button type="button" className="uiButton" disabled={Boolean(busy || signingOut)} aria-label={`Sign out of ${names[provider]}`}
@@ -156,9 +143,9 @@ export function ServiceSettings({ active, onServiceConnected }: Props) {
       </form>}
       {message && <p className="settingsMuted" role="status">{message}</p>}
       {(error || (manageLocal && statusError)) && <p className="settingsError" role="alert">{error || statusError}</p>}
-    </div>
-    {localRunning && <SpotifyPlaybackSettings key={config?.id} active={active} connected local spotifyConnected={Boolean(localStatus?.spotify)} windows={local.overview?.windows} />}
-    {!manageLocal && connected && <SpotifyPlaybackSettings key={`selected-${selected?.id}`} active={active} connected admin={selectedServerAction} spotifyConnected={Boolean(status?.spotify)} />}
+    </div>}
+    {accountsAvailable && <SpotifyPlaybackSettings key={managed.key} active={active} admin={managed.admin}
+      spotifyConnected={Boolean(accounts?.spotify)} windows={manageLocal && Boolean(local.overview?.windows)} />}
     {active && confirmSignOut && <ServerActionDialog onDismiss={() => setConfirmSignOut(null)} confirmation={{
       title: `Sign out of ${names[confirmSignOut]}?`,
       description: `This removes the account from ${manageLocal ? "the server on this computer" : selected?.name ?? "the selected server"}. Devices using this server will lose access to the service until you sign in again.`,

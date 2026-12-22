@@ -32,6 +32,9 @@ export function previewUncover(progress: number) {
   sheetDepth.set(Math.max(0, covered.get() - Math.min(1, Math.max(0, progress))));
 }
 
+/** 1 once a menu's lifted copy is to go at once: its row was torn away to be carried, or the page under it is moving off. */
+export const handedOff = makeMutable(0);
+
 /**
  * Whether the surface around a list (a page sliding in, a sheet rising) has come to rest. Lists
  * render only a screenful while it moves, so the motion never waits on rows being built, then

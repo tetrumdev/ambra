@@ -36,7 +36,7 @@ The connection manager uses LAN, HyperDHT, optional pwnat, then offline, with no
 client opens no server bridge. A bridge initialization failure is reported as a disconnected
 connection and cannot prevent local startup.
 
-Settings → Server opens the optional `ServerSetup` screen. It supports LAN discovery, manual
+Settings → Connection opens the optional `ServerSetup` screen. It supports LAN discovery, manual
 IP addresses or hostnames, pasted pairing links, and text-file import of server pairing links.
 Desktop does not currently scan QR images directly; mobile retains camera QR scanning. A link
 containing only the public key still permits HyperDHT connection attempts.

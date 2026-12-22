@@ -88,10 +88,8 @@ test("Server settings opens optional setup, discovers external servers and accep
   localStorage.setItem("ambra.playlists.v1", "keep local playlists");
   const container = document.createElement("div"); const root = createRoot(container);
   await act(async () => { root.render(<ServerSettings active />); });
-  const connectionType = container.querySelector<HTMLButtonElement>('button[aria-label^="Connection type:"]')!;
-  expect(connectionType.textContent).toBe("Automatic");
-  expect(connectionType.disabled).toBe(true);
-  expect(container.textContent).toContain("Current: Local.");
+  expect(container.querySelector('button[aria-label^="Connection type:"]')).toBeNull();
+  expect(container.textContent).toContain("No server");
   const connect = [...container.querySelectorAll("button")].find(button => button.textContent === "Add a server")!;
   expect(connect).toBeDefined();
   await act(async () => connect.click());
@@ -107,7 +105,7 @@ test("Server settings opens optional setup, discovers external servers and accep
     [...container.querySelectorAll("button")].find(button => button.textContent === "Connect")!.click();
   });
   expect(calls).toContain("start_pairing");
-  expect(container.textContent).toContain("Settings → Server → Settings → Devices");
+  expect(container.textContent).toContain("Settings → Devices");
   expect(container.textContent).toContain("123 456");
   const copy = [...container.querySelectorAll("button")].find(button => button.textContent === "Copy code")!;
   await act(async () => copy.click());
@@ -135,7 +133,7 @@ test("Connect this desktop selects the local server in one step and can retry a 
   const connect = () => [...container.querySelectorAll("button")].find(button => button.textContent === "Connect this desktop")!;
   const from = calls.length;
   try {
-    await act(async () => root.render(<LocalServerSettings active local={local} onConnected={onConnected} connectionOnly />));
+    await act(async () => root.render(<LocalServerSettings active local={local} onConnected={onConnected} />));
     commandFailure = "connect_local_desktop";
     await act(async () => connect().click());
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Connection failed safely");
@@ -160,17 +158,17 @@ test("Server tab shows current transport separately from selection and keeps cli
   const { connectToServer } = await import("../src/api/serverConnection"); await connectToServer();
   const container = document.createElement("div"); const root = createRoot(container);
   for (const [connected, state, method, expected] of [
-    [true, "ConnectedLocal", "Lan", "Local network"],
-    [true, "ConnectedPwnat", "Pwnat", "pwnat"],
-    [true, "ConnectedHyperDHT", "HyperDHT", "HyperDHT"],
-    [false, "Reconnecting", "HyperDHT", "Offline"],
-    [false, "ConnectingPwnat", "Pwnat", "Offline"],
-    [false, "Offline", null, "Offline"],
+    [true, "ConnectedLocal", "Lan", "Connected · Local network"],
+    [true, "ConnectedPwnat", "Pwnat", "Connected · pwnat"],
+    [true, "ConnectedHyperDHT", "HyperDHT", "Connected · HyperDHT"],
+    [false, "Reconnecting", "HyperDHT", "Disconnected"],
+    [false, "ConnectingPwnat", "Pwnat", "Disconnected"],
+    [false, "Offline", null, "Disconnected"],
   ] as const) {
     await act(async () => root.render(<ClientConnectionContext.Provider value={{ connected, network: { state, method }, sharedPlayback: false, setSharedPlayback: async () => {}, reconnect: () => {} }}><ServerSettings active /></ClientConnectionContext.Provider>));
     const connectionType = container.querySelector<HTMLButtonElement>('button[aria-label^="Connection type:"]')!;
     expect(connectionType.textContent).toBe("Automatic");
-    expect(container.textContent).toContain(`Current: ${expected}.`);
+    expect(container.textContent).toContain(expected);
     expect(connectionType.disabled).toBe(false);
   }
   expect(container.textContent).toContain("Disconnect");
@@ -278,7 +276,7 @@ test("runtime pairing, server switching, disconnect and failure keep the same ap
       if (index > 0) {
         await click("Disconnect");
         expect(container.textContent).toContain("Normal local player true");
-        expect(container.textContent).toContain("No server connected");
+        expect(container.textContent).toContain("No server");
       }
     }
     commandFailure = "start_pairing";
@@ -403,8 +401,8 @@ test("switching servers from shared playback commits pairing before releasing th
   const container = document.createElement("div"); const root = createRoot(container);
   try {
     await act(async () => { root.render(<Root />); });
-    await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Shared playback session"]')!.click());
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Shared playback session"]')!.checked).toBe(true);
+    await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Shared playback"]')!.click());
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Shared playback"]')!.checked).toBe(true);
     const started = calls.length;
     await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "Add a server")!.click());
     await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent === "Connect")!.click());
@@ -415,7 +413,7 @@ test("switching servers from shared playback commits pairing before releasing th
     expect(switched.indexOf("join_server")).toBeLessThan(switched.indexOf("cancel_pairing"));
     // Read the live module export after the transition.
     expect((await import("../src/api/serverConnection")).serverConnection?.baseUrl).toBe(targetBridge);
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Shared playback session"]')!.checked).toBe(false);
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Shared playback"]')!.checked).toBe(false);
     expect(switched).not.toContain("restart_app");
   } finally {
     await act(async () => root.unmount()); showSettings = false; networkState = "Offline";
@@ -469,7 +467,7 @@ test("shared playback can be turned off during reconnect without restarting on r
     await act(async () => { await new Promise(resolve => setTimeout(resolve,0)); });
     networkState = "Reconnecting";
     await act(async () => container.querySelector<HTMLButtonElement>("main button")!.click());
-    const toggle = () => container.querySelector<HTMLInputElement>('input[aria-label="Shared playback session"]')!;
+    const toggle = () => container.querySelector<HTMLInputElement>('input[aria-label="Shared playback"]')!;
     expect(toggle().checked).toBe(true);expect(toggle().disabled).toBe(false);
     await act(async () => toggle().click());
     expect(toggle().checked).toBe(false);

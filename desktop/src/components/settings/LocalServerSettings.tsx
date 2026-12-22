@@ -1,12 +1,9 @@
-import { ServerDisclosure } from "./ServerDisclosure";
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { downloadLocalServer, localServerAction, localServerOverview, selectedServerAction, selectedServerConfig, type LocalServerConfig, type LocalServerOverview } from "../../api/localServer";
+import { downloadLocalServer, localServerAction, localServerOverview, type LocalServerOverview } from "../../api/localServer";
 import { getServerConnection } from "../../api/serverConnection";
 import { useClientConnection } from "../../hooks/ClientConnectionContext";
 import { flushServerState } from "../../utils/serverState";
-import { ServerDeviceSettings } from "./ServerDeviceSettings";
-import { ServerConfiguration, ServerNetworkDiagnostics } from "./ServerNetworkSettings";
 import { ServerActionDialog, type ServerConfirmation } from "./ServerActionDialog";
 import { applyConnection } from "./ServerSettings";
 import { SettingRow } from "./SettingsControls";
@@ -47,20 +44,20 @@ export function useLocalServer(active: boolean) {
 type Lifecycle = "start" | "stop" | "restart" | "download" | "update";
 const working: Record<Lifecycle, string> = {
   start: "Starting the server…", stop: "Stopping the server…", restart: "Restarting the server…",
-  download: "Downloading the server…", update: "Installing the server update…",
+  download: "Downloading the server…", update: "Updating the server…",
 };
 const completed: Record<Lifecycle, string> = {
   start: "Server started.", stop: "Server stopped.", restart: "Server restarted.",
-  download: "The server is installed and ready to start.", update: "Server update installed.",
+  download: "The server is installed and ready to start.", update: "Server updated.",
 };
 
-export function LocalServerSettings({ active, local, onConnected, connectionOnly = false }: {
+/** Running a server on this computer, whichever one is selected. */
+export function LocalServerSettings({ active, local, onConnected }: {
   active: boolean;
   local: ReturnType<typeof useLocalServer>;
   onConnected: () => void;
-  connectionOnly?: boolean;
 }) {
-  const { overview, refresh, updateConfig } = local;
+  const { overview, refresh } = local;
   const { setSharedPlayback } = useClientConnection();
   const config = overview?.config;
   const installation = overview?.installation;
@@ -83,34 +80,30 @@ export function LocalServerSettings({ active, local, onConnected, connectionOnly
     } catch (reason) { setError(String(reason)); }
     finally { await refresh(); setBusy(null); }
   };
+  // The selected server's own card updates it, unless it is too old to.
+  const updatable = installation?.installed && installation.available && !(running && selected && config?.version);
   const lifecycle = async (action: Lifecycle) => {
     if (busy) return;
     setBusy(action);
     setMessage("");
     setError("");
     try {
-      if (action === "download" || action === "update") await downloadLocalServer();
-      else {
-        if (selected && action !== "start") await flushServerState();
-        await localServerAction({ type: action });
-      }
-      setMessage(action === "update" && running ? "Server update installed. Restart to use it." : completed[action]);
+      if (selected && running) await flushServerState();
+      const result = action === "download" ? await downloadLocalServer() : await localServerAction<unknown>({ type: action });
+      // An update says which version it installed, or that there was none to install.
+      setMessage(action === "update" && typeof result === "string" ? result : completed[action]);
     } catch (reason) { setError(String(reason)); }
     finally { await refresh(); setBusy(null); }
   };
-  const confirmLifecycle = (action: "stop" | "restart") => {
-    const verb = action === "stop" ? "Stop" : "Restart";
+  const confirmLifecycle = (action: "stop" | "restart" | "update") => {
+    const verb = { stop: "Stop", restart: "Restart", update: "Update" }[action];
     setConfirm({
-      title: `${verb} the local server?`,
+      title: `${verb} the server on this computer?`,
       description: action === "stop" ? "Shared playback and connected devices will disconnect until you start the server again."
         : "Shared playback and connected devices will be interrupted while the server restarts.",
       confirm: verb, run: () => void lifecycle(action),
     });
   };
-  const updateControl = installation?.installed && installation.available && <SettingRow label="Server executable" hint={<code>{installation.path}</code>}
-    help="Installs the server build that matches this version of Ambra.">
-    <button type="button" className="uiButton" disabled={busy !== null} onClick={() => void lifecycle("update")}>Install update</button>
-  </SettingRow>;
   return <div className="settingsGroup">
     <h2 className="uiSectionLabel">Server on this computer</h2>
     <SettingRow label={config?.name ?? "Ambra Server"} hint={running ? `Running · ${config?.listening}`
@@ -134,37 +127,10 @@ export function LocalServerSettings({ active, local, onConnected, connectionOnly
     {running && !selected && <SettingRow label="Use this server for playback">
       <button type="button" className="uiButton" disabled={busy !== null} aria-busy={busy === "connect"} onClick={() => void connect()}>{busy === "connect" ? "Connecting…" : "Connect this desktop"}</button>
     </SettingRow>}
-    {!connectionOnly && <>
-      {config ? <ServerConfiguration key={`config-${config.id}`} config={config} disabled={busy !== null} onSaved={updateConfig}>
-        {updateControl}
-      </ServerConfiguration> : updateControl && <ServerDisclosure title="Installation">
-        {updateControl}
-      </ServerDisclosure>}
-      {running && config && <ServerDeviceSettings key={`devices-${config.id}`} active={active} disabled={busy !== null} pairedClients={config.pairedClients} onChanged={() => void refresh()} />}
-      {(running || installation?.installed) && <ServerNetworkDiagnostics active={active} running={running} />}
-    </>}
+    {updatable && <SettingRow label={config?.version ? `Version ${config.version}` : "Version"} help="Installs the latest release, and restarts the server if it is running.">
+      <button type="button" className="uiButton" disabled={busy !== null}
+        onClick={() => running ? confirmLifecycle("update") : void lifecycle("update")}>Update server</button>
+    </SettingRow>}
     {confirm && active && <ServerActionDialog confirmation={confirm} onDismiss={() => setConfirm(null)} />}
-  </div>;
-}
-
-/** The selected server's configuration, devices and network, managed from this desktop over its paired connection. */
-export function SelectedServerSettings({ active, name }: { active: boolean; name: string }) {
-  const [config, setConfig] = useState<LocalServerConfig | null>(null);
-  const [error, setError] = useState("");
-  const refresh = useCallback(() => selectedServerConfig().then(value => { setConfig(value); setError(""); }, reason => setError(String(reason))), []);
-  useEffect(() => { if (active) void refresh(); }, [active, refresh]);
-  return <div className="settingsGroup">
-    <h2 className="uiSectionLabel">{config?.name ?? name}</h2>
-    {!config && !error && <p className="settingsMuted" role="status">Reading server settings…</p>}
-    {error && <div className="settingsActions">
-      <p className="settingsError" role="alert">{error}</p>
-      <button type="button" className="uiButton" onClick={() => void refresh()}>Retry</button>
-    </div>}
-    {config && <>
-      <ServerConfiguration key={`config-${config.id}`} config={config} disabled={false} onSaved={setConfig} admin={selectedServerAction} />
-      <ServerDeviceSettings key={`devices-${config.id}`} active={active} disabled={false} pairedClients={config.pairedClients}
-        onChanged={() => void refresh()} admin={selectedServerAction} />
-      <ServerNetworkDiagnostics active={active} running admin={selectedServerAction} />
-    </>}
   </div>;
 }

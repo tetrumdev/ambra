@@ -47,6 +47,7 @@ pub enum Action {
     Start,
     Stop,
     Restart,
+    Update,
     SaveConfig {
         change: Value,
     },
@@ -294,7 +295,7 @@ pub async fn local_server_action(action: Action) -> Result<Value, String> {
     use Action::*;
     // Keep shutdown, restart, startup and offline writes ordered across app windows.
     match action {
-        Start | Stop | Restart | SaveConfig { .. } => {
+        Start | Stop | Restart | Update | SaveConfig { .. } => {
             let _change = CHANGE.lock().await;
             match action {
                 SaveConfig { change } => {
@@ -312,6 +313,20 @@ pub async fn local_server_action(action: Action) -> Result<Value, String> {
                 }
                 Stop => {
                     stop().await?;
+                }
+                Update => {
+                    // Stopped first: an older installed server can't restart itself cleanly.
+                    let running = request(Method::GET, "/api/local/config", None, 5)
+                        .await?
+                        .is_some();
+                    if running {
+                        stop().await?;
+                    }
+                    let updated = run_server(&["update"], None).await;
+                    if running {
+                        run_server(&["start"], None).await?;
+                    }
+                    return updated.map(Value::String);
                 }
                 Start | Restart => {
                     if matches!(action, Restart) {

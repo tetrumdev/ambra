@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
-import { Animated, type FlatList, Platform, StyleSheet, Text, View, useAnimatedValue, type ViewProps } from "react-native";
+import { Animated, type FlatList, Platform, StyleSheet, Text, View, useAnimatedValue, useWindowDimensions, type ViewProps } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import { ListScrollbar } from "./ListScrollbar";
 import { WhenSettled } from "./shell/chrome";
@@ -14,9 +14,9 @@ import { openMenu } from "./shell/ContextMenu";
 import { useRun, type Route } from "./navigation";
 import { editActions, playbackActions } from "./TrackMenus";
 import { Sheet, SheetFlatList } from "./Sheet";
-import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
+import { colors, fill, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
 import { Touchable, type Frame, type RowLeave } from "./Touchable";
-import { Icon } from "./Icons";
+import { Segmented } from "./shell/Segmented";
 import { LeavingRows, TrackRow, ROW_HEIGHT, rowAt, type Bound, type LivePlace, type RowIndex } from "./TrackRow";
 import { ReorderRow, arrivedNow, followKeys, movedMany, rowKeys, useLivePlaces, useReorder, type RowReorder } from "./reorder";
 import type { Swipes } from "./shell/SwipeRow";
@@ -192,10 +192,15 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
       end: [{ icon: "remove", label: "Remove", tone: "remove", run: () => edit(key, "remove") }],
     };
   }, [edit]);
-  // Desktop's "Played songs": collapsed until asked for, the latest just above Now Playing.
-  const [playedOpen, setPlayedOpen] = useState(false);
+  // Played songs have a list of their own beside Up Next, built once the sheet is up, so switching only slides.
+  const [tab, setTab] = useState<"next" | "played">("next");
+  const { width } = useWindowDimensions();
+  const pane = useSharedValue(0);
+  const nextPane = useAnimatedStyle(() => ({ transform: [{ translateX: -pane.get() * width }] }));
+  const playedPane = useAnimatedStyle(() => ({ transform: [{ translateX: (1 - pane.get()) * width }] }));
+  const show = (next: "next" | "played") => { pane.set(withSpring(next === "played" ? 1 : 0, springs.settle)); setTab(next); };
   const library = useLibrary();
-  // Older listening history, then this queue's own plays. A song the queue played, or is playing, shows only there.
+  // The latest first: this queue's own plays, then older listening history. A song the queue played, or is playing, shows only there.
   const played = useMemo((): PlayedEntry[] => {
     const queued = (view?.queue.history ?? []).slice(-50);
     const inQueue = new Set([...queued.map(entry => entry.globalTrackId), now?.globalId]);
@@ -205,12 +210,8 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
     return [...older, ...queued.flatMap(entry => {
       const track = byId.get(entry.globalTrackId);
       return track ? [{ key: entry.historyId, track, historyId: entry.historyId }] : [];
-    })];
+    })].reverse();
   }, [view?.queue.history, library.history, now?.globalId, byId]);
-  /** A song from listening history, played on its own as anywhere else it's listed. */
-  const recentEntry = (track: Track): QueueItem => ({ globalTrackId: track.globalId, source: { kind: "search", id: "recent", entryId: 1 } });
-  const replay = (historyId: string) => perform(() => changeQueue(queue => replayHistory(queue, historyId), true));
-  const forget = (historyId: string) => perform(() => changeQueue(queue => removeHistory(queue, historyId)));
   const toggle = useCallback(() => perform(() => command(latest.current?.playing ? "pause" : "play")), [perform]);
   /** The upcoming rows mounted now, so Clear can send off the ones in view. */
   const rows = useRef(new Map<RowIndex, RowLeave>()).current;
@@ -263,13 +264,6 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
   // What a row needs of the reorder never changes, so rows can skip redrawing.
   const { from, to, controller, ripple, carry, scrollsWith } = reorder;
   const rowReorder = useMemo(() => ({ from, to, controller, ripple, carry, settle, shift, scrollsWith }), [from, to, controller, ripple, carry, settle, shift, scrollsWith]);
-  // Played songs can't be reordered, but a held one lifts and sets back down as one in Up Next does.
-  const playedReorder = useReorder({
-    list, data: played, count: played.length, onMove: () => false,
-    renderLifted: index => played[index] ? <TrackRow track={played[index].track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> : null,
-  });
-  const playedRows = useMemo(() => ({ from: playedReorder.from, to: playedReorder.to, controller: playedReorder.controller, ripple: playedReorder.ripple }),
-    [playedReorder.from, playedReorder.to, playedReorder.controller, playedReorder.ripple]);
   // Stable, so a session update (a position report, many a second) redraws no rows at all.
   const renderItem = useCallback(({ item, index }: { item: QueueItem; index: number }) => {
     const place = placeOf(keys[index], index);
@@ -279,16 +273,15 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
   const scroll = useAnimatedValue(0);
   const [viewport, setViewport] = useState(0);
   const [header, setHeader] = useState(0);
-  const [errorHeight, setErrorHeight] = useState(0);
   useLayoutEffect(() => { latest.current = view; latestRows.current = { upcoming, keys, byId, frame: { header, viewport } }; });
-  // The rows start below the list's header, and below the error while one shows above the list.
-  useLayoutEffect(() => { reorder.onRowsLayout(header + (error ? errorHeight : 0)); });
-  // The played songs start at the top of the list's header, past its padding.
-  useLayoutEffect(() => { playedReorder.onRowsLayout((error ? errorHeight : 0) + space.sm); });
+  // The rows start below the list's header.
+  useLayoutEffect(() => { reorder.onRowsLayout(header); });
   const insets = useSafeAreaInsets();
   /** The sheet's foot under the list, which the list runs on into. */
   const foot = insets.bottom + space.md;
-  const content = header + upcoming.length * ROW_HEIGHT + foot;
+  /** The room the switch floats in over the lists' ends, so the last song scrolls clear of it. */
+  const clearance = foot + SWITCH_HEIGHT + space.md;
+  const content = header + upcoming.length * ROW_HEIGHT + clearance;
   return (
     <Sheet
       label="Queue"
@@ -300,38 +293,29 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
           <Text style={styles.title}>Queue</Text>
           <Text style={styles.subtitle} numberOfLines={1}>{view?.output?.deviceName ?? "No output selected"}</Text>
         </View>
-        {upcoming.length > 0 && <Touchable accessibilityRole="button" accessibilityLabel="Clear upcoming songs" haptic="warning" scale={0.9} disabled={clearing} onPress={clear} style={styles.clear}><Text style={styles.clearLabel}>Clear</Text></Touchable>}
+        {tab === "next"
+          ? upcoming.length > 0 && <Touchable key="next" accessibilityRole="button" accessibilityLabel="Clear upcoming songs" haptic="warning" scale={0.9} disabled={clearing} onPress={clear} style={styles.clear}><Text style={styles.clearLabel}>Clear</Text></Touchable>
+          : played.some(entry => entry.historyId) && <Touchable key="played" accessibilityRole="button" accessibilityLabel="Clear played songs" haptic="warning" scale={0.9}
+            onPress={() => perform(() => changeQueue(queue => ({ ...queue, history: [] })))} style={styles.clear}><Text style={styles.clearLabel}>Clear</Text></Touchable>}
       </View>}
     >
       {() => <WhenSettled>{settled => <>
-        {/* Above the list and its top fade, so it stays in view however far the queue scrolls.
-            Kept once a song plays, even with none played yet, so the first to finish doesn't push the list down. */}
-        {(played.length > 0 || !!now) && <View style={styles.playedBar}>
-          <Touchable accessibilityRole="button" accessibilityLabel={`Played, ${played.length} ${played.length === 1 ? "song" : "songs"}`} accessibilityState={{ expanded: playedOpen, disabled: !played.length }}
-            disabled={!played.length} haptic="tick" scale={0.96} onPress={() => setPlayedOpen(open => !open)} style={styles.playedToggle}>
-            <Icon name="back" size={10} rotation={playedOpen ? 270 : 180} color={colors.secondary} />
-            <Text style={styles.playedLabel}>Played</Text>
-            <Text style={styles.playedCount}>{played.length.toLocaleString()}</Text>
-          </Touchable>
-          {playedOpen && played.some(entry => entry.historyId) && <Touchable accessibilityRole="button" accessibilityLabel="Clear played songs" haptic="warning" scale={0.9}
-            onPress={() => perform(() => changeQueue(queue => ({ ...queue, history: [] })))} style={styles.clear}><Text style={styles.clearLabel}>Clear</Text></Touchable>}
-        </View>}
-        <GestureDetector gesture={reorder.scroller}><View style={[styles.list, styles.bleed, { marginBottom: -foot }]} {...reorder.containerProps}
-          // Both reorders float their cards in this view.
-          ref={node => { reorder.containerProps.ref.current = node; playedReorder.containerProps.ref.current = node; }}
-          onLayout={event => { reorder.containerProps.onLayout(event); playedReorder.containerProps.onLayout(event); }}>
-        {error && <Text accessibilityRole="alert" onLayout={event => setErrorHeight(event.nativeEvent.layout.height)} style={[styles.error, { marginHorizontal: space.lg }]}>{error}</Text>}
+        {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+        <View style={[styles.list, styles.bleed, { marginBottom: -foot }]}>
+        <Reanimated.View pointerEvents={tab === "next" ? "auto" : "none"} accessibilityElementsHidden={tab !== "next"} importantForAccessibility={tab === "next" ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, nextPane]}>
+        <GestureDetector gesture={reorder.scroller}><View style={styles.list} {...reorder.containerProps}>
         <EdgeFade scroll={scroll} range={content - viewport}>
         <SheetFlatList
           ref={list as never}
+          front={tab === "next"}
           scrollsToTop={false}
           {...reorder.listProps}
-          onScroll={event => { reorder.listProps.onScroll(event); playedReorder.listProps.onScroll(event); offset.current = event.nativeEvent.contentOffset.y; scroll.setValue(offset.current); }}
-          scrollEnabled={reorder.listProps.scrollEnabled && playedReorder.listProps.scrollEnabled && !clearing}
+          onScroll={event => { reorder.listProps.onScroll(event); offset.current = event.nativeEvent.contentOffset.y; scroll.setValue(offset.current); }}
+          scrollEnabled={reorder.listProps.scrollEnabled && !clearing}
           onLayout={event => setViewport(event.nativeEvent.layout.height)}
           showsVerticalScrollIndicator={false}
           // Runs on under the home indicator, so the last song can scroll clear of the fade.
-          contentContainerStyle={{ paddingBottom: foot, paddingHorizontal: space.lg }}
+          contentContainerStyle={{ paddingBottom: clearance, paddingHorizontal: space.lg }}
           style={styles.list}
           data={upcoming}
           initialNumToRender={3}
@@ -346,21 +330,6 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
           // Keeps each drawn row's cell from re-rendering with the sheet (as a drag moves).
           strictMode
           ListHeaderComponent={<View style={styles.listTop} onLayout={event => setHeader(event.nativeEvent.layout.height)}>
-            {playedOpen && played.map((entry, index) => {
-              const { track, historyId } = entry;
-              const menu = (_: number, frame: Frame) => openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: historyId ? [
-                { label: "Play Again", icon: "skip", run: () => replay(historyId) },
-                { label: "Remove from History", icon: "remove", destructive: true, removes: true, run: () => forget(historyId) },
-              ] : [
-                ...playbackActions(0, [recentEntry(track)], [track] as unknown as Parameters<typeof playbackActions>[2], run, !latest.current?.queue.current),
-                ...editActions(track as unknown as Parameters<typeof editActions>[0], push, run).map((action, at) => at === 0 ? { ...action, section: true } : action),
-              ] });
-              const press = historyId ? () => replay(historyId) : () => run(() => changeQueue(queue => playEntries(queue, [recentEntry(track)], [track]), true));
-              // Held for its menu, as every other song is (they can't be reordered).
-              return <ReorderRow key={entry.key} index={index} reorder={playedRows} drag={false} onHold={menu}>
-                <TrackRow track={track} index={index} active={false} playing={false} onPress={press} onMenu={menu} />
-              </ReorderRow>;
-            })}
             <Text style={styles.section}>Now Playing</Text>
             {/* The new song rises from first in Up Next into place as the old one lifts away. */}
             <View>
@@ -377,14 +346,92 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
         />
         {ghosts.map(ghost => <GhostRow key={ghost.key} track={ghost.track} top={ghost.top} />)}
         </EdgeFade>
-        <ListScrollbar scroll={scroll} list={list as never} content={content} viewport={viewport} top={TOP_FADE} bottom={foot} />
+        <ListScrollbar scroll={scroll} list={list as never} content={content} viewport={viewport} top={TOP_FADE} bottom={clearance} />
         {reorder.overlay}
-        {playedReorder.overlay}
       </View></GestureDetector>
+        </Reanimated.View>
+        <Reanimated.View pointerEvents={tab === "played" ? "auto" : "none"} accessibilityElementsHidden={tab !== "played"} importantForAccessibility={tab === "played" ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, playedPane]}>
+          {(settled || tab === "played") && <PlayedList played={played} front={tab === "played"} clearance={clearance} perform={perform} push={push} idle={!view?.queue.current} />}
+        </Reanimated.View>
+        <View style={[styles.switch, { bottom: foot }]}>
+          <Segmented<"next" | "played"> wide label="Queue list" value={tab} onChange={show} items={QUEUE_TABS} />
+        </View>
+      </View>
       </>}</WhenSettled>}
     </Sheet>
   );
 }
+
+const QUEUE_TABS = [{ value: "next" as const, label: "Up Next" }, { value: "played" as const, label: "Played" }];
+/** The floating switch: its choices (Segmented's `wide`) and the padding around them. */
+const SWITCH_PAD = 4;
+const SWITCH_HEIGHT = 48 + 2 * SWITCH_PAD;
+
+/** A song from listening history, played on its own as anywhere else it's listed. */
+const recentEntry = (track: Track): QueueItem => ({ globalTrackId: track.globalId, source: { kind: "search", id: "recent", entryId: 1 } });
+
+/** What was played, the latest at the top. Only the rows near the screen are built. */
+const PlayedList = memo(function PlayedList({ played, front, clearance, perform, push, idle }: {
+  played: PlayedEntry[]; front: boolean; clearance: number;
+  perform: (work: () => Promise<void>) => Promise<boolean>; push: (route: Route) => void;
+  /** Nothing is playing. */
+  idle: boolean;
+}) {
+  const run = useRun();
+  const list = useRef<FlatList<unknown>>(null);
+  const scroll = useAnimatedValue(0);
+  const [viewport, setViewport] = useState(0);
+  // These can't be reordered, but a held one lifts and sets back down as one in Up Next does.
+  const reorder = useReorder({
+    list, data: played, count: played.length, onMove: () => false,
+    renderLifted: index => played[index] ? <TrackRow track={played[index].track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> : null,
+  });
+  const { from, to, controller, ripple } = reorder;
+  const rows = useMemo(() => ({ from, to, controller, ripple }), [from, to, controller, ripple]);
+  useLayoutEffect(() => { reorder.onRowsLayout(space.sm); });
+  const renderItem = useCallback(({ item, index }: { item: PlayedEntry; index: number }) => {
+    const { track, historyId } = item;
+    const replay = (id: string) => perform(() => changeQueue(queue => replayHistory(queue, id), true));
+    const menu = (_: number, frame: Frame) => openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: historyId ? [
+      { label: "Play Again", icon: "skip", run: () => replay(historyId) },
+      { label: "Remove from History", icon: "remove", destructive: true, removes: true, run: () => perform(() => changeQueue(queue => removeHistory(queue, historyId))) },
+    ] : [
+      ...playbackActions(0, [recentEntry(track)], [track] as unknown as Parameters<typeof playbackActions>[2], run, idle),
+      ...editActions(track as unknown as Parameters<typeof editActions>[0], push, run).map((action, at) => at === 0 ? { ...action, section: true } : action),
+    ] });
+    const press = historyId ? () => replay(historyId) : () => run(() => changeQueue(queue => playEntries(queue, [recentEntry(track)], [track]), true));
+    return <ReorderRow index={index} reorder={rows} drag={false} onHold={menu}>
+      <TrackRow track={track} index={index} active={false} playing={false} onPress={press} onMenu={menu} />
+    </ReorderRow>;
+  }, [rows, perform, push, run, idle]);
+  const content = space.sm + played.length * ROW_HEIGHT + clearance;
+  return <View style={styles.list} {...reorder.containerProps}>
+    <EdgeFade scroll={scroll} range={content - viewport}>
+      <SheetFlatList
+        ref={list as never}
+        front={front}
+        scrollsToTop={false}
+        {...reorder.listProps}
+        onScroll={event => { reorder.listProps.onScroll(event); scroll.setValue(event.nativeEvent.contentOffset.y); }}
+        onLayout={event => setViewport(event.nativeEvent.layout.height)}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingTop: space.sm, paddingBottom: clearance, paddingHorizontal: space.lg }}
+        style={styles.list}
+        data={played}
+        initialNumToRender={10}
+        maxToRenderPerBatch={6}
+        windowSize={5}
+        getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: space.sm + ROW_HEIGHT * index, index })}
+        keyExtractor={entry => entry.key}
+        strictMode
+        ListEmptyComponent={<Text style={styles.empty}>Songs you play show up here</Text>}
+        renderItem={renderItem}
+      />
+    </EdgeFade>
+    <ListScrollbar scroll={scroll} list={list as never} content={content} viewport={viewport} top={TOP_FADE} bottom={clearance} />
+    {reorder.overlay}
+  </View>;
+});
 
 /** A song skipped over, fading up and away from where its row was. */
 function GhostRow({ track, top }: { track: Track; top: number }) {
@@ -476,10 +523,8 @@ const styles = StyleSheet.create({
   ghost: { position: "absolute", left: 0, right: 0 },
   unavailable: { height: ROW_HEIGHT, paddingVertical: 0, lineHeight: ROW_HEIGHT },
   // .queueSectionTitle in desktop/src/components/Queue.css.
-  playedBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, paddingTop: space.sm },
-  playedToggle: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36, paddingHorizontal: 8 },
-  playedLabel: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600", letterSpacing: 0.7, textTransform: "uppercase" },
-  playedCount: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.caption, fontVariant: ["tabular-nums"] },
+  // Floats at the foot, in reach of a thumb, dense enough to read over the rows behind it.
+  switch: { position: "absolute", left: space.lg, right: space.lg, height: SWITCH_HEIGHT, padding: SWITCH_PAD, borderRadius: radius.pill, backgroundColor: colors.selected, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge },
   // Clear of the top fade, so the first heading isn't dimmed at rest.
   listTop: { paddingTop: space.sm },
   section: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600", letterSpacing: 0.7, textTransform: "uppercase", paddingHorizontal: 8, paddingTop: 18, paddingBottom: 6 },

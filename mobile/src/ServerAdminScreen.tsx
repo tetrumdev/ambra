@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ComponentRef } from "rea
 import { ActivityIndicator, Alert, Animated, Platform, ScrollView, Share, StyleSheet, Text, View, useAnimatedValue } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SvgXml } from "react-native-svg";
-import type { LocalServerConfig } from "../../desktop/src/api/localServer";
+import type { LocalServerConfig, ServerUpdateStatus } from "../../desktop/src/api/localServer";
+import { serverInfo } from "./catalog";
 import { request } from "./client";
 import { Button, Field } from "./DesignControls";
 import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
@@ -24,6 +25,72 @@ const switches = [
 ] as const;
 
 const post = <T,>(path: string, body: unknown) => request<T>(path, { method: "POST", body: JSON.stringify(body) });
+
+const RESTART_TIMEOUT_MS = 120_000;
+
+/** The server's version and its update, as on desktop's Connection page. */
+function ServerUpdate() {
+  const [version, setVersion] = useState<string | null>(null);
+  /** Null before the first check, and for a server too old to update from here. */
+  const [update, setUpdate] = useState<ServerUpdateStatus | null>(null);
+  const [phase, setPhase] = useState<"checking" | "installing" | "restarting" | null>("checking");
+  const [error, setError] = useState<string | null>(null);
+  const closed = useRef(new AbortController());
+  const check = useCallback(async () => {
+    setPhase("checking");
+    setVersion((await serverInfo(closed.current.signal)).version ?? null);
+    setUpdate(await request<ServerUpdateStatus>("/api/local/update", { timeoutMs: 30_000, signal: closed.current.signal }).catch(failure => {
+      if ((failure as { status?: number }).status === 404) return null;
+      throw failure;
+    }));
+  }, []);
+  const work = useCallback(async (task: () => Promise<void>) => {
+    setError(null);
+    try { await task(); }
+    catch (failure) { if (!closed.current.signal.aborted) setError(reason(failure, "Couldn't check for updates.")); }
+    finally { setPhase(null); }
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    closed.current = controller;
+    void work(check);
+    return () => controller.abort();
+  }, [work, check]);
+  const install = () => void work(async () => {
+    const { signal } = closed.current;
+    setPhase("installing");
+    const target = (await request<{ version: string }>("/api/local/update", { method: "POST", timeoutMs: 360_000 })).version;
+    setPhase("restarting");
+    const deadline = Date.now() + RESTART_TIMEOUT_MS;
+    while (!signal.aborted && (await serverInfo(signal).catch(() => null))?.version !== target) {
+      if (Date.now() > deadline) throw new Error("The server hasn't come back since the update. Check the computer it runs on.");
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+    if (signal.aborted) return;
+    haptic.tick();
+    await check();
+  });
+  const status = phase === "installing" ? "Downloading the update…"
+    : phase === "restarting" ? "Restarting the server…"
+    : phase === "checking" ? "Checking for updates…"
+    : error ? error
+    : !update ? "Too old to update from here. Run `ambra update` on its computer once."
+    : !update.available ? "Up to date"
+    : `${update.latest} is available${update.blocked ? `. ${update.blocked}` : ""}`;
+  return <View style={styles.card}>
+    <View style={styles.row}>
+      <View style={styles.grow}>
+        <Text style={styles.name}>{version ? `Ambra Server ${version}` : "Ambra Server"}</Text>
+        <Text accessibilityLiveRegion="polite" style={styles.detail}>{status}</Text>
+      </View>
+      {update?.available && !update.blocked
+        ? <Button title="Update server" variant="primary" disabled={phase !== null} onPress={() => Alert.alert("Update the server?",
+          `This installs Ambra Server ${update.latest}. Shared playback stops and connected devices reconnect while the server restarts.`,
+          [{ text: "Cancel", style: "cancel" }, { text: "Update server", onPress: install }])} />
+        : <Button title="Check" accessibilityLabel="Check for server updates" disabled={phase !== null} onPress={() => void work(check)} />}
+    </View>
+  </View>;
+}
 
 /** Desktop's server settings (Configuration, Devices, Network diagnostics), changed on the server from this phone. */
 export function ServerAdminScreen() {
@@ -87,6 +154,9 @@ export function ServerAdminScreen() {
       <View style={styles.body}>
         {message && <Text accessibilityRole="alert" style={styles.note}>{message}</Text>}
         {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Version</Text>
+        <ServerUpdate />
 
         <Text accessibilityRole="header" style={styles.sectionTitle}>Pair a new device</Text>
         <View style={styles.card}>

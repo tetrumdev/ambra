@@ -3,6 +3,7 @@ import { Keyboard, Pressable, StyleSheet, Text, View, useWindowDimensions, type 
 import Animated, { Easing, FadeInDown, makeMutable, type SharedValue, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
+import { handedOff } from "./chrome";
 import { scrolledBy } from "./scrolling";
 import { Artwork, LiftedArtworkContext } from "../Artwork";
 import { LAND_MS, RIPPLE_MS, rippleScale } from "../ripple";
@@ -11,8 +12,8 @@ import { Icon, type IconName } from "../Icons";
 import { Sheet, SheetScrollView, useTrail, type SheetMotion } from "../Sheet";
 import { colors, fill, fonts, haptic, radius, space, springs, textSize } from "../theme";
 import { Touchable, type Anchor, type Frame, type RowLeave } from "../Touchable";
-import { morphY, squash, squish, useFluid } from "./fluid";
-import { ROW_HEIGHT } from "../TrackRow";
+import { CARRY_GIVE, morphY, squash, squish, useFluid } from "./fluid";
+import { ROW_HEIGHT, RowLift } from "../TrackRow";
 import { TOP_BAR_CLEAR, UnderTopBar } from "../navigation";
 
 export type MenuAction = {
@@ -55,8 +56,6 @@ let current: (MenuRequest & { id: number }) | null = null;
 const listeners = new Set<() => void>();
 const publish = (next: typeof current) => { current = next; for (const listener of listeners) listener(); };
 let dismiss: (() => void) | null = null;
-/** The lifted row was torn away to be carried: its floating copy goes at once. */
-const handedOff = makeMutable(0);
 /** Where the lifted copy floats on screen (its top), or −1. */
 const floatTop = makeMutable(-1);
 /** The token of the row whose copy is floating, or 0. Set on the UI thread in the same frame the copy shows or hides. */
@@ -221,7 +220,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
   // A carried row arrives already lifted. Other holds start flush with their highlight.
   const pickup = useSharedValue(frame.raised && !frame.ripple ? 0 : 1);
   useLayoutEffect(() => {
-    if (frame.raised && !frame.ripple) pickup.set(withTiming(1, { duration: 160, easing: Easing.out(Easing.quad) }));
+    if (frame.raised && !frame.ripple) pickup.set(withSpring(1, springs.lift));
   }, [frame, pickup]);
   /**
    * The last stretch of the sheet's travel sets the row down in its slot; the rest carries it
@@ -269,8 +268,12 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
   });
   // Carried up and set down, it gives with its motion as the dragged row does (reorder.tsx).
   const speed = useFluid(top);
-  // The row spreads into its slot as it lands.
-  const give = useSharedValue(0);
+  // Picked up off the page it draws up and wobbles; set back down it spreads into its slot. A held
+  // row is already wobbling as its menu opens, so its copy carries that on rather than starting over.
+  const own = useSharedValue(0);
+  const give = frame.ripple?.give ?? own;
+  const wobbling = !!(frame.raised && frame.ripple);
+  useAnimatedReaction(() => raised.get() > 0.5, (up, before) => { if (up && !before && !(wobbling && before === null)) squish(give, -1); });
   // It spreads into its slot the moment it gets back there as the menu goes, not once the sheet has
   // finished settling; a finger dragging the sheet (which keeps it `shown`) never sets it off.
   useAnimatedReaction(() => motion.shown.get() < 0.999 && (morphs ? shape.get() : travel.get()) <= 0.02, (down, before) => {
@@ -327,7 +330,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
         width: lerp(frame.width + 2 * STICKER_PAD, rowWidth),
         height: lerp(frame.height + 2 * STICKER_PAD, ROW_HEIGHT),
         borderRadius: lerp(artRadius + STICKER_PAD, radius.md),
-        transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * depth.get()) * (1 - SET_DOWN_SINK * (frame.sink?.get() ?? 0)) }, ...morphY(speed.get(), 0.35 * l), ...squash(give.get() * l)],
+        transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * depth.get()) * (1 - SET_DOWN_SINK * (frame.sink?.get() ?? 0)) }, ...morphY(speed.get(), CARRY_GIVE * l), ...squash(give.get() * l)],
         shadowOpacity: 0.8 * depth.get(),
         elevation: Math.round(20 * depth.get()),
         backgroundColor: `rgba(18, 18, 18, ${Math.round(1000 * l) / 1000})`,
@@ -343,7 +346,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
       width: frame.width - (art ? 0 : 20 * depth.get()),
       borderRadius: art ? 0 : radius.md * l,
       // Matches the carried row (reorder.tsx GROW and shadow), so either can take over from the other.
-      transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * depth.get()) * (1 - SET_DOWN_SINK * (frame.sink?.get() ?? 0)) * (ripple && (holding.get() > 0 || tail.get()) ? rippleScale(0, 0, ripple.clock.get()) : 1) }, ...morphY(speed.get(), 0.35 * l), ...squash(give.get() * l)],
+      transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * depth.get()) * (1 - SET_DOWN_SINK * (frame.sink?.get() ?? 0)) * (ripple && (holding.get() > 0 || tail.get()) ? rippleScale(0, 0, ripple.clock.get()) : 1) }, ...morphY(speed.get(), CARRY_GIVE * l), ...squash(give.get() * l)],
       shadowOpacity: art ? 0 : 0.8 * depth.get(),
       elevation: art ? 0 : Math.round(20 * depth.get()),
       // The card's fill sets down with it, so the row it hands back to never pops out of a box.
@@ -398,7 +401,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
         {/* The whole box wears the shade, at one strength from start to end (the row is drawn without its own). */}
         {shaded && <View style={[StyleSheet.absoluteFill, styles.liftedWash]} />}
         <Animated.View style={[styles.morphCaption, { width: frame.width }, captionCopy]}>{art?.caption}</Animated.View>
-        <Animated.View style={[styles.morphRow, { width: rowWidth }, rowCopy]}>{row}</Animated.View>
+        <Animated.View style={[styles.morphRow, { width: rowWidth }, rowCopy]}><RowLift.Provider value={raised}>{row}</RowLift.Provider></Animated.View>
         <Animated.View style={[styles.morphCover, { width: artHeight, height: artHeight }, coverBox]}>{art?.cover}</Animated.View>
         <Animated.View style={[StyleSheet.absoluteFill, styles.liftedWash, wash]} />
       </Animated.View>
@@ -410,7 +413,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
         <View style={[StyleSheet.absoluteFill, styles.liftedWash, { borderRadius: art.radius + STICKER_PAD }]} />
       </Animated.View>}
       <Animated.View style={[styles.liftedCard, art && styles.liftedArt, card]}>
-        {children}
+        <RowLift.Provider value={raised}>{children}</RowLift.Provider>
         {!art && <Animated.View style={[StyleSheet.absoluteFill, styles.liftedWash, wash]} />}
       </Animated.View>
     </Animated.View>

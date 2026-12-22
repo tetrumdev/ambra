@@ -6,11 +6,11 @@ import Animated, { cancelAnimation, Easing, interpolate, makeMutable, useAnimate
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { colors, fill, haptic, radius, springs } from "./theme";
 import { HOLD_MS, MENU_HOLD_MS, PRESS_DELAY_MS, type Frame, type RowLeave } from "./Touchable";
-import { morphY, squash, squish, useFluid } from "./shell/fluid";
+import { CARRY_GIVE, morphY, squash, squish, useFluid } from "./shell/fluid";
 import { listMoving, onListScroll } from "./shell/scrolling";
 import { LAND_MS, RIPPLE_MS, RIPPLE_ROWS, rippleScale, SettleWash, WASH_RETURN_MS } from "./ripple";
 import { closeMenu, floatingToken, LiftMark, liftedTop, RowRemoval, useLiftSource } from "./shell/ContextMenu";
-import { PressShown, ROW_HEIGHT, rowAt, type LivePlace, type RowIndex } from "./TrackRow";
+import { PressShown, ROW_HEIGHT, RowLift, rowAt, type LivePlace, type RowIndex } from "./TrackRow";
 import { swipeWarmup } from "./shell/SwipeRow";
 import { addCarrier, claimTouch, noClaim, type TouchClaim } from "./shell/touches";
 
@@ -128,7 +128,9 @@ export type Reorder = {
   /** Where the last drop set down (a row index, or −1), and how far its ripple has run, in ms. */
   ripple: { at: SharedValue<number>; clock: SharedValue<number>; landing: SharedValue<number>;
     /** Counts ripples started: each row starts its own clock on it only if the ripple reaches it, so far rows stay idle. */
-    epoch: SharedValue<number> };
+    epoch: SharedValue<number>;
+    /** The lifted card's wobble, which its menu copy carries on (see `squish`). */
+    give: SharedValue<number> };
   carry: Carry;
   /** Props for the FlatList whose rows move. */
   listProps: {
@@ -194,7 +196,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
    * only as it's set down.
    */
   const solid = useSharedValue(0);
-  /** A dropped row spreads as it lands, then settles back. */
+  /** Picked up it draws up, set down it spreads, and wobbles back: see `squish`. */
   const give = useSharedValue(0);
   const rippleAt = useSharedValue(-1);
   const rippleClock = useSharedValue(RIPPLE_MS);
@@ -203,7 +205,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const landing = useSharedValue(-1);
   /** A drop is setting down: the card sinks with the ripple it starts. */
   const settling = useSharedValue(0);
-  const ripple = useMemo(() => ({ at: rippleAt, clock: rippleClock, landing, epoch: rippleEpoch }), [rippleAt, rippleClock, landing, rippleEpoch]);
+  const ripple = useMemo(() => ({ at: rippleAt, clock: rippleClock, landing, epoch: rippleEpoch, give }), [rippleAt, rippleClock, landing, rippleEpoch, give]);
   const picks = useSharedValue<Picked[]>([]);
   const gather = useSharedValue(-1);
   const stacked = useSharedValue(0);
@@ -507,7 +509,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         // Reach the menu copy's exact scale, inset and shadow by the handoff.
         lift.set(continued ? 1 : withTiming(1, { duration: MENU_HOLD_MS - HOLD_MS, easing: Easing.out(Easing.quad) }));
         solid.set(1);
-        give.set(0);
+        squish(give, -1);
         carding.set(++cards.current);
         // Its card is already drawn: the row steps out now, not a render later (a busy moment made that a visible wait).
         if (ready.current === index) stepOut(index);
@@ -682,7 +684,7 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const liftedStyle = useAnimatedStyle(() => {
     const l = Math.min(1, Math.max(0, lift.get()));
     return {
-      transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: (1 + GROW * l) * (settling.get() ? rippleScale(rippleAt.get(), rippleAt.get(), rippleClock.get()) : 1) }, ...morphY(carried.get(), 0.35 * l), ...squash(give.get() * l)],
+      transform: [{ translateY: liftedY.get() + catchUp.get() }, { scale: (1 + GROW * l) * (settling.get() ? rippleScale(rippleAt.get(), rippleAt.get(), rippleClock.get()) : 1) }, ...morphY(carried.get(), CARRY_GIVE * l), ...squash(give.get() * l)],
       shadowOpacity: 0.8 * l,
       elevation: Math.round(20 * l),
       // The card's fill fades as it lands, so the row it hands back to never pops out of a box.
@@ -706,9 +708,9 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const overlay = useMemo(() => card.node !== null ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, visibility]}>
     <Animated.View style={[styles.lifted, liftedStyle]}>
       <Animated.View style={[styles.stack, stackStyle]} />
-      <Animated.View style={[styles.card, cardStyle]}>{card.node}<Animated.View style={[StyleSheet.absoluteFill, styles.wash, washStyle]} /></Animated.View>
+      <Animated.View style={[styles.card, cardStyle]}><RowLift.Provider value={lift}>{card.node}</RowLift.Provider><Animated.View style={[StyleSheet.absoluteFill, styles.wash, washStyle]} /></Animated.View>
     </Animated.View>
-  </Animated.View> : null, [card.node, visibility, liftedStyle, stackStyle, cardStyle, washStyle]);
+  </Animated.View> : null, [card.node, lift, visibility, liftedStyle, stackStyle, cardStyle, washStyle]);
   const listProps = useMemo(() => ({
     onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -768,6 +770,7 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
   const rippleClock = reorder?.ripple.clock ?? unused;
   const rippleEpoch = reorder?.ripple.epoch ?? resting;
   const landing = reorder?.ripple.landing ?? unused;
+  const give = reorder?.ripple.give ?? resting;
   const nothing = useSharedValue<Picked[]>([]);
   const none = useSharedValue({ first: -1, last: -1 });
   const closed = useSharedValue<number[]>([]);
@@ -799,8 +802,8 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
   const mark = useCallback((frame: Frame) => ({
     ...liftMark(frame),
     leave: removal.current ?? undefined,
-    ripple: reorder ? { at: rippleAt, clock: rippleClock, epoch: rippleEpoch, index: place } : undefined,
-  }), [liftMark, reorder, rippleAt, rippleClock, rippleEpoch, place]);
+    ripple: reorder ? { at: rippleAt, clock: rippleClock, epoch: rippleEpoch, index: place, give } : undefined,
+  }), [liftMark, reorder, rippleAt, rippleClock, rippleEpoch, place, give]);
   // The row's own copy of the ripple's clock, run only when a ripple reaches it: a style reading the
   // list's clock re-ran on every mounted row every frame of the ripple, lagging scrolls until it ended.
   const rowClock = useSharedValue(RIPPLE_MS);

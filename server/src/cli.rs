@@ -16,6 +16,7 @@ Ambra server
 USAGE:
     ambra start [--bind <address>]                Start the background server and tray icon
     ambra stop                                    Stop the local background server
+    ambra restart [--bind <address>]              Stop the background server and start this build
     ambra serve [--bind <address>]                Run in this terminal (Ctrl+C to stop)
     ambra status                                  Is it running, and where
     ambra update                                  Install the latest release and restart the server
@@ -94,6 +95,15 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
         ["help" | "--help" | "-h"] => Ok(HELP.into()),
         ["status"] => status().await,
         ["update"] => crate::update::run().await,
+        ["restart", rest @ ..] => {
+            let bind = match rest {
+                [] => None,
+                ["--bind", address] => { parse_bind(address)?; Some((*address).to_owned()) }
+                _ => return Err("Usage: ambra restart [--bind <address>]".into()),
+            };
+            crate::server_process::stop_running().await?;
+            crate::server_process::start(bind).await
+        }
         ["desktop-config"] => crate::network::offline_config(None),
         ["desktop-config", "save"] => {
             use std::io::Read;

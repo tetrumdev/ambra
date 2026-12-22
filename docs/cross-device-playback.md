@@ -4,14 +4,14 @@ Native clients now use encrypted Rust networking and pinned server identities. L
 
 Each server owns its shared queue, playback position, shared listening history, and selected
 output. Desktop clients normally keep their own local queue and playback. Enable **Shared
-playback session** in Settings → Server to control the shared session and expose this device's
+playback** in Settings → Connection to control the shared session and expose this device's
 output. Mobile's Server tab retains the existing shared player; Local music uses its own queue.
 Choosing another shared output moves the server's song and position there. A session can also
 play on several outputs at once, in sync; see [Synced outputs](#synced-outputs).
 
 A server runs several **sessions**, each with its own queue, position and output, so different
 rooms can play different music at once. Every server has a `Main` session, which can be renamed
-but not removed. Create, rename, follow and remove sessions in Settings → Server → Sessions; the
+but not removed. Create, rename, follow and remove sessions in Settings → Connection; the
 volume menu switches between them once there are two or more. Each desktop remembers the session
 it follows. Choosing an output that another session uses moves it: that session keeps its song
 and position and waits for a new output. Spotify plays one stream at a time, so starting Spotify
@@ -31,7 +31,7 @@ Opening the app restores local settings, playlists, and playback first. A saved 
 in the background through the Rust connection manager. An unavailable server leaves the local
 player visible. No server is selected implicitly, and clients never start a server.
 
-In Settings → Server → Connection, choose **Connect this desktop** to use the Ambra Server
+In Settings → Connection, choose **Connect this desktop** to use the Ambra Server
 running under the same account on this computer. This connection needs no pairing code.
 Use **Add a server** for LAN discovery, manual addresses, and server-generated `ambra://pair/`
 links. Approve the code with `ambra approve <code>` on the server machine. Joining, switching,
@@ -134,7 +134,7 @@ in step. Spotify's lossless stream reaches one output, so a group plays Spotify 
 
 ## Install and start the independent server
 
-In the desktop app, Settings → Server → **Run a server on this computer** downloads the
+In the desktop app, Settings → Connection → **Server on this computer** downloads the
 `ambra` build matching the app's release and adds it to PATH (`~/.local/bin` through
 `~/.zprofile` on macOS, `%LOCALAPPDATA%\Ambra\bin` on Windows). The app package itself never
 contains the server. Each GitHub release also offers the server as a separate download.
@@ -178,8 +178,13 @@ ambra revoke Laptop
 ```
 
 Precise lyric timing downloads a roughly 30 MB vocal model on the server. You can also
-control it in Ambra desktop under **Settings → Server → Settings → Lyrics**. Use
+control it in Ambra desktop under **Settings → Lyrics**. Use
 `ambra set precise-lyric-timing off` to disable it.
+
+`ambra update` installs the latest release and restarts the server. Any paired device can do the
+same from **Update server** in Settings → Connection on desktop, or Settings → Server on a phone,
+if the server was started with `ambra start` and a release build exists for its platform. The
+first version with this button has to be installed on the server's own computer.
 
 Binding changes take effect after stopping and starting the server. Opening, closing or
 updating the desktop app does not start or stop the server. An app acting as an audio

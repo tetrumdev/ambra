@@ -6,7 +6,7 @@ import Animated, { Easing, useAnimatedReaction, useAnimatedStyle, useFrameCallba
 import { scheduleOnRN } from "react-native-worklets";
 import { needsLyricsRetry, type TrackLyrics } from "../../desktop/src/utils/lyricsWire";
 import { lyricActive } from "../../desktop/src/utils/lyricsTiming";
-import { sessionViewAge, subscribePosition, type SessionView, type Track } from "./client";
+import { sessionView, sessionViewAge, subscribePosition, type SessionView, type Track } from "./client";
 import { whenQuiet } from "./shell/scrolling";
 import { refreshLyricPlayback } from "./lyricsPlayback";
 import { focusBlock, timelineFocus, lyricBlocks, lyricSeekSeconds, lyricWordRuns, hyphenPoint, type LyricBlock, type LyricWord, type LyricRow } from "./lyricsModel";
@@ -16,7 +16,7 @@ import { useLyricSource, useLyricSync } from "./useLyricSync";
 import { LyricSyncControls } from "./LyricSyncControls";
 import { useLyricBlur } from "./lyricBlur";
 import { BlurView } from "../modules/ambra-activity/src";
-import { advanceNativeDot, advanceNativeLetter, lyricClockStep, lyricFontSize, nativeDot, nativeLetter, shouldAdvanceLyricRow, type LyricScrollMotion, type NativeLetter } from "./lyricsAnimation";
+import { advanceNativeDot, advanceNativeLetter, lyricClockStep, lyricFontSize, nativeDot, nativeDotResting, nativeLetter, shouldAdvanceLyricRow, type LyricScrollMotion, type NativeLetter } from "./lyricsAnimation";
 import { LyricCell, LyricList, LyricMeasurements, WordLayout, useLyricScroll } from "./useLyricScroll";
 import { Icon } from "./Icons";
 import { Touchable } from "./Touchable";
@@ -61,13 +61,17 @@ function useLyricClock(view: SessionView | null, duration: number, offset: numbe
   }, [previewRevision]);
   const position = useCallback(() => {
     const candidate = held.current;
+    // The age is always the latest view's. The player holds an older view through a swipe, whose
+    // position with that age would throw the lyrics off, so the position is read from the latest too.
+    const latest = sessionView();
+    const now = latest?.queue.current?.globalTrackId === trackId ? latest : view;
     // Held only until the view shows the seek: a phone playing it reports it before the server
     // moves on, and after the wait for audio, which this guess would otherwise run ahead of.
-    if (candidate && view && Math.abs(view.positionSeconds - candidate.seconds) < 1.5) held.current = null;
+    if (candidate && now && Math.abs(now.positionSeconds - candidate.seconds) < 1.5) held.current = null;
     const pending = held.current;
-    return lyricPositionMs(pending && view ? { ...view, positionSeconds: pending.seconds } : view,
+    return lyricPositionMs(pending && now ? { ...now, positionSeconds: pending.seconds } : now,
       pending ? (Date.now() - pending.at) / 1000 : sessionViewAge(), duration, offset);
-  }, [view, duration, offset]);
+  }, [view, trackId, duration, offset]);
   useEffect(() => {
     let disposed = false;
     void AccessibilityInfo.isReduceMotionEnabled().then(value => { if (!disposed) setReduced(value); });
@@ -89,11 +93,13 @@ function useLyricClock(view: SessionView | null, duration: number, offset: numbe
     activation.current = { shown, offset };
     // The stream's position reports change the view in place; each one corrects the clock.
     return subscribePosition(() => {
+      // Another song's reports, while a swipe still shows this one's lyrics.
+      if (sessionView()?.queue.current?.globalTrackId !== trackId) return;
       const at = position();
       sample.set({ ...report, time: at, wall: Date.now() });
       if (shown && !report.playing) time.set(at);
     });
-  }, [view, duration, offset, position, sample, time, initialized, previewRevision, active, foreground]);
+  }, [view, trackId, duration, offset, position, sample, time, initialized, previewRevision, active, foreground]);
   useEffect(() => {
     if (!active || !foreground) return;
     const abort = new AbortController();
@@ -299,6 +305,7 @@ function PauseDot({ index, block, time, reduced, running }: { index: number; blo
   const { startMs, endMs } = block;
   const frame = useFrameCallback(useCallback((info: FrameInfo) => {
     "worklet";
+    if (nativeDotResting(dot.get(), time.get(), startMs, endMs)) return;
     dot.modify(state => { advanceNativeDot(state, index, time.get(), startMs, endMs, Math.min(0.05, (info.timeSincePreviousFrame ?? 16.67) / 1000), reduced); return state; });
   }, [dot, index, time, startMs, endMs, reduced]), false);
   useEffect(() => { frame.setActive(running); return () => frame.setActive(false); }, [frame, running]);
@@ -338,8 +345,9 @@ const Group = memo(function Group({ block, index, distance, side, following, tim
     if (target !== previous) fade.set(withTiming(target, { duration: previous === null || reduced ? 150 : 500, easing: lyricEase }));
   });
   const style = useAnimatedStyle(() => ({ opacity: fade.get() }));
-  // A break's dots keep animating until they've faded out.
-  if (block.kind === "pause") return <Animated.View accessible={side === 0} accessibilityLabel="Instrumental break" style={[styles.pause, style, rippleStyle]}><View style={styles.dots}>{[0, 1, 2].map(dotIndex => <PauseDot key={dotIndex} index={dotIndex} {...{ block, time, reduced }} running={running && distance <= 1} />)}</View></Animated.View>;
+  // A break's dots keep animating until they've faded out, however far a seek went: stopped sooner,
+  // they stayed on screen at whatever size they had. Once gone they cost nothing (advanceNativeDot).
+  if (block.kind === "pause") return <Animated.View accessible={side === 0} accessibilityLabel="Instrumental break" style={[styles.pause, style, rippleStyle]}><View style={styles.dots}>{[0, 1, 2].map(dotIndex => <PauseDot key={dotIndex} index={dotIndex} {...{ block, time, reduced, running }} />)}</View></Animated.View>;
   const blur = blurred && following && side !== 0 ? BLUR_STEPS[distance] : 0;
   const rows = block.rows.map((row, rowIndex) => <Row key={row.id} {...{ row, time, fontSize, plain, reduced, offset, disabled, onSeek }} animate={running && distance <= 2} near={distance <= 2} past={side < 0} wrapBlock={rowIndex === 0 && row.kind === "lead" ? index : undefined} />);
   // iOS blurs through its own view, kept even at no blur so a line change never rebuilds the group.
@@ -385,7 +393,7 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
   }, [preview, plain, lyrics, blocks, glide]);
   const blurred = useLyricBlur() && !plain && !reduced;
   // Only the lines near the sung one animate, so only they hear the clock start or stop.
-  const renderItem = useCallback(({ item, index }: { item: LyricBlock; index: number }) => { const distance = Math.min(4, Math.abs(index - focus)); return <Group block={item} {...{ index, following, time, fontSize, plain, reduced, disabled, scrollMotion, followingUI, blurred, distance }} running={running && distance <= 2} side={index < focus ? -1 : index === focus ? 0 : 1} offset={lyrics.offsetMs} onSeek={lineSeek} />; }, [focus, following, time, fontSize, plain, reduced, running, disabled, lyrics.offsetMs, lineSeek, scrollMotion, followingUI, blurred]);
+  const renderItem = useCallback(({ item, index }: { item: LyricBlock; index: number }) => { const distance = Math.min(4, Math.abs(index - focus)); return <Group block={item} {...{ index, following, time, fontSize, plain, reduced, disabled, scrollMotion, followingUI, blurred, distance }} running={running && (distance <= 2 || item.kind === "pause")} side={index < focus ? -1 : index === focus ? 0 : 1} offset={lyrics.offsetMs} onSeek={lineSeek} />; }, [focus, following, time, fontSize, plain, reduced, running, disabled, lyrics.offsetMs, lineSeek, scrollMotion, followingUI, blurred]);
   const contentStyle = useMemo(() => ({ paddingHorizontal: 26, paddingTop: plain ? 24 : height * 0.43, paddingBottom: plain ? 90 : height * 0.57 }), [plain, height]);
   // Opened mid-song, rows settle into place for a moment; they fade in once the list sits at the sung line.
   const revealed = useSharedValue(startAt === undefined ? 1 : 0);

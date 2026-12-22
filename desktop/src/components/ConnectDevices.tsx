@@ -71,7 +71,7 @@ function DeviceControls({ provider, active, linked }: {
   };
   const updating = Boolean(statusError || status?.state === "connecting");
   const message = statusError ?? (!status ? "Loading Spotify Connect…" :
-    status.state === "signedOut" ? "Sign in to Spotify in Settings → Server → Settings." :
+    status.state === "signedOut" ? "Sign in to Spotify in Settings → Services." :
     status.state === "connecting" ? status.error ?? "Connecting to Spotify…" : null);
   const disconnect = linked && <button type="button" className="uiButton connectDisconnect"
     disabled={!!pending} onClick={() => send({ type: "disconnect" })}>

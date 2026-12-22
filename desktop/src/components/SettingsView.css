@@ -56,15 +56,6 @@
     .settingsSidebar nav :is(button, summary) { min-height: 28px; }
 }
 
-.settingsServerNavigation {
-    width: 100%;
-}
-
-.settingsSidebar .settingsServerToggle {
-    box-sizing: border-box;
-    justify-content: space-between;
-}
-
 /* ---------- Page ---------- */
 .settingsView {
     --settings-section-gap: var(--space-8);
@@ -72,14 +63,14 @@
 }
 
 .settingsView > section,
-.settingsServerPanel {
+.serverConfiguration {
     display: flex;
     flex-direction: column;
     gap: var(--settings-section-gap);
     max-width: 960px;
 }
 
-:where(.settingsView > section, .settingsServerPanel, .settingsGroup, .serverSetup) > p {
+:where(.settingsView > section, .settingsGroup, .serverSetup) > p {
     margin: 0;
 }
 
@@ -92,6 +83,11 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-4);
+}
+
+/* Ends where the page's groups do, so the server's name sits over them. */
+.serverPageHeader {
+    max-width: 680px;
 }
 
 .settingsTitle {
@@ -1291,7 +1287,7 @@
     color: var(--ink-inverse);
 }
 
-/* Local server controls within Services */
+/* Sections of the server pages that open and shut. */
 .serverSettingsDisclosure {
     border-block-start: 1px solid var(--border-subtle);
     min-inline-size: 0;
@@ -1380,8 +1376,7 @@
     margin-block: var(--space-2) 0;
 }
 
-.serverSettingsDisclosure code,
-.serverSettingsPath {
+.serverSettingsDisclosure code {
     overflow-wrap: anywhere;
 }
 

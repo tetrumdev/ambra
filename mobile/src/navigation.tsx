@@ -12,7 +12,7 @@ import { currentTrack, sessionView, subscribe as subscribeSession } from "./clie
 import { Icon } from "./Icons";
 import type { Service } from "./servicePreferences";
 import { PageGestureContext } from "./shell/gestures";
-import { SettledContext } from "./shell/chrome";
+import { SettledContext, handedOff } from "./shell/chrome";
 import { colors, fonts, glass, haptic, radius, rubberBand, space, springs, textSize } from "./theme";
 import { Touchable } from "./Touchable";
 import { rememberPlace, restoredPlace } from "./place";
@@ -57,6 +57,7 @@ const headingListeners = new Set<() => void>();
 export function headTo(tab: Tab) {
   if (heading === tab) return;
   heading = tab;
+  handedOff.set(1);
   headingListeners.forEach(listener => listener());
 }
 const subscribeHeading = (listener: () => void) => { headingListeners.add(listener); return () => { headingListeners.delete(listener); }; };
@@ -74,6 +75,8 @@ const restoredStacks = (): Record<Tab, Entry[]> => {
 const tapHaptic = () => haptic.tap();
 /** Pages kept mounted under the top one, so going back returns to the same scroll position. */
 const KEPT = 8;
+/** How much of its width a page sliding in still has to go when it starts taking touches. */
+const ARRIVED = 0.1;
 /** How far the page underneath sits to the left while another covers it. */
 const UNDER = 0.28;
 
@@ -202,6 +205,7 @@ export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRo
   }, []);
   /** Slides tab `name` back to its page `to`; the pages above go once it has come to rest. */
   const slideBack = useCallback((name: Tab, to: number) => {
+    handedOff.set(1);
     const at = ++generation.current;
     setReturning(all => ({ ...all, [name]: to }));
     depths[name].set(withSpring(to, springs.settle, done => { if (done) scheduleOnRN(pop, name, to, at); }));
@@ -242,12 +246,19 @@ export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRo
       if (front !== undefined && !entering.current) opening.current.delete(front);
     }
   });
-  // In the commit that builds the page, so the slide starts on the next frame rather than after paint.
+  // A frame after the commit that builds the page: started in it, the time the page took to mount was
+  // skipped, and the slide began with a leap a quarter of the way across.
   useLayoutEffect(() => {
     const next = entering.current;
     if (!next) return;
     entering.current = null;
-    depths[next.tab].set(withSpring(next.to, springs.settle));
+    const at = generation.current;
+    requestAnimationFrame(() => {
+      if (at !== generation.current) return;
+      // A menu's copy still setting down would stay put over the page sliding in.
+      handedOff.set(1);
+      depths[next.tab].set(withSpring(next.to, springs.settle));
+    });
     // depths is a fixed set of shared values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stacks]);
@@ -259,6 +270,7 @@ export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRo
     const length = latest.current.stacks[current].length;
     if (length < 2) return;
     const to = length - 2;
+    handedOff.set(1);
     const at = ++generation.current;
     setReturning(all => ({ ...all, [current]: to }));
     depths[current].set(withSpring(to, { ...springs.settle, velocity }, done => { if (done) scheduleOnRN(pop, current, to, at); }));
@@ -287,6 +299,7 @@ export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRo
   const begin = () => {
     "worklet";
     const { tab: current, lengths } = nav.get();
+    handedOff.set(1);
     // A drag that catches a page mid-animation carries on from where it is, not from its rest.
     drag.set({ start: lengths[current] - 1, from: tabDepths[current].get() });
   };
@@ -394,9 +407,13 @@ function StackPage({ entry, tab, index, depth, width, top, front, toTop, kept, c
   // A page is at rest once it has slid fully into place; its lists then fill in (see useSettled).
   const [settled, setSettled] = useState(() => Math.abs(depth.get() - index) < 0.01 || depth.get() > index);
   useAnimatedReaction(() => Math.abs(depth.get() - index) < 0.01, (now, before) => { if (now && !before) scheduleOnRN(setSettled, true); });
+  // Sliding in, it takes no touches: a second tap on the row that opened it landed on whatever came
+  // under the finger, like the filter field, which raised the keyboard.
+  const [arrived, setArrived] = useState(() => depth.get() > index - ARRIVED);
+  useAnimatedReaction(() => depth.get() > index - ARRIVED, (now, before) => { if (now && !before) scheduleOnRN(setArrived, true); });
   if (!kept) return null;
   return (
-    <Animated.View pointerEvents={top ? "auto" : "none"} accessibilityElementsHidden={!top} importantForAccessibility={top ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, styles.page, style]}>
+    <Animated.View pointerEvents={top && arrived ? "auto" : "none"} accessibilityElementsHidden={!top} importantForAccessibility={top ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, styles.page, style]}>
       <NavigationContext.Provider value={own}><SettledContext.Provider value={settled}><PageIndexContext.Provider value={index}><FrontPageContext.Provider value={frontPage}>{children}</FrontPageContext.Provider></PageIndexContext.Provider></SettledContext.Provider></NavigationContext.Provider>
       {index > 0 && <Animated.View pointerEvents="none" style={[styles.pageEdge, edge]} />}
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, shade]} />

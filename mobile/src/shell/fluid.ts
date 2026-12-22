@@ -112,6 +112,9 @@ export function squish(value: SharedValue<number>, toward: 1 | -1, spring?: type
   value.set(withSequence(withTiming(toward, { duration: 70 }), withSpring(0, spring ?? GEL)));
 }
 
+/** How much a lifted song or card gives as it's carried; alike for the dragged row and its menu copy, which trade places mid-air. */
+export const CARRY_GIVE = 0.8;
+
 /** The same along y, for things carried up and down (a lifted row): taller and narrower. */
 export function morphY(speed: number, give = 1) {
   "worklet";

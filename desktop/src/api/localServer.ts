@@ -3,6 +3,8 @@ import type { StreamingProvider } from "./server";
 import { serverBaseUrl } from "./serverConnection";
 
 export type LocalServerConfig = {
+  /** Missing from servers that can't update themselves over `/api/local/update`. */
+  version?: string;
   id: string;
   name: string;
   bind: string;
@@ -25,7 +27,7 @@ export type LocalServerOverview = {
 
 type ConfigChange = Partial<Pick<LocalServerConfig, "name" | "bind" | "discovery" | "p2p" | "tailcat" | "pwnat" | "publicEndpoint">>;
 export type LocalServerAction =
-  | { type: "start" | "stop" | "restart" | "network" | "identity" | "pairing" | "pairing-link" | "service-status" | "spotify-status" }
+  | { type: "start" | "stop" | "restart" | "update" | "network" | "identity" | "pairing" | "pairing-link" | "service-status" | "spotify-status" }
   | { type: "save-config"; change: ConfigChange }
   | { type: "approve" | "deny"; code: string }
   | { type: "revoke"; client: string }
@@ -43,10 +45,13 @@ export const downloadLocalServer = () => invoke("install_server_command");
 /** Runs `localServerAction` or `selectedServerAction`: settings panels work against either server. */
 export type ServerAdmin = <T = void>(action: LocalServerAction) => Promise<T>;
 
+type SelectedOnlyAction = { type: "config" | "update-status" };
 type Route = [method: "GET" | "POST", path: string, body?: unknown, seconds?: number];
-function selectedRoute(action: LocalServerAction | { type: "config" }): Route {
+function selectedRoute(action: LocalServerAction | SelectedOnlyAction): Route {
   switch (action.type) {
     case "config": return ["GET", "/api/local/config"];
+    case "update-status": return ["GET", "/api/local/update", undefined, 30];
+    case "update": return ["POST", "/api/local/update", undefined, 360];
     case "network": case "identity": return ["GET", "/api/local/network"];
     case "pairing": return ["GET", "/api/local/pairing"];
     case "pairing-link": return ["GET", "/api/local/pairing/qr"];
@@ -70,7 +75,7 @@ function selectedRoute(action: LocalServerAction | { type: "config" }): Route {
   }
 }
 
-async function selectedServerRequest<T>(action: LocalServerAction | { type: "config" }): Promise<T> {
+async function selectedServerRequest<T>(action: LocalServerAction | SelectedOnlyAction): Promise<T> {
   const [method, path, body, seconds = 10] = selectedRoute(action);
   const response = await fetch(`${serverBaseUrl}${path}`, {
     method, signal: AbortSignal.timeout(seconds * 1000),
@@ -79,6 +84,7 @@ async function selectedServerRequest<T>(action: LocalServerAction | { type: "con
   const text = await response.text();
   let value: unknown = null;
   try { value = text ? JSON.parse(text) : null; } catch { /* keep the raw text for the error */ }
+  if (response.status === 404 && action.type === "update-status") return null as T;
   if (!response.ok) {
     const message = (value as { error?: unknown } | null)?.error;
     throw new Error(typeof message === "string" ? message
@@ -90,3 +96,15 @@ async function selectedServerRequest<T>(action: LocalServerAction | { type: "con
 /** The same controls as `localServerAction`, sent to the selected server over the paired connection. */
 export const selectedServerAction: ServerAdmin = action => selectedServerRequest(action);
 export const selectedServerConfig = () => selectedServerRequest<LocalServerConfig>({ type: "config" });
+
+/** `blocked` says why this server can't install the update itself. */
+export type ServerUpdateStatus = { version: string; latest: string; available: boolean; blocked: string | null };
+/** Null from a server too old to update itself for a paired device. */
+export const selectedServerUpdate = () => selectedServerRequest<ServerUpdateStatus | null>({ type: "update-status" });
+/** Resolves with the installed version once it is in place; the server restarts into it a moment later. */
+export const installSelectedServerUpdate = () => selectedServerRequest<{ version: string }>({ type: "update" });
+export async function selectedServerVersion() {
+  const response = await fetch(`${serverBaseUrl}/api/server/info`, { signal: AbortSignal.timeout(5000) });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return ((await response.json()) as { version: string }).version;
+}

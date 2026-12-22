@@ -140,7 +140,7 @@ for (const origin of origins) {
         <AppChrome currentScreen={page.screen} playerView="bigscreen" lyricsAvailability="none" isFullscreen={false}
           canGoBack={navigation.backAvailable} canGoForward={navigation.forwardAvailable}
           onNavigate={direction => navigation[direction]()} onSelectPlayerView={() => {}} />
-        {page.screen === "settings" ? <SettingsSidebar tab={page.settingsTab} serverTab="connection" onSelectServerTab={() => {}}
+        {page.screen === "settings" ? <SettingsSidebar tab={page.settingsTab}
           onSelect={settingsTab => setPage(current => ({ ...current, settingsTab }))} /> : <div>{page.screen}</div>}
       </>;
     }
@@ -153,7 +153,7 @@ for (const origin of origins) {
       expect(arrow("Back").disabled).toBe(true);
       expect(arrow("Forward").disabled).toBe(true);
       await act(async () => visit({ ...origin, screen: "settings", entity: null, playlistId: null }));
-      for (const tab of ["outputs", "dsp", "server"]) {
+      for (const tab of ["outputs", "services", "server"]) {
         await act(async () => container.querySelector<HTMLButtonElement>(`#settings-tab-${tab}`)!.click());
       }
       expect(current.screen).toBe("settings");

@@ -615,8 +615,6 @@ function App({
     librarySection,
     settingsTab,
     setSettingsTab,
-    serverTab,
-    setServerTab,
     sidebarView,
     setPlaybackSidebarView,
     closePlaybackSidebar,
@@ -1316,7 +1314,7 @@ function App({
               />
               <Suspense fallback={null}>
               {isSettingsView ? (
-                <SettingsSidebar tab={settingsTab} onSelect={setSettingsTab} serverTab={serverTab} onSelectServerTab={setServerTab} onClose={closeCurrentScreen} />
+                <SettingsSidebar tab={settingsTab} onSelect={setSettingsTab} onClose={closeCurrentScreen} />
               ) : (
                 <Sidebar
                   isHomeActive={isHomeView}
@@ -1402,8 +1400,6 @@ function App({
                 <SettingsView
                   tab={settingsTab}
                   onTabChange={setSettingsTab}
-                  serverTab={serverTab}
-                  onServerTabChange={setServerTab}
                   preferences={preferences.ui}
                   onPreferencesChange={updateUiPreferences}
                   registerScrollElement={registerScrollElement}

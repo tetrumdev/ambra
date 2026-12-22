@@ -1,11 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState, type RefObject } from "react";
-import { Animated, Easing, StyleSheet, View, useAnimatedValue, type LayoutChangeEvent } from "react-native";
+import { StyleSheet, View, type Animated as NativeAnimated, type LayoutChangeEvent } from "react-native";
 import { GestureDetector, usePanGesture, type PanGesture } from "react-native-gesture-handler";
-import { cancelAnimation, scrollTo, useAnimatedReaction, useAnimatedRef, useScrollOffset, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { Easing, cancelAnimation, interpolateColor, scrollTo, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useDerivedValue, useScrollOffset, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { haptic, springs } from "./theme";
 import { HOLD_MS } from "./Touchable";
-import { noteScroll } from "./shell/scrolling";
+import { noteScroll, scrolledBy } from "./shell/scrolling";
 
 const MIN_THUMB = 36;
 /** How short the thumb gets when the list is pulled past an end. */
@@ -60,27 +60,30 @@ export function useScrollFrame() {
 /**
  * The app's own scrollbar, as on desktop and like iOS's. It's sized from the whole list, not the
  * rows drawn so far, so it doesn't shrink as a long playlist renders while scrolling. It follows
- * the scroll on the native driver, shows while scrolling and fades once it stops. Pulled past an
+ * the list, or the finger on it, on the UI thread every frame, shows while scrolling and fades once it stops. Pulled past an
  * end, it squishes against that end. While shown it can be grabbed and dragged to scrub the list.
  */
 export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, list }: {
-  scroll: Animated.Value; content: number; viewport: number; top?: number; bottom?: number;
-  list?: RefObject<Scrollable | null>;
+  /** Only wakes the thumb: its value is stale in JavaScript mid-scroll, so nothing is placed by it. */
+  scroll: NativeAnimated.Value; content: number; viewport: number; top?: number; bottom?: number;
+  list: RefObject<Scrollable | null>;
 }) {
-  const opacity = useAnimatedValue(0);
-  const grip = useAnimatedValue(0);
+  const opacity = useSharedValue(0);
+  const grip = useSharedValue(0);
   const hide = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shown = useRef(false);
-  const offset = useRef(0);
   /** While the thumb is held; the hide timer waits for it. */
   const drag = useRef(false);
   const caught = useRef(false);
   // Subscribe before the thumb appears so grabbing a moving list uses its live native offset.
   const nativeList = useAnimatedRef();
   useEffect(() => {
-    if (list?.current && !Object.is(list.current, nativeList.current)) nativeList(list.current as never);
+    if (list.current && !Object.is(list.current, nativeList.current)) nativeList(list.current as never);
   });
-  const offsetY = useScrollOffset(list ? nativeList : null);
+  const offsetY = useScrollOffset(nativeList);
+  // Counted here on the UI thread: from JavaScript, reads missed writes still on their way, and a menu's
+  // copy setting down over a scrolling list was left behind by what they lost.
+  useAnimatedReaction(() => offsetY.get(), (y, before) => { if (before !== null && y !== before) scrolledBy.set(scrolledBy.get() + y - before); });
   const dragAt = useSharedValue<number | null>(null);
   const lastTranslation = useSharedValue(0);
   const held = useSharedValue(false);
@@ -108,6 +111,8 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
     flingOn.set(true);
     setFlinging(true);
     flingY.set(withTiming(to, { duration, easing: (t: number) => { "worklet"; return (1 - Math.exp(-SLOWING * duration * t)) / total; } }, () => {
+      // The list's own word on where it is may be a frame behind.
+      if (flingOn.get()) offsetY.set(flingY.get());
       flingOn.set(false);
       scheduleOnRN(setFlinging, false);
     }));
@@ -126,7 +131,7 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
   const geometry = scrollbarGeometry(content, viewport, viewport - top - bottom - INSET * 2);
 
   useEffect(() => {
-    const fade = (to: number, duration: number) => Animated.timing(opacity, { toValue: to, duration, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    const fade = (to: number, duration: number) => opacity.set(withTiming(to, { duration, easing: Easing.out(Easing.cubic) }));
     const show = () => {
       if (!shown.current) { shown.current = true; setGrabbable(true); fade(1, 120); }
       if (hide.current) clearTimeout(hide.current);
@@ -138,9 +143,8 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
       }, HIDE_AFTER_MS);
     };
     wake.current = show;
-    const listener = scroll.addListener(({ value }) => {
-      noteScroll(value - offset.current);
-      offset.current = value;
+    const listener = scroll.addListener(() => {
+      noteScroll();
       // Every scroll event re-arming the hide timer cost two timer calls a frame; a few a second is enough.
       const now = Date.now();
       if (shown.current && now - showAt.current < 150) return;
@@ -150,8 +154,7 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
     return () => { scroll.removeListener(listener); if (hide.current) clearTimeout(hide.current); if (holdTimer.current) clearTimeout(holdTimer.current); cancelAnimation(flingY); flingOn.set(false); };
   }, [scroll, opacity, flingY, flingOn]);
 
-  // Width can't run on the native driver, so the grip is the one JS-driven value, on its own view.
-  const widen = (to: number) => Animated.spring(grip, { toValue: to, ...springs.release, useNativeDriver: false }).start();
+  const widen = (to: number) => { grip.set(withSpring(to, springs.release)); };
   const blocks = useContext(ScrollbarBlocks);
   const grab = () => {
     if (holdTimer.current) clearTimeout(holdTimer.current);
@@ -167,7 +170,7 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
     drag.current = true;
     caught.current = false;
     // Swells under the finger, then catches with a thump, as a held song lifts.
-    Animated.timing(grip, { toValue: 0.35, duration: HOLD_MS, easing: Easing.in(Easing.quad), useNativeDriver: false }).start();
+    grip.set(withTiming(0.35, { duration: HOLD_MS, easing: Easing.in(Easing.quad) }));
     holdTimer.current = setTimeout(grab, HOLD_MS);
   };
   const end = (at: number, velocity: number, wasHeld: boolean) => {
@@ -183,7 +186,7 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
   const range = geometry?.range ?? 0;
   const scale = geometry && geometry.travel > 0 ? geometry.range / geometry.travel : 0;
   const pan = usePanGesture({
-    enabled: !!list && grabbable,
+    enabled: grabbable,
     // Takes the thumb the moment a finger lands, as iOS does, even mid-fling.
     minDistance: 0,
     block: blocks ?? undefined,
@@ -216,37 +219,44 @@ export function ListScrollbar({ scroll, content, viewport, top = 0, bottom = 0, 
     onFinalize: () => {
       "worklet";
       const at = dragAt.get() ?? offsetY.get();
+      // The list's own word on where it is may be a frame behind the finger.
+      offsetY.set(at);
       dragAt.set(null);
       scheduleOnRN(end, at, dragVelocity.get(), held.get());
     },
   });
 
+  const thumb = geometry?.thumb ?? 0;
+  const travel = geometry?.travel ?? 0;
+  /** Where the list is: under the finger, on its launch, or as it scrolls by itself. */
+  const at = useDerivedValue(() => dragAt.get() ?? (flingOn.get() ? flingY.get() : offsetY.get()));
+  const along = (y: number) => { "worklet"; return range > 0 ? Math.min(range, Math.max(0, y)) / range * travel : 0; };
+  const thumbStyle = useAnimatedStyle(() => {
+    const y = at.get();
+    // Past either end the thumb shortens by as much as the list is pulled, pinned to that end.
+    const past = y < 0 ? y : Math.max(0, y - range);
+    const lost = Math.min(Math.max(0, thumb - SQUISHED), Math.abs(past));
+    return { opacity: opacity.get(), transform: [{ translateY: along(y) + Math.sign(past) * lost / 2 }, { scaleY: thumb > 0 ? (thumb - lost) / thumb : 1 }] };
+  });
+  // Widens leftward from the screen edge when grabbed, staying a pill.
+  const pillStyle = useAnimatedStyle(() => ({ width: 3 + grip.get(), backgroundColor: interpolateColor(grip.get(), [0, 1], ["rgba(235, 235, 235, 0.45)", "rgba(235, 235, 235, 0.8)"]) }));
+  const grabStyle = useAnimatedStyle(() => ({ transform: [{ translateY: along(at.get()) }] }));
+
   if (!geometry) return null;
-  const { thumb, travel } = geometry;
-  // Past either end the thumb shortens by as much as the list is pulled, pinned to that end.
-  const give = thumb - SQUISHED;
-  const inputRange = [-give, 0, range, range + give];
-  const translateY = scroll.interpolate({ inputRange, outputRange: [-give / 2, 0, travel, travel + give / 2], extrapolate: "clamp" });
-  const scaleY = scroll.interpolate({ inputRange, outputRange: [SQUISHED / thumb, 1, 1, SQUISHED / thumb], extrapolate: "clamp" });
-  const follow = scroll.interpolate({ inputRange: [0, range], outputRange: [0, travel], extrapolate: "clamp" });
   return <>
     {flinging && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill} onTouchStart={stopFling} />}
     <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={[styles.thumb, { top: top + INSET, height: thumb, opacity, transform: [{ translateY }, { scaleY }] }]}>
-      <Animated.View style={[styles.pill, {
-        width: grip.interpolate({ inputRange: [0, 1], outputRange: [3, 4] }),
-        backgroundColor: grip.interpolate({ inputRange: [0, 1], outputRange: ["rgba(235, 235, 235, 0.45)", "rgba(235, 235, 235, 0.8)"] }),
-      }]} />
+      style={[styles.thumb, { top: top + INSET, height: thumb }, thumbStyle]}>
+      <Animated.View style={[styles.pill, pillStyle]} />
     </Animated.View>
-    {list && <GestureDetector gesture={pan}>
+    <GestureDetector gesture={pan}>
       <Animated.View collapsable={false} pointerEvents={grabbable ? "auto" : "none"} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-        style={[styles.grab, { top: top + INSET - GRAB / 2, height: thumb + GRAB, transform: [{ translateY: follow }] }]} />
-    </GestureDetector>}
+        style={[styles.grab, { top: top + INSET - GRAB / 2, height: thumb + GRAB }, grabStyle]} />
+    </GestureDetector>
   </>;
 }
 
 const styles = StyleSheet.create({
-  // Widens leftward from the screen edge when grabbed, staying a pill.
   thumb: { position: "absolute", right: 3, alignItems: "flex-end" },
   pill: { flex: 1, borderRadius: 2 },
   grab: { position: "absolute", right: 0, width: GRAB },

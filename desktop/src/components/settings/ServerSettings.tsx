@@ -5,6 +5,7 @@ import { useClientConnection } from "../../hooks/ClientConnectionContext";
 import { flushPersistentState } from "../../utils/persistentStorage";
 import { flushServerState, withServerStateTransition } from "../../utils/serverState";
 import { Help, SettingRow, Toggle } from "./SettingsControls";
+import { ServerUpdate } from "./ServerUpdate";
 import { Dropdown } from "../../design-system/Dropdown";
 import {
   MAIN_SESSION, coreOutputs, coreSession, coreSessions, createCoreSession, removeCoreSession, renameCoreSession, setCoreSession, subscribeCore, syncCoreSettings,
@@ -92,7 +93,7 @@ function JoinFlow({ server, onCancel, onConnected }: {
   };
   return <div className="serverJoin">
     {error ? <p className="settingsError" role="alert">{error}</p> : pairing ? <>
-      <p>On <strong>{pairing.serverName}</strong>, open Settings → Server → Settings → Devices and approve the request with this code.</p>
+      <p>On <strong>{pairing.serverName}</strong>, open Settings → Devices and approve the request with this code.</p>
       <p className="serverJoinCode" aria-label={`Code ${pairing.code}`}>{pairing.code.slice(0, 3)} {pairing.code.slice(3)}</p>
       <div className="settingsActions">
         <button type="button" className="uiButton" onClick={() => void copyCode(pairing.code)}>{copyStatus === "copied" ? "Copied" : "Copy code"}</button>
@@ -262,7 +263,7 @@ function PlaybackSessions() {
   </div>;
 }
 
-export function ServerSettings({ active, onManage, children }: { active: boolean; onManage?: () => void; children?: ReactNode }) {
+export function ServerSettings({ active, children }: { active: boolean; children?: ReactNode }) {
   const { connected, network, sharedPlayback, setSharedPlayback, reconnect } = useClientConnection();
   const [setup, setSetup] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -317,6 +318,7 @@ export function ServerSettings({ active, onManage, children }: { active: boolean
           {!server && !isTauri() && <p className="settingsMuted">Use the desktop app to add a server.</p>}
           {server && network.error && <p className="settingsError" role="status">{network.error}</p>}
           {server && <>
+            {isTauri() && <ServerUpdate key={server.id} active={active} name={server.name} />}
             <SettingRow label="Shared playback" help="Controls the server's queue and shares this device's outputs with it. Turn it off to play your own local queue.">
               <Toggle label="Shared playback" checked={sharedPlayback} disabled={!connected && !sharedPlayback} onChange={shared => void setSharedPlayback(shared).catch(reason => setError(String(reason)))} />
             </SettingRow>
@@ -326,9 +328,6 @@ export function ServerSettings({ active, onManage, children }: { active: boolean
                 disabled={changing || !isTauri()}
                 onChange={method => void change("set_connection_method", { method: method || null })} />
             </SettingRow>
-            {onManage && <SettingRow label="Server settings" hint="Streaming accounts, devices, network, and lyrics.">
-              <button type="button" className="uiButton" onClick={onManage}>Open</button>
-            </SettingRow>}
             <SettingRow label="Forget this server" hint="Disconnects and removes the pairing. Connecting again needs a new code.">
               <button type="button" className="uiButton" disabled={changing || !server.publicKey}
                 onClick={() => void change("forget_saved_server", { publicKey: server.publicKey })}>Forget</button>

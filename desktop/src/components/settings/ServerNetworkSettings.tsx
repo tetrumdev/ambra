@@ -1,6 +1,7 @@
 import { ServerDisclosure } from "./ServerDisclosure";
-import { useEffect, useState, type ReactNode } from "react";
-import { localServerAction, type LocalServerConfig, type ServerAdmin } from "../../api/localServer";
+import { useCallback, useEffect, useState } from "react";
+import { ManagedServerHeader, ServerUnavailable, type ManagedServer } from "./ManagedServer";
+import { selectedServerConfig, type LocalServerConfig, type ServerAdmin } from "../../api/localServer";
 import { SettingRow, Toggle } from "./SettingsControls";
 
 type NetworkStatus = {
@@ -19,12 +20,42 @@ const networkSwitches = [
   { id: "pwnat", label: "pwnat fallback", help: "Allow a raw ICMP route when the server has a compatible helper." },
 ] as const;
 
-export function ServerConfiguration({ config, disabled, onSaved, children, admin = localServerAction }: {
+/** The server's name, where it listens and how devices reach it. A stopped server on this computer can be set up too. */
+export function ServerConfigurationPage({ active, managed, onOpenConnection }: { active: boolean; managed: ManagedServer; onOpenConnection: () => void }) {
+  const { local, manageLocal, available, admin } = managed;
+  const config = manageLocal ? local.overview?.config : null;
+  return <>
+    <ManagedServerHeader title="Configuration" managed={managed} />
+    {config ? <>
+      <ServerConfiguration key={managed.key} config={config} onSaved={local.updateConfig} admin={admin} />
+      <ServerNetworkDiagnostics active={active} running={available} path={config.path} admin={admin} />
+    </> : available ? <SelectedServerConfiguration key={managed.key} active={active} admin={admin} />
+      : <ServerUnavailable managed={managed} purpose="change its settings" onOpenConnection={onOpenConnection} />}
+  </>;
+}
+
+function SelectedServerConfiguration({ active, admin }: { active: boolean; admin: ServerAdmin }) {
+  const [config, setConfig] = useState<LocalServerConfig | null>(null);
+  const [error, setError] = useState("");
+  const refresh = useCallback(() => selectedServerConfig().then(value => { setConfig(value); setError(""); }, reason => setError(String(reason))), []);
+  useEffect(() => { if (active) void refresh(); }, [active, refresh]);
+  return <>
+    {!config && !error && <p className="settingsMuted" role="status">Reading server settings…</p>}
+    {error && <div className="settingsActions">
+      <p className="settingsError" role="alert">{error}</p>
+      <button type="button" className="uiButton" onClick={() => void refresh()}>Retry</button>
+    </div>}
+    {config && <>
+      <ServerConfiguration config={config} onSaved={setConfig} admin={admin} />
+      <ServerNetworkDiagnostics active={active} running path={config.path} admin={admin} />
+    </>}
+  </>;
+}
+
+function ServerConfiguration({ config, onSaved, admin }: {
   config: LocalServerConfig;
-  admin?: ServerAdmin;
-  disabled: boolean;
+  admin: ServerAdmin;
   onSaved: (config: LocalServerConfig) => void;
-  children?: ReactNode;
 }) {
   const [edits, setEdits] = useState<Partial<Pick<LocalServerConfig, "name" | "bind" | "discovery" | "p2p" | "tailcat" | "pwnat" | "publicEndpoint">>>({});
   const [busy, setBusy] = useState(false);
@@ -33,7 +64,7 @@ export function ServerConfiguration({ config, disabled, onSaved, children, admin
   const bind = (address: string) => address === "0.0.0.0:38147" ? "lan" : address === "127.0.0.1:38147" ? "local" : address;
   const changed = Object.keys(edits).some(key => draft[key as keyof typeof edits] !== config[key as keyof typeof edits]);
   const save = async () => {
-    if (busy || disabled || !changed) return;
+    if (busy || !changed) return;
     setBusy(true);
     setFeedback(null);
     try {
@@ -47,38 +78,41 @@ export function ServerConfiguration({ config, disabled, onSaved, children, admin
       setFeedback({ error: true, text: String(reason) });
     } finally { setBusy(false); }
   };
-  const lock = disabled || busy;
-  return <ServerDisclosure title="Configuration">
-    <form onSubmit={event => { event.preventDefault(); void save(); }}>
+  return <form className="serverConfiguration" onSubmit={event => { event.preventDefault(); void save(); }}>
+    <div className="settingsGroup">
+      <h2 className="uiSectionLabel">Server</h2>
       <SettingRow label="Server name" help="The name other Ambra devices see when they find this server.">
-        <input className="uiField serverSettingsField" aria-label="Server name" value={draft.name} required disabled={lock}
+        <input className="uiField serverSettingsField" aria-label="Server name" value={draft.name} required disabled={busy}
           onChange={event => { const value = event.currentTarget.value; setEdits(current => ({ ...current, name: value })); }} />
       </SettingRow>
       <SettingRow label="Listen address" help="Use lan to share on all interfaces, local for this computer only, or enter an IP with an optional port. Changes apply after a restart.">
-        <input className="uiField serverSettingsField" aria-label="Listen address" value={bind(draft.bind)} required disabled={lock}
+        <input className="uiField serverSettingsField" aria-label="Listen address" value={bind(draft.bind)} required disabled={busy}
           onChange={event => { const value = event.currentTarget.value; setEdits(current => ({ ...current, bind: value })); }} />
       </SettingRow>
+    </div>
+    <div className="settingsGroup">
+      <h2 className="uiSectionLabel">Network</h2>
       {networkSwitches.map(({ id, label, help }) => <SettingRow key={id} label={label} help={help}>
-        <Toggle label={label} checked={draft[id]} disabled={lock} onChange={value => setEdits(current => ({ ...current, [id]: value }))} />
+        <Toggle label={label} checked={draft[id]} disabled={busy} onChange={value => setEdits(current => ({ ...current, [id]: value }))} />
       </SettingRow>)}
       <SettingRow label="Public endpoint" help="Provide a public IP and port if automatic discovery needs a hint. Leave this blank to use automatic discovery.">
-        <input className="uiField serverSettingsField" aria-label="Public endpoint" placeholder="Automatic" value={draft.publicEndpoint ?? ""} disabled={lock}
+        <input className="uiField serverSettingsField" aria-label="Public endpoint" placeholder="Automatic" value={draft.publicEndpoint ?? ""} disabled={busy}
           onChange={event => { const value = event.currentTarget.value; setEdits(current => ({ ...current, publicEndpoint: value || null })); }} />
       </SettingRow>
-      <p className="settingsMuted serverSettingsPath">Settings file <code>{config.path}</code></p>
-      <div className="settingsActions serverSettingsFooter">
-        <button type="submit" className="uiButton uiButtonPrimary" disabled={lock || !changed || !draft.name.trim() || !draft.bind.trim()}>
+    </div>
+    {(changed || feedback) && <div className="settingsGroup">
+      {changed && <div className="settingsActions">
+        <button type="submit" className="uiButton uiButtonPrimary" disabled={busy || !draft.name.trim() || !draft.bind.trim()}>
           {busy ? "Saving…" : "Save changes"}
         </button>
-        {changed && <button type="button" className="uiButton" disabled={lock} onClick={() => { setEdits({}); setFeedback(null); }}>Discard changes</button>}
-      </div>
+        <button type="button" className="uiButton" disabled={busy} onClick={() => { setEdits({}); setFeedback(null); }}>Discard changes</button>
+      </div>}
       {feedback && <p className={feedback.error ? "settingsError" : "settingsMuted"} role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
-    </form>
-    {children}
-  </ServerDisclosure>;
+    </div>}
+  </form>;
 }
 
-export function ServerNetworkDiagnostics({ active, running, admin = localServerAction }: { active: boolean; running: boolean; admin?: ServerAdmin }) {
+function ServerNetworkDiagnostics({ active, running, path, admin }: { active: boolean; running: boolean; path: string; admin: ServerAdmin }) {
   const [open, setOpen] = useState(false);
   const [network, setNetwork] = useState<NetworkStatus | null>(null);
   const [identity, setIdentity] = useState("");
@@ -113,7 +147,8 @@ export function ServerNetworkDiagnostics({ active, running, admin = localServerA
     finally { setLoading(false); }
   };
   const key = network?.publicKey ?? identity;
-  return <ServerDisclosure title="Network diagnostics" onOpenChange={setOpen}>
+  return <div className="settingsGroup"><ServerDisclosure title="Diagnostics" onOpenChange={setOpen}>
+    <SettingRow label="Settings file" hint={<code>{path}</code>}>{null}</SettingRow>
     {!running && <p className="settingsMuted">Start the server to see its listeners and network status.</p>}
     {running && !network && !error && <p className="settingsMuted" role="status">Reading network status…</p>}
     {(key || !running) && <SettingRow label="Public server identity" hint={key && <code>{key}</code>}>
@@ -133,5 +168,5 @@ export function ServerNetworkDiagnostics({ active, running, admin = localServerA
       </ServerDisclosure>
     </>}
     {error && <p className="settingsError" role="alert">{error}</p>}
-  </ServerDisclosure>;
+  </ServerDisclosure></div>;
 }

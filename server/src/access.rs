@@ -389,6 +389,7 @@ mod tests {
         });
         let app = Router::new().route("/api/local/config", get(|| async { "admin" }))
             .route("/api/local/stop", get(|| async { "stop" }))
+            .route("/api/local/update", get(|| async { "update" }))
             .route("/api/music", get(|| async { "audio" }))
             .route("/api/pair/request", get(|| async { "pair" }))
             .route("/api/server/info", get(|| async { "info" }))
@@ -421,6 +422,8 @@ mod tests {
         assert_eq!(app.clone().oneshot(request("/api/auth/tidal/start", Some(device_key), "wrong")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(app.clone().oneshot(request("/api/auth/tidal/disconnect", Some(device_key), "valid")).await.unwrap().status(), StatusCode::OK);
         assert_eq!(app.clone().oneshot(request("/api/local/config", Some(device_key), "valid")).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(app.clone().oneshot(request("/api/local/update", Some(device_key), "valid")).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(app.clone().oneshot(request("/api/local/update", Some(device_key), "wrong")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(app.clone().oneshot(request("/api/local/config", Some(device_key), "wrong")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(app.clone().oneshot(request("/api/local/stop", Some(device_key), "valid")).await.unwrap().status(), StatusCode::FORBIDDEN);
         assert_eq!(app.clone().oneshot(request("/api/music", Some(device_key), "valid")).await.unwrap().status(), StatusCode::OK);

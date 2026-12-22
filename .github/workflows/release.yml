@@ -25,6 +25,9 @@ jobs:
             bundles: nsis
 
     runs-on: ${{ matrix.platform }}
+    # Every platform uploads to the same draft, so whichever sets this last names the same release.
+    outputs:
+      releaseId: ${{ steps.desktop-release.outputs.releaseId }}
 
     steps:
       - uses: actions/checkout@v4
@@ -49,9 +52,7 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: |
-            desktop/src-tauri
-            server
+          workspaces: desktop/src-tauri
           key: ${{ matrix.target }}
           cache-on-failure: true
       - run: bun install --frozen-lockfile
@@ -78,17 +79,67 @@ jobs:
       - name: Verify desktop distribution excludes the server
         shell: bash
         run: python scripts/check-client-package.py desktop/src-tauri/target/${{ matrix.target }}/release/bundle
+
+  # Beside the desktop build rather than after it: the two share nothing, and each takes about 20 minutes.
+  server:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            suffix: .exe
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        if: runner.os == 'macOS'
+        with:
+          xcode-version: latest-stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: crates/ambra-net/tailcat/go.sum
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: server
+          key: ${{ matrix.target }}
+          cache-on-failure: true
       - name: Build independent server
         shell: bash
-        run: cargo build --manifest-path server/Cargo.toml --locked --release --target ${{ matrix.target }}
-      - name: Upload independent server
-        shell: bash
+        run: |
+          cargo build --manifest-path server/Cargo.toml --locked --release --target ${{ matrix.target }}
+          cp "server/target/${{ matrix.target }}/release/ambra${{ matrix.suffix }}" "ambra-server-${{ matrix.target }}${{ matrix.suffix }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ambra-server-${{ matrix.target }}
+          path: ambra-server-${{ matrix.target }}${{ matrix.suffix }}
+          if-no-files-found: error
+
+  # The desktop build creates the draft release, so the servers join it once both are done.
+  upload-server:
+    needs: [build, server]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ambra-server-*
+          path: servers
+          merge-multiple: true
+      - name: Upload independent servers
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_ID: ${{ steps.desktop-release.outputs.releaseId }}
+          RELEASE_ID: ${{ needs.build.outputs.releaseId }}
         run: |
-          suffix=""
-          if [[ "${{ matrix.platform }}" == windows-* ]]; then suffix=".exe"; fi
-          asset="ambra-server-${{ matrix.target }}$suffix"
-          cp "server/target/${{ matrix.target }}/release/ambra$suffix" "$asset"
-          gh api --method POST "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$asset" --header "Content-Type: application/octet-stream" --input "$asset"
+          for asset in servers/*; do
+            gh api --method POST "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$(basename "$asset")" --header "Content-Type: application/octet-stream" --input "$asset"
+          done

@@ -14,6 +14,21 @@ pub fn lock() -> Result<File, std::io::Error> {
     Ok(file)
 }
 
+/// Stops this computer's background server and waits until it has let go of the library, which
+/// is several seconds after it stops answering. False when none was running.
+pub async fn stop_running() -> Result<bool, String> {
+    match crate::cli::local("POST", "/api/local/stop", None).await {
+        Ok(_) => {}
+        Err(error) if error == crate::cli::NOT_RUNNING => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    for _ in 0..200 {
+        if lock().is_ok() { return Ok(true); }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Err("The Ambra server is still stopping. Start it again with `ambra start`.".into())
+}
+
 pub fn record(address: SocketAddr) -> Result<(), String> {
     crate::server_config::write_private(&crate::storage::data_path("server-runtime.json"),
         &serde_json::to_vec(&json!({ "pid": std::process::id(), "address": address.to_string() })).map_err(|e| e.to_string())?)
@@ -54,13 +69,25 @@ pub async fn start(bind: Option<String>) -> Result<String, String> {
     let directory = crate::storage::data_path("server-bin");
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     let executable = directory.join(format!("ambra-server{}", std::env::consts::EXE_SUFFIX));
-    if !same_build(&source, &executable) { std::fs::copy(&source, &executable).map_err(|e| e.to_string())?; }
+    if !same_build(&source, &executable) {
+        // A server that has just stopped can hold its executable a moment longer.
+        let mut attempts = 0;
+        while let Err(error) = {
+            // macOS kills a build written over the file of one it has already run.
+            let _ = std::fs::remove_file(&executable);
+            std::fs::copy(&source, &executable)
+        } {
+            attempts += 1;
+            if attempts == 50 { return Err(format!("Could not install {}: {error}", executable.display())); }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
     // Versioned copies from before, each of which the firewall had to be asked about.
     if let Ok(entries) = std::fs::read_dir(&directory) {
         for entry in entries.flatten().filter(|entry| entry.path().is_dir()) { let _ = std::fs::remove_dir_all(entry.path()); }
     }
     let mut command = Command::new(executable);
-    command.args(["serve", "--tray"]);
+    command.args(["serve", "--tray"]).env(crate::update::SOURCE, &source);
     if let Some(bind) = bind { command.args(["--bind", &bind]); }
     command.stdin(Stdio::null()).stdout(log.try_clone().map_err(|e| e.to_string())?).stderr(log);
     #[cfg(windows)] {

@@ -77,7 +77,9 @@ export function useLens<Group extends HTMLElement>(chosen: string, follow?: stri
     if (!box || !element) return;
     const target = (visited.current && box.contains(visited.current) ? visited.current : null)
       ?? box.querySelector<HTMLElement>(chosen);
-    if (!target) {
+    // On a page not shown yet everything measures zero: gliding from there would sweep the
+    // lens in from the corner as the page opens.
+    if (!target || !(target as HTMLElement).offsetWidth) {
       follower.current?.stop();
       follower.current = null;
       at.current = null;

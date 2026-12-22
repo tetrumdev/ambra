@@ -46,6 +46,8 @@ export function CollectionArt({ tracks, image, round = false, size = 200 }: { tr
  * swells; scroll and the title settles into the bar at the top.
  */
 const noop = () => {};
+/** The songs that show under a cover and its buttons as the page slides in. */
+const FIRST_ROWS = 5;
 const trackId = (track: Track) => track.globalId;
 
 export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, deferRows = false, source, packages, loading = false, error, onRefresh, remove, collectionActions, empty, header, footer, onReorder, reveal }: {
@@ -137,14 +139,10 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
   const [frame, setFrame] = useState({ header: 0, footer: 0, viewport: 0 });
   const insets = useSafeAreaInsets();
   const settled = useSettled();
-  // The rows come a frame after the page: built first, they held the page's slide in for as long
-  // as they took to build. By then the page is only starting to come in from the right.
-  const [rowsIn, setRowsIn] = useState(settled);
-  useEffect(() => {
-    if (rowsIn || (!settled && deferRows)) return;
-    const frame = requestAnimationFrame(() => setRowsIn(true));
-    return () => cancelAnimationFrame(frame);
-  }, [rowsIn, settled, deferRows]);
+  // The page slides in with the songs that show already on it, and the rest come once it has stopped:
+  // rows added mid-slide stalled it. A page opened at a song needs them all, to scroll there unseen.
+  const rowsIn = settled || !deferRows;
+  const rows = useMemo(() => settled || (reveal && !deferRows) ? shown : deferRows ? [] : shown.slice(0, FIRST_ROWS), [settled, reveal, deferRows, shown]);
   // Desktop's reveal: scrolled to once, and shaded until the list is touched.
   const [revealed, setRevealed] = useState(reveal);
   const scrolledTo = useRef(false);
@@ -275,14 +273,13 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
           useNativeDriver: true,
           listener: (event: NativeSyntheticEvent<NativeScrollEvent>) => reorder.listProps.onScroll(event),
         })}
-        data={rowsIn ? shown : []}
+        data={rows}
         keyExtractor={(_, index) => keys[index]}
         contentContainerStyle={[styles.content, { paddingBottom: bottomInset + 16 }]}
         showsVerticalScrollIndicator={false}
         getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: frame.header + ROW_HEIGHT * index, index })}
         extraData={`${nowId}:${playing}:${revealed}`}
-        // Only what shows under the cover and buttons as the page slides in.
-        initialNumToRender={7}
+        initialNumToRender={FIRST_ROWS}
         // Small batches every frame rather than a screenful at once: each row sets up its gestures
         // and animated styles on the UI thread as it mounts, and 16 at a time dropped a frame or two
         // every ~120 ms of a fling. Six a frame still outruns a scrub (8 every 50 ms didn't).

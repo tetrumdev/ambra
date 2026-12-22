@@ -1,10 +1,10 @@
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { ActivityIndicator, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Artwork } from "./Artwork";
 import type { Track } from "./client";
 import { useDownloadMark } from "./downloads";
 import { Icon } from "./Icons";
-import Animated, { interpolate, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, type SharedValue } from "react-native-reanimated";
+import Animated, { interpolate, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { SettleWash } from "./ripple";
 import { SwipeOffset, SwipeRow, type Swipes } from "./shell/SwipeRow";
 import { LiftMark, RowRemoval } from "./shell/ContextMenu";
@@ -32,6 +32,8 @@ export type RowIndex = number | LivePlace;
 export const rowAt = (index: RowIndex) => typeof index === "number" ? index : index.current;
 /** The rows of a list mounted now, by index, for taking many of them away at once. */
 export const LeavingRows = createContext<Map<RowIndex, RowLeave> | null>(null);
+/** On a lifted copy of a row, how far it is picked up (0 to 1): its length fades out to leave the title the room. */
+export const RowLift = createContext<SharedValue<number> | null>(null);
 /** Tells a held row's list that the touch has shown as a press (see ReorderRow): the hold's highlight starts then, not at touch-down. */
 export const PressShown = createContext<(() => void) | null>(null);
 
@@ -88,6 +90,19 @@ function BoundLine({ bound, bind }: { bound: Bound; bind: string }) {
 export type Bound = "first" | "middle" | "last";
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
+/** A lifted row's words and length: the length fades as the row rises, and the words widen into its place. */
+function LiftedWords({ lift, time, children }: { lift: SharedValue<number>; time: string; children: ReactNode }) {
+  // A guess until it is drawn, near enough for the frame or two that takes.
+  const width = useSharedValue(time.length * 7);
+  const words = useAnimatedStyle(() => ({ marginRight: (width.get() + space.md) * (1 - Math.min(1, Math.max(0, lift.get()))) }));
+  // Gone by halfway, so the words never run over it.
+  const fade = useAnimatedStyle(() => ({ opacity: Math.max(0, 1 - 2 * lift.get()) }));
+  return <>
+    <Animated.View style={[styles.text, words]}>{children}</Animated.View>
+    <Animated.Text onLayout={event => width.set(event.nativeEvent.layout.width)} style={[styles.duration, styles.durationLifted, fade]}>{time}</Animated.Text>
+  </>;
+}
+
 /** Qobuz's mark before the artist: a check, gold for Hi-Res and white otherwise, or a spinner while it downloads. */
 function DownloadMark({ id }: { id: string }) {
   const mark = useDownloadMark(id);
@@ -136,6 +151,14 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
   // Lists that take many rows away at once (clearing the queue) reach each row through this.
   const rowsRef = useContext(LeavingRows);
   const pressShown = useContext(PressShown);
+  const lift = useContext(RowLift);
+  const words = <>
+    <Text numberOfLines={1} style={[styles.name, active && styles.activeName]}>{track.name.replace(/\s+/g, " ")}</Text>
+    {albumByline !== null && <View style={styles.byline}>
+      {albumByline === undefined && <DownloadMark id={track.globalId} />}
+      <Text numberOfLines={1} style={styles.artist}>{albumByline ?? (detail ? `${track.artist}  ·  ${detail}` : track.artist)}</Text>
+    </View>}
+  </>;
   useLayoutEffect(() => {
     if (!rowsRef) return;
     const rows = rowsRef;
@@ -174,14 +197,10 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
         {active && shade && <NowPlayingShade />}
         {bound && <BoundLine bound={bound} bind={bind} />}
         {albumByline === undefined && <Artwork track={track} />}
-        <View style={styles.text}>
-          <Text numberOfLines={1} style={[styles.name, active && styles.activeName]}>{track.name.replace(/\s+/g, " ")}</Text>
-          {albumByline !== null && <View style={styles.byline}>
-            {albumByline === undefined && <DownloadMark id={track.globalId} />}
-            <Text numberOfLines={1} style={styles.artist}>{albumByline ?? (detail ? `${track.artist}  ·  ${detail}` : track.artist)}</Text>
-          </View>}
-        </View>
-        <Text style={styles.duration}>{clock(track.durationSeconds)}</Text>
+        {lift ? <LiftedWords lift={lift} time={clock(track.durationSeconds)}>{words}</LiftedWords> : <>
+          <View style={styles.text}>{words}</View>
+          <Text style={styles.duration}>{clock(track.durationSeconds)}</Text>
+        </>}
       </Touchable>
       </View>
     </SwipeRow>
@@ -211,5 +230,6 @@ const styles = StyleSheet.create({
   bindingFrom: { top: ROW_HEIGHT / 2 + 3 },
   bindingTo: { bottom: ROW_HEIGHT / 2 + 3 },
   bindingRing: { width: 8, height: 8, borderRadius: 4, borderWidth: 2, borderColor: BINDING },
+  durationLifted: { position: "absolute", right: 16, alignSelf: "center" },
   duration: { color: colors.faint, fontFamily: fonts.sans, fontSize: textSize.caption, fontVariant: ["tabular-nums"] },
 });

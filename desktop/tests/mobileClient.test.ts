@@ -346,3 +346,23 @@ test("explicit pairing to another server clears the old session before using its
   expect(sessionView()).toBeNull();
   expect(nativeCalls.at(-1)).toEqual({ operation: "open", args: { payload: "ambra://pair/new-pinned-key", method: null } });
 });
+
+test("a phone playing the song keeps its own clock when the server's reports arrive", async () => {
+  const { setLocalPlayback } = await import("../../mobile/src/client");
+  const queue = { tracks: [track], current: item, upcoming: [], history: [] } as unknown as QueueSnapshot;
+  let revision = 9000;
+  const server = async (positionSeconds: number) => {
+    const next = { ...session(++revision, 9000, queue), instanceId: "own-clock", playing: true, positionSeconds };
+    globalThis.fetch = mock(async () => response(next)) as unknown as typeof fetch;
+    await refreshSession(new AbortController().signal);
+  };
+  await server(40);
+  // The phone's player last spoke 30 seconds ago, at 10 s: it is at 40 s now.
+  setLocalPlayback({ playing: true, buffering: false, positionSeconds: 10, at: Date.now() - 30_000 });
+  const heard = () => sessionView()!.positionSeconds + sessionViewAge();
+  expect(heard()).toBeCloseTo(40, 0);
+  await server(40.25);
+  // Not the server's 40 s plus the phone's 30 s.
+  expect(heard()).toBeCloseTo(40, 0);
+  setLocalPlayback(null);
+});

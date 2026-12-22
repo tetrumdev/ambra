@@ -653,7 +653,9 @@ function show() {
   // The same as what's on screen apart from the position (a skip's last answer often is): the
   // shown view is updated in place, as `accept` does for position reports, and nothing redraws.
   // A new object re-rendered the whole player for nothing, several times a second while skipping.
-  if (before && shown && before !== shown && before.queue === shown.queue && sameApartFromPosition(before, shown as unknown as Record<string, unknown>)) {
+  // Never into the server's own view (`before === view`, until this phone's player speaks): the two
+  // would be one object, and each report from the server would then be aged by the phone's clock.
+  if (before && shown && before !== shown && before !== view && before.queue === shown.queue && sameApartFromPosition(before, shown as unknown as Record<string, unknown>)) {
     before.revision = shown.revision;
     before.serverTimeMs = shown.serverTimeMs;
     before.positionSeconds = shown.positionSeconds;
@@ -768,9 +770,11 @@ export const hasServerView = () => view !== null;
 export const lastServerQueue = () => view?.queue ?? remembered?.queue ?? null;
 /** Where the last song shown had got to, for downloads to carry on from there. */
 export function lastServerPosition() {
+  // While this phone plays the song, `sessionViewAge` is its own player's, so the position must be too.
   const last = view ?? remembered;
+  const at = view && local ? local : last;
   const id = last?.queue.current?.globalTrackId;
-  return id ? { id, positionSeconds: last.positionSeconds + (last === view && last.playing ? sessionViewAge() : 0) } : null;
+  return id && at ? { id, positionSeconds: at.positionSeconds + (last === view && at.playing ? sessionViewAge() : 0) } : null;
 }
 /**
  * Replays a listener's play or skip on the phone alone when the server didn't answer it (App.tsx
@@ -1043,7 +1047,8 @@ export function command(action: string, details: Record<string, unknown> = {}) {
   let restarts = false;
   if (skip && view) {
     // Only the first of several can restart the song: after a skip the new one is at its start.
-    restarts = !skipQueue && (view.positionSeconds + (view.playing ? sessionViewAge() : 0)) > 3;
+    const now = shown ?? view;
+    restarts = !skipQueue && (now.positionSeconds + (now.playing ? sessionViewAge() : 0)) > 3;
     skipQueue = skipped(skipQueue ?? view.queue, skip, restarts);
     unansweredSkips += 1;
     show();

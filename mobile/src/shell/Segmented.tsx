@@ -13,7 +13,7 @@ type Item<T extends string> = { value: T; label: string };
  * A row of choices with a white pill behind the chosen one. Picking another sends the pill
  * there with a stretch: its leading edge leaves first and the trailing edge catches up.
  */
-export function Segmented<T extends string>({ items, value, onChange, label }: { items: Item<T>[]; value: T; onChange(value: T): void; label: string }) {
+export function Segmented<T extends string>({ items, value, onChange, label, wide = false }: { items: Item<T>[]; value: T; onChange(value: T): void; label: string; /** Fills its room with equal, taller choices, for switching a whole view. */ wide?: boolean }) {
   const page = usePageGesture();
   // The pill goes to a choice the moment it's tapped, however long what it changes takes to
   // build; a change the page turns down puts it back.
@@ -36,8 +36,8 @@ export function Segmented<T extends string>({ items, value, onChange, label }: {
   const speed = useFluid(left);
   const pill = useAnimatedStyle(() => ({ left: left.get(), width: Math.max(0, right.get() - left.get()), ...morph(speed.get(), 36, 0.5, false) }));
   return (
-    <ScrollView horizontal scrollsToTop={false} block={page ?? undefined} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row} accessibilityRole="radiogroup" accessibilityLabel={label}>
-      <View>
+    <ScrollView horizontal scrollsToTop={false} block={page ?? undefined} showsHorizontalScrollIndicator={false} scrollEnabled={!wide} contentContainerStyle={wide ? styles.wideRow : styles.row} accessibilityRole="radiogroup" accessibilityLabel={label}>
+      <View style={wide && styles.wide}>
         <Animated.View pointerEvents="none" style={[styles.pill, pill, !frame && styles.hidden]} />
         <View style={styles.items}>
           {items.map(item => {
@@ -45,7 +45,7 @@ export function Segmented<T extends string>({ items, value, onChange, label }: {
             return <Touchable key={item.value} accessibilityRole="radio" accessibilityState={{ checked: on }} haptic={null} scale={0.9}
               onPress={() => { if (!on) { haptic.tick(); startTransition(() => { choose(item.value); onChange(item.value); }); } }}
               onLayout={event => { const { x, width } = event.nativeEvent.layout; setFrames(current => current[item.value]?.x === x && current[item.value]?.width === width ? current : { ...current, [item.value]: { x, width } }); }}
-              style={styles.item}>
+              style={[styles.item, wide && styles.wideItem]}>
               <Text numberOfLines={1} style={[styles.text, on && styles.textOn]}>{item.label}</Text>
             </Touchable>;
           })}
@@ -58,6 +58,9 @@ export function Segmented<T extends string>({ items, value, onChange, label }: {
 const styles = StyleSheet.create({
   row: { paddingHorizontal: 20, paddingVertical: 4 },
   items: { flexDirection: "row", gap: 6 },
+  wideRow: { flexGrow: 1 },
+  wide: { flex: 1 },
+  wideItem: { flex: 1, minHeight: 48 },
   item: { minHeight: 36, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", borderRadius: radius.pill },
   pill: { position: "absolute", top: 0, bottom: 0, borderRadius: radius.pill, backgroundColor: colors.text },
   hidden: { opacity: 0 },
