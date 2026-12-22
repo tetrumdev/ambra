@@ -1,21 +1,62 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { act, useState } from "react";
+import { act, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useAppNavigation } from "../src/hooks/useAppNavigation";
 import { usePageNavigation, type AppPage } from "../src/hooks/usePageNavigation";
 import { SettingsSidebar } from "../src/components/SettingsSidebar";
 import { AppChrome } from "../src/components/AppChrome";
-import { defaultPreferences, type AppPreferences } from "../src/utils/preferences";
+import { defaultPreferences, loadPreferences, savePreferences, type AppPreferences } from "../src/utils/preferences";
 
 const dom = new Window({ url: "http://localhost/" });
 beforeAll(() => {
   Object.assign(globalThis, {
-    window: dom, document: dom.document, navigator: dom.navigator,
+    window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
     Element: dom.Element, HTMLElement: dom.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
   });
 });
 afterAll(() => { dom.happyDOM.abort(); });
+
+test("Settings reopens to the last page after closing, navigating back, and relaunching", async () => {
+  let navigation!: ReturnType<typeof useAppNavigation>;
+  function Harness() {
+    const [preferences, setPreferences] = useState(loadPreferences);
+    const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+    navigation = useAppNavigation({
+      preferences, setPreferences, selectedPlaylistId, setSelectedPlaylistId,
+      currentTrackId: undefined, localOnly: true,
+    });
+    const { sessionPreferences } = navigation;
+    useEffect(() => { savePreferences(sessionPreferences); }, [sessionPreferences]);
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(<Harness />));
+    await act(async () => navigation.openLibrarySection("albums"));
+    await act(async () => navigation.openSettings());
+    expect(navigation.settingsTab).toBe("general");
+    await act(async () => navigation.setSettingsTab("appearance"));
+
+    await act(async () => navigation.closeCurrentScreen());
+    expect(navigation.screen).toBe("library");
+    await act(async () => navigation.openSettings());
+    expect(navigation.settingsTab).toBe("appearance");
+
+    await act(async () => navigation.closeCurrentScreen());
+    await act(async () => { navigation.navigate("back"); });
+    expect(navigation.screen).toBe("home");
+    expect(loadPreferences().ui.navigation?.settingsTab).toBe("appearance");
+
+    await act(async () => root.render(null));
+    await act(async () => root.render(<Harness />));
+    await act(async () => navigation.openSettings());
+    expect(navigation.settingsTab).toBe("appearance");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 
 test("L toggles full-screen lyrics in the player and sidebar lyrics outside it", async () => {
   const trackId = "qobuz:track";

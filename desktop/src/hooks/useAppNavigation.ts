@@ -81,7 +81,7 @@ export function useAppNavigation({
     setBrowseEntity(page.entity);
     setSelectedPlaylistId(page.playlistId);
     setLibrarySection(page.section);
-    setSettingsTab(page.settingsTab);
+    if (page.screen === "settings") setSettingsTab(page.settingsTab);
     setPreferences(current => ({ ...current, search: page.search, ui: { ...current.ui, screen: page.screen } }));
   }, homeFallback);
   // Re-save after local-only mode changes because persistence can now target a different source.
