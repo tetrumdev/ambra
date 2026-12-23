@@ -137,7 +137,7 @@ export function CardRow({ title, cards, empty, size = CARD }: { title: string; c
 }
 
 /** Two columns of cards, for library artists and albums. */
-export function CardGrid({ cards, header, bottomInset, scroll }: { cards: Card[]; header?: ReactElement; bottomInset: number; scroll: Animated.Value }) {
+export function CardGrid({ cards, header, empty, bottomInset, scroll }: { cards: Card[]; header?: ReactElement; /** Said when there are no cards. */ empty?: string; bottomInset: number; scroll: Animated.Value }) {
   const { width } = useWindowDimensions();
   const size = (width - 20 * 2 - 16) / 2;
   const list = useRef<FlatList<Card>>(null);
@@ -161,7 +161,11 @@ export function CardGrid({ cards, header, bottomInset, scroll }: { cards: Card[]
       windowSize={5}
       onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
       scrollEventThrottle={16}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      automaticallyAdjustKeyboardInsets
       ListHeaderComponent={header}
+      ListEmptyComponent={empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
       // The page header brings its own side inset.
       ListHeaderComponentStyle={styles.gridHeader}
       renderItem={renderItem}

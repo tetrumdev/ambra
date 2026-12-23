@@ -14,11 +14,13 @@ import {
   removeFromPlaylist, removeFromServicePlaylist, renamePlaylist, renameServicePlaylist, reorderLibrary, reorderPlaylists, setServicePlaylistCover, reorderPlaylist, servicePlaylistContents, useLibrary,
   type ArtistProfile, type Discover, type ProviderRecommendations, type RecommendationMix, type ServicePlaylistContents,
 } from "../library";
-import { CompactBar, PageHeader, reason, showToast, FrontPageScroll, useNavigation, useRun, type Route } from "../navigation";
+import { CompactBar, DockBar, PageHeader, reason, showToast, FrontPageScroll, useNavigation, useRun, type Route } from "../navigation";
 import { enqueueEntries, playEntries, shuffledEntries } from "../queueModel";
 import { services, type Service } from "../servicePreferences";
 import { openMenu, type Lifted, type MenuAction } from "../shell/ContextMenu";
 import { useSettled } from "../shell/chrome";
+import { DOCK_FIELD_ROOM, DockField } from "../shell/DockField";
+import { filterTerms, textMatches } from "../../../desktop/src/utils/trackFilter";
 import { albumLayout } from "../albumLayout";
 import { Segmented } from "../shell/Segmented";
 import { openAlbumCredits, openDownloadSheet, openPrompt } from "../Sheets";
@@ -341,6 +343,9 @@ export function SectionScreen({ section }: { section: "artists" | "albums" | "tr
   const cards = useMemo(() => section === "artists"
     ? libraryArtists(library.tracks).map(artist => artistCard(artist, push, run))
     : section === "albums" ? libraryAlbums(library.tracks).map(album => albumCard(album, push, run)) : [], [section, library.tracks, push, run]);
+  const [query, setQuery] = useState("");
+  const terms = useMemo(() => filterTerms(query), [query]);
+  const shown = useMemo(() => cards.filter(card => textMatches([card.title, card.subtitle].filter(Boolean).join("\n"), terms)), [cards, terms]);
   if (section === "tracks") {
     return <TrackListScreen
       title="Songs"
@@ -357,9 +362,10 @@ export function SectionScreen({ section }: { section: "artists" | "albums" | "tr
   }
   const title = section === "artists" ? "Artists" : "Albums";
   return <View style={styles.screen}>
-    <CardGrid cards={cards} bottomInset={bottomInset} scroll={scroll}
-      header={<PageHeader title={title} subtitle={`${cards.length} ${section}`} scroll={scroll} />} />
+    <CardGrid cards={shown} bottomInset={bottomInset + DOCK_FIELD_ROOM} scroll={scroll} empty={terms.length ? `No ${section} match “${query.trim()}”.` : undefined}
+      header={<PageHeader title={title} subtitle={`${shown.length} ${shown.length === 1 ? section.slice(0, -1) : section}`} scroll={scroll} />} />
     <CompactBar title={title} scroll={scroll} />
+    {cards.length > 0 && <DockBar><DockField pill="Filter" value={query} onChangeText={setQuery} placeholder={`Filter ${cards.length} ${section}`} accessibilityLabel={`Filter ${section}`} /></DockBar>}
   </View>;
 }
 

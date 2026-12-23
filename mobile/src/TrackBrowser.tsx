@@ -20,6 +20,9 @@ import { SLIM_TAB_BAR_HEIGHT, TabBar } from "./shell/TabBar";
 import { LeavingRows, TrackRow, ROW_HEIGHT, rowAt, type Bound, type LivePlace, type RowIndex } from "./TrackRow";
 import { ReorderRow, arrivedNow, followKeys, movedMany, rowKeys, useLivePlaces, useReorder, type RowReorder } from "./reorder";
 import type { Swipes } from "./shell/SwipeRow";
+import { DOCK_FIELD_GAP, DOCK_FIELD_ROOM, DockField } from "./shell/DockField";
+import { useKeyboardHeight, useKeyboardShown } from "./shell/keyboard";
+import { filterTerms, trackMatches } from "../../desktop/src/utils/trackFilter";
 
 /** For the lifted copies of rows: they look like the rows, ⋯ included, but do nothing. */
 const noop = () => {};
@@ -214,6 +217,18 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
       return track ? [{ key: entry.historyId, track, historyId: entry.historyId }] : [];
     })].reverse();
   }, [view?.queue.history, library.history, now?.globalId, byId]);
+  const [query, setQuery] = useState("");
+  const terms = useMemo(() => filterTerms(query), [query]);
+  const filtering = terms.length > 0;
+  const matching = useMemo((): SongEntry[] => !terms.length ? [] : upcoming.flatMap((item, index) => {
+    const track = byId.get(item.globalTrackId);
+    return track && trackMatches(track as never, terms) ? [{ key: keys[index], track }] : [];
+  }), [terms, upcoming, keys, byId]);
+  const playedShown = useMemo(() => terms.length ? played.filter(entry => trackMatches(entry.track as never, terms)) : played, [played, terms]);
+  // By key: the queue can have moved on since the matches were drawn.
+  const matchPress = useCallback((entry: SongEntry) => { void edit(entry.key, "play"); }, [edit]);
+  const matchMenu = useCallback((entry: SongEntry, _index: number, frame: Frame) => onMore(latestRows.current.keys.indexOf(entry.key), frame), [onMore]);
+  const matchSwipes = useCallback((entry: SongEntry) => swipes(latestRows.current.keys.indexOf(entry.key)), [swipes]);
   const toggle = useCallback(() => perform(() => command(latest.current?.playing ? "pause" : "play")), [perform]);
   /** The upcoming rows mounted now, so Clear can send off the ones in view. */
   const rows = useRef(new Map<RowIndex, RowLeave>()).current;
@@ -281,13 +296,20 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
   const insets = useSafeAreaInsets();
   /** The sheet's foot under the list, which the list runs on into. */
   const foot = insets.bottom + space.md;
-  /** The room the switch floats in over the lists' ends, so the last song scrolls clear of it. */
-  const clearance = foot + SLIM_TAB_BAR_HEIGHT + space.md;
+  /** The room the switch and filter float in over the lists' ends, so the last song scrolls clear of them. */
+  /** While typing, the lists end above the keyboard, where the switch and filter have gone. */
+  const typingRoom = Math.max(0, useKeyboardShown() - foot + 8);
+  const clearance = foot + typingRoom + SLIM_TAB_BAR_HEIGHT + DOCK_FIELD_ROOM + space.md;
+  // The switch and the filter over it ride up on the keyboard, sitting 8 over it, as the slim player does.
+  const keyboardHeight = useKeyboardHeight();
+  const rest = Math.max(insets.bottom, space.md);
+  const riding = useAnimatedStyle(() => ({ transform: [{ translateY: -Math.max(0, keyboardHeight.get() - rest + 8) }] }));
   const content = header + upcoming.length * ROW_HEIGHT + clearance;
   return (
     <Sheet
       label="Queue"
       tall
+      still
       origin={origin}
       onClose={onClose}
       grip={<View style={styles.heading}>
@@ -295,7 +317,8 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
           <Text style={styles.title}>Queue</Text>
           <Text style={styles.subtitle} numberOfLines={1}>{view?.output?.deviceName ?? "No output selected"}</Text>
         </View>
-        {tab === "next"
+        {/* Clear takes the whole list, not the matches showing. */}
+        {filtering ? null : tab === "next"
           ? upcoming.length > 0 && <Touchable key="next" accessibilityRole="button" accessibilityLabel="Clear upcoming songs" haptic="warning" scale={0.9} disabled={clearing} onPress={clear} style={styles.clear}><Text style={styles.clearLabel}>Clear</Text></Touchable>
           : played.some(entry => entry.historyId) && <Touchable key="played" accessibilityRole="button" accessibilityLabel="Clear played songs" haptic="warning" scale={0.9}
             onPress={() => perform(() => changeQueue(queue => ({ ...queue, history: [] })))} style={styles.clear}><Text style={styles.clearLabel}>Clear</Text></Touchable>}
@@ -305,11 +328,11 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
         {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
         <View style={[styles.list, styles.bleed, { marginBottom: -foot }]}>
         <Reanimated.View pointerEvents={tab === "next" ? "auto" : "none"} accessibilityElementsHidden={tab !== "next"} importantForAccessibility={tab === "next" ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, nextPane]}>
-        <GestureDetector gesture={reorder.scroller}><View style={styles.list} {...reorder.containerProps}>
-        <EdgeFade scroll={scroll} range={content - viewport} foot={clearance - space.md}>
+        <GestureDetector gesture={reorder.scroller}><View pointerEvents={filtering ? "none" : "auto"} accessibilityElementsHidden={filtering} importantForAccessibility={filtering ? "no-hide-descendants" : "auto"} style={[styles.list, filtering && styles.hidden]} {...reorder.containerProps}>
+        <EdgeFade scroll={scroll} range={content - viewport} foot={fadeFoot(clearance)}>
         <SheetFlatList
           ref={list as never}
-          front={tab === "next"}
+          front={tab === "next" && !filtering}
           scrollsToTop={false}
           {...reorder.listProps}
           onScroll={event => { reorder.listProps.onScroll(event); offset.current = event.nativeEvent.contentOffset.y; scroll.setValue(offset.current); }}
@@ -351,13 +374,21 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
         <ListScrollbar scroll={scroll} list={list as never} content={content} viewport={viewport} top={TOP_FADE} bottom={clearance} />
         {reorder.overlay}
       </View></GestureDetector>
+          {filtering && <View style={StyleSheet.absoluteFill}>
+            <SongList entries={matching} front={tab === "next"} clearance={clearance} empty={`Nothing up next matches “${query.trim()}”.`} onPress={matchPress} onMenu={matchMenu} swipes={matchSwipes} />
+          </View>}
         </Reanimated.View>
         <Reanimated.View pointerEvents={tab === "played" ? "auto" : "none"} accessibilityElementsHidden={tab !== "played"} importantForAccessibility={tab === "played" ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, playedPane]}>
-          {(settled || tab === "played") && <PlayedList played={played} front={tab === "played"} clearance={clearance} perform={perform} push={push} idle={!view?.queue.current} />}
+          {(settled || tab === "played") && <PlayedList played={playedShown} empty={filtering ? `No played songs match “${query.trim()}”.` : "Songs you play show up here"} front={tab === "played"} clearance={clearance} perform={perform} push={push} idle={!view?.queue.current} />}
         </Reanimated.View>
-        <View style={[styles.switch, { bottom: foot }]}>
-          <TabBar slim labels={QUEUE_TABS} index={tab === "played" ? 1 : 0} page={pane} heading={heading} onSelect={show} />
-        </View>
+        <Reanimated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, riding]}>
+          {upcoming.length + played.length > 0 && <View pointerEvents="box-none" style={[styles.filter, { bottom: foot + SLIM_TAB_BAR_HEIGHT + DOCK_FIELD_GAP }]}>
+            <DockField pill="Filter" value={query} onChangeText={setQuery} placeholder={tab === "next" ? "Filter up next" : "Filter played songs"} accessibilityLabel="Filter the queue" />
+          </View>}
+          <View style={[styles.switch, { bottom: foot }]}>
+            <TabBar slim labels={QUEUE_TABS} index={tab === "played" ? 1 : 0} page={pane} heading={heading} onSelect={show} />
+          </View>
+        </Reanimated.View>
       </View>
       </>}</WhenSettled>}
     </Sheet>
@@ -369,43 +400,56 @@ const QUEUE_TABS = ["Up Next", "Played"] as const;
 /** A song from listening history, played on its own as anywhere else it's listed. */
 const recentEntry = (track: Track): QueueItem => ({ globalTrackId: track.globalId, source: { kind: "search", id: "recent", entryId: 1 } });
 
-/** What was played, the latest at the top. Only the rows near the screen are built. */
-const PlayedList = memo(function PlayedList({ played, front, clearance, perform, push, idle }: {
-  played: PlayedEntry[]; front: boolean; clearance: number;
+/** What was played, the latest at the top. */
+const PlayedList = memo(function PlayedList({ played, empty, front, clearance, perform, push, idle }: {
+  played: PlayedEntry[]; empty: string; front: boolean; clearance: number;
   perform: (work: () => Promise<void>) => Promise<boolean>; push: (route: Route) => void;
   /** Nothing is playing. */
   idle: boolean;
 }) {
   const run = useRun();
+  const replay = useCallback((id: string) => perform(() => changeQueue(queue => replayHistory(queue, id), true)), [perform]);
+  const press = useCallback(({ track, historyId }: PlayedEntry) => {
+    void (historyId ? replay(historyId) : run(() => changeQueue(queue => playEntries(queue, [recentEntry(track)], [track]), true)));
+  }, [replay, run]);
+  const menu = useCallback(({ track, historyId }: PlayedEntry, index: number, frame: Frame) => openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: historyId ? [
+    { label: "Play Again", icon: "skip", run: () => replay(historyId) },
+    { label: "Remove from History", icon: "remove", destructive: true, removes: true, run: () => perform(() => changeQueue(queue => removeHistory(queue, historyId))) },
+  ] : [
+    ...playbackActions(0, [recentEntry(track)], [track] as unknown as Parameters<typeof playbackActions>[2], run, idle),
+    ...editActions(track as unknown as Parameters<typeof editActions>[0], push, run).map((action, at) => at === 0 ? { ...action, section: true } : action),
+  ] }), [replay, perform, push, run, idle]);
+  return <SongList entries={played} front={front} clearance={clearance} empty={empty} onPress={press} onMenu={menu} />;
+});
+
+type SongEntry = { key: string; track: Track };
+
+/** The queue's songs in a fixed order: what was played, or what a filter matched. Only the rows near the screen are built. */
+function SongList<Entry extends SongEntry>({ entries, front, clearance, empty, onPress, onMenu, swipes }: {
+  entries: Entry[]; front: boolean; clearance: number; empty: string;
+  onPress: (entry: Entry) => void; onMenu: (entry: Entry, index: number, frame: Frame) => void;
+  swipes?: (entry: Entry) => Swipes;
+}) {
   const list = useRef<FlatList<unknown>>(null);
   const scroll = useAnimatedValue(0);
   const [viewport, setViewport] = useState(0);
   // These can't be reordered, but a held one lifts and sets back down as one in Up Next does.
   const reorder = useReorder({
-    list, data: played, count: played.length, onMove: () => false,
-    renderLifted: index => played[index] ? <TrackRow track={played[index].track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> : null,
+    list, data: entries, count: entries.length, onMove: () => false,
+    renderLifted: index => entries[index] ? <TrackRow track={entries[index].track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> : null,
   });
   const { from, to, controller, ripple } = reorder;
   const rows = useMemo(() => ({ from, to, controller, ripple }), [from, to, controller, ripple]);
   useLayoutEffect(() => { reorder.onRowsLayout(space.sm); });
-  const renderItem = useCallback(({ item, index }: { item: PlayedEntry; index: number }) => {
-    const { track, historyId } = item;
-    const replay = (id: string) => perform(() => changeQueue(queue => replayHistory(queue, id), true));
-    const menu = (_: number, frame: Frame) => openMenu({ track, lifted: { frame, node: <TrackRow track={track} index={index} active={false} playing={false} onPress={noop} onMenu={noop} /> }, actions: historyId ? [
-      { label: "Play Again", icon: "skip", run: () => replay(historyId) },
-      { label: "Remove from History", icon: "remove", destructive: true, removes: true, run: () => perform(() => changeQueue(queue => removeHistory(queue, historyId))) },
-    ] : [
-      ...playbackActions(0, [recentEntry(track)], [track] as unknown as Parameters<typeof playbackActions>[2], run, idle),
-      ...editActions(track as unknown as Parameters<typeof editActions>[0], push, run).map((action, at) => at === 0 ? { ...action, section: true } : action),
-    ] });
-    const press = historyId ? () => replay(historyId) : () => run(() => changeQueue(queue => playEntries(queue, [recentEntry(track)], [track]), true));
+  const renderItem = useCallback(({ item, index }: { item: Entry; index: number }) => {
+    const menu = (_: number, frame: Frame) => onMenu(item, index, frame);
     return <ReorderRow index={index} reorder={rows} drag={false} onHold={menu}>
-      <TrackRow track={track} index={index} active={false} playing={false} onPress={press} onMenu={menu} />
+      <TrackRow track={item.track} index={index} active={false} playing={false} onPress={() => onPress(item)} onMenu={menu} swipes={swipes && (() => swipes(item))} />
     </ReorderRow>;
-  }, [rows, perform, push, run, idle]);
-  const content = space.sm + played.length * ROW_HEIGHT + clearance;
+  }, [rows, onPress, onMenu, swipes]);
+  const content = space.sm + entries.length * ROW_HEIGHT + clearance;
   return <View style={styles.list} {...reorder.containerProps}>
-    <EdgeFade scroll={scroll} range={content - viewport} foot={clearance - space.md}>
+    <EdgeFade scroll={scroll} range={content - viewport} foot={fadeFoot(clearance)}>
       <SheetFlatList
         ref={list as never}
         front={front}
@@ -414,23 +458,25 @@ const PlayedList = memo(function PlayedList({ played, front, clearance, perform,
         onScroll={event => { reorder.listProps.onScroll(event); scroll.setValue(event.nativeEvent.contentOffset.y); }}
         onLayout={event => setViewport(event.nativeEvent.layout.height)}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={{ paddingTop: space.sm, paddingBottom: clearance, paddingHorizontal: space.lg }}
         style={styles.list}
-        data={played}
+        data={entries}
         initialNumToRender={10}
         maxToRenderPerBatch={6}
         windowSize={5}
         getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: space.sm + ROW_HEIGHT * index, index })}
         keyExtractor={entry => entry.key}
         strictMode
-        ListEmptyComponent={<Text style={styles.empty}>Songs you play show up here</Text>}
+        ListEmptyComponent={<Text style={styles.empty}>{empty}</Text>}
         renderItem={renderItem}
       />
     </EdgeFade>
     <ListScrollbar scroll={scroll} list={list as never} content={content} viewport={viewport} top={TOP_FADE} bottom={clearance} />
     {reorder.overlay}
   </View>;
-});
+}
 
 /** A song skipped over, fading up and away from where its row was. */
 function GhostRow({ track, top }: { track: Track; top: number }) {
@@ -457,6 +503,8 @@ const QueueRow = memo(function QueueRow({ track, index, held, reorder, onPress, 
 });
 
 const FADE = 72;
+/** Where rows end above the switch: they pass under the filter, but not under the switch. */
+const fadeFoot = (clearance: number) => clearance - DOCK_FIELD_ROOM - space.md;
 const TOP_FADE = 18;
 // MaskedView 0.3.2's constructor intersection loses React component props with TypeScript 6.
 const FadeMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
@@ -529,6 +577,9 @@ const styles = StyleSheet.create({
   // .queueSectionTitle in desktop/src/components/Queue.css.
   // Floats at the foot, in reach of a thumb.
   switch: { position: "absolute", alignSelf: "center", width: 248 },
+  // Lined up with the slim player's field.
+  filter: { position: "absolute", left: 8, right: 8, top: 0 },
+  hidden: { opacity: 0 },
   // Clear of the top fade, so the first heading isn't dimmed at rest.
   listTop: { paddingTop: space.sm },
   section: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600", letterSpacing: 0.7, textTransform: "uppercase", paddingHorizontal: 8, paddingTop: 18, paddingBottom: 6 },

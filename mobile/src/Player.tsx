@@ -31,7 +31,6 @@ import Animated, {
   withSpring,
   withTiming,
   Easing,
-  useAnimatedKeyboard,
   type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -85,6 +84,8 @@ import { colors, fonts, haptic, radius, rubberBand, space, springs, textSize, fi
 import { HOLD_MS, Touchable } from "./Touchable";
 import { MINI_ART_SIZE, MINI_HEIGHT, PLAYER_HANDLE_HEIGHT, playerBackdrop, playerFrame, playerLayout, screenCorner, TITLE_GAP } from "./playerGeometry";
 import { SearchScreen } from "./SearchScreen";
+import { DOCK_FIELD_GAP, DockBarHost } from "./shell/DockField";
+import { useKeyboardHeight } from "./shell/keyboard";
 import { SettingsScreen } from "./SettingsScreen";
 import { loadServicePreferences } from "./servicePreferences";
 import { ContextMenuHost, menuOpen, openMenu, subscribeMenu } from "./shell/ContextMenu";
@@ -1464,27 +1465,16 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     ? (view && !hasOutput ? "Choose an output below" : " ")
     : outputName ?? "Choose an output"));
   const dockHeight = layout.miniBottom + MINI_HEIGHT + 8;
-  // Typing (Search, a filter), the tab bar and slim player ride just above the keyboard, sitting 8 over it
+  // Typing (Search, a filter), the field, slim player and tab bar ride just above the keyboard, sitting 8 over it
   // instead of their usual corner margin; opening the player brings it back down to fill the screen.
-  const { height: keyboardHeight } = useAnimatedKeyboard();
-  const dismissingKeyboardHeight = useSharedValue<number | null>(null);
-  useEffect(() => {
-    if (Platform.OS !== "ios") return;
-    // Reanimated can skip intermediate heights on iOS dismissal. Start the dock's
-    // descent on willHide, while its current position and the keyboard's duration are known.
-    const hide = Keyboard.addListener("keyboardWillHide", ({ duration }) => {
-      scheduleOnUI((ms: number) => {
-        "worklet";
-        dismissingKeyboardHeight.set(dismissingKeyboardHeight.get() ?? keyboardHeight.get());
-        dismissingKeyboardHeight.set(withTiming(0, { duration: ms, easing: Easing.out(Easing.cubic) }));
-      }, duration);
-    });
-    const show = Keyboard.addListener("keyboardWillShow", () => dismissingKeyboardHeight.set(null));
-    return () => { hide.remove(); show.remove(); };
-  }, [dismissingKeyboardHeight, keyboardHeight]);
+  const keyboardHeight = useKeyboardHeight();
   const keyboardLiftStyle = useAnimatedStyle(() => {
-    const height = dismissingKeyboardHeight.get() ?? keyboardHeight.get();
-    return { transform: [{ translateY: -Math.max(0, height - layout.navigationMargin + 8) * (1 - frame.get().expansion) }] };
+    return { transform: [{ translateY: -Math.max(0, keyboardHeight.get() - layout.navigationMargin + 8) * (1 - frame.get().expansion) }] };
+  });
+  // The page's field keeps to the slim player's top edge, and is gone soon after that starts to rise.
+  const dockBarStyle = useAnimatedStyle(() => {
+    const f = frame.get();
+    return { opacity: interpolate(f.expansion, [0, 0.25], [1, 0], "clamp"), transform: [{ translateY: f.top - layout.miniTop }] };
   });
   const miniBlur = <BlurView style={StyleSheet.absoluteFill} tint="dark" intensity={55} blurTarget={libraryBackdrop} blurMethod="dimezisBlurViewSdk31Plus" />;
   const coverMenu = (anchor?: { x: number; y: number }) => {
@@ -1567,6 +1557,9 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
           }>
             <Animated.View style={[StyleSheet.absoluteFill, styles.shade, shadeStyle]} />
           </DockMask>
+        </OpenGate>
+        <OpenGate open={expandedUI} side={false} pointerEvents="box-none" style={[styles.dockBar, { bottom: layout.miniBottom + MINI_HEIGHT + DOCK_FIELD_GAP }, dockBarStyle]}>
+          <DockBarHost />
         </OpenGate>
         <Animated.View pointerEvents="none" style={[styles.surface, { width, height }, bgBottomClipStyle]}>
           <Animated.View style={[styles.surface, styles.surfaceBackground, { width, height }, bgCardStyle]} />
@@ -1689,6 +1682,8 @@ const styles = StyleSheet.create({
   recedeDim: { backgroundColor: colors.base },
   library: { flex: 1, overflow: "hidden", borderCurve: "continuous" },
   dock: { position: "absolute", left: 0, right: 0, bottom: 0, overflow: "hidden" },
+  // As wide as the slim player under it.
+  dockBar: { position: "absolute", left: 8, right: 8, top: 0 },
   dockTint: { backgroundColor: NO_BLUR ? "rgba(10, 10, 10, 0.92)" : "rgba(10, 10, 10, 0.45)" },
   navigation: { position: "absolute", left: 0, right: 0, bottom: 0, justifyContent: "flex-end" },
   shade: { backgroundColor: colors.base },

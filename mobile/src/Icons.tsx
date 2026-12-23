@@ -19,6 +19,7 @@ const assets = {
   close: require("../../desktop/public/x.svg"),
   check: require("../../desktop/public/check.svg"),
   search: require("../../desktop/public/search.svg"),
+  routedSearch: require("../../desktop/public/routed-search.svg"),
   settings: require("../../desktop/public/settings.svg"),
   download: require("../../desktop/public/download.svg"),
   add: require("../../desktop/public/add.svg"),

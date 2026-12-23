@@ -13,6 +13,8 @@ import { Icon } from "./Icons";
 import type { Service } from "./servicePreferences";
 import { PageGestureContext } from "./shell/gestures";
 import { SettledContext, handedOff } from "./shell/chrome";
+import { clearDockBar, setDockBar, useHasDockBar } from "./shell/dockBar";
+import { DOCK_FIELD_ROOM } from "./shell/DockField";
 import { colors, fonts, glass, haptic, radius, rubberBand, space, springs, textSize } from "./theme";
 import { Touchable } from "./Touchable";
 import { rememberPlace, restoredPlace } from "./place";
@@ -137,6 +139,21 @@ export function useKeyboardWanted() {
   if (seen !== headed) { setSeen(headed); setWanted(headed && top); }
   else if (wanted && !top) setWanted(false);
   return wanted && top && front;
+}
+let nextBar = 0;
+/**
+ * What a page floats over the slim player: its filter, or Search's field. The player draws it
+ * (`DockBarHost`), so it rides up on the keyboard with the slim player and tab bar; it shows while
+ * its page is the top one of the tab being gone to. Its own component, so that changing doesn't
+ * re-render the page.
+ */
+export function DockBar({ children }: { children: ReactNode }) {
+  const { top, tab } = useContext(FrontPageContext);
+  const shown = useSyncExternalStore(subscribeHeading, currentHeading) === tab && top;
+  const [owner] = useState(() => ++nextBar);
+  useLayoutEffect(() => { if (shown) setDockBar({ owner, node: children }); }, [shown, owner, children]);
+  useLayoutEffect(() => shown ? () => clearDockBar(owner) : undefined, [shown, owner]);
+  return null;
 }
 export function useNavigation() {
   const navigation = useContext(NavigationContext);
@@ -499,7 +516,7 @@ export function UnderTopBar({ children }: { children: ReactNode }) {
   </View>}>{children}</BarMask>;
 }
 
-export function CompactBar({ title, scroll, threshold = 60 }: { title?: string; scroll: RNAnimated.Value; threshold?: number }) {
+export function CompactBar({ title, scroll, threshold = 60, titled = false }: { title?: string; scroll: RNAnimated.Value; threshold?: number; /** The page has no large title just now: the bar names it from the start. */ titled?: boolean }) {
   const insets = useSafeAreaInsets();
   const { back } = useNavigation();
   const canGoBack = useContext(PageIndexContext) > 0;
@@ -517,7 +534,7 @@ export function CompactBar({ title, scroll, threshold = 60 }: { title?: string; 
         <LinearGradient {...barFade((insets.top + COMPACT_ROW) / (insets.top + COMPACT_ROW + COMPACT_FADE))} style={StyleSheet.absoluteFill} />
       </RNAnimated.View>
       {/* Everything on the bar is centred on one line, with the same margin either side. */}
-      <RNAnimated.Text numberOfLines={1} style={[styles.compactTitle, { top: insets.top + COMPACT_ROW / 2 - 11, opacity: shown, transform: [{ translateY: shown.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>{title}</RNAnimated.Text>
+      <RNAnimated.Text numberOfLines={1} style={[styles.compactTitle, { top: insets.top + COMPACT_ROW / 2 - 11, opacity: titled ? 1 : shown, transform: [{ translateY: titled ? 0 : shown.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>{title}</RNAnimated.Text>
       {canGoBack && <BackButton onPress={back} top={insets.top + (COMPACT_ROW - 44) / 2} />}
     </View>
   );
@@ -544,12 +561,14 @@ export function showToast(text: string, error = false) {
 }
 
 export const ToastHost = memo(function ToastHost({ bottom, openBottom, expansion }: { bottom: number; openBottom: number; expansion: SharedValue<number> }) {
+  // Clear of a page's filter or search field, while there is one.
+  const raised = bottom + (useHasDockBar() ? DOCK_FIELD_ROOM : 0);
   // Move the parent so the toast keeps its own entrance transform.
-  const position = useAnimatedStyle(() => ({ transform: [{ translateY: (bottom - openBottom) * expansion.get() }] }));
+  const position = useAnimatedStyle(() => ({ transform: [{ translateY: (raised - openBottom) * expansion.get() }] }));
   const current = useSyncExternalStore(listener => { toastListeners.add(listener); return () => { toastListeners.delete(listener); }; }, () => toast);
   return (
     <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, position]}>
-      {current && <Animated.View key={current.id} entering={ZoomInDown.springify().damping(springs.bouncy.damping).stiffness(springs.bouncy.stiffness).mass(springs.bouncy.mass)} exiting={FadeOut.duration(160)} pointerEvents="none" style={[styles.toast, { bottom }]}>
+      {current && <Animated.View key={current.id} entering={ZoomInDown.springify().damping(springs.bouncy.damping).stiffness(springs.bouncy.stiffness).mass(springs.bouncy.mass)} exiting={FadeOut.duration(160)} pointerEvents="none" style={[styles.toast, { bottom: raised }]}>
         {Platform.OS === "ios" && <BlurView tint="dark" intensity={40} style={StyleSheet.absoluteFill} />}
         {!current.error && <Animated.View entering={ZoomIn.delay(120).springify().damping(14).stiffness(320)}><Icon name="check" size={14} /></Animated.View>}
         <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.toastText, current.error && { color: colors.error }]}>{current.text}</Text>

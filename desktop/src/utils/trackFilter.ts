@@ -33,9 +33,14 @@ function startsWord(text: string, term: string) {
   return false;
 }
 
+const matches = (folded: string, terms: readonly string[]) => terms.every(term => startsWord(folded, term));
+
 /** Every term must start a word somewhere in the song's details, in any order. */
 export function trackMatches(track: Track, terms: readonly string[]) {
-  if (!terms.length) return true;
-  const text = trackText(track);
-  return terms.every(term => startsWord(text, term));
+  return !terms.length || matches(trackText(track), terms);
+}
+
+/** The same for plain text, such as an album's title and artist. */
+export function textMatches(text: string, terms: readonly string[]) {
+  return !terms.length || matches(fold(text), terms);
 }

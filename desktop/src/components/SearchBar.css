@@ -175,7 +175,6 @@
 /* Rows on the bar's 40px pitch, centred under the trigger; the last row's circle is
    concentric with the column's rounded foot. */
 .searchProviderControl .dropdownMenu {
-    --lens-radius: var(--radius-pill);
     position: relative;
     display: grid;
     justify-content: center;
@@ -252,8 +251,6 @@
 
 /* Leave part of the next row visible when there's more to scroll. */
 .searchHistoryList {
-    --lens-color: var(--surface-selected);
-    --lens-radius: var(--radius-sm);
     clip-path: inset(0 3% 45% round var(--radius-md));
     max-height: calc(5.5 * 36px - 6px);
     padding: 6px;
@@ -273,6 +270,10 @@
     height: 36px;
     padding-right: 4px;
     border-radius: var(--radius-sm);
+}
+
+.searchHistoryRow:is(:hover, :focus-within) {
+    background: var(--surface-selected);
 }
 
 /* Only the row in use offers its remove button; without hover, every row does. */

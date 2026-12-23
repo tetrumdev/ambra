@@ -5,7 +5,6 @@ import type { SearchProvider, StreamingProvider } from "../api/server";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Dropdown } from "../design-system/Dropdown";
 import { moveMenuFocus } from "../design-system/menuNavigation";
-import { useLens } from "../hooks/useLens";
 import { motion } from "../utils/motion";
 import { reducedMotion } from "../utils/reducedMotion";
 import { lowGraphics } from "../utils/graphicsTier";
@@ -148,7 +147,7 @@ export function SearchBar({
   // Keep history open when keyboard focus moves from the field into the list.
   const history = useSearchHistory();
   const [historyFocus, setHistoryFocus] = useState(false);
-  const { group: historyList, lens } = useLens<HTMLDivElement>(".searchHistoryRow:focus-within", ".searchHistoryRow");
+  const historyList = useRef<HTMLDivElement>(null);
   const historyOpen = searchExpanded && historyFocus && !query && history.length > 0 && away === undefined;
   const pickSearch = (entry: string) => {
     input.current?.focus();
@@ -285,8 +284,7 @@ export function SearchBar({
             input.current?.focus();
           } else moveMenuFocus(event, ".searchHistoryQuery");
         }}>
-        <div ref={historyList} className="searchHistoryList uiLensGroup" role="list" aria-label="Recent searches">
-          <span ref={lens} className="uiLens" aria-hidden="true" />
+        <div ref={historyList} className="searchHistoryList" role="list" aria-label="Recent searches">
           {history.map((entry, index) => (
             <div key={index} className="searchHistoryRow" role="listitem">
               <button className="searchHistoryQuery" type="button" tabIndex={-1} onClick={() => pickSearch(entry)}

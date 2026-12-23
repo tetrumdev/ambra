@@ -9,18 +9,18 @@ import { changeQueue, command, currentTrack, sessionView, type QueueItem } from 
 import { TrackRow } from "./TrackRow";
 import { SongRow } from "./screens/SongRow";
 import { playEntries } from "./queueModel";
-import { FrontPageScroll, useKeyboardWanted, useNavigation, useNowPlaying, useRun } from "./navigation";
+import { CompactBar, DockBar, FrontPageScroll, PageHeader, useKeyboardWanted, useNavigation, useNowPlaying, useRun } from "./navigation";
 import { useTrackMenus } from "./TrackMenus";
 import { CardRow } from "./screens/Cards";
 import { albumCard, artistCard } from "./screens/Pages";
 import { servicePreferences, services, subscribeServicePreferences, type Service } from "./servicePreferences";
-import { Segmented } from "./shell/Segmented";
+import { DOCK_FIELD_ROOM, DockField, DockPicker } from "./shell/DockField";
+import { forgetSearch, loadSearchHistory, rememberSearch, useSearchHistory } from "./searchHistory";
 import { Icon } from "./Icons";
 import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
 import { Touchable, type Frame } from "./Touchable";
 import { ROW_HEIGHT, useReorder } from "./reorder";
-import { colors, fonts, haptic, radius, space, textSize } from "./theme";
-import { LinearGradient } from "expo-linear-gradient";
+import { colors, fonts, space, textSize } from "./theme";
 import { GestureDetector } from "react-native-gesture-handler";
 import { whenQuiet } from "./shell/scrolling";
 
@@ -30,8 +30,9 @@ const AnimatedFlatList = Animated.createAnimatedComponent(FlatList<Track>);
 const empty: SearchSnapshot = { results: [], artists: [], albums: [], candidates: [], order: ["tracks", "artists", "albums"], isSearching: false, hasMore: false, error: null, canRetry: false };
 
 /**
- * One search across every service. The field sits at the top and stays there; the title above
- * it slides away as results scroll. Songs swipe and hold like everywhere else.
+ * One search across every service. The field floats over the slim player, with the service picker at
+ * its end as on desktop; before anything is typed, the page lists recent searches. Songs swipe and
+ * hold like everywhere else.
  */
 const noop = () => {};
 
@@ -39,10 +40,35 @@ const noop = () => {};
  * Arriving at Search is arriving to type; leaving it puts the keyboard away. Its own component, so
  * the tab being chosen or settling doesn't re-render the whole results list mid-slide.
  */
-function KeyboardFollower({ input }: { input: { current: ComponentRef<typeof TextInput> | null } }) {
+function KeyboardFollower({ input, onLeave }: { input: { current: ComponentRef<typeof TextInput> | null }; onLeave(): void }) {
   const keyboard = useKeyboardWanted();
-  useEffect(() => { if (keyboard) input.current?.focus(); else input.current?.blur(); }, [keyboard, input]);
+  const leave = useRef(onLeave);
+  useLayoutEffect(() => { leave.current = onLeave; });
+  useEffect(() => {
+    if (!keyboard) return;
+    void loadSearchHistory();
+    input.current?.focus();
+    // The field goes with its page, without a blur of its own.
+    return () => { input.current?.blur(); leave.current(); };
+  }, [keyboard, input]);
   return null;
+}
+
+/** Recent searches, from every device: tap one to search it again. */
+function SearchHistory({ onPick }: { onPick(query: string): void }) {
+  const history = useSearchHistory();
+  if (!history.length) return null;
+  return <View>
+    <Text accessibilityRole="header" style={styles.songsHeading}>Recent</Text>
+    {history.map(entry => <View key={entry} style={styles.recent}>
+      <Touchable accessibilityRole="button" accessibilityLabel={`Search ${entry}`} haptic="select" scale={0.98} onPress={() => onPick(entry)} style={styles.recentQuery}>
+        <Text numberOfLines={1} style={styles.recentText}>{entry}</Text>
+      </Touchable>
+      <Touchable accessibilityRole="button" accessibilityLabel={`Remove ${entry} from recent searches`} haptic="tick" scale={0.8} onPress={() => forgetSearch(entry)} style={styles.forget}>
+        <Icon name="close" size={12} color={colors.faint} />
+      </Touchable>
+    </View>)}
+  </View>;
 }
 
 /** How long after launch the text input warm-up waits (and then for a quiet moment). */
@@ -73,12 +99,12 @@ export function TextInputWarmup() {
 }
 
 export function SearchScreen() {
-  const { bottomInset, push } = useNavigation();
+  const { bottomInset: dockInset, push } = useNavigation();
+  const bottomInset = dockInset + DOCK_FIELD_ROOM;
   const { trackId: nowId, playing } = useNowPlaying();
   const insets = useSafeAreaInsets();
   const run = useRun();
   const selected = useSyncExternalStore(subscribeServicePreferences, servicePreferences);
-  const [focused, setFocused] = useState(false);
   const [query, setQuery] = useState("");
   const [filter, setProvider] = useState<"all" | Service>("all");
   const provider = filter !== "all" && !selected[filter] ? "all" : filter;
@@ -92,8 +118,6 @@ export function SearchScreen() {
   /** How tall the sections after the first few songs stand. */
   const belowHeight = useRef(0);
   const bar = useScrollFrame();
-  const focus = useAnimatedValue(0);
-  useEffect(() => { Animated.spring(focus, { toValue: focused ? 1 : 0, damping: 22, stiffness: 260, mass: 0.7, useNativeDriver: true }).start(); }, [focused, focus]);
   const searchKey = JSON.stringify([query.trim(), selected, provider, attempt]);
   const snapshot = response.key === searchKey ? response.snapshot : query.trim() ? { ...empty, isSearching: true } : empty;
   useEffect(() => {
@@ -144,70 +168,52 @@ export function SearchScreen() {
   const above = sections.slice(0, songsAt).map(row);
   const below = sections.slice(songsAt + 1).map(row).filter(Boolean);
   const belowAt = Math.min(results.length, LEADING_SONGS) - 1;
-  const titleHeight = 58;
-  const listTop = insets.top + titleHeight + 136;
+  const pick = (entry: string) => { setQuery(entry); rememberSearch(entry); input.current?.blur(); };
   const withSections = (index: number, song: React.ReactElement) => index !== belowAt || !below.length ? song
     : <View>{song}<View onLayout={event => { belowHeight.current = event.nativeEvent.layout.height; }}>{below}{results.length > LEADING_SONGS && <Text style={styles.songsHeading}>More songs</Text>}</View></View>;
   return <GestureDetector gesture={reorder.scroller}><View style={styles.screen} {...reorder.containerProps}>
     <FrontPageScroll as={AnimatedFlatList} list={list} scrollEnabled={reorder.listProps.scrollEnabled} data={results} keyExtractor={track => track.globalId} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets
       showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange}
       scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true, listener: reorder.listProps.onScroll })}
-      contentContainerStyle={{ paddingTop: listTop, paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
+      contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
       extraData={`${nowId}:${playing}`} initialNumToRender={12} maxToRenderPerBatch={8} windowSize={9}
       renderItem={({ item, index }) => withSections(index, <SongRow track={item} index={index} active={nowId === item.globalId} playing={nowId === item.globalId && playing} detail={musicProviderName(item.provider)}
         reorder={rowReorder} drag={false} onPress={play} onMenu={menu} swipes={swipesAt} />)}
       onEndReached={() => { if (snapshot.hasMore && !snapshot.isSearching) void session.current?.loadMore(); }} onEndReachedThreshold={0.5}
-      ListHeaderComponent={<View onLayout={event => reorder.onRowsLayout(listTop + event.nativeEvent.layout.height)}>
+      ListHeaderComponent={<View onLayout={event => reorder.onRowsLayout(event.nativeEvent.layout.height)}>
+        <View style={styles.bleed}><PageHeader title="Search" scroll={scroll} /></View>
         {snapshot.error ? <View style={styles.notice}><Text accessibilityRole="alert" style={styles.error}>{snapshot.error}</Text>{snapshot.canRetry && <Touchable accessibilityRole="button" onPress={() => setAttempt(value => value + 1)} style={styles.retry}><Text style={styles.retryText}>Retry search</Text></Touchable>}</View> : null}
         {above}
         {results.length > 0 && <Text style={styles.songsHeading}>Songs</Text>}
       </View>}
-      ListEmptyComponent={!snapshot.isSearching && !snapshot.error ? <Text style={styles.empty}>{query.trim() ? "No results" : "Find songs, artists and albums across your library and services."}</Text> : undefined}
+      ListEmptyComponent={!query.trim() ? <SearchHistory onPick={pick} /> : !snapshot.isSearching && !snapshot.error ? <Text style={styles.empty}>No results</Text> : undefined}
       ListFooterComponent={snapshot.isSearching ? <ActivityIndicator accessibilityLabel="Searching music services" color={colors.muted} style={styles.loading} /> : undefined} />
-    <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + titleHeight + 124} bottom={bottomInset} />
+    <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
     {reorder.overlay}
-    {/* The header floats over the results; scrolling slides the title up behind the field. */}
-    <Animated.View style={[styles.header, { paddingTop: insets.top + 28, transform: [{ translateY: scroll.interpolate({ inputRange: [0, titleHeight], outputRange: [0, -titleHeight], extrapolate: "clamp" }) }] }]}>
-      <Animated.Text accessibilityRole="header" style={[styles.title, { opacity: scroll.interpolate({ inputRange: [0, titleHeight * 0.7], outputRange: [1, 0], extrapolate: "clamp" }) }]}>Search</Animated.Text>
-      <View style={styles.searchBox}>
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.searchRing, { opacity: focus }]} />
-        <Icon name="search" size={18} color={focused ? colors.text : colors.muted} />
-        <KeyboardFollower input={input} />
-        <TextInput ref={input} onFocus={() => { haptic.tick(); setFocused(true); }} onBlur={() => setFocused(false)} accessibilityLabel="Search Ambra" value={query} onChangeText={setQuery}
-          placeholder="Songs, artists, albums" placeholderTextColor={colors.secondary} selectionColor={colors.accent} keyboardAppearance="dark"
-          autoCorrect={false} autoCapitalize="none" returnKeyType="search" style={styles.input} />
-        {query.length > 0 && <Touchable accessibilityRole="button" accessibilityLabel="Clear search" haptic="tick" scale={0.8} onPress={() => { setQuery(""); input.current?.focus(); }} style={styles.clear}>
-          <Icon name="close" size={12} color={colors.base} />
-        </Touchable>}
-      </View>
-      <View style={styles.filters}>
-        <Segmented<"all" | Service> label="Search in" value={provider} onChange={setProvider}
-          items={[{ value: "all" as const, label: "AMBRA" }, ...services.filter(service => selected[service]).map(service => ({ value: service, label: musicProviderName(service) }))]} />
-      </View>
-      {/* Results slide under the header; a short fade softens the edge they meet. */}
-      <LinearGradient pointerEvents="none" colors={[colors.base, "transparent"]} style={styles.headerFade} />
-    </Animated.View>
+    <CompactBar title="Search" scroll={scroll} />
+    <KeyboardFollower input={input} onLeave={() => rememberSearch(query)} />
+    <DockBar>
+      <DockField input={input} value={query} onChangeText={setQuery} onBlur={() => rememberSearch(query)} placeholder="Songs, artists, albums" accessibilityLabel="Search Ambra">
+        <DockPicker<"all" | Service> label="Search service" value={provider} onChange={setProvider}
+          options={[{ value: "all" as const, label: "All services", icon: "routedSearch" as const }, ...services.filter(service => selected[service]).map(service => ({ value: service, label: musicProviderName(service), icon: service }))]} />
+      </DockField>
+    </DockBar>
   </View></GestureDetector>;
 }
 
 const styles = StyleSheet.create({
   warmup: { position: "absolute", left: -10, top: -10, width: 1, height: 1, opacity: 0 },
   screen: { flex: 1, backgroundColor: colors.base },
-  header: { position: "absolute", left: 0, right: 0, top: 0, backgroundColor: colors.base, paddingBottom: 8 },
-  title: { color: colors.text, fontFamily: fonts.serif, fontSize: textSize.page, fontWeight: "500", height: 58, paddingHorizontal: 20 },
-  searchBox: { flexDirection: "row", alignItems: "center", gap: space.md, marginHorizontal: 20, paddingHorizontal: 14, minHeight: 48, borderRadius: radius.pill, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.input },
-  // As desktop's search: a lighter edge and a soft white glow while typing.
-  searchRing: { margin: -1, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.inputFocus, boxShadow: "0 0 7px rgba(255, 255, 255, 0.3)" },
-  input: { flex: 1, paddingVertical: 10, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body },
-  clear: { width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: colors.muted },
-  headerFade: { position: "absolute", left: 0, right: 0, bottom: -16, height: 16 },
-  filters: { marginTop: 12, marginHorizontal: 0 },
   empty: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.row, lineHeight: 23, padding: 24, textAlign: "center" },
   loading: { margin: 24 },
   notice: { padding: 12 },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: 21 },
   retry: { minHeight: 44, justifyContent: "center" },
   retryText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.small },
+  recent: { flexDirection: "row", alignItems: "center" },
+  recentQuery: { flex: 1, minHeight: 48, justifyContent: "center", paddingHorizontal: 8 },
+  recentText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body },
+  forget: { width: 44, height: 48, alignItems: "center", justifyContent: "center" },
   bleed: { marginHorizontal: -12 },
   songsHeading: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.heading, fontWeight: "600", paddingHorizontal: 8, paddingTop: 20, paddingBottom: 8 },
 });

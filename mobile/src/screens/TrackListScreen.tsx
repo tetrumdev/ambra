@@ -7,7 +7,7 @@ import { isDownloadable } from "../downloads";
 import { addToLibrary, inLibrary } from "../library";
 import { openPlaylistPicker } from "../Sheets";
 import { Icon } from "../Icons";
-import { CompactBar, PageHeader, FrontPageScroll, useNavigation, useNowPlaying, useRun } from "../navigation";
+import { CompactBar, DockBar, PageHeader, FrontPageScroll, useNavigation, useNowPlaying, useRun } from "../navigation";
 import { enqueueEntries, playEntries, playlistEntries, shuffledEntries } from "../queueModel";
 import { serviceAllowed, servicePreferences, subscribeServicePreferences } from "../servicePreferences";
 import { openMenu, type MenuAction } from "../shell/ContextMenu";
@@ -22,7 +22,7 @@ import { movedMany, rowKeys, useLivePlaces, useOptimisticOrder, useReorder } fro
 import { useSettled } from "../shell/chrome";
 import { CardArt } from "./Cards";
 import { SongRow } from "./SongRow";
-import { FilterField } from "../shell/FilterField";
+import { DOCK_FIELD_ROOM, DockField } from "../shell/DockField";
 import { filterTerms, trackMatches } from "../../../desktop/src/utils/trackFilter";
 import { packageIndex } from "../../../desktop/src/utils/playlistPackages";
 
@@ -76,7 +76,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
   /** A song to scroll to and highlight once the songs are in (desktop's revealTrack). */
   reveal?: string;
 }) {
-  const { bottomInset } = useNavigation();
+  const bottomInset = useNavigation().bottomInset + DOCK_FIELD_ROOM;
   const { trackId: nowId, playing } = useNowPlaying();
   const run = useRun();
   const enabled = useSyncExternalStore(subscribeServicePreferences, servicePreferences);
@@ -89,6 +89,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
   const [query, setQuery] = useState("");
   const terms = useMemo(() => filterTerms(query), [query]);
   const shown = useMemo(() => terms.length ? kept.filter(track => trackMatches(track, terms)) : kept, [kept, terms]);
+  const filtering = terms.length > 0;
   const keys = useMemo(() => rowKeys(shown.map(trackId)), [shown]);
   // Rows take their place from here, so a drop's rows never jump (see `useLivePlaces`).
   const placeOf = useLivePlaces(keys);
@@ -154,6 +155,13 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
     // Rows are one height, so the offset is known before the row is drawn.
     list.current?.scrollToOffset({ offset: Math.max(0, frame.header + ROW_HEIGHT * index - (frame.viewport - ROW_HEIGHT) / 2), animated: false });
   }, [revealed, rowsIn, shown, frame]);
+  // Filtering puts the matches at the top of the page, in place of the cover; so does going back to all of them.
+  const wasFiltering = useRef(filtering);
+  useLayoutEffect(() => {
+    if (wasFiltering.current === filtering) return;
+    wasFiltering.current = filtering;
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [filtering]);
   const reorder = useReorder({
     data: shown,
     list: list as never,
@@ -200,7 +208,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
   const rowReorder = useMemo(() => ({ from, to, controller, ripple, carry, scrollsWith }), [from, to, controller, ripple, carry, scrollsWith]);
   // Rows keep stable handlers, so a session update only redraws the rows whose state changed.
   // Every list lifts and sets rows down the same way; only a reorderable one lets them be dragged.
-  const reorderable = !!onReorder && !terms.length;
+  const reorderable = !!onReorder && !filtering;
   const latest = useRef({ entries, shown });
   useLayoutEffect(() => { latest.current = { entries, shown }; });
   const onPress = useCallback((index: number) => {
@@ -234,13 +242,13 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
   const listHeader = (
     <View onLayout={event => { const header = event.nativeEvent.layout.height; reorder.onRowsLayout(header); setFrame(current => ({ ...current, header })); }}>
       <PageHeader scroll={scroll} large={false} />
-      <View style={styles.hero}>
+      {!filtering && <View style={styles.hero}>
         {/* Pulled past the top, the cover swells from its bottom edge. */}
         <Animated.View style={{ transformOrigin: "center bottom", transform: [{ scale: scroll.interpolate({ inputRange: [-240, 0], outputRange: [1.35, 1], extrapolateRight: "clamp" }) }] }}>{art}</Animated.View>
         <Text accessibilityRole="header" style={styles.title} numberOfLines={3} adjustsFontSizeToFit minimumFontScale={0.6}>{title}</Text>
         {subtitle && <Text style={styles.subtitle} numberOfLines={2}>{subtitle}</Text>}
         <Text style={styles.summary}>{loading && !shown.length ? " " : <>{shown.length} {shown.length === 1 ? "song" : "songs"}{duration(shown)}</>}</Text>
-      </View>
+      </View>}
       <View style={styles.actions}>
         <Touchable accessibilityRole="button" accessibilityLabel={`Play ${title}`} disabled={!shown.length} haptic="firm" scale={0.93} onPress={() => play(false)} style={styles.play}>
           <Icon name="play" size={14} color={colors.base} /><Text style={styles.playLabel}>Play</Text>
@@ -254,8 +262,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
           <View style={styles.dots}>{[0, 1, 2].map(dot => <View key={dot} style={styles.dot} />)}</View>
         </Touchable>}
       </View>
-      {kept.length > 0 && <View style={styles.filter}><FilterField value={query} onChangeText={setQuery} placeholder={`Filter ${kept.length} ${kept.length === 1 ? "song" : "songs"}`} accessibilityLabel="Filter songs on this page" /></View>}
-      {header}
+      {!filtering && header}
       {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       {loading && !shown.length && <ActivityIndicator color={colors.muted} style={styles.loading} />}
     </View>
@@ -269,6 +276,9 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
         list={list}
         scrollEnabled={reorder.listProps.scrollEnabled}
         scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        automaticallyAdjustKeyboardInsets
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], {
           useNativeDriver: true,
           listener: (event: NativeSyntheticEvent<NativeScrollEvent>) => reorder.listProps.onScroll(event),
@@ -290,14 +300,15 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
         removeClippedSubviews={Platform.OS === "android"}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => { haptic.tap(); setRefreshing(true); Promise.resolve(onRefresh()).finally(() => setRefreshing(false)); }} tintColor={colors.text} colors={[colors.text]} progressBackgroundColor={colors.raised} /> : undefined}
         ListHeaderComponent={listHeader}
-        ListFooterComponent={footer ? <View onLayout={event => { const height = event.nativeEvent.layout.height; setFrame(current => ({ ...current, footer: height })); }}>{footer}</View> : undefined}
-        ListEmptyComponent={!rowsIn ? undefined : terms.length && kept.length ? <Text style={styles.empty}>No songs match “{query.trim()}”.</Text> : !loading && !error && empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
+        ListFooterComponent={footer && !filtering ? <View onLayout={event => { const height = event.nativeEvent.layout.height; setFrame(current => ({ ...current, footer: height })); }}>{footer}</View> : undefined}
+        ListEmptyComponent={!rowsIn ? undefined : filtering && kept.length ? <Text style={styles.empty}>No songs match “{query.trim()}”.</Text> : !loading && !error && empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
         renderItem={renderItem}
         strictMode
       />
-      <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + (footer ? frame.footer : 0) + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
+      <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + (footer && !filtering ? frame.footer : 0) + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
       {reorder.overlay}
-      <CompactBar title={title} scroll={scroll} threshold={300} />
+      <CompactBar title={title} scroll={scroll} threshold={filtering ? 20 : 300} titled={filtering} />
+      {kept.length > 0 && <DockBar><DockField pill="Filter" value={query} onChangeText={setQuery} placeholder={`Filter ${kept.length} ${kept.length === 1 ? "song" : "songs"}`} accessibilityLabel="Filter songs on this page" /></DockBar>}
     </View>
     </GestureDetector>
   );
@@ -321,6 +332,5 @@ const styles = StyleSheet.create({
   shuffleLabel: { color: colors.text, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.row },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 20, paddingHorizontal: 8, paddingVertical: 6 },
   loading: { paddingVertical: 32 },
-  filter: { marginHorizontal: 8, marginTop: 4, marginBottom: 12 },
   empty: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.small, lineHeight: 20, paddingVertical: 24, paddingHorizontal: 8, textAlign: "center" },
 });
