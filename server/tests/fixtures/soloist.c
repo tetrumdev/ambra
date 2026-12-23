@@ -17,7 +17,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (!strcmp(argv[i], "--version")) {
-            printf("soloist 1.3.10.20 build %ld (fixture)\n", (long)AMBRA_FIXTURE_BUILD_TIMESTAMP);
+            printf("soloist 2.1.1.6 build %ld (fixture)\n", (long)AMBRA_FIXTURE_BUILD_TIMESTAMP);
             return 0;
         }
         if (!strcmp(argv[i], "--data-dir") && i + 1 < argc) data = argv[++i];

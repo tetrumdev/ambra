@@ -164,7 +164,7 @@ impl Route {
         }
     }
 
-    pub(super) fn validate(&self) -> Result<(), Error> {
+    pub(super) fn validate(&self) -> Result<u32, Error> {
         unsafe {
             if self.render.GetState().map_err(native_error)? != DEVICE_STATE_ACTIVE
                 || self.capture.GetState().map_err(native_error)? != DEVICE_STATE_ACTIVE
@@ -196,7 +196,8 @@ impl Route {
                 return Err(unavailable("VB-CABLE returned no mix format."));
             }
             let wave = format.read_unaligned();
-            let valid = wave.nSamplesPerSec == 44_100
+            let sample_rate = wave.nSamplesPerSec;
+            let valid = crate::live_pcm::supports_sample_rate(sample_rate)
                 && wave.nChannels == 2
                 && wave.wBitsPerSample == 32
                 && wave.nBlockAlign == 8
@@ -213,10 +214,10 @@ impl Route {
             CoTaskMemFree(Some(format.cast()));
             if !valid {
                 return Err(unavailable(
-                    "VB-CABLE needs 44,100 Hz stereo with at least 24-bit precision. Run `ambra spotify soloist driver setup`; Ambra will not silently resample.",
+                    "VB-CABLE needs a supported stereo format with at least 24-bit precision. Run `ambra spotify soloist driver setup`.",
                 ));
             }
-            Ok(())
+            Ok(sample_rate)
         }
     }
 
@@ -290,7 +291,7 @@ impl Route {
             store.SetValue(&LISTEN, &disabled.0).map_err(native_error)?;
             store.Commit().map_err(native_error)?;
         }
-        self.validate()
+        self.validate().map(|_| ())
     }
 
     pub(super) fn set_process(&self, pid: u32) -> Result<(), Error> {
@@ -306,8 +307,13 @@ impl Route {
     }
 
     /// Positive evidence of the owned PID on the cable, and no active physical route.
-    pub(super) fn verify(&self, pid: u32, unity: bool) -> Result<bool, Error> {
-        self.validate()?;
+    pub(super) fn verify(&self, pid: u32, unity: bool, sample_rate: u32) -> Result<bool, Error> {
+        if self.validate()? != sample_rate {
+            return Err(super::Error::new(
+                super::ErrorCode::CaptureRateChanged,
+                "WASAPI changed the Soloist capture rate",
+            ));
+        }
         unsafe {
             let endpoints = self
                 .enumerator

@@ -1,6 +1,5 @@
 use super::{
     Error, ErrorCode, Paths, State,
-    binary::Build,
     capture::Capture,
     config::{ApiKey, Quality},
     control::{self, PlaybackState},
@@ -25,7 +24,6 @@ pub struct Runtime {
     control_cancel: CancellationToken,
     client: Option<control::Client>,
     _lease: Arc<File>,
-    audio_started: bool,
 }
 impl Runtime {
     pub fn new(lease: Arc<File>) -> Self {
@@ -35,7 +33,6 @@ impl Runtime {
             control_cancel: CancellationToken::new(),
             client: None,
             _lease: lease,
-            audio_started: false,
         }
     }
     pub async fn close(&mut self) {
@@ -80,22 +77,22 @@ impl Runtime {
     pub async fn play(
         &mut self,
         binary: PathBuf,
-        build: &Build,
         key: &ApiKey,
         paths: &Paths,
         staged: bool,
         quality: Quality,
         info: &StreamInfo,
-        encoder: &mut Option<Encoder32>,
+        header_sent: &mut bool,
         sender: &mpsc::Sender<Bytes>,
         changed: &impl Fn(State),
+        configured: &impl Fn(u32),
     ) -> Result<(), Error> {
         if staged {
             paths.clear_endpoint()?;
         } else {
             paths.clear_runtime()?;
         }
-        super::prefs::write(&paths.session, &build.version, quality)?;
+        super::prefs::write(&paths.session, quality)?;
         self.capture = Some(Capture::start(&paths.capture).await?);
         let mut command = soloist_command(&binary, key, paths, if staged { "100" } else { "512" });
         command.args([
@@ -108,7 +105,20 @@ impl Runtime {
             self.process.as_ref().unwrap().child.id().ok_or_else(|| {
                 Error::new(ErrorCode::ProcessFailed, "Soloist exited during startup")
             })?;
-        self.capture.as_mut().unwrap().target(pid).await?;
+        let sample_rate = self.capture.as_mut().unwrap().target(pid).await?;
+        let bytes_per_second = sample_rate as f64 * live_pcm::FRAME_BYTES as f64;
+        let mut info = info.clone();
+        info.format.sample_rate = sample_rate;
+        let mut header = info.header().map_err(Error::io)?;
+        let mut encoder = (info.format.codec == "flac")
+            .then(|| Encoder32::new(sample_rate))
+            .transpose()?;
+        if let Some(encoder) = &encoder {
+            header.extend_from_slice(encoder.streaminfo()?);
+        }
+        send_packet(sender, header).await?;
+        *header_sent = true;
+        configured(sample_rate);
         let client =
             control::Client::start(paths.session.clone(), self.control_cancel.child_token());
         let mut observed = client.observed.clone();
@@ -331,9 +341,8 @@ impl Runtime {
                 continue;
             }
             let length = aligned.min(live_pcm::MAX_CHUNK);
-            self.audio_started = true;
             let pcm = partial.drain(..length);
-            let frame = if let Some(encoder) = encoder {
+            let frame = if let Some(encoder) = &mut encoder {
                 encoder.push(pcm.collect())?
             } else {
                 Some(live_pcm::audio_frame(pcm.as_slice()).map_err(Error::io)?)
@@ -354,8 +363,7 @@ impl Runtime {
             delivered += length;
             paced += length;
             // The FIFO is reader-clocked. Bound its demand and avoid catch-up bursts after stalls.
-            let due =
-                Duration::from_secs_f64(paced as f64 / live_pcm::BYTES_PER_SECOND as f64 / 1.05);
+            let due = Duration::from_secs_f64(paced as f64 / bytes_per_second / 1.05);
             if due > pace.elapsed() + Duration::from_millis(250) {
                 tokio::time::sleep(due - pace.elapsed() - Duration::from_millis(250)).await;
             }
@@ -366,7 +374,7 @@ impl Runtime {
                 "Capture ended with an incomplete PCM sample frame",
             ));
         }
-        let played = delivered as f64 / live_pcm::BYTES_PER_SECOND as f64;
+        let played = delivered as f64 / bytes_per_second;
         let expected_duration = info.duration_seconds - info.start_position_seconds;
         if played < 0.05 || expected_duration > 0.0 && played + 2.0 < expected_duration {
             return Err(Error::new(
@@ -374,7 +382,7 @@ impl Runtime {
                 "Soloist ended before the requested track was fully delivered",
             ));
         }
-        if let Some(encoder) = encoder
+        if let Some(encoder) = &mut encoder
             && let Some(packet) = encoder.finish()?
         {
             send_packet(sender, packet).await?;
@@ -547,21 +555,21 @@ fn check_exit(code: Option<i32>) -> Result<(), Error> {
     }
 }
 
-/// No automatic replay after delivery begins. Retry startup failures only, using fresh sinks.
+/// Retry process failures before the negotiated stream header is sent, using fresh sinks.
 #[allow(clippy::too_many_arguments)]
 pub async fn stream(
     paths: Paths,
     lease: Arc<File>,
     staged: bool,
     binary: PathBuf,
-    build: Build,
     key: ApiKey,
     quality: Quality,
     info: StreamInfo,
-    mut encoder: Option<Encoder32>,
+    header_sent: &mut bool,
     sender: mpsc::Sender<Bytes>,
     cancel: CancellationToken,
     changed: impl Fn(State),
+    configured: impl Fn(u32),
 ) -> Result<(), Error> {
     for attempt in 0..=3 {
         if cancel.is_cancelled() {
@@ -571,12 +579,12 @@ pub async fn stream(
 
         let result = tokio::select! {
             _ = cancel.cancelled() => Err(Error::cancelled()),
-            result = runtime.play(binary.clone(), &build, &key, &paths, staged, quality, &info, &mut encoder, &sender, &changed) => result,
+            result = runtime.play(binary.clone(), &key, &paths, staged, quality, &info, header_sent, &sender, &changed, &configured) => result,
         };
         runtime.close().await;
         match result {
             Ok(()) => return Ok(()),
-            Err(error) if error.code == ErrorCode::ProcessFailed && !runtime.audio_started => {
+            Err(error) if error.code == ErrorCode::ProcessFailed && !*header_sent => {
                 let Some(delay) = restart_delay(attempt) else {
                     return Err(error);
                 };

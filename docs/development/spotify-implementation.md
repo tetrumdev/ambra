@@ -69,9 +69,9 @@ probes passed. The binary evidence does not prove real-account lossless delivery
 The updater checks at startup and approximately daily, starting proactive network checks
 at build age 76 days. Expiration is 90 days; exit code 10 requests refresh. Downloads enforce
 HTTPS, trusted redirects, size/time bounds, safe extraction, native identity, expiration,
-CLI options, and the known `1.3.7.*` and `1.3.10.*` compatibility families. Immutable digest paths and an
-atomic current/previous manifest protect active playback and rollback. Credentials and
-pairing remain separate. Legacy installation migration never grants network consent.
+and the CLI options Ambra uses. Immutable digest paths and an atomic current/previous
+manifest protect active playback and rollback. Credentials and pairing remain separate.
+Legacy installation migration never grants network consent.
 
 ## Normal server build verification
 
@@ -171,7 +171,7 @@ do not establish live provider playback or mobile application packaging on nativ
 - macOS requires 14.2+, recording permission, an audio session, and supported native 44,100 Hz stereo audio. Unsupported formats and ring overflow fall back to High.
 - Native Windows execution and full Linux server builds were not performed here.
   Full Windows server/test cross-checks are compilation evidence only.
-- Soloist 1.3.10.20 is now supported alongside 1.3.7.*. Further families require explicit Ambra compatibility verification; unknown APIs never replace the last compatible build.
+- A build that lacks required CLI options leaves the last compatible Soloist installation in place. Playback and private capture still need to be confirmed at runtime.
 - No client installer or mobile package was produced. Archive installation/update tests use account-free native fixtures through tar and ZIP HTTP responses. The opt-in official CDN smoke test installs and rechecks the actual host archive without account credentials.
 - Spotify remote PCM distribution permission remains unresolved. Normal builds now support Soloist; this does not establish redistribution or forwarding permission.
 

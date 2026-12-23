@@ -30,7 +30,7 @@ use dither::Dither;
 use dsp::{DspEngine, DspPreset, DspStatus, ImpulseFile};
 use gain::GainStage;
 use loudness::{LoudnessInfo, NormalizationMode, NormalizationStage};
-use output::{AudioOutput, PlatformOutput};
+use output::{AudioOutput, PlatformOutput, RateMatched};
 use resync::ResyncDelay;
 use settings::AudioSettings;
 use sync::{Anchor, SyncState};
@@ -124,6 +124,8 @@ pub(super) struct AudioQuality {
     requested_quality: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_format_verified: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resampled_to_hz: Option<u32>,
     /// The device receives the decoded samples unchanged: exclusive output at the source's
     /// rate and depth, with no DSP, normalization or volume change.
     #[serde(default)]
@@ -637,7 +639,7 @@ fn valid_position(position_seconds: f64) -> Result<f64, String> {
         .ok_or_else(|| "The requested playback position is invalid".to_owned())
 }
 
-type PlaybackWorker = PlaybackEngine<PlatformOutput>;
+type PlaybackWorker = PlaybackEngine<RateMatched<PlatformOutput>>;
 
 // Keep the entire playback loop testable against real device behaviours,
 // including partial writes, stale padding and end-of-track transitions.
@@ -968,7 +970,7 @@ impl<O: AudioOutput> PlaybackEngine<O> {
                 if self.handle_command(command) {
                     break;
                 }
-                self.report_bit_perfect();
+                self.report_signal_path();
                 continue;
             }
             if let Err(error) = self.pump() {
@@ -976,7 +978,7 @@ impl<O: AudioOutput> PlaybackEngine<O> {
                     self.fail(error);
                 }
             }
-            self.report_bit_perfect();
+            self.report_signal_path();
         }
         if let Some(mut output) = self.output.take() {
             let _ = output.pause();
@@ -1347,19 +1349,24 @@ impl<O: AudioOutput> PlaybackEngine<O> {
     fn bit_perfect(&self) -> bool {
         let (Some(output), Some(spec)) = (self.output.as_ref(), self.spec) else { return false };
         self.exclusive_mode
+            && output.resampled_to().is_none()
             && !self.output_processed()
             && output.quantization_bits().is_some_and(|bits| bits >= u32::from(spec.bits_per_sample))
     }
 
-    /// Publishes a change in `bit_perfect`; cheap enough to call after every command and pump.
-    fn report_bit_perfect(&mut self) {
+    /// Publishes changes in the open output's signal path after commands and playback.
+    fn report_signal_path(&mut self) {
         let bit_perfect = self.bit_perfect();
-        if lock_status(&self.status).audio_quality.as_ref().is_none_or(|quality| quality.bit_perfect == bit_perfect) {
+        let resampled_to_hz = self.output.as_ref().and_then(AudioOutput::resampled_to);
+        if lock_status(&self.status).audio_quality.as_ref().is_none_or(|quality| {
+            quality.bit_perfect == bit_perfect && quality.resampled_to_hz == resampled_to_hz
+        }) {
             return;
         }
         update_status(&self.status, |status| {
             if let Some(quality) = status.audio_quality.as_mut() {
                 quality.bit_perfect = bit_perfect;
+                quality.resampled_to_hz = resampled_to_hz;
             }
         });
     }
@@ -2038,8 +2045,8 @@ impl<O: AudioOutput> PlaybackEngine<O> {
                 .output
                 .as_mut()
                 .ok_or_else(|| "The native audio output is unavailable".to_owned())?;
-            let queued_frames = output.queued_frames()? as u64;
-            if queued_frames > 0 {
+            if output.playable_frames()? > 0 {
+                let queued_frames = output.queued_frames()? as u64;
                 let audible_frames = self.rendered_frames.saturating_sub(queued_frames);
                 let current_time =
                     self.position_base + audible_frames as f64 / f64::from(spec.sample_rate);
@@ -2069,6 +2076,7 @@ impl<O: AudioOutput> PlaybackEngine<O> {
             }
             if let Some((_, prepared)) = self.ready_next.as_ref()
                 && self.spec == Some(prepared.decoder.spec())
+                && self.output.as_ref().is_some_and(AudioOutput::can_join_source)
             {
                 let (source, prepared) = self.ready_next.take().expect("ready source disappeared");
                 return self.advance(source, prepared);
@@ -2391,7 +2399,8 @@ impl<O: AudioOutput> PlaybackEngine<O> {
     fn advance(&mut self, source: String, prepared: PreparedSource) -> Result<(), String> {
         let next_spec = prepared.decoder.spec();
         let duration = prepared.decoder.duration_seconds();
-        let format_changed = self.spec != Some(next_spec);
+        let format_changed = self.spec != Some(next_spec)
+            || self.output.as_ref().is_some_and(|output| !output.can_join_source());
         // A synced group moves on together. The song that ended went out to its last frame, so
         // the next one's start follows straight on in the group's timeline, or, where the device
         // must change format, a fixed margin later on every output alike.

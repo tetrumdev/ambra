@@ -51,6 +51,7 @@ fft-convolver = "0.4"
 realfft = "3.5"
 hound = "3.5"
 ebur128 = "0.1.10"
+rubato = { version = "0.16.2", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block = "0.1.6"

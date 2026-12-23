@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn ambra_tap_available() -> i32;
     fn ambra_tap_process(pid: u32) -> u32;
     fn ambra_tap_open(pid: u32, error: *mut i32) -> *mut c_void;
+    fn ambra_tap_sample_rate(tap: *mut c_void) -> u32;
     fn ambra_tap_close(tap: *mut c_void);
     fn ambra_tap_check(tap: *mut c_void, pid: u32) -> i32;
     fn ambra_tap_deliver(tap: *mut c_void);
@@ -30,7 +31,7 @@ pub fn capability() -> Capability {
     Capability {
         available,
         reason: if available {
-            "Core Audio process taps available; grant Ambra Server system audio recording permission when prompted. A logged-in audio session and 44,100 Hz stereo format are required."
+            "Core Audio process taps available; grant Ambra Server system audio recording permission when prompted. Capture follows the native stereo tap rate."
         } else {
             "Soloist capture requires macOS 14.2 or newer."
         }.into(),
@@ -38,9 +39,12 @@ pub fn capability() -> Capability {
 }
 
 fn failure(status: i32) -> Error {
+    if status == -10004 {
+        return Error::new(ErrorCode::CaptureRateChanged, "Core Audio changed the Soloist capture rate");
+    }
     let message = match status {
         -10001 => {
-            "Core Audio tap format changed or is unsupported. Capture requires native 44,100 Hz stereo Float32 or signed Int32; Ambra does not silently resample."
+            "Core Audio tap format changed or is unsupported. Capture requires native stereo Float32 or signed Int32."
         }
         -10002 => {
             "Core Audio capture buffer overflowed. Output stalled; retry playback at the saved position."
@@ -95,11 +99,11 @@ impl Capture {
         // muted process tap before Runtime raises Soloist's rendering volume.
     }
 
-    pub async fn target(&mut self, pid: u32) -> Result<(), Error> {
-        if self.pid == Some(pid) && self.tap.is_some() {
-            return Ok(());
-        }
-        if self.tap.is_some() {
+    pub async fn target(&mut self, pid: u32) -> Result<u32, Error> {
+        if let Some(tap) = &self.tap {
+            if self.pid == Some(pid) {
+                return Ok(unsafe { ambra_tap_sample_rate(tap.0.as_ptr()) });
+            }
             return Err(failure(-10003));
         }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
@@ -118,14 +122,14 @@ impl Capture {
                 .map(NativeTap)
                 .ok_or_else(|| failure(status))
         });
-        self.tap = Some(
-            tokio::time::timeout(Duration::from_secs(30), task)
-                .await
-                .map_err(|_| failure(-10003))?
-                .map_err(|_| failure(-10003))??,
-        );
+        let tap = tokio::time::timeout(Duration::from_secs(30), task)
+            .await
+            .map_err(|_| failure(-10003))?
+            .map_err(|_| failure(-10003))??;
+        let rate = unsafe { ambra_tap_sample_rate(tap.0.as_ptr()) };
+        self.tap = Some(tap);
         self.pid = Some(pid);
-        Ok(())
+        Ok(rate)
     }
 
     pub fn check_alive(&mut self) -> Result<(), Error> {

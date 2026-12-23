@@ -356,6 +356,10 @@ impl AudioOutput for PlatformOutput {
         Ok(self.queued_samples.load(Ordering::Acquire) as usize / self.channels)
     }
 
+    fn sample_rate(&self) -> Option<u32> {
+        Some(self.sample_rate)
+    }
+
     fn presentation_latency(&self) -> Duration {
         self.presentation_latency
     }
@@ -394,46 +398,57 @@ impl AudioOutput for PlatformOutput {
 
 impl PlatformOutput {
     fn open_configured(
-        spec: StreamSpec,
+        mut spec: StreamSpec,
         device_id: AudioDeviceID,
         owns_hog_mode: bool,
         exclusive_mode: bool,
         processed: bool,
         follows_system_output: bool,
     ) -> Result<Self, String> {
+        let nominal_rate = object_property::<f64>(device_id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal)
+            .filter(|rate| rate.fract() == 0.0 && crate::live_pcm::supports_sample_rate(*rate as u32))
+            .map(|rate| rate as u32);
         let mut physical_bits = None;
         if exclusive_mode {
             // Untouched 16-bit audio goes out at its own depth. Everything else, processed
             // audio included, goes out at 24 bits, the most music ever carries; a 32-bit
             // format only pads it. Nothing drops below the source's depth.
-            let physical_candidates: &[SampleFormat] = match spec.bits_per_sample {
-                0..=16 if !processed => &[
-                    SampleFormat::I16,
-                    SampleFormat::I24,
-                    SampleFormat::I32,
-                    SampleFormat::F32,
-                ],
-                0..=16 => &[
-                    SampleFormat::I24,
-                    SampleFormat::I32,
-                    SampleFormat::F32,
-                    SampleFormat::I16,
-                ],
-                _ => &[SampleFormat::I24, SampleFormat::I32, SampleFormat::F32],
+            let find_format = |sample_rate: u32, processed: bool| {
+                let physical_candidates: &[SampleFormat] = match spec.bits_per_sample {
+                    0..=16 if !processed => &[
+                        SampleFormat::I16,
+                        SampleFormat::I24,
+                        SampleFormat::I32,
+                        SampleFormat::F32,
+                    ],
+                    0..=16 => &[
+                        SampleFormat::I24,
+                        SampleFormat::I32,
+                        SampleFormat::F32,
+                        SampleFormat::I16,
+                    ],
+                    _ => &[SampleFormat::I24, SampleFormat::I32, SampleFormat::F32],
+                };
+                physical_candidates
+                    .iter()
+                    .find_map(|sample_format| {
+                        find_matching_physical_format(
+                            device_id,
+                            StreamFormat {
+                                sample_rate: f64::from(sample_rate),
+                                sample_format: *sample_format,
+                                flags: LinearPcmFlags::empty(),
+                                channels: spec.channels as u32,
+                            },
+                        )
+                        .map(|description| (*sample_format, description))
+                    })
             };
-            let (physical_format, physical_description) = physical_candidates
-                .iter()
-                .find_map(|sample_format| {
-                    find_matching_physical_format(
-                        device_id,
-                        StreamFormat {
-                            sample_rate: f64::from(spec.sample_rate),
-                            sample_format: *sample_format,
-                            flags: LinearPcmFlags::empty(),
-                            channels: spec.channels as u32,
-                        },
-                    )
-                    .map(|description| (*sample_format, description))
+            let (rate, (physical_format, physical_description)) = find_format(spec.sample_rate, processed)
+                .map(|format| (spec.sample_rate, format))
+                .or_else(|| {
+                    let rate = nominal_rate.filter(|rate| *rate != spec.sample_rate)?;
+                    Some((rate, find_format(rate, true)?))
                 })
                 .ok_or_else(|| {
                     format!(
@@ -441,6 +456,7 @@ impl PlatformOutput {
                         spec.sample_rate, spec.channels, spec.bits_per_sample
                     )
                 })?;
+            spec.sample_rate = rate;
             set_device_physical_stream_format(device_id, physical_description)
                 .map_err(coreaudio_error)?;
             physical_bits = match physical_format {
@@ -449,6 +465,8 @@ impl PlatformOutput {
                 SampleFormat::I24 | SampleFormat::I32 => Some(24),
                 _ => None,
             };
+        } else if let Some(rate) = nominal_rate {
+            spec.sample_rate = rate;
         }
 
         let mut audio_unit = if follows_system_output {

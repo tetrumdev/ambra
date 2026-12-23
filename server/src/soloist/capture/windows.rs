@@ -46,7 +46,7 @@ pub fn capability() -> Capability {
         route::Route::discover()?.validate()
     })();
     match result {
-        Ok(()) => Capability { available: true, reason: "WASAPI process capture and a silent VB-CABLE route are available on this server. Runtime activation, routing, unity gain, and format are verified before audio delivery.".into() },
+        Ok(_) => Capability { available: true, reason: "WASAPI process capture and a silent VB-CABLE route are available on this server. Runtime activation, routing, unity gain, and format are verified before audio delivery.".into() },
         Err(error) => Capability { available: false, reason: error.message },
     }
 }
@@ -113,7 +113,7 @@ impl Capture {
     pub fn route(&self, command: &mut Command) {
         command.creation_flags(CREATE_SUSPENDED.0 | CREATE_NO_WINDOW.0);
     }
-    pub async fn target(&mut self, pid: u32) -> Result<(), Error> {
+    pub async fn target(&mut self, pid: u32) -> Result<u32, Error> {
         if pid == 0 || self.pid.is_some() {
             return Err(unavailable("Invalid or duplicate WASAPI process target"));
         }
@@ -272,12 +272,12 @@ fn capture_process(
     delivering: &AtomicBool,
     route_ready: &AtomicBool,
     sender: &mpsc::Sender<Vec<u8>>,
-    ready: tokio::sync::oneshot::Sender<Result<(), Error>>,
+    ready: tokio::sync::oneshot::Sender<Result<u32, Error>>,
 ) -> Result<(), Error> {
     unsafe {
         let _apartment = route::Apartment::enter()?;
         let route = route::Route::discover()?;
-        route.validate()?;
+        let sample_rate = route.validate()?;
         let target = route::Target::confine(pid)?;
         route.set_process(pid)?;
         let mut parameters = Box::new(AUDIOCLIENT_ACTIVATION_PARAMS {
@@ -331,13 +331,12 @@ fn capture_process(
             .ok_or_else(|| unavailable("WASAPI returned no audio interface"))?
             .cast()
             .map_err(native_error)?;
-        // Request an exact capture format. No automatic resampling flags. A driver
-        // that cannot provide this format must fail instead of mislabelling PCM.
+        // Request the silent endpoint's native mix rate without WASAPI rate conversion.
         let format = WAVEFORMATEX {
             wFormatTag: 3,
             nChannels: 2,
-            nSamplesPerSec: 44_100,
-            nAvgBytesPerSec: 352_800,
+            nSamplesPerSec: sample_rate,
+            nAvgBytesPerSec: sample_rate * crate::live_pcm::FRAME_BYTES as u32,
             nBlockAlign: 8,
             wBitsPerSample: 32,
             cbSize: 0,
@@ -356,7 +355,7 @@ fn capture_process(
         client.Start().map_err(native_error)?;
         let _running = RunningClient(client);
         target.resume(pid)?;
-        let _ = ready.send(Ok(()));
+        let _ = ready.send(Ok(sample_rate));
         let mut received_audio = false;
         let mut checked = Instant::now() - Duration::from_secs(1);
         let mut checked_delivering = false;
@@ -365,7 +364,7 @@ fn capture_process(
             if (checked.elapsed() >= Duration::from_millis(50) || delivery != checked_delivering)
                 && target.running()?
             {
-                let verified = route.verify(pid, delivery)?;
+                let verified = route.verify(pid, delivery, sample_rate)?;
                 route_ready.store(verified, Ordering::Release);
                 if delivery && !verified {
                     return Err(unavailable("Soloist lost its silent Windows audio route."));

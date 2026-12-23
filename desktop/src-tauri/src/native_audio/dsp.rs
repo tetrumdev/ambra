@@ -1,11 +1,37 @@
 //! Portable PCM processing. Device ownership and UI stay outside this module.
 use biquad::{Biquad, Coefficients, DirectForm2Transposed, Type};
 use fft_convolver::TwoStageFFTConvolver;
+use rubato::{
+    Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
+};
 use serde::{Deserialize, Serialize};
 use std::{io::Cursor, path::Path};
 
 pub const BLOCK_FRAMES: usize = 1024;
 pub const MAX_IR_BYTES: usize = 8 * 1024 * 1024;
+const MAX_IR_FRAMES: usize = 262_144;
+
+pub(super) fn sinc_resampler(
+    from: u32,
+    to: u32,
+    frames: usize,
+    channels: usize,
+) -> Result<SincFixedIn<f64>, String> {
+    SincFixedIn::new(
+        f64::from(to) / f64::from(from),
+        1.0,
+        SincInterpolationParameters {
+            sinc_len: 256,
+            f_cutoff: 0.95,
+            interpolation: SincInterpolationType::Cubic,
+            oversampling_factor: 128,
+            window: WindowFunction::BlackmanHarris2,
+        },
+        frames,
+        channels,
+    )
+    .map_err(|error| format!("Could not initialize audio resampling: {error}"))
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,7 +77,10 @@ impl DspPreset {
     pub fn alters_signal(&self) -> bool {
         self.enabled
             && (self.headroom_db != 0.0
-                || self.bands.iter().any(|band| band.enabled && band.gain_db != 0.0)
+                || self
+                    .bands
+                    .iter()
+                    .any(|band| band.enabled && band.gain_db != 0.0)
                 || !self.convolution.is_empty())
     }
 
@@ -112,7 +141,7 @@ pub fn read_impulse(bytes: &[u8]) -> Result<(u32, Vec<Vec<f64>>), String> {
     if !(1..=2).contains(&channels)
         || !(8000..=384000).contains(&spec.sample_rate)
         || reader.duration() == 0
-        || reader.duration() > 262144
+        || reader.duration() as usize > MAX_IR_FRAMES
     {
         return Err("Impulse WAV must be mono/stereo, 8–384 kHz, and 1–262144 frames".into());
     }
@@ -140,6 +169,62 @@ pub fn read_impulse(bytes: &[u8]) -> Result<(u32, Vec<Vec<f64>>), String> {
         }
     }
     Ok((spec.sample_rate, planar))
+}
+
+fn converted_frames(frames: usize, from: u32, to: u32) -> usize {
+    (frames as u64 * u64::from(to)).div_ceil(u64::from(from)) as usize
+}
+
+fn resample_impulse(planar: &[Vec<f64>], from: u32, to: u32) -> Result<Vec<Vec<f64>>, String> {
+    let length = converted_frames(planar[0].len(), from, to);
+    if length > MAX_IR_FRAMES {
+        return Err(format!("Impulse exceeds {MAX_IR_FRAMES} frames at {to} Hz"));
+    }
+    let channels = planar.len();
+    let mut sinc = sinc_resampler(from, to, BLOCK_FRAMES, channels)?;
+    let mut input = sinc.input_buffer_allocate(true);
+    let mut output = sinc.output_buffer_allocate(true);
+    let mut converted = vec![Vec::with_capacity(length); channels];
+    let mut position = 0;
+    // Filter coefficients describe a discrete impulse, so preserve gain per unit area.
+    let scale = f64::from(from) / f64::from(to);
+    while converted[0].len() < length {
+        let count = (planar[0].len() - position).min(BLOCK_FRAMES);
+        for (buffer, samples) in input.iter_mut().zip(planar) {
+            buffer[..count].copy_from_slice(&samples[position..position + count]);
+            buffer[count..].fill(0.0);
+        }
+        let (_, produced) = sinc
+            .process_into_buffer(&input, &mut output, None)
+            .map_err(|error| format!("Could not resample convolution impulse: {error}"))?;
+        for (channel, samples) in converted.iter_mut().zip(&output) {
+            let take = produced.min(length - channel.len());
+            channel.extend(samples[..take].iter().map(|sample| sample * scale));
+        }
+        position += count;
+    }
+    Ok(converted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resampled_impulse_preserves_time_and_filter_gain() {
+        let mut response = vec![0.0; 600];
+        response[147] = 0.5;
+        let converted = resample_impulse(&[response], 44_100, 48_000).unwrap();
+        assert_eq!(converted[0].len(), 654);
+        let peak = converted[0]
+            .iter()
+            .enumerate()
+            .max_by(|(_, left), (_, right)| left.total_cmp(right))
+            .unwrap()
+            .0;
+        assert!(peak.abs_diff(160) <= 1);
+        assert!((converted[0].iter().sum::<f64>() - 0.5).abs() < 0.001);
+    }
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -221,23 +306,49 @@ impl Pipeline {
             }
         }
         if !preset.convolution.is_empty() {
-            let impulse = preset.convolution.iter().find(|i| i.sample_rate == rate)
-                .ok_or_else(|| format!("{} needs an impulse WAV for {} Hz. Import a matching file or bypass convolution.", preset.name, rate))?;
+            let impulse = preset
+                .convolution
+                .iter()
+                .find(|i| i.sample_rate == rate)
+                .or_else(|| {
+                    preset
+                        .convolution
+                        .iter()
+                        .min_by_key(|i| i.sample_rate.abs_diff(rate))
+                })
+                .expect("convolution preset is nonempty");
             let bytes = std::fs::read(impulse_path(directory, &impulse.id)?)
                 .map_err(|e| format!("Could not load impulse WAV: {e}"))?;
             let (impulse_rate, planar) = read_impulse(&bytes)?;
-            if impulse_rate != rate || (planar.len() != 1 && planar.len() != channels) {
+            if impulse_rate != impulse.sample_rate
+                || (planar.len() != 1 && planar.len() != channels)
+            {
                 return Err(
                     "Impulse WAV sample rate/channel count does not match the output".into(),
                 );
             }
-            result.tail_frames = planar[0].len().saturating_sub(1);
-            for channel in 0..channels {
-                let mut convolver = TwoStageFFTConvolver::default();
-                convolver
-                    .init_default(128, &planar[if planar.len() == 1 { 0 } else { channel }])
-                    .map_err(|e| format!("Could not configure convolution: {e}"))?;
-                result.convolvers.push(convolver);
+            let planar = if impulse_rate == rate {
+                planar
+            } else if converted_frames(planar[0].len(), impulse_rate, rate) <= MAX_IR_FRAMES {
+                warnings.push(format!(
+                    "Convolution impulse resampled from {impulse_rate} Hz to {rate} Hz"
+                ));
+                resample_impulse(&planar, impulse_rate, rate)?
+            } else {
+                warnings.push(format!(
+                    "Convolution bypassed: impulse exceeds {MAX_IR_FRAMES} frames at {rate} Hz"
+                ));
+                Vec::new()
+            };
+            if !planar.is_empty() {
+                result.tail_frames = planar[0].len().saturating_sub(1);
+                for channel in 0..channels {
+                    let mut convolver = TwoStageFFTConvolver::default();
+                    convolver
+                        .init_default(128, &planar[if planar.len() == 1 { 0 } else { channel }])
+                        .map_err(|e| format!("Could not configure convolution: {e}"))?;
+                    result.convolvers.push(convolver);
+                }
             }
         }
         result.active =

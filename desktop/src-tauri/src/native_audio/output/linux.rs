@@ -57,6 +57,7 @@ pub struct PlatformOutput {
     pcm: PCM,
     format: DeviceFormat,
     channels: usize,
+    sample_rate: u32,
     buffer_frames: usize,
     poll_interval: Duration,
     /// Exclusive streams talk to the hardware directly, so their integer depth is what the DAC
@@ -258,6 +259,9 @@ fn alsa_error(context: &str, error: alsa::Error) -> String {
 }
 
 impl AudioOutput for PlatformOutput {
+    fn sample_rate(&self) -> Option<u32> {
+        Some(self.sample_rate)
+    }
     fn list_devices() -> Result<Vec<NativeAudioDevice>, String> {
         // Every hardware playback device; the settings' own "System Default" entry (no id)
         // stands for the system mixer. alsa-lib hides `hw:` devices from its name hints by
@@ -463,12 +467,14 @@ impl PlatformOutput {
         let format = {
             let params = HwParams::any(&pcm)
                 .map_err(|error| alsa_error("Could not configure ALSA playback", error))?;
+            // Ask ALSA to expose the rate the PCM can accept without a plug rate converter.
+            let _ = params.set_rate_resample(false);
             params.set_access(Access::RWInterleaved).map_err(|error| alsa_error("ALSA access", error))?;
             params
                 .set_channels(spec.channels as u32)
                 .map_err(|error| alsa_error("ALSA channel count", error))?;
             params
-                .set_rate(spec.sample_rate, ValueOr::Nearest)
+                .set_rate_near(spec.sample_rate, ValueOr::Nearest)
                 .map_err(|error| alsa_error("ALSA sample rate", error))?;
             // 32-bit samples carry everything the decoder produces; the mixer converts.
             let format = [DeviceFormat::S32, DeviceFormat::S24In32, DeviceFormat::S16]
@@ -487,27 +493,6 @@ impl PlatformOutput {
         let sink_level = sink_level(id);
         let system_audio = SilentSystemAudio::for_device(id, pipewire_node(id).is_some())?;
         let reservation = DeviceReservation::for_device(id)?;
-        // Untouched 16-bit audio goes out at its own depth; everything else at 24 bits.
-        let candidates: &[DeviceFormat] = match spec.bits_per_sample {
-            0..=16 if !processed => &[
-                DeviceFormat::S16,
-                DeviceFormat::S24Packed,
-                DeviceFormat::S24In32,
-                DeviceFormat::S32,
-            ],
-            _ => &[
-                DeviceFormat::S24Packed,
-                DeviceFormat::S24In32,
-                DeviceFormat::S32,
-                DeviceFormat::S16,
-            ],
-        };
-        let candidates: Vec<DeviceFormat> = candidates
-            .iter()
-            .copied()
-            // Never truncate a 24-bit source to 16 bits.
-            .filter(|format| spec.bits_per_sample <= 16 || *format != DeviceFormat::S16)
-            .collect();
         // The server may acknowledge the reservation just before its PCM closes.
         let mut opened = PCM::new(id, Direction::Playback, true);
         for _ in 0..20 {
@@ -524,7 +509,7 @@ impl PlatformOutput {
                 alsa_error(&format!("Could not open ALSA device {id}"), error)
             }
         })?;
-        let mut output = Self::configure_exclusive(pcm, spec, id, &candidates)?;
+        let mut output = Self::configure_exclusive(pcm, spec, id, processed)?;
         output.device = Some(id.to_owned());
         output.reservation = reservation;
         output.sink_level = sink_level;
@@ -536,7 +521,7 @@ impl PlatformOutput {
         pcm: PCM,
         spec: StreamSpec,
         id: &str,
-        candidates: &[DeviceFormat],
+        processed: bool,
     ) -> Result<Self, String> {
         let format = {
             let params = HwParams::any(&pcm)
@@ -550,13 +535,16 @@ impl PlatformOutput {
                 )
             };
             params.set_channels(spec.channels as u32).map_err(|_| unsupported())?;
-            params.set_rate(spec.sample_rate, ValueOr::Nearest).map_err(|_| unsupported())?;
-            if params.get_rate().ok() != Some(spec.sample_rate) {
-                return Err(unsupported());
-            }
+            let rate = params.set_rate_near(spec.sample_rate, ValueOr::Nearest).map_err(|_| unsupported())?;
+            // Only untouched, matching-rate 16-bit audio prefers a 16-bit endpoint.
+            let candidates = if spec.bits_per_sample <= 16 && !processed && rate == spec.sample_rate {
+                [DeviceFormat::S16, DeviceFormat::S24Packed, DeviceFormat::S24In32, DeviceFormat::S32]
+            } else {
+                [DeviceFormat::S24Packed, DeviceFormat::S24In32, DeviceFormat::S32, DeviceFormat::S16]
+            };
             let format = candidates
-                .iter()
-                .copied()
+                .into_iter()
+                .filter(|format| spec.bits_per_sample <= 16 || *format != DeviceFormat::S16)
                 .find(|format| params.test_format(format.alsa()).is_ok())
                 .ok_or_else(unsupported)?;
             params.set_format(format.alsa()).map_err(|error| alsa_error("ALSA format", error))?;
@@ -574,7 +562,7 @@ impl PlatformOutput {
     }
 
     fn finish(pcm: PCM, spec: StreamSpec, format: DeviceFormat, exclusive: bool) -> Result<Self, String> {
-        let (buffer_frames, period_frames) = {
+        let (buffer_frames, period_frames, sample_rate) = {
             let params = pcm
                 .hw_params_current()
                 .map_err(|error| alsa_error("Could not read ALSA parameters", error))?;
@@ -582,6 +570,7 @@ impl PlatformOutput {
                 params.get_buffer_size().map_err(|error| alsa_error("ALSA buffer size", error))?
                     as usize,
                 params.get_period_size().unwrap_or(1024).max(1) as usize,
+                params.get_rate().map_err(|error| alsa_error("ALSA sample rate", error))?,
             )
         };
         {
@@ -595,11 +584,12 @@ impl PlatformOutput {
                 .map_err(|error| alsa_error("Could not apply ALSA software parameters", error))?;
         }
         pcm.prepare().map_err(|error| alsa_error("Could not prepare ALSA playback", error))?;
-        let period = Duration::from_secs_f64(period_frames as f64 / f64::from(spec.sample_rate));
+        let period = Duration::from_secs_f64(period_frames as f64 / f64::from(sample_rate));
         Ok(Self {
             pcm,
             format,
             channels: spec.channels,
+            sample_rate,
             buffer_frames,
             poll_interval: (period / 2).clamp(Duration::from_millis(1), Duration::from_millis(10)),
             exclusive,
@@ -785,7 +775,7 @@ mod tests {
     fn failed_exclusive_configuration_restores_busy_device() {
         let Ok(id) = std::env::var("AMBRA_BUSY_ALSA_DEVICE") else { return };
         let node = pipewire_node(&id).expect("The system mixer must own the device before this test");
-        let invalid = StreamSpec { sample_rate: 1, ..spec() };
+        let invalid = StreamSpec { channels: 0, ..spec() };
         let error = PlatformOutput::open_device_with_mode(invalid, Some(&id), true, false)
             .err().expect("An unsupported hardware format must fail");
         assert!(error.contains("does not support"), "{error}");

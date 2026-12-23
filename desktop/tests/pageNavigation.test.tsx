@@ -6,6 +6,8 @@ import { useAppNavigation } from "../src/hooks/useAppNavigation";
 import { usePageNavigation, type AppPage } from "../src/hooks/usePageNavigation";
 import { SettingsSidebar } from "../src/components/SettingsSidebar";
 import { AppChrome } from "../src/components/AppChrome";
+import { useLyricsAvailability } from "../src/hooks/useLyricsAvailability";
+import type { Track } from "../src/types/music";
 import { defaultPreferences, loadPreferences, savePreferences, type AppPreferences } from "../src/utils/preferences";
 
 const dom = new Window({ url: "http://localhost/" });
@@ -13,9 +15,46 @@ beforeAll(() => {
   Object.assign(globalThis, {
     window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
     Element: dom.Element, HTMLElement: dom.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
+    ResizeObserver: dom.ResizeObserver,
   });
 });
 afterAll(() => { dom.happyDOM.abort(); });
+
+test("Lyrics stays dimmed after selecting Album art for a song without lyrics", async () => {
+  const track = {
+    globalId: "qobuz:no-lyrics", provider: "qobuz", providerTrackId: "no-lyrics",
+    playbackKind: "direct", audio: "", cover: "", nativeCover: null, name: "Instrumental", version: null,
+    album: "Album", albumVersion: null, albumId: null, albumArtists: [], artist: "Artist", artists: [],
+    trackNumber: null, discNumber: null, durationSeconds: 200, releaseDate: null, explicit: false,
+    isrc: null, copyright: null, label: null, genres: [], upc: null, quality: null,
+    maximumSamplingRateKHz: null, maximumBitDepth: null,
+  } satisfies Track;
+  function Harness() {
+    const [screen, setScreen] = useState<"lyrics" | "bigscreen">("lyrics");
+    const availability = useLyricsAvailability(track, screen === "lyrics");
+    return <AppChrome currentScreen={screen} playerView="bigscreen" lyricsAvailability={availability} isFullscreen
+      canGoBack={false} canGoForward={false} onNavigate={() => {}} onSelectPlayerView={setScreen} />;
+  }
+
+  const fetchOriginal = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json({
+    status: "unavailable", instrumental: null, sync: "none", hasWordSync: false, plainLyrics: null,
+    source: null, originalFormat: null, offsetMs: 0, language: null, singers: [], lines: [], failedProviders: [],
+  })) as typeof fetch;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  try {
+    await act(async () => root.render(<Harness />));
+    expect(button("Lyrics").dataset.unavailable).toBe("true");
+    await act(async () => button("Album art").click());
+    expect(button("Lyrics").dataset.unavailable).toBe("true");
+    expect(button("Lyrics").dataset.tooltip).toBe("No lyrics for this song");
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.fetch = fetchOriginal;
+  }
+});
 
 test("Settings reopens to the last page after closing, navigating back, and relaunching", async () => {
   let navigation!: ReturnType<typeof useAppNavigation>;

@@ -38,6 +38,7 @@ pub struct Capture {
     runtime: PathBuf,
     address: String,
     sink_index: u32,
+    sample_rate: u32,
     #[cfg(unix)]
     fifo: Option<tokio::io::unix::AsyncFd<std::fs::File>>,
 }
@@ -67,15 +68,17 @@ impl Capture {
         let fifo = runtime.join("audio.pcm");
         let script = runtime.join("capture.pa");
         let config = format!(
-            "load-module module-native-protocol-unix socket={} auth-anonymous=1\nload-module module-pipe-sink sink_name=ambra file={} format=s32le rate=44100 channels=2\nset-default-sink ambra\n",
+            "load-module module-native-protocol-unix socket={} auth-anonymous=1\nload-module module-pipe-sink sink_name=ambra file={} format=s32le rate={} channels=2\nset-default-sink ambra\n",
             socket.display(),
-            fifo.display()
+            fifo.display(),
+            crate::live_pcm::DEFAULT_SAMPLE_RATE,
         );
         crate::server_config::write_private(&script, config.as_bytes()).map_err(Error::storage)?;
         let mut capture = Self {
             process: None,
             address: format!("unix:{}", socket.display()),
             sink_index: 0,
+            sample_rate: 0,
             runtime,
             #[cfg(unix)]
             fifo: None,
@@ -117,7 +120,7 @@ impl Capture {
                 .await?;
             capture.suspend(true).await?;
             let output = capture.control(&["--format=json", "list", "sinks"]).await?;
-            capture.sink_index = validate_sink(&output)?;
+            (capture.sink_index, capture.sample_rate) = validate_sink(&output)?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
@@ -147,8 +150,9 @@ impl Capture {
         }
         Ok(capture)
     }
-    pub async fn target(&mut self, _pid: u32) -> Result<(), Error> {
-        Ok(())
+    pub async fn target(&mut self, _pid: u32) -> Result<u32, Error> {
+        // The isolated server owns this sink and verifies its rate at startup.
+        Ok(self.sample_rate)
     }
     pub fn route(&self, command: &mut Command) {
         command
@@ -210,16 +214,20 @@ impl Capture {
     }
     pub async fn verify_route(&self, pid: u32) -> Result<bool, Error> {
         let sinks = self.control(&["--format=json", "list", "sinks"]).await?;
-        if validate_sink(&sinks)? != self.sink_index {
+        let (sink_index, sample_rate) = validate_sink(&sinks)?;
+        if sink_index != self.sink_index {
             return Err(Error::new(
                 ErrorCode::CaptureUnavailable,
                 "Private capture sink was replaced",
             ));
         }
+        if sample_rate != self.sample_rate {
+            return Err(Error::new(ErrorCode::CaptureRateChanged, "PulseAudio changed the Soloist capture rate"));
+        }
         let output = self
             .control(&["--format=json", "list", "sink-inputs"])
             .await?;
-        validate_route(&output, pid, self.sink_index)
+        validate_route(&output, pid, self.sink_index, sample_rate)
     }
     /// Discard only pre-roll already in the pipe while the sink is explicitly suspended.
     /// This is a lifecycle boundary, never a silence detector or content trimmer.
@@ -301,26 +309,29 @@ struct Sink {
     mute: bool,
     volume: std::collections::HashMap<String, Volume>,
 }
-fn validate_sink(output: &[u8]) -> Result<u32, Error> {
+fn stereo_rate(specification: &str) -> Option<u32> {
+    let (_, stereo) = specification.split_once(" 2ch ")?;
+    stereo.strip_suffix("Hz")?.parse().ok().filter(|rate| crate::live_pcm::supports_sample_rate(*rate))
+}
+
+fn validate_sink(output: &[u8]) -> Result<(u32, u32), Error> {
     let sinks: Vec<Sink> = serde_json::from_slice(output).map_err(|_| {
         Error::new(
             ErrorCode::SinkStartupFailed,
             "Cannot inspect private audio sink",
         )
     })?;
-    if sinks.len() != 1
-        || sinks[0].name != "ambra"
-        || sinks[0].sample_specification != "s32le 2ch 44100Hz"
-        || sinks[0].mute
-        || sinks[0].volume.len() != 2
-        || sinks[0].volume.values().any(|v| v.value != 65536)
+    if let [sink] = sinks.as_slice()
+        && sink.name == "ambra"
+        && sink.sample_specification.starts_with("s32le ")
+        && let Some(rate) = stereo_rate(&sink.sample_specification)
+        && !sink.mute
+        && sink.volume.len() == 2
+        && sink.volume.values().all(|v| v.value == 65536)
     {
-        return Err(Error::new(
-            ErrorCode::SinkStartupFailed,
-            "Capture requires exactly one private S32LE 44,100 Hz stereo sink at unity gain",
-        ));
+        return Ok((sink.index, rate));
     }
-    Ok(sinks[0].index)
+    Err(Error::new(ErrorCode::SinkStartupFailed, "Capture requires one private S32LE stereo sink at unity gain"))
 }
 #[derive(Deserialize)]
 struct Input {
@@ -330,7 +341,7 @@ struct Input {
     properties: std::collections::HashMap<String, String>,
     volume: std::collections::HashMap<String, Volume>,
 }
-fn validate_route(output: &[u8], pid: u32, sink_index: u32) -> Result<bool, Error> {
+fn validate_route(output: &[u8], pid: u32, sink_index: u32, sample_rate: u32) -> Result<bool, Error> {
     let inputs: Vec<Input> = serde_json::from_slice(output).map_err(|_| {
         Error::new(
             ErrorCode::CaptureUnavailable,
@@ -343,7 +354,7 @@ fn validate_route(output: &[u8], pid: u32, sink_index: u32) -> Result<bool, Erro
     // Other inputs or attenuation fail closed rather than silently mixing or changing samples.
     if inputs.len() != 1
         || inputs[0].sink != sink_index
-        || !inputs[0].sample_specification.ends_with(" 2ch 44100Hz")
+        || stereo_rate(&inputs[0].sample_specification) != Some(sample_rate)
         || inputs[0].mute
         || inputs[0].properties.get("application.process.id") != Some(&pid.to_string())
         || inputs[0].volume.len() != 2
@@ -363,30 +374,23 @@ mod tests {
     #[test]
     fn capture_requires_verified_pid_and_unity_gain() {
         let good = br#"[{"sink":0,"sample_specification":"s32le 2ch 44100Hz","mute":false,"properties":{"application.process.id":"123"},"volume":{"front-left":{"value":65536},"front-right":{"value":65536}}}]"#;
-        assert!(validate_route(good, 123, 0).unwrap());
-        assert!(validate_route(good, 124, 0).is_err());
-        assert!(!validate_route(b"[]", 123, 0).unwrap());
+        assert!(validate_route(good, 123, 0, 44_100).unwrap());
+        assert!(validate_route(good, 124, 0, 44_100).is_err());
+        assert!(!validate_route(b"[]", 123, 0, 44_100).unwrap());
         assert!(
             validate_route(
                 &String::from_utf8_lossy(good)
                     .replace("65536", "70000")
                     .into_bytes(),
                 123,
-                0
+                0, 44_100,
             )
             .is_err()
         );
-        assert!(
-            validate_route(
-                &String::from_utf8_lossy(good)
-                    .replace("44100", "48000")
-                    .into_bytes(),
-                123,
-                0
-            )
-            .is_err()
-        );
-        assert!(validate_sink(br#"[{"index":0,"name":"ambra","sample_specification":"s32le 2ch 44100Hz","mute":false,"volume":{"front-left":{"value":65536},"front-right":{"value":65536}}}]"#).is_ok());
+        let fixed_rate = String::from_utf8_lossy(good).replace("44100", "48000");
+        assert!(validate_route(fixed_rate.as_bytes(), 123, 0, 44_100).is_err());
+        assert!(validate_route(fixed_rate.as_bytes(), 123, 0, 48_000).unwrap());
+        assert_eq!(validate_sink(br#"[{"index":0,"name":"ambra","sample_specification":"s32le 2ch 48000Hz","mute":false,"volume":{"front-left":{"value":65536},"front-right":{"value":65536}}}]"#).unwrap(), (0, 48_000));
     }
 
     /// Synthetic PCM only. Run explicitly on Linux with PulseAudio utilities installed.

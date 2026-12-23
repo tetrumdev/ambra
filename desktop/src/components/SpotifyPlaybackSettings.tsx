@@ -1,8 +1,10 @@
-import { ServerDisclosure } from "./settings/ServerDisclosure";
-import { useEffect, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { useEffect, useState, type MouseEvent } from "react";
 import type { LocalServerAction, ServerAdmin } from "../api/localServer";
 import type { SoloistStatus } from "../api/spotifyPlayback";
 import { ServerActionDialog, type ServerConfirmation } from "./settings/ServerActionDialog";
+import { ServerDisclosure } from "./settings/ServerDisclosure";
 import { SettingRow } from "./settings/SettingsControls";
 
 const playbackStates: Record<SoloistStatus["state"], string> = {
@@ -43,6 +45,11 @@ export function SpotifyPlaybackSettings({ active, admin, spotifyConnected, windo
     void refresh();
     return () => { disposed = true; clearTimeout(timer); };
   }, [active, admin]);
+  const openBrowserLink = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!isTauri()) return;
+    event.preventDefault();
+    void openUrl(event.currentTarget.href).catch(() => setError("Couldn’t open the Spotify link in your browser."));
+  };
   const work = async (progress: string, action: () => Promise<void>) => {
     if (busy) return;
     setBusy(progress);
@@ -83,10 +90,12 @@ export function SpotifyPlaybackSettings({ active, admin, spotifyConnected, windo
     <ServerDisclosure title="Lossless playback">
       <p className="settingsMuted">{spotifyConnected ? "Soloist runs on this server and pairs with the Spotify account connected to Ambra."
         : "Sign in to Spotify on this server before setting up lossless playback."}</p>
+      <p className="settingsMuted"><a className="settingsLink" href="https://developer.spotify.com/dashboard/soloist" target="_blank" rel="noreferrer"
+        onClick={openBrowserLink}>Get a personal API key from Spotify</a></p>
       {status?.error && <p className="settingsError" role="alert">{status.error.message}</p>}
       {status && <>
         <form onSubmit={event => { event.preventDefault(); setup(); }}>
-          <SettingRow label="Soloist API key" help={<><a href="https://developer.spotify.com/dashboard/soloist" target="_blank" rel="noreferrer">Get a personal API key from Spotify.</a> The key is stored on this server.</>}>
+          <SettingRow label="Soloist API key" hint="The key is stored on this server.">
             <input className="uiField serverSettingsField" type="password" aria-label="Soloist API key" autoComplete="off" spellCheck={false}
               placeholder={status.apiKeyPresent ? "Saved key" : undefined} value={apiKey} disabled={Boolean(busy) || !spotifyConnected}
               onChange={event => setApiKey(event.currentTarget.value)} />
@@ -94,7 +103,8 @@ export function SpotifyPlaybackSettings({ active, admin, spotifyConnected, windo
           {!status.downloadConsent && <label className="serverConsent">
             <input type="checkbox" checked={consent} disabled={Boolean(busy) || !spotifyConnected} onChange={event => setConsent(event.currentTarget.checked)} />
             <span>Allow Ambra to download Soloist and install automatic updates on this server.{" "}
-              <a href="https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates" target="_blank" rel="noreferrer">Spotify’s download terms</a>
+              <a href="https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates" target="_blank" rel="noreferrer"
+                onClick={openBrowserLink}>Spotify’s download terms</a>
             </span>
           </label>}
           <div className="settingsActions serverSettingsFooter">
@@ -143,7 +153,12 @@ export function SpotifyPlaybackSettings({ active, admin, spotifyConnected, windo
           setMessage("Spotify Connect authorization saved.");
         });
       }}>
-        <SettingRow label="Spotify Developer client ID" hint={spotifyConnected ? "Use the client ID for your Spotify Developer app." : "Sign in to Spotify to authorize your Developer app."}>
+        <SettingRow label="Spotify Developer client ID" hint={<>
+          {spotifyConnected ? "Use the client ID for your Spotify Developer app." : "Sign in to Spotify to authorize your Developer app."}
+          <br />
+          <a className="settingsLink" href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer"
+            onClick={openBrowserLink}>Open the Spotify Developer Dashboard</a>
+        </>}>
           <input className="uiField serverSettingsField" aria-label="Spotify Developer client ID" value={clientId} spellCheck={false}
             disabled={Boolean(busy) || !spotifyConnected} onChange={event => setClientId(event.currentTarget.value)} />
         </SettingRow>

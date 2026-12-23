@@ -38,9 +38,9 @@ impl Build {
             .next()
             .filter(|v| {
                 v.len() <= 64
-                    && v.split('.').count() >= 3
-                    && v.split('.')
-                        .all(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+                    && v.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                    && v.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'+'))
             })
             .ok_or_else(|| {
                 Error::new(
@@ -245,6 +245,9 @@ mod tests {
         assert_eq!(build.build_timestamp, 1793102484);
         assert_eq!(build.refresh_at, 1793102484 + 76 * DAY);
         assert_eq!(build.expires_at, 1793102484 + 90 * DAY);
+        let prerelease = Build::parse("soloist v22.4.6-rc.1+mac build 1793102484").unwrap();
+        assert_eq!(prerelease.version, "v22.4.6-rc.1+mac");
+        assert!(Build::parse("soloist ../22.4.6 build 1793102484").is_err());
     }
     #[test]
     fn supported_platforms_are_explicit() {

@@ -1,5 +1,5 @@
 //! Server-owned direct downloads. The immutable binaries and manifest are separate from credentials.
-use super::{Error, ErrorCode, binary, capture::private_directory, config::Quality, prefs};
+use super::{Error, ErrorCode, binary, capture::private_directory};
 use flate2::read::GzDecoder;
 use futures_util::StreamExt;
 use reqwest::{Client, StatusCode, Url, header};
@@ -372,7 +372,6 @@ pub(super) async fn save_archive(response: reqwest::Response, path: &Path, limit
 
 async fn compatible(path: &Path) -> Result<binary::Build, Error> {
     let build = binary::inspect(path).await?;
-    prefs::render("", &build.version, Quality::Lossless)?;
     let (status, output) = super::process::bounded_output(Command::new(path).arg("--help")).await?;
     let text = std::str::from_utf8(&output).unwrap_or("");
     if !status.success()
@@ -611,6 +610,8 @@ fn extract(source: &Path, dest: &Path, zip: bool) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::soloist::{config::Quality, prefs};
     fn root() -> Stage {
         let root = std::env::temp_dir().join(format!(
             "ambra-updater-test-{}",
@@ -892,21 +893,13 @@ int main(int argc, char **argv) {{
     }
     #[cfg(unix)]
     #[tokio::test]
-    async fn incompatible_expired_and_cli_changed_binaries_never_promote() {
+    async fn expired_and_cli_incompatible_binaries_never_promote() {
         let root = root();
         let install = root.0.join("managed");
         for (name, version, age, exit, flags, code) in [
             (
-                "unknown",
-                "1.4.0.1",
-                DAY,
-                0,
-                true,
-                ErrorCode::UnsupportedVersion,
-            ),
-            (
                 "changed",
-                "1.3.7.349",
+                "22.4.6.12",
                 DAY,
                 0,
                 false,
@@ -1133,7 +1126,7 @@ int main(int argc, char **argv) {{
             std::fs::write(&key, b"personal-key-preserved").unwrap();
             let archive = if zip { "release.zip" } else { "release.tar.gz" };
             let legacy = native(&root.0, "legacy", "1.3.7.349", 77 * DAY, 0, true);
-            let latest = native(&root.0, "latest", "1.3.10.20", DAY, 0, true);
+            let latest = native(&root.0, "latest", "22.4.6.12", DAY, 0, true);
             let mut manifest = Manifest::default();
             let old = install_response(
                 &install,
@@ -1155,7 +1148,7 @@ int main(int argc, char **argv) {{
             .await
             .unwrap()
             .unwrap();
-            assert_eq!(current.1.version, "1.3.10.20");
+            assert_eq!(current.1.version, "22.4.6.12");
             assert_ne!(current.0, old.0);
             assert!(old.0.exists());
             assert_eq!(installed(&install), Some(current.0.clone()));
@@ -1170,7 +1163,7 @@ int main(int argc, char **argv) {{
                 "session.opaque=keep\naudio.normalize_v2=true\n"
             );
 
-            prefs::write(&session, &current.1.version, Quality::Lossless).unwrap();
+            prefs::write(&session, Quality::Lossless).unwrap();
             for path in [session.join("settings/prefs"), user] {
                 let text = std::fs::read_to_string(path).unwrap();
                 assert!(text.contains("audio.play_bitrate_enumeration=5\n"));
@@ -1189,15 +1182,8 @@ int main(int argc, char **argv) {{
 
             for (name, version, age, flags, code) in [
                 (
-                    "unknown",
-                    "1.3.11.1",
-                    0,
-                    true,
-                    ErrorCode::UnsupportedVersion,
-                ),
-                (
                     "changed",
-                    "1.3.10.21",
+                    "22.4.6.13",
                     0,
                     false,
                     ErrorCode::UnsupportedVersion,
@@ -1236,7 +1222,6 @@ int main(int argc, char **argv) {{
         let root = root();
         let installed = maintain(&root.0, true, false).await.unwrap().unwrap();
         assert!(!installed.1.expired(binary::now()));
-        prefs::render("", &installed.1.version, Quality::Lossless).unwrap();
         let rechecked = maintain(&root.0, true, true).await.unwrap().unwrap();
         assert_eq!(rechecked.0, installed.0);
         assert!(!root.0.join("session").exists());

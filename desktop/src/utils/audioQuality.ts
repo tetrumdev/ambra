@@ -100,11 +100,16 @@ export function signalPathQuality(track: Track, decoded?: AudioQuality | null) {
     : decoded?.bitPerfect ? "bitPerfect"
     : quality.name === "Hi-Res Lossless" ? "hiRes" : "lossless";
   const gain = decoded?.normalizationGainDb;
+  const sourceRate = positive(decoded?.sampleRateHz ?? decoded?.captureFormat?.sampleRate);
+  const outputRate = positive(decoded?.resampledToHz);
   const rows: { label: string; value: string }[] = [
     { label: "Service", value: musicProviderName(track.provider) },
     { label: "Format", value: quality.details || "Unknown" },
   ];
   if (bitrate != null) rows.push({ label: capture ? "Capture bitrate" : "Bitrate", value: `${estimated ? "~" : ""}${Math.round(bitrate).toLocaleString()} kbps` });
+  if (sourceRate && outputRate && sourceRate !== outputRate) {
+    rows.push({ label: "Resampling", value: `${sourceRate / 1000} → ${outputRate / 1000} kHz` });
+  }
   if (decoded && (!capture || decoded.captureFormat)) {
     rows.push({
       label: "Volume leveling",

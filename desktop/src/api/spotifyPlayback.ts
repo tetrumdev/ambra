@@ -14,7 +14,7 @@ export type SoloistStatus = {
   accountMatches: boolean | null;
   requestedQuality: SoloistQuality;
   capture: { available: boolean; reason: string };
-  captureFormat: { codec: string; sampleFormat: string; sampleRate: number; channels: number };
+  captureFormat: { codec: string; sampleFormat: string; sampleRate: number; channels: number } | null;
   sourceFormatVerified: false;
   automaticUpdatesSupported: boolean;
   preferredQuality: "high" | "lossless";

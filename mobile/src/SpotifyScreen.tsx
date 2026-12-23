@@ -58,6 +58,9 @@ export function SpotifyScreen() {
     void refresh();
     return () => { disposed = true; clearTimeout(timer); };
   }, []);
+  const openBrowserLink = (url: string) => {
+    void Linking.openURL(url).catch(() => setError("Couldn’t open the Spotify link in your browser."));
+  };
   const work = async (progress: string, action: () => Promise<void>) => {
     if (busy) return;
     setBusy(progress); setMessage(""); setError("");
@@ -103,16 +106,16 @@ export function SpotifyScreen() {
           <Text accessibilityRole="header" style={styles.sectionTitle}>Lossless playback</Text>
           <View style={styles.card}>
             <Text style={styles.note}>{spotifyConnected ? "Soloist runs on the server and pairs with the Spotify account connected to Ambra." : "Sign in to Spotify on the server before setting up lossless playback."}</Text>
+            <Text accessibilityRole="link" style={[styles.help, styles.link]}
+              onPress={() => openBrowserLink("https://developer.spotify.com/dashboard/soloist")}>Get a personal API key from Spotify</Text>
             {status.error && <Text accessibilityRole="alert" style={styles.error}>{status.error.message}</Text>}
             <Text style={styles.label}>Soloist API key</Text>
             <Field value={apiKey} onChangeText={setApiKey} secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!disabled && spotifyConnected}
               placeholder={status.apiKeyPresent ? "Saved key" : undefined} accessibilityLabel="Soloist API key" style={styles.input} />
-            <Text style={styles.help} onPress={() => void Linking.openURL("https://developer.spotify.com/dashboard/soloist")}>
-              <Text style={styles.link}>Get a personal API key from Spotify.</Text> The key is stored on the server.
-            </Text>
+            <Text style={styles.help}>The key is stored on the server.</Text>
             {!status.downloadConsent && <View style={styles.row}>
-              <Text style={[styles.help, styles.grow]}>Allow Ambra to download Soloist and install automatic updates on the server. <Text style={styles.link}
-                onPress={() => void Linking.openURL("https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates")}>Spotify’s download terms</Text></Text>
+              <Text style={[styles.help, styles.grow]}>Allow Ambra to download Soloist and install automatic updates on the server. <Text accessibilityRole="link" style={styles.link}
+                onPress={() => openBrowserLink("https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates")}>Spotify’s download terms</Text></Text>
               <Toggle accessibilityLabel="Allow Soloist downloads and updates" value={consent} disabled={disabled || !spotifyConnected} onValueChange={setConsent} />
             </View>}
             <Button title={status.losslessEnabled ? "Run setup again" : "Set up lossless"} variant="primary" style={styles.button}
@@ -144,6 +147,8 @@ export function SpotifyScreen() {
             <Field value={clientId} onChangeText={setClientId} autoCapitalize="none" autoCorrect={false} editable={!disabled && spotifyConnected}
               accessibilityLabel="Spotify Developer client ID" style={styles.input} />
             <Text style={styles.help}>{spotifyConnected ? "Use the client ID for your Spotify Developer app." : "Sign in to Spotify to authorize your Developer app."}</Text>
+            <Text accessibilityRole="link" style={[styles.help, styles.link]}
+              onPress={() => openBrowserLink("https://developer.spotify.com/dashboard")}>Open the Spotify Developer Dashboard</Text>
             <Button title="Authorize Spotify Connect" variant="primary" disabled={disabled || !spotifyConnected || !clientId.trim()} style={styles.button}
               onPress={() => void work("Finish Spotify authorization in the browser…", async () => {
                 await post("/api/local/spotify/connect/authorize", { clientId: clientId.trim() }, 180);

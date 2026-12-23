@@ -13,6 +13,7 @@
 #define CAPTURE_FORMAT_ERROR (-10001)
 #define CAPTURE_OVERFLOW (-10002)
 #define CAPTURE_TARGET_ERROR (-10003)
+#define CAPTURE_RATE_CHANGED (-10004)
 typedef struct {
     AudioObjectID tap;
     AudioObjectID aggregate;
@@ -57,6 +58,16 @@ static int32_t pcm_float(float sample) {
     if (sample >= 1.0f) return INT32_MAX;
     if (sample <= -1.0f) return INT32_MIN;
     return (int32_t)((double)sample * 2147483648.0);
+}
+
+static bool supported_format(AudioStreamBasicDescription f) {
+    return f.mFormatID == kAudioFormatLinearPCM &&
+        f.mSampleRate >= 8000 && f.mSampleRate <= 384000 &&
+        floor(f.mSampleRate) == f.mSampleRate && f.mChannelsPerFrame == 2 &&
+        f.mBitsPerChannel == 32 &&
+        (f.mFormatFlags & (kAudioFormatFlagIsFloat | kAudioFormatFlagIsSignedInteger)) &&
+        !(f.mFormatFlags & kAudioFormatFlagIsBigEndian) &&
+        (f.mFormatFlags & kAudioFormatFlagIsPacked);
 }
 // No allocation, locks, logging, property queries, or blocking in this callback.
 static OSStatus audio_input(AudioObjectID device, const AudioTimeStamp *now,
@@ -140,14 +151,7 @@ AmbraTap *ambra_tap_open(uint32_t pid, int32_t *error) {
             status = get_property(tap->tap, kAudioTapPropertyFormat,
                                   sizeof(tap->format), &tap->format);
             if (status != noErr) { *error = status; goto failed; }
-            AudioStreamBasicDescription f = tap->format;
-            bool float32 = (f.mFormatFlags & kAudioFormatFlagIsFloat) != 0;
-            bool signed32 = (f.mFormatFlags & kAudioFormatFlagIsSignedInteger) != 0;
-            if (f.mFormatID != kAudioFormatLinearPCM || f.mSampleRate != 44100.0 ||
-                f.mChannelsPerFrame != 2 || f.mBitsPerChannel != 32 ||
-                (!float32 && !signed32) ||
-                (f.mFormatFlags & kAudioFormatFlagIsBigEndian) ||
-                !(f.mFormatFlags & kAudioFormatFlagIsPacked)) {
+            if (!supported_format(tap->format)) {
                 *error = CAPTURE_FORMAT_ERROR; goto failed;
             }
             CFStringRef tap_uid = NULL;
@@ -182,6 +186,9 @@ failed:
     ambra_tap_close(tap);
     return NULL;
 }
+uint32_t ambra_tap_sample_rate(const AmbraTap *tap) {
+    return (uint32_t)tap->format.mSampleRate;
+}
 int32_t ambra_tap_check(AmbraTap *tap, uint32_t pid) {
     int failure = atomic_load_explicit(&tap->failure, memory_order_acquire);
     if (failure) return failure;
@@ -192,7 +199,9 @@ int32_t ambra_tap_check(AmbraTap *tap, uint32_t pid) {
         return CAPTURE_TARGET_ERROR;
     AudioStreamBasicDescription current = {0};
     status = get_property(tap->tap, kAudioTapPropertyFormat, sizeof(current), &current);
-    if (status != noErr || memcmp(&current, &tap->format, sizeof(current)) != 0)
+    if (status != noErr || !supported_format(current)) return CAPTURE_FORMAT_ERROR;
+    if (current.mSampleRate != tap->format.mSampleRate) return CAPTURE_RATE_CHANGED;
+    if (memcmp(&current, &tap->format, sizeof(current)) != 0)
         return CAPTURE_FORMAT_ERROR;
     UInt32 alive = 0;
     status = get_property(tap->aggregate, kAudioDevicePropertyDeviceIsAlive, sizeof(alive), &alive);
@@ -223,11 +232,16 @@ int ambra_tap_test_ring(void) {
     if (!tap) return 0;
     atomic_init(&tap->written, 0); atomic_init(&tap->consumed, 0);
     atomic_init(&tap->delivering, false); atomic_init(&tap->failure, 0);
-    tap->format.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+    tap->format = (AudioStreamBasicDescription){
+        .mSampleRate = 48000, .mFormatID = kAudioFormatLinearPCM,
+        .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+        .mChannelsPerFrame = 2, .mBitsPerChannel = 32
+    };
     float input[] = {-1.0f, 1.0f, 0.5f, -0.5f};
     AudioBufferList list = {.mNumberBuffers = 1, .mBuffers = {{2, sizeof(input), input}}};
     audio_input(0, NULL, &list, NULL, NULL, NULL, tap);
-    int success = atomic_load(&tap->written) == 0;
+    int success = supported_format(tap->format) && ambra_tap_sample_rate(tap) == 48000 &&
+                  atomic_load(&tap->written) == 0;
     ambra_tap_deliver(tap);
     audio_input(0, NULL, &list, NULL, NULL, NULL, tap);
     uint8_t output[16];

@@ -8,7 +8,13 @@ pub const FLAC_MIME: &str = "application/vnd.ambra.flac";
 pub const MAGIC: &[u8; 8] = b"AMBPCM1\n";
 pub const MAX_CHUNK: usize = 32768;
 pub const FRAME_BYTES: usize = 8;
-pub const BYTES_PER_SECOND: usize = 44_100 * FRAME_BYTES;
+pub const DEFAULT_SAMPLE_RATE: u32 = 44_100;
+pub const MIN_SAMPLE_RATE: u32 = 8_000;
+pub const MAX_SAMPLE_RATE: u32 = 384_000;
+
+pub fn supports_sample_rate(rate: u32) -> bool {
+    (MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&rate)
+}
 // STREAMINFO (including its metadata block header) precedes the framed audio packets.
 pub const FLAC_STREAMINFO_BYTES: usize = 38;
 const MAX_FLAC_CHUNK: usize = MAX_CHUNK + 64;
@@ -27,7 +33,7 @@ impl Default for Format {
         Self {
             codec: "pcm".into(),
             sample_format: "s32le".into(),
-            sample_rate: 44_100,
+            sample_rate: DEFAULT_SAMPLE_RATE,
             channels: 2,
         }
     }
@@ -50,7 +56,7 @@ impl StreamInfo {
     pub fn validate(&self) -> io::Result<()> {
         if !matches!(self.format.codec.as_str(), "pcm" | "flac")
             || self.format.sample_format != "s32le"
-            || self.format.sample_rate != 44_100
+            || !supports_sample_rate(self.format.sample_rate)
             || self.format.channels != 2
             || self.source_format_verified
             || self.stream_id.len() != 32
@@ -80,7 +86,11 @@ impl StreamInfo {
         if &magic != MAGIC {
             return Err(invalid("Invalid live PCM protocol version"));
         }
-        let length = read_length(reader)? as usize;
+        let length = read_length(reader)?;
+        if length == ERROR {
+            return Err(read_error(reader)?);
+        }
+        let length = length as usize;
         if length > 4096 {
             return Err(invalid("Live PCM metadata exceeds its limit"));
         }
@@ -119,21 +129,18 @@ pub fn error_frame(message: &str) -> Vec<u8> {
     bytes.extend_from_slice(message.as_bytes());
     bytes
 }
+pub fn startup_error(message: &str) -> Vec<u8> {
+    let mut bytes = MAGIC.to_vec();
+    bytes.extend(error_frame(message));
+    bytes
+}
 pub fn read_frame(reader: &mut impl Read, flac: bool) -> io::Result<Option<Vec<u8>>> {
     let length = read_length(reader)?;
     if length == 0 {
         return Ok(None);
     }
     if length == ERROR {
-        let size = read_length(reader)? as usize;
-        if size > 4096 {
-            return Err(invalid("Live PCM error exceeds its limit"));
-        }
-        let mut bytes = vec![0; size];
-        reader.read_exact(&mut bytes)?;
-        return Err(io::Error::other(
-            String::from_utf8_lossy(&bytes).to_string(),
-        ));
+        return Err(read_error(reader)?);
     }
     let length = length as usize;
     if (flac && length > MAX_FLAC_CHUNK)
@@ -144,6 +151,17 @@ pub fn read_frame(reader: &mut impl Read, flac: bool) -> io::Result<Option<Vec<u
     let mut bytes = vec![0; length];
     reader.read_exact(&mut bytes)?;
     Ok(Some(bytes))
+}
+fn read_error(reader: &mut impl Read) -> io::Result<io::Error> {
+    let size = read_length(reader)? as usize;
+    if size > 4096 {
+        return Err(invalid("Live PCM error exceeds its limit"));
+    }
+    let mut bytes = vec![0; size];
+    reader.read_exact(&mut bytes)?;
+    Ok(io::Error::other(
+        String::from_utf8_lossy(&bytes).into_owned(),
+    ))
 }
 fn read_length(reader: &mut impl Read) -> io::Result<u32> {
     let mut bytes = [0; 4];
@@ -177,5 +195,11 @@ mod tests {
                 .contains("Stream interrupted")
         );
         assert!(read_frame(&mut &(MAX_CHUNK as u32 + 8).to_le_bytes()[..], false).is_err());
+        assert_eq!(
+            StreamInfo::read(&mut startup_error("Capture setup failed").as_slice())
+                .unwrap_err()
+                .to_string(),
+            "Capture setup failed"
+        );
     }
 }

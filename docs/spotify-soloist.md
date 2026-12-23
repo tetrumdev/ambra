@@ -125,22 +125,19 @@ Startup inspects the installed build. Network checks start at build age 76 days 
 repeat approximately every 24 hours. Builds expire at 90 days; exit code 10 also requests
 an immediate refresh attempt. Conditional ETag requests avoid repeated downloads.
 Failed attempts are throttled, persisted, and reported without replacing a usable build.
+Use **Check for updates** or `ambra spotify soloist check` to retry immediately.
 
 Installation uses a separate cross-process update lease, private staging directories,
 bounded HTTPS requests, trusted redirects restricted to the official CDN host, and
 128 MiB compressed/256 MiB expanded limits. Extraction rejects traversal, absolute paths,
 symlinks, hard links, special entries, duplicate executables, oversized metadata, and
 unsupported archive extensions. It validates native CPU/executable identity before running
-bounded `--version` and `--help` probes. Unknown preference/API families fail closed.
-
-The compatibility contract accepts the known Soloist **1.3.7.*** and **1.3.10.*** families
-and required CLI options. The current 1.3.10.20 build uses the same preference keys as
-the original 1.3.7 integration. Versions must have four numeric components. Unknown
-families and changed CLI options fail closed before promotion. New patch builds within
-these families may install automatically. A new family requires Ambra compatibility
-verification; the last compatible build remains installed if validation fails.
-The WebSocket parser also rejects failed authentication, mismatched tracks, and missing
-playback confirmations at runtime.
+bounded `--version` and `--help` probes. Any build can install if it is current and
+provides the CLI options Ambra uses for pairing, single-track playback, and private
+audio capture. A candidate that fails validation leaves the last compatible build in
+place. Ambra sets audio preferences in its private Soloist profile. At runtime it falls
+back to High when Soloist fails to authenticate, play the requested track, or confirm
+the private audio route.
 
 Validated binaries live at `soloist/bin/<sha256>/soloist[.exe]` under the server data root.
 An atomic `managed.json` pointer retains current and previous versions. Running renderers
@@ -167,16 +164,18 @@ macOS Apple Silicon uses Core Audio process taps on macOS 14.2 or newer. A proce
 `CATapDescription` with `CATapMuted` suppresses physical output while preserving tap audio.
 Soloist starts at volume zero; the server installs the tap before requesting unity volume.
 A private aggregate device and lightweight I/O callback feed a bounded atomic ring.
-Native Float32 or Int32 converts to the existing S32LE stereo transport. Unsupported rates
-fail rather than silently resample. The server embeds its audio recording usage description;
+Native Float32 or Int32 converts to S32LE stereo at the rate reported by the tap. The
+server embeds its audio recording usage description;
 grant system audio recording permission to the server's launching application when prompted.
-Missing permission, headless audio sessions, device changes, or overflow cause controlled fallback.
+When a supported tap rate changes during playback, Ambra retries the track at its saved
+position with fresh stream format metadata. Missing permissions, headless audio sessions,
+unsupported capture formats, and overflow can still cause fallback.
 Core Audio cannot pause the renderer through a tap; bounded overflow fails without dropping samples.
 
 Windows x86-64 includes native WASAPI process-tree loopback using
 `ActivateAudioInterfaceAsync`, `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`,
 `PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE`, `IAudioClient`, and `IAudioCaptureClient`.
-The implementation negotiates Float32 stereo at 44,100 Hz, converts to S32LE, bounds its
+The implementation negotiates Float32 stereo at the silent endpoint's mix rate, converts to S32LE, bounds its
 queue, and cleans up COM resources. It requires Windows build 20348 or newer, an audio
 session, and the optional server-only VB-CABLE driver configured as described above.
 
@@ -206,13 +205,20 @@ must still be performed on a Windows server; compilation is not playback evidenc
 All capture implementations remain under `server/src/soloist/capture/`. The shared interface
 covers initialization, process targeting, route verification, bounded reads, cancellation,
 and cleanup. Updated desktop outputs negotiate FLAC packets over the existing live framing.
-FLAC compresses all 32 captured bits at 44,100 Hz and two channels. Existing clients
-can still request framed PCM. Both formats use bounded packets, explicit END/error, and
+FLAC preserves all 32 captured bits and the stereo capture rate. Clients can also
+request framed PCM. Both formats use bounded packets, explicit END/error, and
 one authorized output consumer per stream. Seeking creates a fresh stream.
 Preloading uses one extra isolated Soloist worker, a bounded memory queue, and a
 temporary private profile with a 100 MB Soloist cache limit. Ambra removes the profile
 when the worker exits or preparation is cancelled.
-Other client outputs retain their existing lossy transport. Client volume and DSP remain local.
+Other client outputs retain their existing lossy transport. Volume and DSP run on the
+client. Desktop prefers the source rate in exclusive mode and matches the device or
+mixer when it requires a different rate. When the rates differ, the desktop applies
+64-bit windowed-sinc resampling after DSP and before output quantization. The playback
+quality popup shows the source and output rates in its Resampling row. Matching rates
+bypass the resampler and retain the existing bit-perfect path where available.
+Convolution uses an exact-rate impulse response when available and converts the nearest
+imported response when needed, within the existing impulse length limit.
 
 ## Distribution and forwarding restrictions
 
@@ -254,9 +260,9 @@ Client source/build regression guards live in `desktop/tests/serverBoundary.test
 contents for server/Soloist executables. Release CI runs the desktop package check and
 builds the standalone server separately.
 
-The download pipeline tests install and upgrade native fixtures through both tar and ZIP
+The download pipeline tests upgrade across version families through both tar and ZIP
 responses, configure global/per-user preferences, preserve credentials and the previous
-build, and reject unknown versions, missing startup controls, expired builds, and downgrades.
+build, and reject missing startup controls, expired builds, and downgrades.
 A separate opt-in smoke test exercises the official CDN without credentials or pairing:
 
 ```sh

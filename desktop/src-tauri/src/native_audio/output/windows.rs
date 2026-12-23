@@ -138,6 +138,9 @@ fn performance_counter_100ns() -> Option<f64> {
 }
 
 impl AudioOutput for PlatformOutput {
+    fn sample_rate(&self) -> Option<u32> {
+        Some(self.spec.sample_rate)
+    }
     fn list_devices() -> Result<Vec<NativeAudioDevice>, String> {
         initialize_mta().ok().map_err(wasapi_error)?;
         let result = list_initialized_devices();
@@ -338,7 +341,7 @@ impl AudioOutput for PlatformOutput {
 
 impl PlatformOutput {
     fn open_initialized(
-        spec: StreamSpec,
+        mut spec: StreamSpec,
         device_id: Option<&str>,
         exclusive_mode: bool,
         processed: bool,
@@ -357,11 +360,20 @@ impl PlatformOutput {
         let (default_period, minimum_period) =
             audio_client.get_device_period().map_err(wasapi_error)?;
         let (sample_format, wave_format) = if exclusive_mode {
-            supported_format(&audio_client, spec, processed)?
+            match supported_format(&audio_client, spec, processed) {
+                Ok(format) => format,
+                Err(original_error) => {
+                    let rate = audio_client.get_mixformat().map_err(wasapi_error)?.get_samplespersec();
+                    if rate == spec.sample_rate || !crate::live_pcm::supports_sample_rate(rate) {
+                        return Err(original_error);
+                    }
+                    spec.sample_rate = rate;
+                    supported_format(&audio_client, spec, true)?
+                }
+            }
         } else {
-            // Shared WASAPI can convert this stream to the endpoint's mix format. Using
-            // float PCM also keeps the conversion from the decoder lossless until it
-            // reaches the Windows audio engine.
+            // Match the mixer rate so WASAPI only handles any channel/format conversion.
+            spec.sample_rate = audio_client.get_mixformat().map_err(wasapi_error)?.get_samplespersec();
             (
                 DeviceSampleFormat::Float32,
                 DeviceSampleFormat::Float32.wave_format(spec),

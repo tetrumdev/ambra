@@ -322,6 +322,7 @@ impl FileDecodedSource {
             capture_format: None,
             requested_quality: None,
             source_format_verified: None,
+            resampled_to_hz: None,
             bit_perfect: false,
         };
 

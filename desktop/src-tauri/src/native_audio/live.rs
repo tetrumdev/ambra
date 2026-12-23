@@ -36,7 +36,7 @@ impl LivePcm {
         }
         let flac = source
             .compressed
-            .then(|| open_flac(&mut source))
+            .then(|| open_flac(&mut source, info.format.sample_rate))
             .transpose()?;
         Ok(Self {
             source,
@@ -48,7 +48,7 @@ impl LivePcm {
     }
     pub fn spec(&self) -> StreamSpec {
         StreamSpec {
-            sample_rate: 44_100,
+            sample_rate: self.info.format.sample_rate,
             channels: 2,
             bits_per_sample: 32,
             requantize: true,
@@ -65,15 +65,16 @@ impl LivePcm {
                 "pcm_s32le"
             }
             .into(),
-            sample_rate_hz: 44_100,
+            sample_rate_hz: self.info.format.sample_rate,
             bit_depth: None,
             channels: 2,
-            bitrate_kbps: self.flac.is_none().then_some(2822.4),
+            bitrate_kbps: self.flac.is_none().then(|| f64::from(self.info.format.sample_rate) * 64.0 / 1000.0),
             bitrate_is_estimate: false,
             normalization_gain_db: None,
             capture_format: Some(self.info.format.clone()),
             requested_quality: Some(self.info.requested_quality.clone()),
             source_format_verified: Some(false),
+            resampled_to_hz: None,
             bit_perfect: false,
         }
     }
@@ -90,7 +91,7 @@ impl LivePcm {
             }
             Some(bytes) => {
                 let bytes = match &mut self.flac {
-                    Some(decoder) => decode_flac(decoder.as_mut(), bytes)?,
+                    Some(decoder) => decode_flac(decoder.as_mut(), bytes, self.info.format.sample_rate)?,
                     None => bytes,
                 };
                 self.scratch.clear();
@@ -103,7 +104,7 @@ impl LivePcm {
     }
 }
 
-fn open_flac(source: &mut impl Read) -> Result<Box<dyn Decoder>, String> {
+fn open_flac(source: &mut impl Read, sample_rate: u32) -> Result<Box<dyn Decoder>, String> {
     let mut streaminfo = [0; live_pcm::FLAC_STREAMINFO_BYTES];
     source
         .read_exact(&mut streaminfo)
@@ -113,7 +114,7 @@ fn open_flac(source: &mut impl Read) -> Result<Box<dyn Decoder>, String> {
     }
     let info = oxideav_flac::metadata::StreamInfo::parse(&streaminfo[4..])
         .map_err(|error| error.to_string())?;
-    if info.sample_rate != 44_100 || info.channels != 2 || info.bits_per_sample != 32 {
+    if info.sample_rate != sample_rate || info.channels != 2 || info.bits_per_sample != 32 {
         return Err("Unexpected live FLAC audio format".into());
     }
     let mut params = CodecParameters::audio(CodecId::new("flac"));
@@ -121,18 +122,18 @@ fn open_flac(source: &mut impl Read) -> Result<Box<dyn Decoder>, String> {
     oxideav_flac::decoder::make_decoder(&params).map_err(|error| error.to_string())
 }
 
-fn decode_flac(decoder: &mut dyn Decoder, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+fn decode_flac(decoder: &mut dyn Decoder, bytes: Vec<u8>, sample_rate: u32) -> Result<Vec<u8>, String> {
     let header =
         oxideav_flac::frame::parse_frame_header(&bytes).map_err(|error| error.to_string())?;
     if header.channels.channel_count() != 2
-        || !matches!(header.sample_rate, 0 | 44_100)
+        || (header.sample_rate != 0 && header.sample_rate != sample_rate)
         || !matches!(header.bits_per_sample, 0 | 32)
         || header.block_size as usize > live_pcm::MAX_CHUNK / live_pcm::FRAME_BYTES
     {
         return Err("Unexpected live FLAC packet format".into());
     }
     decoder
-        .send_packet(&Packet::new(0, TimeBase::new(1, 44_100), bytes))
+        .send_packet(&Packet::new(0, TimeBase::new(1, sample_rate as i64), bytes))
         .map_err(|error| error.to_string())?;
     let Frame::Audio(frame) = decoder.receive_frame().map_err(|error| error.to_string())? else {
         return Err("Live FLAC packet did not contain audio".into());
@@ -309,7 +310,7 @@ mod tests {
             "http://127.0.0.1:49152/unrelated/api/playback/live/stream"
         ));
     }
-    fn serve(complete: bool, compressed: bool) -> (String, std::thread::JoinHandle<()>) {
+    fn serve(complete: bool, compressed: bool, sample_rate: u32) -> (String, std::thread::JoinHandle<()>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let id = "0123456789abcdef0123456789abcdef";
@@ -317,7 +318,7 @@ mod tests {
             stream_id: id.into(),
             track_id: "fixture".into(),
             generation: 7,
-            format: Default::default(),
+            format: live_pcm::Format { sample_rate, ..Default::default() },
             start_position_seconds: 30.0,
             duration_seconds: 120.0,
             created_at_ms: 0,
@@ -359,7 +360,7 @@ mod tests {
                 .collect::<Vec<_>>();
             if compressed {
                 let mut params = CodecParameters::audio(CodecId::new("flac"));
-                params.sample_rate = Some(44_100);
+                params.sample_rate = Some(sample_rate);
                 params.channels = Some(2);
                 params.sample_format = Some(oxideav_core::SampleFormat::S32);
                 let mut encoder = oxideav_flac::encoder::make_encoder(&params).unwrap();
@@ -391,9 +392,11 @@ mod tests {
     #[test]
     fn decodes_fragmented_http_without_ranges_and_preserves_capture_precision() {
         for compressed in [false, true] {
-            let (url, server) = serve(true, compressed);
+            let (url, server) = serve(true, compressed, 48_000);
             let mut live = LivePcm::open(url, 30.0).unwrap();
             assert_eq!(live.info.generation, 7);
+            assert_eq!(live.spec().sample_rate, 48_000);
+            assert_eq!(live.audio_quality().capture_format.unwrap().sample_rate, 48_000);
             assert_eq!(live.audio_quality().source_format_verified, Some(false));
             assert_eq!(
                 live.audio_quality().codec,
@@ -415,7 +418,7 @@ mod tests {
     }
     #[test]
     fn native_decoder_reads_live_capture_through_a_bridge_url_without_ranges() {
-        let (url, server) = serve(true, false);
+        let (url, server) = serve(true, false, 44_100);
         let capability = "a".repeat(64);
         let url = url.replace("/api/", &format!("/{capability}/api/"));
         let mut decoder = super::super::decoder::DecodedSource::open_at(url, 30.0).unwrap();
@@ -427,7 +430,7 @@ mod tests {
     }
     #[test]
     fn network_eof_cannot_finish_a_partial_track() {
-        let (url, server) = serve(false, false);
+        let (url, server) = serve(false, false, 44_100);
         let mut live = LivePcm::open(url, 30.0).unwrap();
         live.decode_next().unwrap();
         assert!(

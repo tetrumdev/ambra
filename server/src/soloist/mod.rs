@@ -57,6 +57,7 @@ pub enum ErrorCode {
     AuthenticationFailed,
     AccountRestricted,
     CaptureUnavailable,
+    CaptureRateChanged,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Only Linux capture constructs it.
     SinkStartupFailed,
     WebsocketFailed,
@@ -287,7 +288,7 @@ pub struct Status {
     pub account_matches: Option<bool>,
     pub requested_quality: Quality,
     pub capture: capture::Capability,
-    pub capture_format: crate::live_pcm::Format,
+    pub capture_format: Option<crate::live_pcm::Format>,
     pub source_format_verified: bool,
     pub automatic_updates_supported: bool,
     pub update_checks: bool,
@@ -296,6 +297,8 @@ pub struct Status {
 }
 struct Active {
     info: Option<StreamInfo>,
+    capture_format: Option<crate::live_pcm::Format>,
+    capture_rate_changed: bool,
     endpoint: Option<String>,
     cancel: CancellationToken,
     receiver: Option<mpsc::Receiver<Bytes>>,
@@ -309,6 +312,8 @@ impl Active {
         let (sender, receiver) = mpsc::channel(capacity);
         Self {
             info: Some(info),
+            capture_format: None,
+            capture_rate_changed: false,
             endpoint: Some(endpoint.to_owned()),
             cancel: CancellationToken::new(),
             receiver: Some(receiver),
@@ -526,7 +531,9 @@ impl Manager {
             account_matches: self.account_matches(),
             requested_quality: preferred_quality,
             capture,
-            capture_format: Default::default(),
+            capture_format: self.active.lock().unwrap().as_ref()
+                .filter(|stream| !stream.cancel.is_cancelled())
+                .and_then(|stream| stream.capture_format.clone()),
             source_format_verified: false,
             automatic_updates_supported: true,
             update_checks: config.lossless_enabled && config.download_consent,
@@ -635,13 +642,10 @@ impl Manager {
         self.inspect_installed().await;
     }
     async fn inspect_installed(&self) {
-        let result = async {
-            let path = self.binary()?;
-            let build = binary::inspect_status(&path).await?;
-            prefs::render("", &build.version, Quality::Lossless)?;
-            Ok::<_, Error>(build)
-        }
-        .await;
+        let result = match self.binary() {
+            Ok(path) => binary::inspect_status(&path).await,
+            Err(error) => Err(error),
+        };
         let mut health = self.health.write().unwrap();
         match result {
             Ok(build) => {
@@ -842,13 +846,26 @@ impl Manager {
     pub fn live_source(info: &StreamInfo) -> String {
         format!("/api/playback/live/{}", info.stream_id)
     }
+    pub fn capture_rate_changed(&self, source: &str) -> bool {
+        self.active.lock().unwrap().as_ref().is_some_and(|stream| {
+            stream.capture_rate_changed
+                && stream.info.as_ref().is_some_and(|info| Self::live_source(info) == source)
+        })
+    }
+    fn report_capture_rate(&self, id: &str, sample_rate: u32) {
+        let mut active = self.active.lock().unwrap();
+        let mut preload = self.preload.lock().unwrap();
+        if let Some(stream) = active.iter_mut().chain(preload.iter_mut()).find(|stream| {
+            !stream.cancel.is_cancelled() && stream.info.as_ref().is_some_and(|info| info.stream_id == id)
+        }) {
+            stream.capture_format = Some(crate::live_pcm::Format { sample_rate, ..Default::default() });
+        }
+    }
     fn state_for_stream(&self, id: &str, state: State, error: Option<Error>) {
-        let active = self.active.lock().unwrap();
-        if active
-            .as_ref()
-            .and_then(|active| active.info.as_ref())
-            .is_some_and(|info| info.stream_id == id)
-        {
+        let rate_changed = error.as_ref().is_some_and(|error| error.code == ErrorCode::CaptureRateChanged);
+        let mut active = self.active.lock().unwrap();
+        if let Some(current) = active.as_mut().filter(|stream| stream.info.as_ref().is_some_and(|info| info.stream_id == id)) {
+            current.capture_rate_changed = rate_changed;
             self.set_stream_health(state, error);
         } else if let Some(staged) = self
             .preload
@@ -857,6 +874,7 @@ impl Manager {
             .as_mut()
             .filter(|slot| slot.info.as_ref().is_some_and(|info| info.stream_id == id))
         {
+            staged.capture_rate_changed = rate_changed;
             staged.preload_state = Some((state, error));
         }
     }
@@ -923,7 +941,7 @@ impl Manager {
             }
         }
         let binary = self.binary()?;
-        let build = binary::inspect(&binary).await?;
+        binary::inspect(&binary).await?;
         let key = self.paths.key()?;
         let lease = {
             let mut lease = self.playback_lease.lock().unwrap();
@@ -956,13 +974,8 @@ impl Manager {
                 active.cancel.clone(),
             )
         };
-        let encoder = compressed.then(flac::Encoder32::new).transpose()?;
         if compressed {
             info.format.codec = "flac".into();
-        }
-        let mut header = info.header().map_err(Error::io)?;
-        if let Some(encoder) = &encoder {
-            header.extend_from_slice(encoder.streaminfo()?);
         }
         let manager = self.clone();
         let quality = Quality::Lossless;
@@ -972,22 +985,20 @@ impl Manager {
         let task_finished = finished.clone();
         let task = tokio::spawn(async move {
             let _profile = profile;
-            if sender.send(Bytes::from(header)).await.is_err() {
-                return;
-            }
+            let mut header_sent = false;
             let result = runtime::stream(
                 paths,
                 lease,
                 staged,
                 binary,
-                build,
                 key,
                 quality,
                 info,
-                encoder,
+                &mut header_sent,
                 sender.clone(),
                 task_cancel.clone(),
                 |state| manager.state_for_stream(&stream_id, state, None),
+                |rate| manager.report_capture_rate(&stream_id, rate),
             )
             .await;
             let (state, error, frame) = match result {
@@ -995,7 +1006,11 @@ impl Manager {
                 Err(error) => (
                     state_for(&error),
                     Some(error.clone()),
-                    crate::live_pcm::error_frame(&error.message),
+                    if header_sent {
+                        crate::live_pcm::error_frame(&error.message)
+                    } else {
+                        crate::live_pcm::startup_error(&error.message)
+                    },
                 ),
             };
             if error
@@ -1078,6 +1093,8 @@ impl Manager {
         let task_cancel = cancel.clone();
         *self.active.lock().unwrap() = Some(Active {
             info: None,
+            capture_format: None,
+            capture_rate_changed: false,
             endpoint: None,
             cancel,
             receiver: None,
@@ -1174,7 +1191,7 @@ fn state_for(error: &Error) -> State {
         ErrorCode::ApiKeyRequired => State::ApiKeyRequired,
         ErrorCode::PairingRequired => State::PairingRequired,
         ErrorCode::Expired => State::Expired,
-        ErrorCode::Cancelled => State::Ready,
+        ErrorCode::Cancelled | ErrorCode::CaptureRateChanged => State::Ready,
         _ => State::Error,
     }
 }
@@ -1283,8 +1300,13 @@ async fn sign_out(RouteState(manager): RouteState<Arc<Manager>>) -> Result<Json<
     Ok(Json(manager.status()))
 }
 async fn check(RouteState(manager): RouteState<Arc<Manager>>) -> Json<Status> {
-    manager.schedule_refresh();
-    Json(manager.status())
+    let status = manager.status();
+    manager.force_update.store(true, Ordering::Release);
+    tokio::spawn(async move {
+        let _maintenance = manager.maintenance.lock().await;
+        manager.refresh_installation().await;
+    });
+    Json(status)
 }
 async fn live(
     RouteState(manager): RouteState<Arc<Manager>>,

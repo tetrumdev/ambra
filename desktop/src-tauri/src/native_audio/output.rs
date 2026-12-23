@@ -1,5 +1,8 @@
 use super::{NativeAudioDevice, StreamSpec};
 
+mod rate;
+pub use rate::RateMatched;
+
 pub trait AudioOutput {
     fn list_devices() -> Result<Vec<NativeAudioDevice>, String> {
         Err("Native audio device enumeration is not connected to this platform yet".to_owned())
@@ -43,6 +46,17 @@ pub trait AudioOutput {
     fn start(&mut self) -> Result<(), String>;
     fn pause(&mut self) -> Result<(), String>;
     fn reset(&mut self) -> Result<(), String>;
+    /// The stream rate the backend actually opened, when it can report it.
+    fn sample_rate(&self) -> Option<u32> {
+        None
+    }
+    fn resampled_to(&self) -> Option<u32> {
+        None
+    }
+    /// Whether a same-format song can still join this stream without resetting it.
+    fn can_join_source(&self) -> bool {
+        true
+    }
     /// Whether this stream can join a new region to its queued audio.
     fn supports_splice(&self) -> bool {
         false
@@ -71,6 +85,10 @@ pub trait AudioOutput {
     fn write(&mut self, first: &[f64], second: &[f64]) -> Result<usize, String>;
     /// Frames written and not yet taken by the device.
     fn queued_frames(&mut self) -> Result<usize, String>;
+    /// Frames that can play while no new decoded samples are arriving.
+    fn playable_frames(&mut self) -> Result<usize, String> {
+        self.queued_frames()
+    }
     /// How long the device takes to make a sample heard once it has left `queued_frames`:
     /// its own buffering and conversion, as the platform reports them. Synced outputs start
     /// that much earlier so they're heard together.

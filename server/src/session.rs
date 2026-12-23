@@ -94,6 +94,7 @@ struct Transport {
     generation: u64,
     loaded: Option<Loaded>,
     failed_live_load: Option<Loaded>,
+    retried_capture_rate_generation: Option<u64>,
     queued_next: Option<Option<String>>,
     /// Revoked live sources the output could have started before it saw a queue edit.
     revoked_preloads: VecDeque<String>,
@@ -203,6 +204,17 @@ const FOLLOWER_RETRY: Duration = Duration::from_secs(5);
 const RESUME_IN_PLACE_SECONDS: f64 = 1.0;
 
 impl Transport {
+    /// One fresh capture at the saved position can recover a hardware clock change.
+    fn mark_live_failure(&mut self, failed: Option<Loaded>, rate_changed: bool) -> bool {
+        if rate_changed && self.retried_capture_rate_generation != Some(self.generation) {
+            self.retried_capture_rate_generation = Some(self.generation);
+            self.failed_live_load = None;
+            return true;
+        }
+        self.failed_live_load = failed;
+        false
+    }
+
     fn set_audio_quality(&mut self, track: &Value, quality: Value) -> bool {
         let track_id = track["globalId"].as_str();
         if self.audio_quality == quality && self.audio_quality_track_id.as_deref() == track_id {
@@ -2005,11 +2017,19 @@ async fn step(core: &Core) -> Result<(), String> {
         if let Err(error) = remote!(core.endpoints
             .call(&endpoint, "load_native_audio", json!({ "source": source, "nextSource": next, "positionSeconds": position, "autoplay": autoplay, "control": known(), "sync": sync_args(hold) }))) {
             if live {
-                if let Some(manager) = core.soloist(false) { provider!(manager.stop_playback()); }
-                core.transport().failed_live_load = Some(wanted);
-                core.transport().loaded = None;
-                core.transport().position = position;
-                core.transport().position_at = None;
+                let mut rate_changed = false;
+                if let Some(manager) = core.soloist(false) {
+                    rate_changed = manager.capture_rate_changed(&wanted.source);
+                    provider!(manager.stop_playback());
+                }
+                let mut transport = core.transport();
+                transport.loaded = None;
+                transport.position = position;
+                transport.position_at = None;
+                if transport.mark_live_failure(Some(wanted), rate_changed) {
+                    transport.buffering = true;
+                    return Ok(());
+                }
             }
             return Err(error);
         }
@@ -2142,13 +2162,17 @@ async fn step(core: &Core) -> Result<(), String> {
         if let Some(manager) = core.soloist(false) { manager.report_renderer(live); }
         if live && status["error"].is_string() {
             // Stop and retry the same generation. No queue advance and no new history entry.
-            if let Some(manager) = core.soloist(false) { provider!(manager.stop_playback()); }
+            let mut rate_changed = false;
+            if let Some(manager) = core.soloist(false) {
+                rate_changed = manager.capture_rate_changed(&source);
+                provider!(manager.stop_playback());
+            }
             let loaded = core.transport().loaded.take();
             let _ = remote!(core.endpoints.call(&endpoint, "pause_native_audio", json!({})));
             let mut transport = core.transport();
             transport.position = status["currentTime"].as_f64().unwrap_or(transport.position);
             transport.position_at = None;
-            transport.failed_live_load = loaded;
+            transport.mark_live_failure(loaded, rate_changed);
             transport.buffering = true;
             return Ok(());
         }
@@ -2883,6 +2907,27 @@ fn link_settings(infos: &mut [SessionInfo], id: &str, from: Option<&str>) -> Res
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_capture_rate_change_gets_one_fresh_stream_per_playback_generation() {
+        let mut transport = super::Transport::default();
+        let load = super::Loaded {
+            endpoint_id: "desktop".into(),
+            endpoint_instance: "instance".into(),
+            device_id: "fixed-rate".into(),
+            source: "/api/playback/live/old".into(),
+            track_source: "spotify:track:fixture".into(),
+            live: true,
+            generation: 0,
+        };
+        assert!(transport.mark_live_failure(Some(load.clone()), true));
+        assert!(transport.failed_live_load.is_none());
+        assert!(!transport.mark_live_failure(Some(load.clone()), true));
+        assert_eq!(transport.failed_live_load, Some(load.clone()));
+        transport.generation += 1;
+        assert!(transport.mark_live_failure(Some(load), true));
+        assert!(transport.failed_live_load.is_none());
+    }
+
     use super::*;
 
     #[test]

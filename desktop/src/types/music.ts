@@ -27,6 +27,7 @@ export type AudioQuality = {
   captureFormat?: { codec: string; sampleFormat: string; sampleRate: number; channels: number };
   requestedQuality?: string;
   sourceFormatVerified?: boolean;
+  resampledToHz?: number;
   playbackBackend?: "librespot" | "soloist";
   /** The device receives the decoded samples unchanged (exclusive output, no DSP, leveling or volume change). */
   bitPerfect?: boolean;
