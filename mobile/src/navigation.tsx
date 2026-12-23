@@ -560,16 +560,34 @@ export const ToastHost = memo(function ToastHost({ bottom, openBottom, expansion
 
 export const reason = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
+const nowPlayingKey = () => {
+  const view = sessionView();
+  return JSON.stringify([currentTrack(view)?.globalId ?? null, !!view?.playing, view?.output?.deviceName ?? null]);
+};
+/** What pages keep showing while a swipe skips songs: redrawing a whole list as the covers flew dropped frames. */
+let heldKey: string | null = null;
+let letGo: ReturnType<typeof setTimeout> | undefined;
+const pageListeners = new Set<() => void>();
+/** Pages follow a moment after the swipe is over, clear of the player's own landing; another swipe keeps them held. */
+const PAGES_FOLLOW_MS = 250;
+export function holdPages(value: boolean) {
+  clearTimeout(letGo);
+  if (value) heldKey ??= nowPlayingKey();
+  else if (heldKey !== null) letGo = setTimeout(() => { heldKey = null; pageListeners.forEach(listener => listener()); }, PAGES_FOLLOW_MS);
+}
+function subscribeNowPlaying(listener: () => void) {
+  pageListeners.add(listener);
+  const stop = subscribeSession(listener);
+  return () => { pageListeners.delete(listener); stop(); };
+}
+
 /**
  * What pages show of playback: the song playing, whether it plays, and where. Pages re-render
  * only when one of these changes, not on every session update (positions, queue revisions),
  * which would redraw every list in every tab on the JS thread.
  */
 export function useNowPlaying() {
-  const key = useSyncExternalStore(subscribeSession, () => {
-    const view = sessionView();
-    return JSON.stringify([currentTrack(view)?.globalId ?? null, !!view?.playing, view?.output?.deviceName ?? null]);
-  });
+  const key = useSyncExternalStore(subscribeNowPlaying, () => heldKey ?? nowPlayingKey());
   return useMemo(() => {
     const [trackId, playing, outputName] = JSON.parse(key) as [string | null, boolean, string | null];
     return { trackId, playing, outputName };

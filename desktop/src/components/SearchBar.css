@@ -218,21 +218,22 @@
     box-sizing: content-box;
     width: calc(var(--search-field-width) + var(--search-provider-width));
     border: var(--border-width) solid transparent;
-    /* Concentric with the row pills: half a row plus the list's padding. */
-    border-radius: calc(36px / 2 + 4px + var(--border-width));
+    border-radius: var(--radius-md);
     opacity: 0;
     translate: 0 -10px;
     pointer-events: none;
 }
 
-/* Stretch only the glass. The list reveals at its natural size inside the moving edge. */
+/* The menus' surface (uiMenu in controls.css), drawn apart so only the glass stretches:
+   the list reveals at its natural size inside the moving edge. */
 .searchHistory::before {
     content: "";
     position: absolute;
     inset: calc(-1 * var(--border-width));
-    border: var(--border-width) solid var(--border-hover);
+    border: var(--border-width) solid var(--menu-edge);
     border-radius: inherit;
-    background: var(--glass-menu);
+    background: var(--glass-popup);
+    box-shadow: var(--menu-shadow);
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
     transform-origin: top;
@@ -251,25 +252,34 @@
 
 /* Leave part of the next row visible when there's more to scroll. */
 .searchHistoryList {
-    --lens-color: var(--surface-hover);
-    clip-path: inset(0 3% 45% round 22px);
-    max-height: calc(5.5 * 36px);
-    padding: 4px;
+    --lens-color: var(--surface-selected);
+    --lens-radius: var(--radius-sm);
+    clip-path: inset(0 3% 45% round var(--radius-md));
+    max-height: calc(5.5 * 36px - 6px);
+    padding: 6px;
+    scroll-padding-block: 6px;
     overflow-y: auto;
     overscroll-behavior: contain;
 }
 
 .searchHistory[data-open] .searchHistoryList {
-    clip-path: inset(0 0% 0% round 22px);
+    clip-path: inset(0 0% 0% round var(--radius-md));
 }
 
 .searchHistoryRow {
     display: grid;
-    grid-template-columns: 28px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) 28px;
     align-items: center;
     height: 36px;
-    padding-left: 6px;
-    border-radius: var(--radius-pill);
+    padding-right: 4px;
+    border-radius: var(--radius-sm);
+}
+
+/* Only the row in use offers its remove button; without hover, every row does. */
+@media (hover: hover) {
+    .searchHistoryRow:not(:hover, :focus-within) .searchHistoryForget {
+        opacity: 0;
+    }
 }
 
 .searchHistoryRow:has(.searchHistoryQuery:focus-visible) {
@@ -284,12 +294,12 @@
 .searchHistoryQuery {
     overflow: hidden;
     height: 100%;
-    padding: 0 14px 0 5px;
+    padding: 0 4px 0 10px;
     border: 0;
     color: var(--ink);
     background: transparent;
     font: inherit;
-    font-size: var(--text-body);
+    font-size: var(--text-small);
     text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;

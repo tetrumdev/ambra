@@ -95,7 +95,8 @@ export function useTrackMenus(remove?: RemoveAction) {
     run(() => changeQueue(queue => enqueueEntries(queue, [entries[index]], [tracks[index]], next), queueEmpty()), next ? "Playing next" : "Added to queue"), [run]);
   /**
    * A song's swipes, like Qobuz: right shows Add to Queue (outermost, the full swipe) and Play
-   * Next; left shows Add to Library (outermost) and the list's own Remove.
+   * Next; left shows the list's own Remove (outermost) and Add to Library, which only ever takes a
+   * tap: a full swipe left removes or does nothing, whatever the song or list offers.
    */
   const swipes = useCallback((index: number, entries: QueueItem[], tracks: Track[]): Swipes => {
     const track = tracks[index];
@@ -107,8 +108,8 @@ export function useTrackMenus(remove?: RemoveAction) {
         { icon: "playNext", label: "Play Next", tone: "secondary", run: () => enqueue(index, entries, tracks, true) },
       ],
       end: [
-        ...(addable ? [{ icon: "add" as const, label: "Add to Library", tone: "primary" as const, run: () => run(() => addToLibrary(track), "Added to library", false) }] : []),
         ...(remove && !offline ? [{ icon: "remove" as const, label: remove.label, tone: "remove" as const, run: () => run(() => remove.run(track), undefined, false) }] : []),
+        ...(addable ? [{ icon: "add" as const, label: "Add to Library", tone: "secondary" as const, run: () => run(() => addToLibrary(track), "Added to library", false) }] : []),
       ],
     };
   }, [enqueue, run, remove]);

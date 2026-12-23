@@ -43,6 +43,12 @@ export function Field({ bare, onFocus, onBlur, style, ...props }: FieldProps) {
   );
 }
 
+/** Settings pages' groups, as desktop's: a small heading over a hairline, then flat rows. */
+export const settingsGroup = StyleSheet.create({
+  title: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600", letterSpacing: 0.7, textTransform: "uppercase", marginTop: 36, marginBottom: 10 },
+  body: { borderTopColor: colors.line, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 4 },
+});
+
 export const fieldFrame = {
   minHeight: sizes.field,
   borderRadius: radius.field,

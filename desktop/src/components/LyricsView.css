@@ -435,7 +435,6 @@ button.lyricLine:hover {
     width: min(270px, calc(100vw - 16px));
     max-height: 65dvh;
     padding: var(--menu-inset);
-    box-shadow: var(--menu-shadow);
     display: flex;
     flex-direction: column;
     overflow-y: auto;

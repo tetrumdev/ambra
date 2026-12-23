@@ -522,12 +522,15 @@ function openPlaylistMenu(playlist: PlaylistTarget, lifted: Lifted) {
   const { id, name, provider, editable } = playlist;
   const ambra = provider ? undefined : librarySnapshot().playlists.find(item => item.id === id);
   const tracks = ambra ? playlistSongs(ambra) : [];
+  // A service's playlist loads its songs only once an action needs them.
+  const loaded = async () => provider ? (cachedPlaylist(provider, id) ?? await servicePlaylistContents(provider, id)).tracks : tracks;
   openMenu({ lifted, title: name, subtitle: provider ? musicProviderName(provider) : "AMBRA playlist", actions: [
     ...(editable ? [{ label: "Rename Playlist", icon: "edit" as const, run: () => openPrompt({ title: "Rename playlist", initial: name, confirmLabel: "Save",
       onSubmit: (value: string) => (provider ? renameServicePlaylist(provider, id, value).then(refreshLibrary) : renamePlaylist(id, value)) }) }] : []),
-    ...(ambra ? [
-      { label: "Duplicate Playlist", icon: "duplicate" as const, run: () => void duplicatePlaylist(name, tracks).then(() => showToast("Playlist duplicated")).catch(failure => showToast(reason(failure, "Couldn't duplicate this playlist."), true)) },
-      { label: "Download Playlist", icon: "download" as const, disabled: !tracks.length, run: () => openDownloadSheet(tracks, name, { id, kind: "playlist" as const }) },
+    ...(ambra || provider ? [
+      { label: "Duplicate Playlist", icon: "duplicate" as const, run: () => void loaded().then(songs => duplicatePlaylist(name, songs)).then(() => showToast("Playlist duplicated")).catch(failure => showToast(reason(failure, "Couldn't duplicate this playlist."), true)) },
+      { label: "Download Playlist", icon: "download" as const, disabled: !provider && !tracks.length, run: () => void loaded().then(songs => openDownloadSheet(songs, name, { id: provider ? `${provider}:${id}` : id, kind: "playlist" as const }))
+        .catch(failure => showToast(reason(failure, "Couldn't load these songs."), true)) },
     ] : []),
     ...(editable ? [{ label: "Delete Playlist", icon: "remove" as const, destructive: true, run: () => openPrompt({ title: "Delete playlist?", message: `Delete “${name}”? This can't be undone.`, confirmLabel: "Delete", destructive: true,
       onSubmit: () => (provider ? deleteServicePlaylist(provider, id).then(refreshLibrary) : deletePlaylist(id)) }) }] : []),

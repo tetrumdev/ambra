@@ -29,7 +29,7 @@
 .appScrollbarThumb::before {
     content: "";
     position: absolute;
-    inset: 3px auto 3px 5px; /* where every other scroll area's thumb sits (ScrollbarOverlay.css) */
+    inset: 3px auto 3px 8px; /* where every other scroll area's thumb sits (ScrollbarOverlay.css) */
     width: 4px; /* Visible thumb remains narrow */
     border-radius: var(--radius-pill);
     background: rgb(var(--ink-rgb) / 45%);

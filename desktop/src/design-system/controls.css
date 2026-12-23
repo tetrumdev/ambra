@@ -64,9 +64,10 @@
     overscroll-behavior: contain;
     scroll-padding-block: var(--menu-inset);
     font-size: var(--text-small);
-    border: var(--border-width) solid var(--border-subtle);
+    border: var(--border-width) solid var(--menu-edge);
     border-radius: var(--radius-md);
-    background: var(--glass-menu);
+    background: var(--glass-popup);
+    box-shadow: var(--menu-shadow);
     color: var(--ink);
     font-family: var(--font-sans);
     text-align: left;
@@ -84,9 +85,6 @@
 .uiMenuPopup {
     position: fixed;
     z-index: 20;
-    border-color: var(--menu-edge);
-    background: var(--glass-popup);
-    box-shadow: var(--menu-shadow);
 }
 
 .uiFeedbackPill {

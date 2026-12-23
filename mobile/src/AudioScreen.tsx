@@ -9,7 +9,8 @@ import { CompactBar, PageHeader, reason, FrontPageScroll, useNavigation } from "
 import { phoneEndpointInfo, subscribePhoneEndpoint } from "./phoneEndpoint";
 import { Toggle } from "./SettingsScreen";
 import { Segmented } from "./shell/Segmented";
-import { colors, fonts, haptic, radius, space, textSize } from "./theme";
+import { settingsGroup } from "./DesignControls";
+import { colors, fonts, haptic, space, textSize } from "./theme";
 import { Touchable } from "./Touchable";
 
 /**
@@ -113,11 +114,11 @@ function Stepper({ label, value, unit, step, min, max, onChange }: { label: stri
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.base },
   body: { paddingHorizontal: 20 },
-  sectionTitle: { color: colors.text, fontFamily: fonts.sans, fontSize: 18, fontWeight: "600", marginTop: 28, marginBottom: 12 },
-  card: { backgroundColor: colors.raised, borderColor: colors.line, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, borderCurve: "continuous", paddingHorizontal: 16, paddingVertical: 8, marginBottom: 12 },
+  sectionTitle: settingsGroup.title,
+  card: settingsGroup.body,
   output: { gap: space.sm, paddingVertical: 12 },
   // Segmented brings its own side margins.
-  bleed: { marginHorizontal: -16 },
+  bleed: { marginHorizontal: -20 },
   line: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44 },
   grow: { flex: 1 },
   name: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "600" },

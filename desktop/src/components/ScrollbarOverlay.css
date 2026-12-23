@@ -21,7 +21,7 @@
 .scrollbarOverlay::before {
     content: "";
     position: absolute;
-    inset: 0 auto 0 3px;
+    inset: 0 auto 0 6px; /* in the menus' 6px inset, clear of their row highlights */
     width: 8px;
     scale: 0.5 1;
     border-radius: var(--radius-pill);

@@ -12,7 +12,6 @@
     min-height: var(--control-regular);
     padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
     border-radius: var(--radius-md);
-    box-shadow: var(--menu-shadow);
     color: var(--ink);
     font-family: var(--font-sans);
     font-size: var(--text-control);

@@ -1008,7 +1008,6 @@
 
 .selectionActionMenu.uiMenu {
     padding: var(--menu-inset);
-    box-shadow: var(--menu-shadow);
 }
 
 .selectionActionMenu.uiMenu button {

@@ -68,7 +68,7 @@ import { Swirl, holdSwirl } from "./Swirl";
 import { Icon } from "./Icons";
 import { QueueSheet } from "./TrackBrowser";
 import { DownloadButton } from "./DownloadButton";
-import { TabPager, ToastHost, headTo, reason, showToast, tabs, type Navigator, type Route, type Tab } from "./navigation";
+import { TabPager, ToastHost, headTo, holdPages, reason, showToast, tabs, type Navigator, type Route, type Tab } from "./navigation";
 import { AudioScreen } from "./AudioScreen";
 import { StatsScreen } from "./StatsScreen";
 import { SpotifyScreen } from "./SpotifyScreen";
@@ -405,8 +405,13 @@ const textFrame: TextPlacer = (f, lyrics, laid, offset, lag = 0) => {
 /** The strip's slots worth drawing: the few around where it is now. */
 function useNear(pos: SharedValue<number>, strip: SkipStrip) {
   const [center, setCenter] = useState(0);
-  useAnimatedReaction(() => Math.round(pos.get()), (now, before) => {
-    if (now !== before) scheduleOnRN(setCenter, now);
+  // Moved on only when two songs off, with the next one either way still built: following every song
+  // built another full-size cover halfway through each swipe, which dropped frames under the finger.
+  const built = useSharedValue(0);
+  useAnimatedReaction(() => Math.round(pos.get()), now => {
+    if (Math.abs(now - built.get()) < 2) return;
+    built.set(now);
+    scheduleOnRN(setCenter, now);
   });
   // Keyed by the song, not its slot: once a swipe lands, the strip is re-based on the new song, every
   // slot number shifts, and slot-keyed covers all unmounted and remounted (images and text) in one frame.
@@ -982,6 +987,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     clearTimeout(recoverTimer.current);
     landedRef.current = null;
     holdSwirl(false);
+    holdPages(false);
     holdStrip(null);
   };
   const revealSkip = (seq: number) => {
@@ -1012,7 +1018,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     tryReveal();
   };
   const coverInstant = useCallback(() => !!frozenRef.current?.released, []);
-  useEffect(() => () => { clearTimeout(recoverTimer.current); holdSwirl(false); }, []);
+  useEffect(() => () => { clearTimeout(recoverTimer.current); holdSwirl(false); holdPages(false); }, []);
   const landSkip = (target: number, seq: number) => {
     "worklet";
     if (skipSeq.get() !== seq || skipLanding.get() !== seq) return;
@@ -1072,6 +1078,8 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     }
     landedRef.current = target;
     landedAt.current = clock();
+    // The cover may take a while to load; the page needn't wait for it.
+    holdPages(false);
     if (!held.released || held.landed !== target) holdStrip({ ...held, released: true, landed: target });
     recoverTimer.current = setTimeout(recoverSkip, 2500);
     tryReveal();
@@ -1088,6 +1096,7 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
     clearTimeout(recoverTimer.current);
     landedRef.current = null;
     holdSwirl(true);
+    holdPages(true);
     // Held aside, not shown yet: it's the same strip as the live one until a skip is sent, and setting it
     // now re-rendered the whole player as the swipe began.
     if (!frozenRef.current) frozenRef.current = { ...liveRef.current.strip, released: false };

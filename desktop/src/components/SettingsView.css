@@ -250,7 +250,6 @@
     outline: none;
     max-height: calc(100dvh - 16px);
     overflow-y: auto;
-    box-shadow: var(--menu-shadow);
     font: 400 0.85rem/1.5 var(--font-sans);
 }
 

@@ -289,8 +289,6 @@ export function SearchBar({
           <span ref={lens} className="uiLens" aria-hidden="true" />
           {history.map((entry, index) => (
             <div key={index} className="searchHistoryRow" role="listitem">
-              <IconButton className="searchHistoryForget" icon="/x.svg" label={`Remove ${entry} from recent searches`}
-                tabIndex={-1} onClick={() => forgetSearch(entry)} />
               <button className="searchHistoryQuery" type="button" tabIndex={-1} onClick={() => pickSearch(entry)}
                 onKeyDown={(event) => {
                   if (!isUnmodifiedKey(event, "Delete") && !isUnmodifiedKey(event, "Backspace")) return;
@@ -305,6 +303,8 @@ export function SearchBar({
                 }}>
                 {entry}
               </button>
+              <IconButton className="searchHistoryForget" icon="/x.svg" label={`Remove ${entry} from recent searches`}
+                tabIndex={-1} onClick={() => forgetSearch(entry)} />
             </div>
           ))}
         </div>

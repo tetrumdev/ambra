@@ -52,7 +52,8 @@ function useBleed() {
   const [sides, setSides] = useState({ left: 0, right: 0 });
   const measure = () => ref.current?.measureInWindow((x, _y, width) => {
     const next = { left: Math.max(0, x + sides.left), right: Math.max(0, window - x - width + sides.right) };
-    if (next.left !== sides.left || next.right !== sides.right) setSides(next);
+    // Under a point is the page's own scale behind the player, which never comes out even: following it redrew the row on every frame.
+    if (Math.abs(next.left - sides.left) >= 1 || Math.abs(next.right - sides.right) >= 1) setSides(next);
   });
   return { ref, sides, measure };
 }

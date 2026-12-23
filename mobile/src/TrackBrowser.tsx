@@ -14,9 +14,9 @@ import { openMenu } from "./shell/ContextMenu";
 import { useRun, type Route } from "./navigation";
 import { editActions, playbackActions } from "./TrackMenus";
 import { Sheet, SheetFlatList } from "./Sheet";
-import { colors, fill, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
+import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
 import { Touchable, type Frame, type RowLeave } from "./Touchable";
-import { Segmented } from "./shell/Segmented";
+import { SLIM_TAB_BAR_HEIGHT, TabBar } from "./shell/TabBar";
 import { LeavingRows, TrackRow, ROW_HEIGHT, rowAt, type Bound, type LivePlace, type RowIndex } from "./TrackRow";
 import { ReorderRow, arrivedNow, followKeys, movedMany, rowKeys, useLivePlaces, useReorder, type RowReorder } from "./reorder";
 import type { Swipes } from "./shell/SwipeRow";
@@ -198,7 +198,9 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
   const pane = useSharedValue(0);
   const nextPane = useAnimatedStyle(() => ({ transform: [{ translateX: -pane.get() * width }] }));
   const playedPane = useAnimatedStyle(() => ({ transform: [{ translateX: (1 - pane.get()) * width }] }));
-  const show = (next: "next" | "played") => { pane.set(withSpring(next === "played" ? 1 : 0, springs.settle)); setTab(next); };
+  const heading = useSharedValue(0);
+  // The switch slides the panes itself, on the UI thread.
+  const show = useCallback((slot: number) => setTab(slot === 1 ? "played" : "next"), []);
   const library = useLibrary();
   // The latest first: this queue's own plays, then older listening history. A song the queue played, or is playing, shows only there.
   const played = useMemo((): PlayedEntry[] => {
@@ -280,7 +282,7 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
   /** The sheet's foot under the list, which the list runs on into. */
   const foot = insets.bottom + space.md;
   /** The room the switch floats in over the lists' ends, so the last song scrolls clear of it. */
-  const clearance = foot + SWITCH_HEIGHT + space.md;
+  const clearance = foot + SLIM_TAB_BAR_HEIGHT + space.md;
   const content = header + upcoming.length * ROW_HEIGHT + clearance;
   return (
     <Sheet
@@ -304,7 +306,7 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
         <View style={[styles.list, styles.bleed, { marginBottom: -foot }]}>
         <Reanimated.View pointerEvents={tab === "next" ? "auto" : "none"} accessibilityElementsHidden={tab !== "next"} importantForAccessibility={tab === "next" ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, nextPane]}>
         <GestureDetector gesture={reorder.scroller}><View style={styles.list} {...reorder.containerProps}>
-        <EdgeFade scroll={scroll} range={content - viewport}>
+        <EdgeFade scroll={scroll} range={content - viewport} foot={clearance - space.md}>
         <SheetFlatList
           ref={list as never}
           front={tab === "next"}
@@ -354,7 +356,7 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
           {(settled || tab === "played") && <PlayedList played={played} front={tab === "played"} clearance={clearance} perform={perform} push={push} idle={!view?.queue.current} />}
         </Reanimated.View>
         <View style={[styles.switch, { bottom: foot }]}>
-          <Segmented<"next" | "played"> wide label="Queue list" value={tab} onChange={show} items={QUEUE_TABS} />
+          <TabBar slim labels={QUEUE_TABS} index={tab === "played" ? 1 : 0} page={pane} heading={heading} onSelect={show} />
         </View>
       </View>
       </>}</WhenSettled>}
@@ -362,10 +364,7 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
   );
 }
 
-const QUEUE_TABS = [{ value: "next" as const, label: "Up Next" }, { value: "played" as const, label: "Played" }];
-/** The floating switch: its choices (Segmented's `wide`) and the padding around them. */
-const SWITCH_PAD = 4;
-const SWITCH_HEIGHT = 48 + 2 * SWITCH_PAD;
+const QUEUE_TABS = ["Up Next", "Played"] as const;
 
 /** A song from listening history, played on its own as anywhere else it's listed. */
 const recentEntry = (track: Track): QueueItem => ({ globalTrackId: track.globalId, source: { kind: "search", id: "recent", entryId: 1 } });
@@ -406,7 +405,7 @@ const PlayedList = memo(function PlayedList({ played, front, clearance, perform,
   }, [rows, perform, push, run, idle]);
   const content = space.sm + played.length * ROW_HEIGHT + clearance;
   return <View style={styles.list} {...reorder.containerProps}>
-    <EdgeFade scroll={scroll} range={content - viewport}>
+    <EdgeFade scroll={scroll} range={content - viewport} foot={clearance - space.md}>
       <SheetFlatList
         ref={list as never}
         front={front}
@@ -471,12 +470,12 @@ const SOLID_CLEAR = "rgba(20, 20, 20, 0)";
  * so they dissolve into whatever the frosted sheet shows; Android's sheet is solid, so a gradient
  * of its exact colour over the rows looks the same and costs far less.
  */
-function EdgeFade({ scroll, range, children }: { scroll: Animated.Value; range: number; children: ReactNode }) {
+function EdgeFade({ scroll, range, foot, children }: { scroll: Animated.Value; range: number; /** The switch's room at the bottom, which the rows never show in. */ foot: number; children: ReactNode }) {
   // From covering the last FADE points to sliding off below them as the end comes into view.
   const translateY = scroll.interpolate({ inputRange: [Math.max(0, range) - FADE, Math.max(0, range)], outputRange: [-FADE, 0], extrapolate: "clamp" });
   if (Platform.OS === "ios") {
     return (
-      <FadeMask style={styles.list} maskElement={<View style={StyleSheet.absoluteFill}>
+      <FadeMask style={styles.list} maskElement={<View style={[styles.faded, { bottom: foot }]}>
         <LinearGradient colors={["transparent", "black"]} style={styles.topFade} />
         <View style={styles.maskBody} />
         <Animated.View style={[styles.footFade, { transform: [{ translateY }] }]}>
@@ -492,10 +491,13 @@ function EdgeFade({ scroll, range, children }: { scroll: Animated.Value; range: 
     <View style={styles.list}>
       {children}
       <LinearGradient pointerEvents="none" colors={[glass.solid, SOLID_CLEAR]} style={styles.topFade} />
-      <Animated.View pointerEvents="none" style={[styles.footFade, { transform: [{ translateY }] }]}>
-        <View style={styles.maskSolid} />
-        <LinearGradient colors={[SOLID_CLEAR, glass.solid]} style={styles.maskSolid} />
-      </Animated.View>
+      <View pointerEvents="none" style={[styles.faded, { bottom: foot }]}>
+        <Animated.View style={[styles.footFade, { transform: [{ translateY }] }]}>
+          <View style={styles.maskSolid} />
+          <LinearGradient colors={[SOLID_CLEAR, glass.solid]} style={styles.maskSolid} />
+        </Animated.View>
+      </View>
+      <View pointerEvents="none" style={[styles.footSolid, { height: foot }]} />
     </View>
   );
 }
@@ -511,6 +513,8 @@ const styles = StyleSheet.create({
   // Out past the sheet's side padding to the phone's edges, so a lifted row and its shadow have the
   // whole width; the rows keep the padding inside.
   bleed: { marginHorizontal: -space.lg },
+  faded: { position: "absolute", left: 0, right: 0, top: 0, overflow: "hidden" },
+  footSolid: { position: "absolute", left: 0, right: 0, bottom: 0, backgroundColor: glass.solid },
   topFade: { position: "absolute", left: 0, right: 0, top: 0, height: TOP_FADE },
   // The mask's opaque middle, from under the top fade to where the foot's fade can reach.
   maskBody: { position: "absolute", left: 0, right: 0, top: TOP_FADE, bottom: FADE, backgroundColor: "black" },
@@ -523,8 +527,8 @@ const styles = StyleSheet.create({
   ghost: { position: "absolute", left: 0, right: 0 },
   unavailable: { height: ROW_HEIGHT, paddingVertical: 0, lineHeight: ROW_HEIGHT },
   // .queueSectionTitle in desktop/src/components/Queue.css.
-  // Floats at the foot, in reach of a thumb, dense enough to read over the rows behind it.
-  switch: { position: "absolute", left: space.lg, right: space.lg, height: SWITCH_HEIGHT, padding: SWITCH_PAD, borderRadius: radius.pill, backgroundColor: colors.selected, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.edge },
+  // Floats at the foot, in reach of a thumb.
+  switch: { position: "absolute", alignSelf: "center", width: 248 },
   // Clear of the top fade, so the first heading isn't dimmed at rest.
   listTop: { paddingTop: space.sm },
   section: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600", letterSpacing: 0.7, textTransform: "uppercase", paddingHorizontal: 8, paddingTop: 18, paddingBottom: 6 },

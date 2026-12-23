@@ -394,8 +394,9 @@ const styles = StyleSheet.create({
   backdrop: { backgroundColor: "rgba(0, 0, 0, 0.45)" },
   sheet: {
     position: "absolute",
-    left: 0,
-    right: 0,
+    // Its side edges lie just off the screen: rows and their swipe actions run right to the phone's own.
+    left: -StyleSheet.hairlineWidth,
+    right: -StyleSheet.hairlineWidth,
     bottom: 0,
     backgroundColor: FROSTED ? glass.sheet : glass.solid,
     borderRadius: radius.sheet,

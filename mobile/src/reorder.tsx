@@ -9,7 +9,7 @@ import { HOLD_MS, MENU_HOLD_MS, PRESS_DELAY_MS, type Frame, type RowLeave } from
 import { CARRY_GIVE, morphY, squash, squish, useFluid } from "./shell/fluid";
 import { listMoving, onListScroll } from "./shell/scrolling";
 import { LAND_MS, RIPPLE_MS, RIPPLE_ROWS, rippleScale, SettleWash, WASH_RETURN_MS } from "./ripple";
-import { closeMenu, floatingToken, LiftMark, liftedTop, RowRemoval, useLiftSource } from "./shell/ContextMenu";
+import { closeMenu, floatingToken, LiftMark, liftedTop, menuLifts, noteRowTouch, RowRemoval, useLiftSource } from "./shell/ContextMenu";
 import { PressShown, ROW_HEIGHT, RowLift, rowAt, type LivePlace, type RowIndex } from "./TrackRow";
 import { swipeWarmup } from "./shell/SwipeRow";
 import { addCarrier, claimTouch, noClaim, type TouchClaim } from "./shell/touches";
@@ -559,6 +559,8 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         touch.current.index = -1;
         letGo();
         if (start < 0) { finish(); return; }
+        // Felt as the finger lets go, before the list redraws: waiting for the card to land felt late.
+        haptic.settle();
         const rows = pickedRows();
         const startC = carriedAt(start);
         // Songs picked up from elsewhere gather after the carried one even where it started.
@@ -572,8 +574,6 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         const slot = rowsTop.current + latest.current.rowOffset(Math.max(0, end)) - scroll.current;
         // The move goes to the list at once, so the drop registers instantly; the card shrinks back
         // into its slot over the top, and the row takes its place when it's down.
-        // Felt as the card bottoms out in its slot, where the ripple starts.
-        setTimeout(haptic.settle, LAND_MS);
         flying.current = true;
         landingAt.current = end;
         if (taken) dropped.current = setTimeout(finish, DROP_TIMEOUT_MS);
@@ -781,7 +781,7 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
   const unfold = reorder?.carry?.unfold ?? closed;
   const unfoldClock = reorder?.carry?.clock ?? resting;
   const size = useRef({ width: 0, height: ROW_HEIGHT });
-  const touch = useRef({ x: 0, y: 0, grab: 0, frame: { x: 0, y: 0, width: 0, height: ROW_HEIGHT } as Frame, held: false, dragging: false, waiting: false });
+  const touch = useRef({ x: 0, y: 0, grab: 0, frame: { x: 0, y: 0, width: 0, height: ROW_HEIGHT } as Frame, held: false, dragging: false, waiting: false, bare: false });
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   /** This touch landed on a moving list: it only stops it. */
   const catching = useRef(false);
@@ -867,8 +867,12 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
     if (!touch.current.waiting) return;
     touch.current.waiting = false;
     const frame = mark({ ...touch.current.frame, raised: true });
-    reorder?.controller.current.handOff(frame.token ?? 0);
     onHold?.(rowAt(index), frame);
+    if (menuLifts(frame.token)) { reorder?.controller.current.handOff(frame.token ?? 0); return; }
+    // No menu came (nothing to offer, or offline): the row stays with the finger, and goes back down when it lets go.
+    // Handed to a menu that never opened, it stayed up for good and its list never scrolled again.
+    if (down.current) touch.current.bare = touch.current.waiting = true;
+    else reorder?.controller.current.end(false);
   };
   const pan = usePanGesture({
     runOnJS: true,
@@ -876,6 +880,7 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
     activateAfterLongPress: activationMs,
     simultaneousWith: reorder?.scrollsWith,
     onBegin: event => {
+      noteRowTouch();
       if (touch.current.waiting) { clearTimers(); touch.current.waiting = false; reorder?.controller.current.end(false); }
       claim.current.release();
       claim.current = claimTouch(event.absoluteX, event.absoluteY, drop);
@@ -910,7 +915,7 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
       stopWatching();
       if (catching.current) return;
       const frame = { x: event.absoluteX - event.x, y: event.absoluteY - event.y, width: size.current.width, height: size.current.height };
-      touch.current = { x: event.absoluteX, y: event.absoluteY, grab: event.y, frame, held: true, dragging: false, waiting: false };
+      touch.current = { x: event.absoluteX, y: event.absoluteY, grab: event.y, frame, held: true, dragging: false, waiting: false, bare: false };
       haptic.hold();
       // The lifted card (or the menu's copy) covers the row by now; the highlight goes unseen.
       charge.set(withSequence(settleCharge(), withDelay(150, withTiming(0, { duration: 0 }))));
@@ -940,7 +945,7 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
     },
     onDeactivate: event => {
       if (touch.current.dragging) reorder?.controller.current.end(!event.canceled);
-      else if (touch.current.waiting && event.canceled) {
+      else if (touch.current.waiting && (event.canceled || touch.current.bare)) {
         clearTimers();
         touch.current.waiting = false;
         reorder?.controller.current.end(false);

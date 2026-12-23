@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
-import { ActivityIndicator, Animated, StyleSheet, Switch, Text, View, useAnimatedValue, ScrollView } from "react-native";
+import { ActivityIndicator, Animated, StyleSheet, Text, View, useAnimatedValue, ScrollView } from "react-native";
+import Reanimated, { interpolateColor, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import Constants from "expo-constants";
 import type { ServiceAuthStatus, VocalTimingStatus } from "../../desktop/src/api/server";
 import { musicProviderName } from "../../desktop/src/utils/musicProviderName";
@@ -10,14 +11,15 @@ import { openMenu } from "./shell/ContextMenu";
 import { Segmented } from "./shell/Segmented";
 
 import { loadServicePreferences, savePreferredService, services, servicePreferences, setServiceEnabled, subscribeServicePreferences, type Service } from "./servicePreferences";
-import { Button, Field } from "./DesignControls";
+import { Button, Field, settingsGroup } from "./DesignControls";
+import { Icon } from "./Icons";
 import { Touchable } from "./Touchable";
 import { CompactBar, PageHeader, FrontPageScroll, useNavigation } from "./navigation";
 import { useDownloads } from "./downloads";
 import { signIn, signOut } from "./playlistTools";
 import { refreshLibrary } from "./library";
 import { setLyricBlur, useLyricBlur } from "./lyricBlur";
-import { colors, fonts, radius, space, textSize } from "./theme";
+import { colors, fonts, radius, space, springs, textSize } from "./theme";
 import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -101,18 +103,19 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
     <View style={styles.body}>
     <Text accessibilityRole="header" style={styles.sectionTitle}>Server</Text>
     <View style={styles.card}>
-      <Text style={styles.name}>{server}</Text>
-      <Text style={styles.detail}>{connection}{directMode ? " · Expo Go" : ""}</Text>
-      {!directMode && <Button title="Server settings" accessibilityLabel="Server settings, devices and pairing code" onPress={() => push({ kind: "serverAdmin" })} style={styles.button} />}
-      <Button title="Change server" accessibilityLabel="Connect to a different server" onPress={onChangeServer} style={styles.button} />
+      <PageRow title={server} detail={`${connection}${directMode ? " · Expo Go" : ""}`} onPress={directMode ? undefined : () => push({ kind: "serverAdmin" })} label={`Server settings for ${server}, devices and pairing code`} />
+      {!directMode && <View style={[styles.choice, styles.divider]}>
+        <Text style={styles.name}>Connection type</Text>
+        <View style={styles.methods}>
+          <Segmented<ConnectionMethod | "auto"> label="Connection type" value={method} items={methodItems} onChange={next => {
+            setMethod(next);
+            setConnection("Reconnecting…");
+            void setConnectionMethod(next === "auto" ? null : next).catch(failure => setError(String(failure))).finally(() => setAttempt(value => value + 1));
+          }} />
+        </View>
+      </View>}
+      <PageRow title="Change server" onPress={onChangeServer} label="Connect to a different server" divided />
     </View>
-    {!directMode && <View style={styles.methods}>
-      <Segmented<ConnectionMethod | "auto"> label="Connection type" value={method} items={methodItems} onChange={next => {
-        setMethod(next);
-        setConnection("Reconnecting…");
-        void setConnectionMethod(next === "auto" ? null : next).catch(failure => setError(String(failure))).finally(() => setAttempt(value => value + 1));
-      }} />
-    </View>}
     <Text accessibilityRole="header" style={styles.sectionTitle}>Music services</Text>
     <View style={styles.card}>
       {services.map((service, index) => <View key={service} style={[styles.service, index > 0 && styles.divider]}>
@@ -122,9 +125,11 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
         </View>
         {connected && (connected[service]
           ? <Button title="Sign out" accessibilityLabel={`Sign out of ${musicProviderName(service)}`} disabled={busy !== null || signingIn !== null} onPress={() => disconnect(service)} />
-          : <Button title={signingIn === service ? "Waiting…" : "Sign in"} variant="primary" accessibilityLabel={`Sign in to ${musicProviderName(service)}`} disabled={signingIn !== null} onPress={() => startSignIn(service)} />)}
+          : <Button title={signingIn === service ? "Waiting…" : "Sign in"} accessibilityLabel={`Sign in to ${musicProviderName(service)}`} disabled={signingIn !== null} onPress={() => startSignIn(service)} />)}
         <Toggle accessibilityLabel={`Use ${musicProviderName(service)} on this phone`} value={enabled[service]} disabled={busy !== null} onValueChange={value => toggle(service, value)} />
       </View>)}
+      {connected?.spotify && <PageRow title="Spotify playback" detail="Lossless playback through Soloist, and Spotify Connect, on the server." onPress={() => push({ kind: "spotify" })} divided />}
+      <PreferredServiceSetting />
     </View>
     {signingIn && <View style={styles.signIn}>
       <Text style={styles.note}>Finish signing in to {musicProviderName(signingIn)} in the browser.</Text>
@@ -136,33 +141,25 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
       <Button title="Cancel" onPress={cancelSignIn} style={styles.button} />
     </View>}
     {serviceMessage && <Text accessibilityRole="alert" style={styles.note}>{serviceMessage}</Text>}
-    <PreferredServiceSetting />
-    {connected?.spotify && <View style={[styles.card, styles.spaced]}>
-      <Text style={styles.name}>Spotify playback</Text>
-      <Text style={styles.detail}>Lossless playback through Soloist, and Spotify Connect, on the server.</Text>
-      <Button title="Spotify settings" onPress={() => push({ kind: "spotify" })} style={styles.button} />
-    </View>}
     <Sessions />
     <Text accessibilityRole="header" style={styles.sectionTitle}>Audio</Text>
     <View style={styles.card}>
-      <Text style={styles.name}>Computers’ outputs</Text>
-      <Text style={styles.detail}>DSP preset, mode, resync delay and sync latency, as desktop sets them.</Text>
-      <Button title="Audio settings" onPress={() => push({ kind: "audio" })} style={styles.button} />
+      <PageRow title="Computers’ outputs" detail="DSP preset, mode, resync delay and sync latency, as desktop sets them." onPress={() => push({ kind: "audio" })} />
     </View>
     <Text accessibilityRole="header" style={styles.sectionTitle}>Lyrics</Text>
-    <View style={[styles.card, styles.service]}>
-      <View style={styles.serviceText}>
-        <Text style={styles.name}>Blur distant lines</Text>
-        <Text style={styles.detail}>As on desktop. Turn off if lyrics stutter on this phone.</Text>
+    <View style={styles.card}>
+      <View style={styles.service}>
+        <View style={styles.serviceText}>
+          <Text style={styles.name}>Blur distant lines</Text>
+          <Text style={styles.detail}>As on desktop. Turn off if lyrics stutter on this phone.</Text>
+        </View>
+        <Toggle accessibilityLabel="Blur distant lyric lines" value={lyricBlur} onValueChange={value => { void setLyricBlur(value).catch(() => {}); }} />
       </View>
-      <Toggle accessibilityLabel="Blur distant lyric lines" value={lyricBlur} onValueChange={value => { void setLyricBlur(value).catch(() => {}); }} />
+      <VocalTimingSetting />
     </View>
-    <VocalTimingSetting />
     <Text accessibilityRole="header" style={styles.sectionTitle}>Downloads</Text>
     <View style={styles.card}>
-      <Text style={styles.name}>{phone.size} {phone.size === 1 ? "song" : "songs"} on this phone</Text>
-      <Text style={styles.detail}>{(downloadedBytes / 1024 ** 3).toFixed(2)} GB, encrypted{active ? ` · downloading ${active.done + 1} of ${active.total}` : ""}</Text>
-      <Button title="Manage downloads" onPress={() => push({ kind: "downloads" })} style={styles.button} />
+      <PageRow title={`${phone.size} ${phone.size === 1 ? "song" : "songs"} on this phone`} detail={`${(downloadedBytes / 1024 ** 3).toFixed(2)} GB, encrypted${active ? ` · downloading ${active.done + 1} of ${active.total}` : ""}`} onPress={() => push({ kind: "downloads" })} />
     </View>
     {loading && <ActivityIndicator color={colors.muted} style={styles.loading} />}
     {error && <View style={styles.errorBox}><Text accessibilityRole="alert" style={styles.error}>{error}</Text><Touchable accessibilityRole="button" onPress={() => { setLoading(true); setError(null); setAttempt(value => value + 1); }} style={styles.retry}><Text style={styles.buttonText}>Retry</Text></Touchable></View>}
@@ -179,13 +176,13 @@ const preferredItems: { value: PreferredService; label: string }[] = [
 /** Desktop's Preferred service: whose copy shows when several services have a song or album in the same quality. */
 function PreferredServiceSetting() {
   const service = useSyncExternalStore(subscribePreferredService, preferredService);
-  return <>
-    <Text style={styles.subheading}>Preferred service</Text>
-    <Text style={styles.help}>Shown when several services have a song or album in the same quality. Songs and their albums always come from the same service.</Text>
+  return <View style={[styles.choice, styles.divider]}>
+    <Text style={styles.name}>Preferred service</Text>
+    <Text style={styles.detail}>Shown when several services have a song or album in the same quality. Songs and their albums always come from the same service.</Text>
     <View style={styles.methods}>
       <Segmented<PreferredService> label="Preferred service" value={service} items={preferredItems} onChange={next => { void savePreferredService(next).catch(() => {}); }} />
     </View>
-  </>;
+  </View>;
 }
 
 /**
@@ -221,7 +218,7 @@ function VocalTimingSetting() {
       : model?.state === "failed" ? model.error
         : model?.state === "ready" && status?.pending ? `Analyzing ${status.pending} ${status.pending === 1 ? "song" : "songs"}`
           : `The server listens for the vocals, so lyrics end with the singing. Downloads a ${status ? megabytes(status.modelBytes) : "30 MB"} model to the server; each song is analyzed once.`);
-  return <View style={[styles.card, styles.service, styles.spaced]}>
+  return <View style={[styles.service, styles.divider]}>
     <View style={styles.serviceText}>
       <Text style={styles.name}>Precise lyric timing</Text>
       <Text style={[styles.detail, problem && styles.error]}>{hint}</Text>
@@ -291,24 +288,53 @@ function Sessions() {
   </>;
 }
 
-/** The app's switch. A bare Switch as a row child sits high on newer iOS; a wrapping view centers it. */
-export function Toggle(props: Omit<React.ComponentProps<typeof Switch>, "trackColor" | "thumbColor">) {
-  return <View><Switch {...props} trackColor={{ false: "#262626", true: "#876428" }} thumbColor={colors.text} /></View>;
+/** A setting that opens a page of its own: its name and state, with a chevron, as the library's rows. */
+function PageRow({ title, detail, onPress, label, divided }: { title: string; detail?: string; onPress?: () => void; label?: string; divided?: boolean }) {
+  return <Touchable accessibilityRole={onPress && "button"} accessibilityLabel={label ?? title} haptic={onPress ? "tap" : null} scale={onPress ? 0.98 : 1} onPress={onPress} style={[styles.service, divided && styles.divider]}>
+    <View style={styles.serviceText}>
+      <Text style={styles.name}>{title}</Text>
+      {detail ? <Text style={styles.detail}>{detail}</Text> : null}
+    </View>
+    {onPress && <View style={styles.chevron}><Icon name="back" size={12} color={colors.muted} /></View>}
+  </Touchable>;
 }
 
+/** The app's switch, drawn as desktop's (.settingsToggle) rather than by the phone, so it's the same on every device. */
+export function Toggle({ value, disabled, onValueChange, accessibilityLabel }: { value: boolean; disabled?: boolean; onValueChange: (value: boolean) => void; accessibilityLabel: string }) {
+  const on = useSharedValue(value ? 1 : 0);
+  useEffect(() => { on.set(withSpring(value ? 1 : 0, springs.bouncy)); }, [on, value]);
+  const track = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(on.get(), [0, 1], [colors.control, colors.text]) }));
+  // Drawn out like a drop as it crosses, round again at either end.
+  const knob = useAnimatedStyle(() => {
+    const at = Math.min(1, Math.max(0, on.get()));
+    const width = KNOB + 24 * at * (1 - at);
+    return { width, backgroundColor: interpolateColor(at, [0, 1], [colors.text, colors.base]), transform: [{ translateX: at * (TOGGLE_WIDTH - 2 * TOGGLE_PAD - width) }] };
+  });
+  return <Touchable accessibilityRole="switch" accessibilityLabel={accessibilityLabel} accessibilityState={{ checked: value }} disabled={disabled} haptic="tick" scale={0.92} onPress={() => onValueChange(!value)}>
+    <Reanimated.View style={[styles.toggle, track]}><Reanimated.View style={[styles.knob, knob]} /></Reanimated.View>
+  </Touchable>;
+}
+const TOGGLE_WIDTH = 48;
+const TOGGLE_PAD = 3;
+const KNOB = 22;
+
 const styles = StyleSheet.create({
+  toggle: { width: TOGGLE_WIDTH, height: KNOB + 2 * TOGGLE_PAD, padding: TOGGLE_PAD, borderRadius: radius.pill },
+  knob: { height: KNOB, borderRadius: KNOB / 2 },
   screen: { flex: 1, backgroundColor: colors.base },
   offset: { marginHorizontal: 0 },
   body: { paddingHorizontal: 20 },
-  sectionTitle: { color: colors.text, fontFamily: fonts.sans, fontSize: 18, fontWeight: "600", marginTop: 28, marginBottom: 12 },
+  sectionTitle: settingsGroup.title,
   methods: { marginHorizontal: -20, marginTop: 10 },
-  card: { backgroundColor: colors.raised, borderColor: colors.line, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, borderCurve: "continuous", paddingHorizontal: 16, paddingVertical: 8 },
-  name: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, marginTop: 8 },
-  detail: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail, marginTop: 5, marginBottom: 8 },
+  card: settingsGroup.body,
+  name: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body },
+  detail: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 18, marginTop: 4 },
+  choice: { paddingVertical: 14 },
+  chevron: { transform: [{ rotate: "180deg" }] },
   note: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 20, marginTop: 12 },
   button: { marginVertical: 8 },
   buttonText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.small, fontWeight: "500" },
-  service: { flexDirection: "row", alignItems: "center", minHeight: 72, gap: space.lg },
+  service: { flexDirection: "row", alignItems: "center", minHeight: 64, paddingVertical: 12, gap: space.lg },
   serviceText: { flex: 1 },
   divider: { borderTopColor: colors.line, borderTopWidth: StyleSheet.hairlineWidth },
   errorBox: { marginTop: 20, gap: space.sm },
@@ -317,11 +343,9 @@ const styles = StyleSheet.create({
   loading: { marginTop: 16 },
   signIn: { marginTop: 12, gap: space.xs },
   input: { marginTop: 8 },
-  spaced: { marginTop: space.md },
-  subheading: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "500", marginTop: 24 },
   help: { color: colors.faint, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 18, marginTop: 6 },
-  session: { paddingVertical: 6 },
-  actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm, marginBottom: 8 },
+  session: { paddingVertical: 14 },
+  actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm, marginTop: 10 },
   chip: { color: colors.accent, fontFamily: fonts.sans, fontSize: textSize.small, fontWeight: "600", paddingHorizontal: 4, paddingVertical: 8 },
   version: { color: colors.faint, fontFamily: fonts.sans, fontSize: textSize.caption, marginTop: 32 },
 });

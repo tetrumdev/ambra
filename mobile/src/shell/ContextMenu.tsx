@@ -69,9 +69,18 @@ export function openMenu(request: MenuRequest) {
   handedOff.set(0);
   publish({ ...request, id: Date.now() });
 }
-const settleSoon = () => { setTimeout(haptic.settle, LAND_MS); };
+/** Asks before something hard to take back, in the app's own sheet rather than the phone's alert. */
+export function askFirst(title: string, subtitle: string, action: MenuAction) {
+  openMenu({ title, subtitle, actions: [action, { label: "Cancel", icon: "close", run: () => {} }] });
+}
+const settled = () => haptic.settle();
 /** Closes the open menu as a held row starts being dragged: the row leaves with the finger. */
 export function closeMenu() { handedOff.set(1); dismiss?.(); }
+/** Counts touches landing on rows: a menu's copy still setting down gives its row back before the list can move. */
+const rowTouches = makeMutable(0);
+export const noteRowTouch = () => rowTouches.set(rowTouches.get() + 1);
+/** Whether the open menu is the one the item marked `token` was held for: an item with nothing to offer opens none. */
+export const menuLifts = (token?: number) => !!token && current?.lifted?.frame.token === token;
 /** Where the held row's floating copy is on screen, so a drag can take it from there. */
 export function liftedTop() { const top = floatTop.get(); return current?.lifted && top >= 0 ? top : null; }
 /** The token of the row whose menu copy is floating, or 0: what stood in for the row hides on it, in the same frame. */
@@ -183,7 +192,7 @@ function MenuSheet({ request, under, onClosed }: { request: MenuRequest; under: 
         {track ? <Artwork track={track} size={56} /> : null}
         <View style={styles.headingText}>
           <Text numberOfLines={2} style={styles.title}>{title.replace(/\s+/g, " ")}</Text>
-          {subtitle ? <Text numberOfLines={1} style={styles.subtitle}>{subtitle}</Text> : null}
+          {subtitle ? <Text numberOfLines={track ? 1 : 5} style={styles.subtitle}>{subtitle}</Text> : null}
         </View>
       </View> : undefined}>
       {close => <MenuOptions actions={request.actions} close={close} returningCard={returningCard} onRemove={leave ? action => { removal.current = action; } : undefined} />}
@@ -243,6 +252,10 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
     return t * t * (3 - 2 * t);
   });
   const depth = useDerivedValue(() => raised.get() * pickup.get());
+  // Taking over from a list's lifted card, which stays up behind it for two frames, the copy eases out of
+  // the slot: moving off at once, it left the card showing past its edge.
+  const freed = useSharedValue(frame.raised && frame.ripple ? 0 : 1);
+  useLayoutEffect(() => { if (freed.get() < 1) freed.set(withDelay(40, withTiming(1, { duration: 120, easing: Easing.inOut(Easing.quad) }))); }, [freed]);
   // The list can be scrolled while the copy is still setting down: it lands where its row is now.
   const scrolledAt = useSharedValue(scrolledBy.get());
   const top = useDerivedValue(() => {
@@ -264,7 +277,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
     const clear = Math.max(insets.top + TOP_BAR_CLEAR, above);
     // Back on its row by the time the row shows again (`covering`), so the frames where both show
     // have them in the same place rather than the copy still a few points above.
-    return slot + (clear - slot) * travel.get();
+    return slot + (clear - slot) * travel.get() * freed.get();
   });
   // Carried up and set down, it gives with its motion as the dragged row does (reorder.tsx).
   const speed = useFluid(top);
@@ -272,7 +285,8 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
   // row is already wobbling as its menu opens, so its copy carries that on rather than starting over.
   const own = useSharedValue(0);
   const give = frame.ripple?.give ?? own;
-  const wobbling = !!(frame.raised && frame.ripple);
+  const ripple = frame.ripple;
+  const wobbling = !!(frame.raised && ripple);
   useAnimatedReaction(() => raised.get() > 0.5, (up, before) => { if (up && !before && !(wobbling && before === null)) squish(give, -1); });
   // It spreads into its slot the moment it gets back there as the menu goes, not once the sheet has
   // finished settling; a finger dragging the sheet (which keeps it `shown`) never sets it off.
@@ -282,6 +296,10 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
     const sink = frame.sink;
     if (sink) sink.set(withSequence(withTiming(1, { duration: 90, easing: Easing.out(Easing.quad) }), withTiming(0, { duration: 320, easing: Easing.inOut(Easing.quad) })));
     else squish(give, 1);
+  });
+  // Felt on its way into its slot, not once it has eased to a stop there.
+  useAnimatedReaction(() => motion.shown.get() < 0.999 && travel.get() < 0.5, (down, before) => {
+    if (down && before === false && ripple && !handedOff.get()) scheduleOnRN(settled);
   });
   // The row steps out a little after its copy appears and back a little before it goes: the row
   // can lag its copy by a frame, so both show for a moment rather than neither (a black flicker).
@@ -293,24 +311,35 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
    * sinking with it, and the row takes over only once both have sunk alike (LAND_MS in), so the
    * swap happens with nothing changing under it.
    */
-  const ripple = frame.ripple;
   const holding = useSharedValue(0);
+  /** The copy stays a couple of frames after handing back, exactly over the row, which shows a frame after its token clears. */
+  const tail = useSharedValue(0);
+  /**
+   * The list touched or scrolled with the copy back in its slot: the row takes over at once. The copy follows
+   * a scroll a frame late, so left there it slid out of place and showed beside its own row.
+   */
+  const returned = useSharedValue(false);
+  const scrolled = useSharedValue(false);
+  const carried = useSharedValue(false);
+  const touchesBefore = useSharedValue(rowTouches.get());
+  useAnimatedReaction(() => rowTouches.get() !== touchesBefore.get() && carried.get() && motion.shown.get() < 0.999 && raised.get() < 0.1, touched => { if (touched) returned.set(true); });
+  useAnimatedReaction(() => travel.get() > 0.05, up => { if (up) carried.set(true); });
+  useAnimatedReaction(() => scrolledBy.get(), (now, before) => {
+    if (before !== null && now !== before && carried.get() && motion.shown.get() < 0.999 && travel.get() <= 0.02) { returned.set(true); scrolled.set(true); tail.set(0); }
+  });
   useAnimatedReaction(() => covering.get(), (shown, before) => {
-    if (!before || shown || handedOff.get() || !ripple) return;
+    if (!before || shown || handedOff.get() || !ripple || returned.get()) return;
     ripple.at.set(ripple.index.get());
     ripple.clock.set(0);
     ripple.clock.set(withTiming(RIPPLE_MS, { duration: RIPPLE_MS, easing: Easing.linear }));
     ripple.epoch.set(ripple.epoch.get() + 1);
-    // Felt as it bottoms out in its slot, as a dragged row's drop is (reorder.tsx).
-    scheduleOnRN(settleSoon);
     holding.set(1);
     holding.set(withDelay(LAND_MS, withTiming(0, { duration: 0 })));
   });
-  const floating = useDerivedValue(() => covering.get() || holding.get() > 0);
-  /** The copy stays a couple of frames after handing back, exactly over the row, which shows a frame after its token clears. */
-  const tail = useSharedValue(0);
+  const floating = useDerivedValue(() => !returned.get() && (covering.get() || holding.get() > 0));
   useAnimatedReaction(() => floating.get(), (on, before) => {
-    if (!before || on || handedOff.get()) return;
+    // Under a scroll it goes at once: it is already falling behind its row, and both would show.
+    if (!before || on || handedOff.get() || scrolled.get()) return;
     tail.set(1);
     requestAnimationFrame(() => requestAnimationFrame(() => tail.set(0)));
   });
@@ -319,13 +348,19 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
     floatToken.set(floating ? frame.token ?? 0 : 0);
   });
   useEffect(() => () => { floatTop.set(-1); floatToken.set(0); }, []);
+  // The copy shows exactly while the row is hidden for it: both read the one token, so they
+  // swap in the same frame and are never drawn together. A row with no token goes by the lift.
+  const visible = useDerivedValue(() => frame.token ? (floatToken.get() === frame.token || tail.get() ? 1 : 0) : live.get() ? 1 : 0);
+  // On a view of its own as well: beside the copy's layout changes (`outer`) hiding reached the screen a frame after the
+  // row was back. Appearing still waits for that layout, so the copy never shows before it is in place.
+  const visibility = useAnimatedStyle(() => ({ opacity: visible.get() }));
   const outer = useAnimatedStyle(() => {
     const l = raised.get();
     if (morphs) {
       const m = shape.get();
       const lerp = (from: number, to: number) => from + (to - from) * m;
       return {
-        opacity: frame.token ? (floatToken.get() === frame.token || tail.get() ? 1 : 0) : live.get() ? 1 : 0,
+        opacity: visible.get(),
         left: lerp(frame.x - STICKER_PAD, ROW_INSET),
         width: lerp(frame.width + 2 * STICKER_PAD, rowWidth),
         height: lerp(frame.height + 2 * STICKER_PAD, ROW_HEIGHT),
@@ -337,9 +372,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
       };
     }
     return {
-      // The copy shows exactly while the row is hidden for it: both read the one token, so they
-      // swap in the same frame and are never drawn together. A row with no token goes by the lift.
-      opacity: frame.token ? (floatToken.get() === frame.token || tail.get() ? 1 : 0) : live.get() ? 1 : 0,
+      opacity: visible.get(),
       // A card keeps its width; its box is the sticker below, reaching `STICKER_PAD` past it.
       // A card (which can sit anywhere along a row, even half off screen) glides over to the menu's own edge as it rises.
       left: art ? frame.x + (space.lg + STICKER_PAD - frame.x) * travel.get() : frame.x + 10 * depth.get(),
@@ -396,7 +429,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
   const wash = useAnimatedStyle(() => ({ opacity: raised.get() }));
   const sticker = useAnimatedStyle(() => ({ opacity: raised.get(), shadowOpacity: 0.8 * depth.get(), elevation: Math.round(20 * depth.get()) }));
   if (morphs) return (
-    <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[styles.lifted, outer]}>
+    <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[StyleSheet.absoluteFill, visibility]}><Animated.View style={[styles.lifted, outer]}>
       <Animated.View style={[styles.liftedCard, card]}>
         {/* The whole box wears the shade, at one strength from start to end (the row is drawn without its own). */}
         {shaded && <View style={[StyleSheet.absoluteFill, styles.liftedWash]} />}
@@ -405,10 +438,10 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
         <Animated.View style={[styles.morphCover, { width: artHeight, height: artHeight }, coverBox]}>{art?.cover}</Animated.View>
         <Animated.View style={[StyleSheet.absoluteFill, styles.liftedWash, wash]} />
       </Animated.View>
-    </Animated.View>
+    </Animated.View></Animated.View>
   );
   return (
-    <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[styles.lifted, { height: frame.height }, outer]}>
+    <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[StyleSheet.absoluteFill, visibility]}><Animated.View style={[styles.lifted, { height: frame.height }, outer]}>
       {art && <Animated.View style={[styles.sticker, { borderRadius: art.radius + STICKER_PAD }, sticker]}>
         <View style={[StyleSheet.absoluteFill, styles.liftedWash, { borderRadius: art.radius + STICKER_PAD }]} />
       </Animated.View>}
@@ -416,7 +449,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
         <RowLift.Provider value={raised}>{children}</RowLift.Provider>
         {!art && <Animated.View style={[StyleSheet.absoluteFill, styles.liftedWash, wash]} />}
       </Animated.View>
-    </Animated.View>
+    </Animated.View></Animated.View>
   );
 }
 
@@ -627,7 +660,7 @@ const styles = StyleSheet.create({
   heading: { flexDirection: "row", alignItems: "center", gap: space.md + space.xs / 2, paddingHorizontal: space.xs, paddingTop: space.xs, paddingBottom: space.md + space.xs / 2 },
   headingText: { flex: 1, gap: 3 },
   title: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.title, fontWeight: "600" },
-  subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail },
+  subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 18 },
   options: { flexShrink: 1 },
   // The blocks trail the sheet by up to 40 (useTrail): the list reaches that far into the sheet's bottom padding, so a stretched sheet never clips its last row.
   trailRoom: { marginBottom: -40 },

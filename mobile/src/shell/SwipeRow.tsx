@@ -13,7 +13,7 @@ import { claimTouch, noClaim, type TouchClaim } from "./touches";
 
 /** `run` may resolve to whether it worked: a removal that didn't brings its row back. */
 export type SwipeAction = { icon: IconName; label: string; run: () => unknown; tone: keyof typeof tones };
-/** Each side's actions, outermost first: the outermost is what a full swipe does. */
+/** Each side's actions, outermost first: the outermost is what a full swipe does, unless it's `secondary`, which only takes a tap. */
 export type Swipes = { start?: SwipeAction[]; end?: SwipeAction[] };
 /** How far the row around is swiped aside, for parts of it that step back while it moves. */
 export const SwipeOffset = createContext<SharedValue<number> | null>(null);
@@ -102,7 +102,7 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
   const armed = useSharedValue(0);
   const rowWidth = useSharedValue(0);
   // Read on the UI thread, so the row tracks the finger without waiting on JavaScript.
-  const counts = useSharedValue({ start: -1, end: -1, startRemoves: false, endRemoves: false });
+  const counts = useSharedValue({ start: -1, end: -1, startRemoves: false, endRemoves: false, startFull: false, endFull: false });
   const base = useSharedValue(0);
   /** Which side's outermost action a release would run: 1 start, -1 end, 0 none. */
   const armedSide = useSharedValue(0);
@@ -157,7 +157,8 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
     if (current.current) return;
     const sides = swipes!();
     current.current = sides;
-    counts.set({ start: sides.start?.length ?? 0, end: sides.end?.length ?? 0, startRemoves: sides.start?.[0]?.tone === "remove", endRemoves: sides.end?.[0]?.tone === "remove" });
+    counts.set({ start: sides.start?.length ?? 0, end: sides.end?.length ?? 0, startRemoves: sides.start?.[0]?.tone === "remove", endRemoves: sides.end?.[0]?.tone === "remove",
+      startFull: sides.start?.[0]?.tone !== "secondary", endFull: sides.end?.[0]?.tone !== "secondary" });
     const show = (left: number, width: number) => {
       const screen = Dimensions.get("window").width;
       const at = { left, right: Math.max(0, screen - left - width), width: screen };
@@ -172,7 +173,7 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
   const hide = () => {
     if (x.get() !== 0 || touching.get()) return;
     current.current = null;
-    counts.set({ start: -1, end: -1, startRemoves: false, endRemoves: false });
+    counts.set({ start: -1, end: -1, startRemoves: false, endRemoves: false, startFull: false, endFull: false });
     setActions(null);
     setOpen(false);
   };
@@ -312,10 +313,12 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
       // Swiped shut past rest, a row that was open only gives a little: the other side opens on a swipe of its own.
       const count = crossed(raw) ? 0 : Math.max(0, raw > 0 ? counts.get().start : counts.get().end);
       const width = rowWidth.get();
-      // The row follows the finger across most of the screen, then gives less and less.
-      const free = width * 0.85;
+      // The row follows the finger across most of the screen, then gives less and less. With no full
+      // swipe it only gives a little past its buttons, short of where one would arm.
+      const full = raw > 0 ? counts.get().startFull : counts.get().endFull;
+      const free = full ? width * 0.85 : opened(count, gutterOf(edges.get(), Math.sign(raw)));
       const travel = !count ? rubberBand(raw, 40)
-        : Math.abs(raw) <= free ? raw : Math.sign(raw) * (free + rubberBand(Math.abs(raw) - free, width - free));
+        : Math.abs(raw) <= free ? raw : Math.sign(raw) * (free + rubberBand(Math.abs(raw) - free, full ? width - free : 40));
       x.set(travel);
       const next = count && Math.abs(travel) >= fullAt(width, count, gutterOf(edges.get(), Math.sign(travel))) ? Math.sign(travel) : 0;
       // Every button out of the edge: they land with a wobble, long before the full swipe arms.

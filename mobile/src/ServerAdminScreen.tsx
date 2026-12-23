@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
-import { ActivityIndicator, Alert, Animated, Platform, ScrollView, Share, StyleSheet, Text, View, useAnimatedValue } from "react-native";
+import { ActivityIndicator, Animated, Platform, ScrollView, Share, StyleSheet, Text, View, useAnimatedValue } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SvgXml } from "react-native-svg";
 import type { LocalServerConfig, ServerUpdateStatus } from "../../desktop/src/api/localServer";
 import { serverInfo } from "./catalog";
 import { request } from "./client";
-import { Button, Field } from "./DesignControls";
+import { Button, Field, settingsGroup } from "./DesignControls";
 import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
 import { CompactBar, PageHeader, reason, FrontPageScroll, useNavigation } from "./navigation";
+import { askFirst } from "./shell/ContextMenu";
 import { Toggle } from "./SettingsScreen";
 import { colors, fonts, haptic, radius, space, textSize } from "./theme";
 
@@ -84,9 +85,9 @@ function ServerUpdate() {
         <Text accessibilityLiveRegion="polite" style={styles.detail}>{status}</Text>
       </View>
       {update?.available && !update.blocked
-        ? <Button title="Update server" variant="primary" disabled={phase !== null} onPress={() => Alert.alert("Update the server?",
+        ? <Button title="Update server" variant="primary" disabled={phase !== null} onPress={() => askFirst("Update the server?",
           `This installs Ambra Server ${update.latest}. Shared playback stops and connected devices reconnect while the server restarts.`,
-          [{ text: "Cancel", style: "cancel" }, { text: "Update server", onPress: install }])} />
+          { label: "Update server", icon: "download", run: install })} />
         : <Button title="Check" accessibilityLabel="Check for server updates" disabled={phase !== null} onPress={() => void work(check)} />}
     </View>
   </View>;
@@ -142,10 +143,10 @@ export function ServerAdminScreen() {
     setConfig(saved); setEdits({});
   }, "Server settings saved. A new listen address applies after the server restarts.");
   const refreshDevices = async () => setPairing(await request<Pairing>("/api/local/pairing"));
-  const revoke = (device: Pairing["paired"][number]) => Alert.alert(`Revoke access for ${device.name}?`, "The device will disconnect and need to pair again to use this server.", [
-    { text: "Cancel", style: "cancel" },
-    { text: "Revoke access", style: "destructive", onPress: () => void act(async () => { await post("/api/local/pairing/revoke", { client: device.id }); await refreshDevices(); }, `Access revoked for ${device.name}.`) },
-  ]);
+  const revoke = (device: Pairing["paired"][number]) => askFirst(`Revoke access for ${device.name}?`, "The device will disconnect and need to pair again to use this server.", {
+    label: "Revoke access", icon: "remove", destructive: true,
+    run: () => void act(async () => { await post("/api/local/pairing/revoke", { client: device.id }); await refreshDevices(); }, `Access revoked for ${device.name}.`),
+  });
   const set = <K extends keyof Editable>(key: K, value: Editable[K]) => setEdits(current => ({ ...current, [key]: value }));
   return <View style={styles.screen}>
     <FrontPageScroll as={Animated.ScrollView} list={list} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen}
@@ -248,8 +249,8 @@ export function ServerAdminScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.base },
   body: { paddingHorizontal: 20 },
-  sectionTitle: { color: colors.text, fontFamily: fonts.sans, fontSize: 18, fontWeight: "600", marginTop: 28, marginBottom: 12 },
-  card: { backgroundColor: colors.raised, borderColor: colors.line, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, borderCurve: "continuous", paddingHorizontal: 16, paddingVertical: 8 },
+  sectionTitle: settingsGroup.title,
+  card: settingsGroup.body,
   row: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 64, paddingVertical: 6 },
   grow: { flex: 1 },
   name: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body },

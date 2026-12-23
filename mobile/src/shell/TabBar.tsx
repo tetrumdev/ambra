@@ -1,12 +1,11 @@
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import { BlurView } from "expo-blur";
-import { Platform, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, usePanGesture, useTapGesture, useExclusiveGestures } from "react-native-gesture-handler";
 import Animated, { useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import { colors, glass, haptic, springs } from "../theme";
+import { colors, fonts, glass, haptic, springs, textSize } from "../theme";
 import { Icon, type IconName } from "../Icons";
-import type { Tab } from "../navigation";
 import { TAB_BAR_HEIGHT } from "../playerGeometry";
 import { morph, useFluid } from "./fluid";
 
@@ -16,6 +15,8 @@ const softHaptic = () => haptic.soft();
 const tapHaptic = () => haptic.tap();
 /** Tall enough that its ends curve like the phone's own corners, and its sides line up with the mini-player's. */
 const HEIGHT = TAB_BAR_HEIGHT;
+/** The one inside a sheet (the queue's), with names for icons. */
+export const SLIM_TAB_BAR_HEIGHT = 48;
 const INSET = 4;
 /** A touch lands soft and quick, and lets go with a wobble: a drop of liquid pressed and released. */
 const PRESS = { damping: 18, stiffness: 420, mass: 0.5 };
@@ -27,7 +28,8 @@ const PAGE_SHARE = 0.3;
 /** Taking hold of the pages somewhere other than where they are: they glide to the finger, a little quicker than a tab switch. */
 const CATCH = { damping: 34, stiffness: 520, mass: 0.6 };
 const LET_GO = { damping: 16, stiffness: 260, mass: 0.6 };
-const ICONS: Record<Tab, IconName> = { Home: "home", Library: "library", Search: "searchTab" };
+/** A tab without an icon shows its name. */
+const ICONS: Record<string, IconName | undefined> = { Home: "home", Library: "library", Search: "searchTab" };
 const ICON_SIZE = 20;
 
 /**
@@ -37,17 +39,20 @@ const ICON_SIZE = 20;
  * one again to go back to its first page.
  */
 // Memoized: its gestures' worklets are set up again whenever it renders, and the player above it re-renders with every session update.
-export const TabBar = memo(function TabBar({ labels, index, page, heading, reserve, onSelect, onReselect }: {
-  labels: Tab[];
+export const TabBar = memo(function TabBar({ labels, index, page, heading, reserve, slim = false, onSelect, onReselect }: {
+  labels: readonly string[];
   index: number;
   page: SharedValue<number>;
   /** The tab the pages are heading to: the tab bar's own taps set it, and so does anything else that moves the pages. */
   heading: SharedValue<number>;
   /** Room given up at the bar's left (points), for a button beside it; the bar narrows on the UI thread as it changes. */
   reserve?: SharedValue<number>;
+  /** Lower and solid, for floating over a sheet's list. */
+  slim?: boolean;
   onSelect(index: number): void;
-  onReselect(): void;
+  onReselect?(): void;
 }) {
+  const tall = slim ? SLIM_TAB_BAR_HEIGHT : HEIGHT;
   /** The room the bar has to fill, before any `reserve`. */
   const [room, setRoom] = useState(1);
   const count = labels.length;
@@ -75,7 +80,7 @@ export const TabBar = memo(function TabBar({ labels, index, page, heading, reser
     if (scrubbing && amount < 1) page.set(from + (aim - from) * amount);
   });
   const select = (slot: number) => latest.current.onSelect(slot);
-  const reselect = () => latest.current.onReselect();
+  const reselect = () => latest.current.onReselect?.();
   const tap = useTapGesture({
     maxDuration: 400,
     onBegin: event => { "worklet"; touchX.set(event.x); pressed.set(withSpring(1, PRESS)); },
@@ -155,12 +160,12 @@ export const TabBar = memo(function TabBar({ labels, index, page, heading, reser
     const pull = touched * Math.max(-1, Math.min(1, touchX.get() / segment - 0.5 - value)) * segment * 0.14;
     const squeeze = 1 - between * 0.28 - Math.abs(pull) / segment * 0.2;
     const grow = 1 + touched * 0.06;
-    const height = (HEIGHT - INSET * 2) * squeeze * grow;
+    const height = (tall - INSET * 2) * squeeze * grow;
     return {
       width: segment - INSET * 2,
       height,
       left: value * segment + INSET + pull,
-      drop: (HEIGHT - INSET * 2) * (1 - squeeze * grow) / 2,
+      drop: (tall - INSET * 2) * (1 - squeeze * grow) / 2,
     };
   });
   const lensStyle = useAnimatedStyle(() => {
@@ -185,11 +190,11 @@ export const TabBar = memo(function TabBar({ labels, index, page, heading, reser
   });
 
   return (
-    <View onLayout={event => setRoom(event.nativeEvent.layout.width)} style={styles.room}>
+    <View onLayout={event => setRoom(event.nativeEvent.layout.width)} style={{ height: tall }}>
     <GestureDetector gesture={gesture}>
-      <Animated.View collapsable={false} accessibilityRole="tablist" style={[styles.bar, barStyle]}>
-        <Animated.View pointerEvents="none" style={[styles.body, bodyStyle]}>
-          {Platform.OS === "ios" && <BlurView pointerEvents="none" tint="dark" intensity={40} style={StyleSheet.absoluteFill} />}
+      <Animated.View collapsable={false} accessibilityRole="tablist" style={[styles.bar, { height: tall }, barStyle]}>
+        <Animated.View pointerEvents="none" style={[styles.body, { borderRadius: tall / 2 }, slim && styles.bodySolid, bodyStyle]}>
+          {Platform.OS === "ios" && !slim && <BlurView pointerEvents="none" tint="dark" intensity={40} style={StyleSheet.absoluteFill} />}
         </Animated.View>
         <Animated.View pointerEvents="none" style={[styles.lens, lensStyle]} />
         {labels.map((label, at) => <Label key={label} label={label} at={at} page={page} selected={at === index} />)}
@@ -199,21 +204,25 @@ export const TabBar = memo(function TabBar({ labels, index, page, heading, reser
   );
 });
 
-function Label({ label, at, page, selected }: { label: Tab; at: number; page: SharedValue<number>; selected: boolean }) {
+function Label({ label, at, page, selected }: { label: string; at: number; page: SharedValue<number>; selected: boolean }) {
   // A tint can't be animated, so the chosen colour fades in over the muted one.
   const style = useAnimatedStyle(() => ({ opacity: Math.max(0, 1 - Math.abs(page.get() - at)) }));
+  const icon = ICONS[label];
+  const face = (color: string) => icon ? <Icon name={icon} size={ICON_SIZE} color={color} /> : <Text numberOfLines={1} style={[styles.name, { color }]}>{label}</Text>;
   return (
     <View accessible accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }} style={styles.slot}>
-      <Icon name={ICONS[label]} size={ICON_SIZE} color={colors.muted} />
-      <Animated.View style={[styles.lit, style]}><Icon name={ICONS[label]} size={ICON_SIZE} color={colors.text} /></Animated.View>
+      {face(colors.muted)}
+      <Animated.View style={[styles.lit, style]}>{face(colors.text)}</Animated.View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  room: { height: HEIGHT },
-  bar: { height: HEIGHT, flexDirection: "row" },
-  body: { ...StyleSheet.absoluteFill, borderRadius: HEIGHT / 2, borderCurve: "continuous", backgroundColor: glass.dock, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border, overflow: "hidden" },
+  bar: { flexDirection: "row" },
+  body: { ...StyleSheet.absoluteFill, borderCurve: "continuous", backgroundColor: glass.dock, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border, overflow: "hidden" },
+  // A carried row can pass under it.
+  bodySolid: { backgroundColor: "#1a1a1a" },
+  name: { fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600" },
   lens: { position: "absolute", left: 0, top: INSET, borderRadius: HEIGHT, borderCurve: "continuous", backgroundColor: glass.lens },
   slot: { flex: 1, alignItems: "center", justifyContent: "center" },
   lit: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },

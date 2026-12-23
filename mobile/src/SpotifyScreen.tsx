@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { ActivityIndicator, Alert, Animated, Linking, ScrollView, StyleSheet, Text, View, useAnimatedValue } from "react-native";
+import { ActivityIndicator, Animated, Linking, ScrollView, StyleSheet, Text, View, useAnimatedValue } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SoloistStatus } from "../../desktop/src/api/spotifyPlayback";
 import { request } from "./client";
-import { Button, Field } from "./DesignControls";
+import { Button, Field, settingsGroup } from "./DesignControls";
 import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
 import { CompactBar, FrontPageScroll, PageHeader, reason, useNavigation } from "./navigation";
+import { askFirst } from "./shell/ContextMenu";
 import { Toggle } from "./SettingsScreen";
-import { colors, fonts, radius, space, textSize } from "./theme";
+import { colors, fonts, space, textSize } from "./theme";
 
 const playbackStates: Record<SoloistStatus["state"], string> = {
   not_installed: "Soloist isn’t installed", downloading: "Downloading Soloist", unsupported_platform: "Soloist is unavailable on this platform",
@@ -85,7 +86,7 @@ export function SpotifyScreen() {
     } else setMessage("Soloist is installed and paired.");
   });
   const confirm = (title: string, description: string, action: string, then: () => void) =>
-    Alert.alert(title, description, [{ text: "Cancel", style: "cancel" }, { text: action, style: "destructive", onPress: then }]);
+    askFirst(title, description, { label: action, icon: "remove", destructive: true, run: then });
   const pairHint = pairing && !(status?.paired && status.accountMatches) && !status?.error;
   const renderer = status?.effectiveRenderer === "soloist" ? "Soloist" : status?.effectiveRenderer === "librespot" ? "Librespot" : null;
   const disabled = Boolean(busy);
@@ -170,8 +171,8 @@ export function SpotifyScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.base },
   body: { paddingHorizontal: 20 },
-  sectionTitle: { color: colors.text, fontFamily: fonts.sans, fontSize: 18, fontWeight: "600", marginTop: 28, marginBottom: 12 },
-  card: { backgroundColor: colors.raised, borderColor: colors.line, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, borderCurve: "continuous", paddingHorizontal: 16, paddingVertical: 8 },
+  sectionTitle: settingsGroup.title,
+  card: settingsGroup.body,
   row: { flexDirection: "row", alignItems: "center", gap: space.md, marginTop: space.sm },
   grow: { flex: 1 },
   name: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, marginTop: 8 },
