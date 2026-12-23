@@ -51,8 +51,7 @@ export function formatAudioQuality(track: Track, decoded?: AudioQuality | null) 
       name: soloistLabel,
       details: capture ? ["PCM", bitDepth ? `${bitDepth}-bit` : null, `${capture.sampleRate / 1000} kHz`,
         capture.channels === 1 ? "Mono" : capture.channels === 2 ? "Stereo" : `${capture.channels} channels`].filter(Boolean).join(" · ") : "",
-      description: "Original Spotify codec and bit depth are unverified." +
-        (capture ? " These details describe captured PCM before Ambra output conversion and DSP." : ""),
+      description: "Spotify’s codec and bit depth are unverified.",
     };
   }
   const { codec, lossless, bitDepth, sampleRate, channels } = qualityFields(track, decoded);
@@ -104,7 +103,7 @@ export function signalPathQuality(track: Track, decoded?: AudioQuality | null) {
   const outputRate = positive(decoded?.resampledToHz);
   const rows: { label: string; value: string }[] = [
     { label: "Service", value: musicProviderName(track.provider) },
-    { label: "Format", value: quality.details || "Unknown" },
+    { label: decoded?.captureFormat ? "Capture" : "Format", value: quality.details || "Unknown" },
   ];
   if (bitrate != null) rows.push({ label: capture ? "Capture bitrate" : "Bitrate", value: `${estimated ? "~" : ""}${Math.round(bitrate).toLocaleString()} kbps` });
   if (sourceRate && outputRate && sourceRate !== outputRate) {
@@ -118,7 +117,7 @@ export function signalPathQuality(track: Track, decoded?: AudioQuality | null) {
     });
     rows.push({
       label: "Output",
-      value: decoded.bitPerfect ? "Bit-perfect" : capture ? "Captured PCM, processed in 64-bit" : "Processed in 64-bit, dithered",
+      value: decoded.bitPerfect ? "Bit-perfect" : capture ? "64-bit processing" : "Processed in 64-bit, dithered",
     });
   }
   return {
@@ -127,7 +126,7 @@ export function signalPathQuality(track: Track, decoded?: AudioQuality | null) {
     /** The source's own class, which stays visible when the output is bit-perfect. */
     name: quality.name,
     rows,
-    note: capture ? quality.description : decoded ? null : "Reported quality; decoded details are not available yet.",
+    note: capture ? quality.description : decoded ? null : "Reported quality. Decoded details unavailable.",
   };
 }
 

@@ -54,54 +54,56 @@
 [data-tier="lossless"] .qualityLightDot { --tier: var(--tier-lossless); }
 [data-tier="lossy"] .qualityLightDot { --tier: var(--tier-lossy); }
 
-.qualityPanel {
-    width: max-content;
-    min-width: min(260px, calc(100vw - 8px));
-    max-width: min(420px, calc(100vw - 8px));
-    gap: var(--space-2);
-    text-align: left;
-    padding: 12px;
-    font-family: var(--font-sans);
-    outline: none;
+.devAudioControls.qualityPanel {
+    inline-size: 20rem;
+    gap: var(--space-3);
+    padding: var(--space-3);
 }
 
 .qualityPanelHeader {
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: 0 2px 8px;
-    border-bottom: 1px solid var(--border-subtle);
+    padding-block-end: var(--space-2);
+    border-block-end: var(--border-width) solid var(--border-subtle);
 }
 
-.qualityPanelClose {
-    margin-inline-start: auto;
+.qualityPanelHeader .qualityLightDot {
+    flex: none;
+}
+
+.qualityPanelHeading {
+    flex: 1;
+    min-inline-size: 0;
+    display: grid;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
 }
 
 .qualityPanelTitle {
     font-size: var(--text-control);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
 }
 
-.qualityPanelSubtitle {
-    margin-left: auto;
+.qualityPanelSubtitle,
+.qualityPanelNote {
     color: var(--ink-muted);
-    font-size: 0.7rem;
+    font-size: var(--text-caption);
 }
 
 .qualityPanelRows {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    display: grid;
+    gap: var(--space-1);
     margin: 0;
-    padding: 0 2px;
 }
 
 .qualityPanelRow {
     display: grid;
-    grid-template-columns: 110px max-content;
-    gap: var(--space-4);
+    grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
+    gap: var(--space-2);
     font-size: var(--text-caption);
     line-height: 1.4;
+    overflow-wrap: anywhere;
 }
 
 .qualityPanelRow dt {
@@ -110,14 +112,13 @@
 
 .qualityPanelRow dd {
     margin: 0;
-    white-space: nowrap;
     font-variant-numeric: tabular-nums;
 }
 
 .qualityPanelNote {
     margin: 0;
-    padding: 0 2px;
-    color: var(--ink-muted);
-    font-size: 0.7rem;
+    padding-block-start: var(--space-2);
+    border-block-start: var(--border-width) solid var(--border-subtle);
     line-height: 1.4;
+    overflow-wrap: anywhere;
 }

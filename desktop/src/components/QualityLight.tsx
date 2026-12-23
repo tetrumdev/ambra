@@ -34,9 +34,11 @@ export function QualityLight({ track, audioQuality }: QualityLightProps) {
         <AudioControlsMenu anchor={button} onClose={() => setOpen(false)} label="Signal path" align="center" className="qualityPanel">
           <div className="qualityPanelHeader" data-tier={quality.tier}>
             <span className="qualityLightDot" aria-hidden="true" />
-            <span className="qualityPanelTitle">{quality.label}</span>
-            {quality.tier === "bitPerfect" && <span className="qualityPanelSubtitle">{quality.name}</span>}
-            <IconButton className="qualityPanelClose" icon="/x.svg" label="Close signal path" onClick={() => setOpen(false)} />
+            <div className="qualityPanelHeading">
+              <span className="qualityPanelTitle">{quality.label}</span>
+              {quality.tier === "bitPerfect" && <span className="qualityPanelSubtitle">{quality.name}</span>}
+            </div>
+            <IconButton icon="/x.svg" label="Close signal path" onClick={() => setOpen(false)} />
           </div>
           <dl className="qualityPanelRows">
             {quality.rows.map(row => (

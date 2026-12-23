@@ -19,6 +19,7 @@ test("32-bit PCM capture never claims a verified Spotify lossless source", () =>
   const signalPath = signalPathQuality(spotify, decoded);
   expect(signalPath.label).toBe("Lossless requested");
   expect(signalPath.tier).toBe("unknown");
+  expect(signalPath.rows).toContainEqual({ label: "Capture", value: "PCM · 32-bit · 44.1 kHz · Stereo" });
   expect(signalPath.rows).toContainEqual({ label: "Capture bitrate", value: "2,822 kbps" });
   expect(signalPath.rows.some(row => row.label === "Resampling")).toBe(false);
   expect(signalPathQuality(spotify, { ...decoded, resampledToHz: 48000 }).rows)
