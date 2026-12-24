@@ -474,6 +474,7 @@ impl Manager {
             }
         }
         let paired = self.paths.paired();
+        let account_matches = self.account_matches();
         let api_key_present = self.paths.key().is_ok();
         if build
             .as_ref()
@@ -486,8 +487,11 @@ impl Manager {
         ) {
             if !api_key_present {
                 state = State::ApiKeyRequired;
-            } else if !paired || self.account_matches() == Some(false) {
+            } else if !paired || account_matches != Some(true) {
                 state = State::PairingRequired;
+            } else if matches!(state, State::ApiKeyRequired | State::PairingRequired) {
+                // The build can finish its startup probe before Spotify restores its account.
+                state = State::Ready;
             }
         }
         let available = preferred_lossless(
@@ -495,7 +499,7 @@ impl Manager {
             state,
             build.as_ref().is_some_and(|b| !b.expired(binary::now())),
             api_key_present,
-            paired && self.account_matches() == Some(true),
+            paired && account_matches == Some(true),
             capture.available,
         );
         let preferred_quality = if available {
@@ -528,7 +532,7 @@ impl Manager {
             build,
             api_key_present,
             paired,
-            account_matches: self.account_matches(),
+            account_matches,
             requested_quality: preferred_quality,
             capture,
             capture_format: self.active.lock().unwrap().as_ref()

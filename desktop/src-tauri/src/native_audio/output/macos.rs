@@ -5,7 +5,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use coreaudio::audio_unit::{
@@ -62,6 +62,9 @@ pub struct PlatformOutput {
     /// names (that moment already includes the I/O buffer and safety offset).
     after_output_time: Duration,
     sample_rate: u32,
+    device_rate: Option<u32>,
+    system_default: bool,
+    next_configuration_check: Instant,
     timing: Arc<OutputTiming>,
 }
 
@@ -123,6 +126,12 @@ fn object_property<T: Copy + Default>(object_id: u32, selector: AudioObjectPrope
 /// I/O buffer, the safety offset CoreAudio keeps ahead of the hardware, and the latency the
 /// device and its output stream report (built-in speakers process their sound, for one).
 /// Second, the part of that after the callback's output time: the device and stream latency.
+fn nominal_sample_rate(device_id: AudioDeviceID) -> Option<u32> {
+    object_property::<f64>(device_id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal)
+        .filter(|rate| rate.fract() == 0.0 && crate::live_pcm::supports_sample_rate(*rate as u32))
+        .map(|rate| rate as u32)
+}
+
 fn device_latency(device_id: AudioDeviceID, sample_rate: u32) -> (Duration, Duration) {
     let output = kAudioObjectPropertyScopeOutput;
     let frames = |selector| object_property::<u32>(device_id, selector, output).unwrap_or(0);
@@ -252,14 +261,13 @@ impl AudioOutput for PlatformOutput {
         } else {
             false
         };
-        let follows_system_output = !exclusive_mode && selected_device_id.is_none();
         let result = Self::open_configured(
             spec,
             device_id,
             owns_hog_mode,
             exclusive_mode,
             processed,
-            follows_system_output,
+            selected_device_id.is_none(),
         );
 
         if result.is_err() && owns_hog_mode {
@@ -360,6 +368,16 @@ impl AudioOutput for PlatformOutput {
         Some(self.sample_rate)
     }
 
+    fn configuration_changed(&mut self) -> bool {
+        let now = Instant::now();
+        if now < self.next_configuration_check {
+            return false;
+        }
+        self.next_configuration_check = now + Duration::from_millis(250);
+        (self.system_default && get_default_device_id(false).is_some_and(|id| id != self.device_id))
+            || nominal_sample_rate(self.device_id).is_some_and(|rate| Some(rate) != self.device_rate)
+    }
+
     fn presentation_latency(&self) -> Duration {
         self.presentation_latency
     }
@@ -403,11 +421,9 @@ impl PlatformOutput {
         owns_hog_mode: bool,
         exclusive_mode: bool,
         processed: bool,
-        follows_system_output: bool,
+        system_default: bool,
     ) -> Result<Self, String> {
-        let nominal_rate = object_property::<f64>(device_id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal)
-            .filter(|rate| rate.fract() == 0.0 && crate::live_pcm::supports_sample_rate(*rate as u32))
-            .map(|rate| rate as u32);
+        let nominal_rate = nominal_sample_rate(device_id);
         let mut physical_bits = None;
         if exclusive_mode {
             // Untouched 16-bit audio goes out at its own depth. Everything else, processed
@@ -469,7 +485,7 @@ impl PlatformOutput {
             spec.sample_rate = rate;
         }
 
-        let mut audio_unit = if follows_system_output {
+        let mut audio_unit = if system_default && !exclusive_mode {
             AudioUnit::new(IOType::DefaultOutput).map_err(coreaudio_error)?
         } else {
             audio_unit_from_device_id(device_id, false).map_err(coreaudio_error)?
@@ -631,6 +647,9 @@ impl PlatformOutput {
             presentation_latency,
             after_output_time: after_output_time + unit_latency,
             sample_rate: spec.sample_rate,
+            device_rate: nominal_sample_rate(device_id),
+            system_default,
+            next_configuration_check: Instant::now() + Duration::from_millis(250),
             timing,
         })
     }

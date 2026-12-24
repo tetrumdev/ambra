@@ -220,7 +220,10 @@ async fn normal_build_selects_soloist_after_setup_and_preserves_readiness_checks
     crate::server_config::write_private(&manager.paths.key, b"fixture-personal-api-key").unwrap();
     std::fs::create_dir_all(manager.paths.session.join("settings/Users/fixture-user")).unwrap();
     manager.config.write().unwrap().lossless_enabled = true;
+    manager.set_account(None);
     manager.inspect_installed().await;
+    assert_eq!(manager.status().state, State::PairingRequired);
+    manager.set_account(Some("fixture".into()));
 
     let status = manager.status();
     assert!(status.paired);

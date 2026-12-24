@@ -1179,10 +1179,15 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         let old_id = self.selected_device_id.clone();
         let old_mode = self.exclusive_mode;
         let position = lock_status(&self.status).current_time;
+        let live_stream = self.current_source.as_deref().is_some_and(decoder::is_live_source);
         self.audio_settings = settings;
         let applied = (|| -> Result<(), String> {
             if output_changed {
-                if let Some(output) = self.output.as_mut() {
+                if live_stream {
+                    // A Soloist URL accepts one reader. Keep the decoder and return
+                    // the device's unplayed frames to it before changing formats.
+                    self.take_back_queued()?;
+                } else if let Some(output) = self.output.as_mut() {
                     output.reset()?;
                 }
                 self.output = None;
@@ -1220,7 +1225,11 @@ impl<O: AudioOutput> PlaybackEngine<O> {
             if self.persist {
                 let _ = self.audio_settings.save(&directory);
             }
-            if output_replaced && self.current_source.is_some() {
+            if output_replaced && live_stream && self.desired_playing {
+                if let Some(spec) = self.spec {
+                    let _ = self.open_output(spec);
+                }
+            } else if output_replaced && self.current_source.is_some() && !live_stream {
                 let _ = self.seek(position);
             } else if let Some(output) = self.output.as_mut() {
                 let _ = output.set_gain(self.gain.amplitude());
@@ -1253,7 +1262,13 @@ impl<O: AudioOutput> PlaybackEngine<O> {
             self.dsp = Some(next);
         }
         if output_changed && self.current_source.is_some() {
-            if self.desired_playing {
+            if live_stream {
+                if self.desired_playing && let Some(spec) = self.spec
+                    && let Err(error) = self.open_output(spec)
+                {
+                    self.fail(error);
+                }
+            } else if self.desired_playing {
                 // The output choice is committed. A failed song must not roll it back.
                 if let Err(error) = self.seek(position) {
                     self.fail(error);
@@ -1992,6 +2007,18 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         if self.retry_output()? {
             return Ok(());
         }
+        if self.output.as_mut().is_some_and(AudioOutput::configuration_changed) {
+            self.take_back_queued()?;
+            self.output = None;
+            // The decoder and its DSP keep their source-rate timeline. The
+            // replacement output negotiates its own clock and resampler.
+            self.open_output(spec)?;
+            update_status(&self.status, |status| {
+                status.is_playing = false;
+                status.buffering = true;
+            });
+            return Ok(());
+        }
         let interactive = self.local_interactive();
         if let Some(output) = self.output.as_mut() {
             output.set_interactive_buffering(interactive);
@@ -2589,6 +2616,7 @@ impl<O: AudioOutput> PlaybackEngine<O> {
             .current_source
             .clone()
             .filter(|source| is_network_source(source))
+            .filter(|source| !decoder::is_live_source(source))
             .filter(|_| is_retryable_stream_error(&original_error))
             .ok_or(original_error.clone())?;
         let status = lock_status(&self.status).clone();
@@ -2849,6 +2877,9 @@ mod tests {
         fn start(&mut self) -> Result<(), String> { Ok(()) }
         fn pause(&mut self) -> Result<(), String> { Ok(()) }
         fn reset(&mut self) -> Result<(), String> { Ok(()) }
+        fn sample_rate(&self) -> Option<u32> {
+            Some(if self.device_id.is_some() { 44_100 } else { 48_000 })
+        }
         fn write(&mut self, first: &[f64], second: &[f64]) -> Result<usize, String> {
             let frames = ((first.len() + second.len()) / self.channels).min(256);
             self.frames_written += frames;
@@ -2979,6 +3010,44 @@ mod tests {
         assert!(worker.output.is_none());
         assert!(worker.select_device(Some("disconnected".into())).is_err());
         assert_eq!(worker.audio_settings.selected_output_id, "headphones");
+    }
+
+    #[test]
+    fn changing_device_keeps_the_single_reader_live_stream() {
+        let mut worker = PlaybackEngine::<output::RateMatched<TestOutput>>::new(unbounded().1, Arc::default(), None);
+        worker.audio_settings.discover(&TestOutput::list_devices().unwrap());
+        for output in &mut worker.audio_settings.outputs {
+            output.enabled = true;
+        }
+        let spec = StreamSpec {
+            sample_rate: 48_000,
+            channels: 2,
+            bits_per_sample: 32,
+            requantize: true,
+        };
+        let (samples, receiver) = bounded(1);
+        let (pool_tx, _) = bounded(1);
+        worker.decoder = Some(DecoderStream {
+            receiver,
+            pool_tx,
+            stop: Arc::default(),
+        });
+        worker.spec = Some(spec);
+        worker.current_source = Some("http://127.0.0.1:1/api/playback/live/fixture".into());
+        worker.desired_playing = true;
+        worker.pcm.extend([0.25, -0.25]);
+        worker.open_output(spec).unwrap();
+        assert_eq!(worker.output.as_ref().unwrap().resampled_to(), None);
+
+        worker.select_device(Some("headphones".into())).unwrap();
+
+        assert_eq!(worker.output.as_ref().unwrap().resampled_to(), Some(44_100));
+        assert_eq!(worker.spec.unwrap().sample_rate, 48_000);
+        assert_eq!(worker.pcm, [0.25, -0.25]);
+        assert!(worker.desired_playing);
+        samples.send(DecodeMessage::End).unwrap();
+        worker.drain_decoder().unwrap();
+        assert!(worker.decoder_ended);
     }
 
     #[test]

@@ -1878,9 +1878,10 @@ async fn step(core: &Core) -> Result<(), String> {
             let same = transport.loaded.as_ref().filter(|loaded| loaded.track_source == canonical_source && loaded.generation == transport.generation);
             let restart = same.is_some_and(|loaded| loaded.endpoint_instance != endpoint_instance || loaded.endpoint_id != endpoint || loaded.device_id != output.device_id);
             let seek = transport.pending_seek.is_some();
+            let starting = transport.pending_play == Some(true);
             let failed = transport.failed_live_load.as_ref().is_some_and(|failed| failed.track_source == canonical_source && failed.generation == transport.generation && failed.endpoint_id == endpoint && failed.device_id == output.device_id && failed.endpoint_instance == endpoint_instance);
             (transport.generation, transport.playing, if transport.loaded.as_ref().is_some_and(|loaded| loaded.track_source != canonical_source) { 0.0 } else { transport.position_now() }, seek,
-                same.filter(|_| !restart && !seek).map(|loaded| loaded.live), restart, failed)
+                same.filter(|_| !restart && !seek && !starting).map(|loaded| loaded.live), restart, failed)
         };
         // Renderer changes only at a track, seek, resume, or output initialization boundary.
         // A failed live stream retries through the existing session at its saved position.
@@ -4122,6 +4123,25 @@ mod driver_tests {
         *h.instance.lock().unwrap() = "unsupported-output".into();
         h.report(json!({ "currentSource": null, "isPlaying": false, "buffering": false, "livePcmV1": false })).await;
         eventually!("unsupported output fallback", h.core.transport().loaded.as_ref().is_some_and(|l| !l.live));
+    }
+
+    #[tokio::test]
+    async fn soloist_is_selected_when_playing_a_restored_paused_spotify_track() {
+        use crate::soloist::tests::configure_enabled;
+        let h = Harness::start_backend(true).await;
+        let manager = h.core.spotify_playback.as_ref().unwrap();
+        configure_enabled(manager, false).await;
+        h.post("/api/session/command", json!({ "action": "output", "output": { "endpointId": "desk", "deviceId": "spk", "endpointName": "Desk", "deviceName": "Speakers" } })).await;
+        h.post("/api/session/queue", json!({ "base": 0, "queue": { "version": 1, "history": [], "current": item("a"), "upcoming": [], "tracks": [spotify_track("a", "0123456789abcdefghijkl")] } })).await;
+        eventually!("paused Spotify track prepared through Librespot", {
+            let transport = h.core.transport();
+            !transport.playing && transport.loaded.as_ref().is_some_and(|loaded| !loaded.live)
+        });
+        configure_enabled(manager, true).await;
+
+        h.post("/api/session/command", json!({ "action": "play" })).await;
+        latest_live(&h, None).await;
+        eventually!("Soloist selected on Play", h.core.transport().loaded.as_ref().is_some_and(|loaded| loaded.live));
     }
 
     #[tokio::test]
