@@ -9,7 +9,9 @@ import type { MusicProvider } from "../types/music";
  */
 export type ProviderState = "notInstalled" | "disabled" | "stopped" | "starting" | "running" | "backingOff" | "failed" | "incompatible";
 export type ProviderCapability = "search" | "playlists" | "playlistEdit" | "playlistCover" | "recommendations" | "credits" | "biography"
-  | "radio" | "downloads" | "connect" | "live";
+  | "radio" | "downloads" | "connect" | "live"
+  /** Every stream is a FLAC file, which the server can also serve as HLS. */
+  | "flacStreams";
 /** Replaces the last path part's text from `after` to the extension, like `_600.jpg` to `_max.jpg`. */
 type Resize = { after: string; size: string; only: string[] };
 export type ProviderLogin = { pages: string[]; redirects: string[]; manualCallback: boolean };
@@ -80,7 +82,7 @@ export function parseProviders(values: unknown[]): ProviderDescriptor[] {
 export const builtInProviders = parseProviders([
   {
     id: "qobuz", name: "Qobuz", state: "running", icon: "/qobuz.svg",
-    capabilities: ["search", "playlists", "playlistEdit", "recommendations", "radio", "credits", "biography", "downloads"],
+    capabilities: ["search", "playlists", "playlistEdit", "recommendations", "radio", "credits", "biography", "downloads", "flacStreams"],
     display: { lossless: true, order: 10, mixesTitle: "Your mixes", albumsTitle: "Release Watch" },
     login: { pages: ["www.qobuz.com/signin/oauth"], redirects: ["http://127.0.0.1:8788/qobuz"], manualCallback: true },
     artwork: { hosts: ["static.qobuz.com"], thumbnail: { after: "_", size: "300", only: ["max", "#"] } },
