@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn only_the_described_pages_and_redirects_are_accepted() {
         const TIDAL: (&str, &str) = ("login.tidal.com/authorize", "https://tidal.com/android/login/auth");
-        let tidal = |source| login(source, TIDAL.0, TIDAL.1);
+        let tidal = |source: &str| login(source, TIDAL.0, TIDAL.1);
         let (_, redirect) = tidal("https://login.tidal.com/authorize?redirect_uri=https%3A%2F%2Ftidal.com%2Fandroid%2Flogin%2Fauth").unwrap();
         assert!(callback_matches(
             &redirect,
