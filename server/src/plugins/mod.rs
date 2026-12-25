@@ -4,7 +4,7 @@
 mod process;
 pub mod registry;
 
-use ambra_provider_api::{Error, ErrorCode, ProviderId, Result, host::Client, manifest::Manifest, methods::Account};
+use ambra_provider_api::{Error, ErrorCode, ProviderId, Result, host::Client, manifest::Manifest, methods::{Account, Location, PlaybackSource, Quality}};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -125,6 +125,8 @@ pub struct Plugins {
     /// Private to this user; removed with the server.
     sockets: tempfile::TempDir,
     changed: watch::Sender<()>,
+    /// One at a time, so two can't each leave a process running.
+    reloading: Mutex<()>,
 }
 
 impl Plugins {
@@ -143,6 +145,7 @@ impl Plugins {
             // Short: a Unix socket's whole path has to fit in about 100 bytes.
             sockets: tempfile::Builder::new().prefix("ambra").tempdir()?,
             changed: watch::Sender::new(()),
+            reloading: Mutex::new(()),
         };
         let mut known: BTreeMap<_, _> = registry::all().iter().filter_map(|registered| registered.manifest())
             .map(|manifest| (manifest.id, Arc::new(plugins.plugin(manifest, None)))).collect();
@@ -262,6 +265,25 @@ impl Plugins {
         }
     }
 
+    /// `playback_source`, checked. The server fetches the addresses in it itself, so they must be
+    /// public ones; only a plugin under development may use its own machine's.
+    pub async fn playback_source(
+        self: &Arc<Self>, id: ProviderId, track_id: &str, quality: Option<Quality>, duration_seconds: Option<u64>,
+    ) -> Result<PlaybackSource> {
+        let source = self.client(id).await?.playback_source(track_id.to_owned(), quality, duration_seconds).await?;
+        let secure = |url: &str| url.starts_with("https://") || self.get(id).is_some_and(|plugin| self.in_development(&plugin));
+        let allowed = match &source.location {
+            Location::Url { url } => secure(url),
+            Location::Segmented(segments) => secure(&segments.initialization_url) && secure(&segments.media_url_template),
+            Location::Stream => true,
+        };
+        allowed.then_some(source).ok_or_else(|| Error::new(ErrorCode::Upstream, "The music service gave an address that isn't secure"))
+    }
+
+    fn in_development(&self, plugin: &Plugin) -> bool {
+        plugin.directory.as_ref().is_some_and(|directory| !directory.starts_with(&self.root))
+    }
+
     /// Starts the providers with a saved login. Returns once each is signed in or has failed.
     pub async fn start_signed_in(self: &Arc<Self>) {
         let starts = self.all().into_iter().filter(|plugin| {
@@ -311,11 +333,12 @@ impl Plugins {
 
     /// Stops what runs and takes up what is on disk now, after an install, update or removal.
     pub async fn reload(self: &Arc<Self>, id: ProviderId) {
+        let reloading = self.reloading.lock().await;
         let old = self.get(id);
         if let Some(old) = &old {
             process::stop(old).await;
         }
-        let development = old.as_ref().filter(|old| old.directory.as_ref().is_some_and(|directory| !directory.starts_with(&self.root)));
+        let development = old.as_ref().filter(|old| self.in_development(old));
         let new = match development {
             Some(old) => Some(self.plugin(old.manifest.clone(), old.directory.clone())),
             None => self.load(id),
@@ -327,6 +350,7 @@ impl Plugins {
                 None => known.remove(&id),
             };
         }
+        drop(reloading);
         if new.is_some_and(|new| new.runtime().phase == Phase::Stopped && lock(&new.saved).signed_in != Some(false))
             && let Err(error) = self.client(id).await
         {

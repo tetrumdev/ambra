@@ -808,10 +808,7 @@ async fn produce(
             }
         }
         SPOTIFY => return produce_spotify(state, store, id, stem).await,
-        provider => {
-            let client = state.plugins.client(provider).await.map_err(text)?;
-            client.playback_source(id.clone(), Some(tier(quality)), duration_seconds).await.map_err(text)?
-        }
+        provider => state.plugins.playback_source(provider, id, Some(tier(quality)), duration_seconds).await.map_err(text)?,
     };
     let (file, container, size) = match source.location {
         Location::Url { url } => {

@@ -168,16 +168,14 @@ pub enum Event {
     Unknown,
 }
 
-/// The server's own queue at the moment another device is about to take over from it.
+/// The server's own playback at the moment another device is about to take over from it.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Handoff {
     /// Names this moment in later calls; the server refuses them once playback has moved on.
     pub token: String,
-    pub queue: serde_json::Value,
-    pub playing: bool,
-    /// Whether another device already controls the session.
-    pub linked: bool,
+    /// The song playing now, as the apps save it; none when nothing plays.
+    pub current: Option<serde_json::Value>,
 }
 
 /// Calls from the plugin to the server that started it.

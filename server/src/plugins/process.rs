@@ -53,7 +53,7 @@ pub(super) async fn start(plugins: Arc<Plugins>, plugin: Arc<Plugin>, retry: boo
     let launched = match launch(&plugins, &plugin).await {
         Ok(launched) => launched,
         Err(Refusal::Incompatible(error)) => {
-            fail(&plugin, Phase::Incompatible, &error);
+            fail(&plugins, &plugin, Phase::Incompatible, &error);
             return Err(plugin.unavailable(&error));
         }
         Err(Refusal::Failed(error)) => {
@@ -309,7 +309,7 @@ fn after_crash(plugins: &Arc<Plugins>, plugin: &Arc<Plugin>, error: &str) {
         runtime.crashes.push_back(Instant::now());
         let Some(delay) = restart_delay(runtime.crashes.len()) else {
             drop(runtime);
-            fail(plugin, Phase::Failed, &format!("keeps failing ({error})"));
+            fail(plugins, plugin, Phase::Failed, &format!("keeps failing ({error})"));
             return;
         };
         runtime.phase = Phase::BackingOff;
@@ -325,11 +325,17 @@ fn after_crash(plugins: &Arc<Plugins>, plugin: &Arc<Plugin>, error: &str) {
     });
 }
 
-fn fail(plugin: &Plugin, phase: Phase, error: &str) {
+/// Gives up on it. Only now is its account gone: during a short restart the library would
+/// otherwise flash as unavailable. The saved login stays for when it runs again.
+fn fail(plugins: &Plugins, plugin: &Plugin, phase: Phase, error: &str) {
     plugin.log(error.to_owned());
-    let mut runtime = plugin.runtime();
-    runtime.phase = phase;
-    runtime.error = Some(error.to_owned());
+    {
+        let mut runtime = plugin.runtime();
+        runtime.phase = phase;
+        runtime.error = Some(error.to_owned());
+        runtime.account = Account::default();
+    }
+    plugins.changed.send_replace(());
 }
 
 /// Ends the process and keeps it from coming back. A `Plugin` isn't used again after this.

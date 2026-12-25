@@ -11,7 +11,10 @@ pub struct LiveStatus {
     pub enabled: bool,
     /// It could start a track right now.
     pub ready: bool,
-    pub preferred_quality: Option<String>,
+    /// What the apps show for a track played this way, and for one of this provider's played the
+    /// ordinary way: a JSON object added to the output's own report, unread by the server.
+    pub live_quality: serde_json::Value,
+    pub ordinary_quality: serde_json::Value,
     /// The stream whose capture rate just changed; the server reloads it instead of giving up on it.
     pub rate_changed_stream: Option<String>,
 }
