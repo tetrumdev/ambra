@@ -21,7 +21,7 @@ pub const PATH: &str = "/remote";
 fn directory() -> PathBuf {
     env::var_os("AMBRA_REMOTE_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../desktop/dist-remote")))
+        .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ambra/desktop/dist-remote")))
 }
 
 /// Always asks before using a cached copy, so a rebuilt remote shows up on the next open.

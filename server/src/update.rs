@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 pub const SOURCE: &str = "AMBRA_SERVER_SOURCE";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
-const LATEST: &str = "https://api.github.com/repos/tetrumdev/ambra/releases/latest";
+const LATEST: &str = "https://api.github.com/repos/tetrumdev/ambra-server/releases/latest";
 
 /// The release asset built for this platform, if the release workflow publishes one.
 fn asset_name() -> Option<&'static str> {
@@ -18,6 +18,8 @@ fn asset_name() -> Option<&'static str> {
         ("windows", "x86_64") => Some("ambra-server-x86_64-pc-windows-msvc.exe"),
         ("macos", "aarch64") => Some("ambra-server-aarch64-apple-darwin"),
         ("macos", "x86_64") => Some("ambra-server-x86_64-apple-darwin"),
+        ("linux", "x86_64") if cfg!(target_env = "gnu") => Some("ambra-server-x86_64-unknown-linux-gnu"),
+        ("linux", "aarch64") if cfg!(target_env = "gnu") => Some("ambra-server-aarch64-unknown-linux-gnu"),
         _ => None,
     }
 }
