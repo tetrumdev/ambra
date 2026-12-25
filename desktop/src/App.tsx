@@ -100,6 +100,7 @@ import {
   PLAYLIST_ORDER_KEY,
   sharedPlaylistOrder,
 } from "./utils/playlistOrder";
+import { providerCan } from "./utils/providers";
 import type { GlobalTrackId, Playlist, Track } from "./types/music";
 import {
   configuredSearchProviders,
@@ -264,7 +265,7 @@ function App({
     !localOnly,
     preferences.ui.screen === "home",
     preferences.ui.libraryStatsPlaylists,
-    preferences.ui.librarySidebarStyle === "spotify"
+    preferences.ui.librarySidebarStyle === "full"
       ? preferences.ui.servicePlaylistVisibility
       : undefined,
   );
@@ -284,7 +285,7 @@ function App({
     if (
       !playlistOrderReady ||
       savedPlaylistOrder !== null ||
-      !Object.values(preferences.ui.playlistOrder).some((ids) => ids.length)
+      !Object.values(preferences.ui.playlistOrder).some((ids) => ids?.length)
     )
       return;
     try {
@@ -298,7 +299,7 @@ function App({
   }, [playlistOrderReady, savedPlaylistOrder, preferences.ui.playlistOrder]);
   // Every list of playlists follows the order dragged in the sidebar.
   const ambraPlaylists = useMemo(
-    () => orderPlaylists(playlistStore.playlists, playlistOrder.ambra),
+    () => orderPlaylists(playlistStore.playlists, playlistOrder.ambra ?? []),
     [playlistStore.playlists, playlistOrder.ambra],
   );
   const serviceGroups = useMemo(
@@ -307,7 +308,7 @@ function App({
         ...group,
         playlists: orderPlaylists(
           group.playlists,
-          playlistOrder[group.provider],
+          playlistOrder[group.provider] ?? [],
         ),
       })),
     [servicePlaylistStore.groups, playlistOrder],
@@ -316,19 +317,27 @@ function App({
     () => [
       ...ambraPlaylists,
       ...orderPlaylists(servicePlaylistStore.playlists, [
-        ...playlistOrder.spotify,
-        ...playlistOrder.qobuz,
-        ...playlistOrder.tidal,
+        ...new Set(
+          servicePlaylistStore.groups.flatMap(
+            ({ provider }) => playlistOrder[provider] ?? [],
+          ),
+        ),
       ]),
     ],
-    [ambraPlaylists, servicePlaylistStore.playlists, playlistOrder],
+    [
+      ambraPlaylists,
+      servicePlaylistStore.groups,
+      servicePlaylistStore.playlists,
+      playlistOrder,
+    ],
   );
   const visiblePlaylists = useMemo(
     () =>
       playlists.filter(
         (playlist) =>
           !playlist.provider ||
-          preferences.ui.servicePlaylistVisibility[playlist.provider],
+          preferences.ui.servicePlaylistVisibility[playlist.provider] !==
+            false,
       ),
     [playlists, preferences.ui.servicePlaylistVisibility],
   );
@@ -1346,7 +1355,7 @@ function App({
                   playlists={ambraPlaylists}
                   serviceGroups={serviceGroups}
                   artworkLibrary={
-                    preferences.ui.librarySidebarStyle === "spotify"
+                    preferences.ui.librarySidebarStyle === "full"
                       ? { playlists: visiblePlaylists, tracks: availableTracks }
                       : undefined
                   }
@@ -1464,12 +1473,7 @@ function App({
                   playNext={playNextFromSearch}
                   addToLibrary={(trackId) => {
                     const track = selectedSearchTrack(trackId);
-                    if (
-                      track &&
-                      (track.provider === "tidal" ||
-                        track.provider === "qobuz" ||
-                        track.provider === "spotify")
-                    ) {
+                    if (track && track.provider !== "local") {
                       void library.addTrack(
                         track.provider,
                         track.providerTrackId,
@@ -1572,8 +1576,10 @@ function App({
                       : !selectedPlaylist.provider
                         ? (image) =>
                             void changeAmbraCover(selectedPlaylist.id, image)
-                        : selectedPlaylist.provider !== "spotify" ||
-                            selectedPlaylist.editable
+                        : !providerCan(
+                              selectedPlaylist.provider,
+                              "playlistCover",
+                            ) || selectedPlaylist.editable
                           ? (image) =>
                               void servicePlaylistStore.setCover(
                                 selectedPlaylist.id,
@@ -1670,7 +1676,7 @@ function App({
           nextActivation={player.nextActivation}
           playbackError={spotify ? playbackError : repeatError ?? playbackError}
           playbackOptions={playbackOptions}
-          spotifyDeviceId={spotify?.deviceId}
+          connectDeviceId={spotify?.deviceId}
           audioDecks={player.audioDecks}
           onPrevious={player.previous}
           onTogglePlayback={player.togglePlayback}

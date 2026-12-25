@@ -1,4 +1,5 @@
-export type MusicProvider = "local" | "tidal" | "qobuz" | "spotify";
+/** "local", or a music service's ID as the server gives it (utils/providers.ts). */
+export type MusicProvider = string;
 
 export type TrackArtist = {
   providerId: string;
@@ -78,7 +79,7 @@ export type Playlist = {
   id: string;
   name: string;
   trackIds: GlobalTrackId[];
-  provider?: Exclude<MusicProvider, "local">;
+  provider?: MusicProvider;
   remoteId?: string;
   editable?: boolean;
   trackCount?: number;

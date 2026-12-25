@@ -25,9 +25,12 @@ import { TrackTitleLink } from "./TrackTitleLink";
 import { PlaylistCover } from "./PlaylistCover";
 import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
-import { showTrackCredits } from "../utils/trackCredits";
+import { creditsAction } from "../utils/trackCredits";
 import { SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition, useMenuHighlight } from "../utils/trackMenu";
-import { isTrackAvailable, useServiceAvailability, useServiceStatus } from "../hooks/useServiceAvailability";
+import { isTrackAvailable, unavailableReason, useProviders, useServiceAvailability, useServiceStatus } from "../hooks/useServiceAvailability";
+import { musicProviderName } from "../utils/musicProviderName";
+import { can } from "../utils/providers";
+import { providerIcon } from "./ProviderIcon";
 import type { EntityAction } from "./EntityView";
 import "./HomeView.css";
 import { useDiscover } from "../hooks/useDiscover";
@@ -39,11 +42,8 @@ import { cancelMotion, expressiveMotion, motion } from "../utils/motion";
 const monthMs = 30 * 24 * 60 * 60 * 1000;
 const rowLimit = 12;
 const recommendationRefreshMs = 10 * 60 * 1000;
-const recommendationProviders = { spotify: "Spotify", tidal: "TIDAL", qobuz: "Qobuz" } satisfies Record<StreamingProvider, string>;
-export type RecommendationSource = "ambra" | StreamingProvider;
-const providers = Object.keys(recommendationProviders) as StreamingProvider[];
-const playlistSources = ["ambra", ...providers] as const;
-const sourceNames = { ambra: "Ambra", ...recommendationProviders };
+/** "ambra", or a service with recommendations. */
+export type RecommendationSource = StreamingProvider;
 
 /** A loading line waits this long before it shows, so an answer that comes quickly never flashes it. */
 const statusDelayMs = 400;
@@ -238,7 +238,7 @@ export function useSongMenus(tracks: Track[], onAction: OnAction, onOpenEntity: 
             ...(menuTrack.provider !== "local" && !songMenu.savedTrackIds.has(menuTrack.globalId)
               ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => songMenu.addToLibrary(menuTrack) }] : []),
             { label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuTrack), revealTrack: { trackId: menuTrack.globalId } }) },
-            { label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menuTrack) },
+            ...creditsAction(menuTrack),
           ]}
         />,
         document.body,
@@ -263,7 +263,7 @@ function SongCards({
   return (
     <>
       {tracks.map((track) => (
-        <li className="homeCard" key={track.globalId} data-menu-open={lit === track.globalId || undefined} data-unavailable={!isTrackAvailable(track, connected) ? "true" : undefined}
+        <li className="homeCard" key={track.globalId} data-menu-open={lit === track.globalId || undefined} data-unavailable={!isTrackAvailable(track, connected) ? "true" : undefined} data-tooltip={unavailableReason(track, connected)}
           onContextMenu={combinedMenu && isTrackAvailable(track, connected) ? event =>
             openPlayback(track.globalId, event) : undefined}>
           <button
@@ -351,9 +351,9 @@ function ProviderHome({ provider, onOpenEntity }: {
   provider: StreamingProvider; onOpenEntity: (entity: BrowseEntity) => void;
 }) {
   const load = useCallback((signal: AbortSignal) => loadProviderRecommendations(provider, signal), [provider]);
-  const { value, error, retry } = useRecommendationRequest(load,
-    provider === "spotify" || provider === "qobuz" ? recommendationRefreshMs : undefined);
-  const defaultSection = provider === "qobuz" ? "Your mixes" : "Made for you";
+  const { value, error, retry } = useRecommendationRequest(load, recommendationRefreshMs);
+  const display = useProviders().find(({ id }) => id === provider)?.display;
+  const defaultSection = display?.mixesTitle ?? "Made for you";
   const sections = new Map<string, RecommendationMix[]>();
   for (const mix of value?.mixes ?? []) {
     const title = mix.section || defaultSection;
@@ -367,7 +367,7 @@ function ProviderHome({ provider, onOpenEntity }: {
     <>
       {!sections.size && <HomeRow
         title={defaultSection}
-        empty={error ? `Could not load ${recommendationProviders[provider]} recommendations.`
+        empty={error ? `Could not load ${musicProviderName(provider)} recommendations.`
           : value ? "Your personalized mixes will appear here when available." : "Loading recommendations…"}
         hasItems={false}
         loading={!value && !error}
@@ -381,7 +381,7 @@ function ProviderHome({ provider, onOpenEntity }: {
       ))}
       {error && <button className="homeRetry uiButton" type="button" onClick={retry}>Retry recommendations</button>}
       {albums.length > 0 && (
-        <HomeRow title={provider === "qobuz" ? "Release Watch" : "Recommended albums"} empty="" hasItems>
+        <HomeRow title={display?.albumsTitle ?? "Recommended albums"} empty="" hasItems>
           {albums.map(album => (
             <RecommendationCard key={album.id} title={album.title} imageUrl={album.imageUrl}
               detail={album.artist} onClick={() => onOpenEntity({ kind: "album", album, fromRecommendations: true })} />
@@ -411,7 +411,8 @@ export function HomeView({ registerScrollElement, onOpenEntity, selectedSource, 
   onSelectSource: (source: RecommendationSource) => void;
 }) {
   const connected = useServiceStatus();
-  const source = selectedSource !== "ambra" && connected?.[selectedSource] ? selectedSource : "ambra";
+  const sources = useProviders().filter(provider => connected?.[provider.id] && can(provider, "recommendations"));
+  const source = sources.some(({ id }) => id === selectedSource) ? selectedSource : "ambra";
   useEffect(() => {
     if (connected && selectedSource !== source) onSelectSource(source);
   }, [connected, selectedSource, source, onSelectSource]);
@@ -421,8 +422,8 @@ export function HomeView({ registerScrollElement, onOpenEntity, selectedSource, 
       <header className="homeHeader">
         <h1 className="libraryTitle uiPageTitle">Home</h1>
         <Dropdown label="Recommendation source" className="homeSource" value={source} onChange={onSelectSource}
-          options={playlistSources.filter(value => value === "ambra" || connected?.[value])
-            .map(value => ({ value, label: sourceNames[value], icon: value === "ambra" ? "/ambraIcon.svg" : `/${value}.svg` }))} />
+          options={[{ value: "ambra", label: "Ambra", icon: "/ambraIcon.svg" },
+            ...sources.map(({ id, name }) => ({ value: id, label: name, icon: providerIcon(id) }))]} />
       </header>
       {source === "ambra" ? <AmbraHome {...props} onOpenEntity={onOpenEntity} /> : (
         <ProviderHome key={source} provider={source} onOpenEntity={onOpenEntity} />
@@ -474,11 +475,11 @@ function AmbraHome({ entries, tracks, libraryTracks, playlists, error, onAction,
       >
         <SongCards tracks={recent} onAction={onAction} onOpenEntity={onOpenEntity} songMenu={songMenu} />
       </HomeRow>
-      {playlistSources.map(source => {
+      {["ambra", ...new Set(playlists.flatMap(playlist => playlist.provider ?? []))].map(source => {
         const group = playlists.filter(playlist => (playlist.provider ?? "ambra") === source);
         if (!group.length && (source !== "ambra" || playlists.length)) return null;
         return (
-          <HomeRow key={source} title={source === "ambra" ? "Your playlists" : `${recommendationProviders[source]} playlists`}
+          <HomeRow key={source} title={source === "ambra" ? "Your playlists" : `${musicProviderName(source)} playlists`}
             empty="Create a playlist in the sidebar or connect a music service."
             hasItems={group.length > 0}>
             {group.map(playlist => {

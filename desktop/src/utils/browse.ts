@@ -1,5 +1,6 @@
 import type { CatalogAlbum, CatalogArtist, RecommendationMix, StreamingProvider } from "../api/server";
 import type { GlobalTrackId, MusicProvider, Track, TrackArtist } from "../types/music";
+import { isProviderId } from "./providers";
 import { trackArtistCredits } from "./trackArtists";
 
 export type TrackReveal = { trackId: GlobalTrackId };
@@ -18,7 +19,7 @@ export function entityKey(entity: BrowseEntity) {
 
 export function entityProvider(id: string): MusicProvider {
   const provider = id.split(":", 1)[0];
-  if (provider === "local" || provider === "tidal" || provider === "qobuz" || provider === "spotify") return provider;
+  if (isProviderId(provider)) return provider;
   throw new Error("Unknown catalog provider");
 }
 function albumKey(track: Track) {

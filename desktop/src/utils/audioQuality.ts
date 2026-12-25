@@ -51,7 +51,7 @@ export function formatAudioQuality(track: Track, decoded?: AudioQuality | null) 
       name: soloistLabel,
       details: capture ? ["PCM", bitDepth ? `${bitDepth}-bit` : null, `${capture.sampleRate / 1000} kHz`,
         capture.channels === 1 ? "Mono" : capture.channels === 2 ? "Stereo" : `${capture.channels} channels`].filter(Boolean).join(" · ") : "",
-      description: "Spotify’s codec and bit depth are unverified.",
+      description: `${musicProviderName(track.provider)}’s codec and bit depth are unverified.`,
     };
   }
   const { codec, lossless, bitDepth, sampleRate, channels } = qualityFields(track, decoded);
@@ -92,7 +92,7 @@ export function signalPathQuality(track: Track, decoded?: AudioQuality | null) {
   const quality = formatAudioQuality(track, decoded);
   const { lossless, bitrate, estimated } = qualityFields(track, decoded);
   const capture = soloistPlaybackQualityLabel(decoded) != null;
-  // A Soloist request leaves the original Spotify format unverified.
+  // A Soloist request leaves the original format unverified.
   const tier: QualityTier = capture ? "unknown"
     : quality.name === "Quality unavailable" ? "unknown"
     : !lossless ? "lossy"

@@ -1,6 +1,7 @@
 import type { Playlist, Track } from "../types/music";
 import { setPersistentItem } from "./persistentStorage";
 import { normalizePackages } from "./playlistPackages";
+import { isProviderId } from "./providers";
 
 export const PLAYLIST_STORAGE_KEY = "ambra.playlists.v1";
 export type PlaylistSnapshot = { version: 1; playlists: Playlist[]; tracks: Track[] };
@@ -13,7 +14,7 @@ function record(value: unknown): value is Record<string, unknown> {
 export function isSavedTrack(value: unknown): value is Track {
   if (!record(value)) return false;
   return ["globalId", "providerTrackId", "audio", "cover", "name", "album", "artist"].every(key => typeof value[key] === "string")
-    && ["local", "tidal", "qobuz", "spotify"].includes(String(value.provider))
+    && isProviderId(value.provider)
     && ["direct", "dash"].includes(String(value.playbackKind))
     && typeof value.durationSeconds === "number" && Number.isFinite(value.durationSeconds)
     && [value.artists, value.albumArtists].every(artists => Array.isArray(artists) && artists.every(artist => record(artist) && typeof artist.name === "string" && typeof artist.providerId === "string"));

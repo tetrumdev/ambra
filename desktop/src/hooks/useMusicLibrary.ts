@@ -19,6 +19,7 @@ import {
   addServerAlbum,
   addServerTrack,
   loadServerLibrary,
+  refreshServerProviders,
   removeServerTracks,
   type SearchProvider,
 } from "../api/server";
@@ -361,7 +362,8 @@ export function useMusicLibrary(localOnly: boolean, sharedPlayback = false): Mus
       void syncStreaming().catch(() => {});
       syncLocal();
       poll = setInterval(syncLocal, 5000);
-    });
+      void refreshServerProviders();
+    }, () => { if (!document.hidden) void refreshServerProviders(); });
     return () => {
       controller.abort();
       clearTimeout(retry);

@@ -133,7 +133,7 @@ impl Offline {
 
     /// Starts downloading in the background; `jobs` reports how it went, by song ID.
     pub fn start(self: &Arc<Self>, manager: Arc<ConnectionManager>, provider: String, track_id: String, quality: Quality) -> Result<String> {
-        if !matches!(provider.as_str(), "tidal" | "qobuz" | "spotify") {
+        if !is_streaming_provider(&provider) {
             return Err("Only streaming songs can be downloaded".into());
         }
         if track_id.is_empty() || track_id.len() > 128 || !track_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_') {
@@ -168,6 +168,14 @@ impl Offline {
         });
         Ok(id)
     }
+}
+
+/// Any well-formed service ID, whether or not this app has heard of the service.
+fn is_streaming_provider(id: &str) -> bool {
+    id != "local"
+        && id.len() <= 31
+        && id.starts_with(|first: char| first.is_ascii_lowercase())
+        && id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 async fn send(manager: &ConnectionManager, path: &str) -> Result<hyper::Response<hyper::body::Incoming>> {
@@ -528,6 +536,16 @@ fn futures_stream(
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn any_well_formed_service_can_be_downloaded_from() {
+        for id in ["tidal", "my-service2"] {
+            assert!(is_streaming_provider(id), "{id}");
+        }
+        for id in ["local", "", "2fast", "Tidal", "../x", "a/b", &"a".repeat(32)] {
+            assert!(!is_streaming_provider(id), "{id}");
+        }
+    }
 
     async fn fetch(url: &str, range: Option<&str>) -> (String, Vec<u8>) {
         let rest = url.strip_prefix("http://").unwrap();

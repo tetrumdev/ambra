@@ -1,0 +1,24 @@
+{
+  "id": "qobuz",
+  "name": "Qobuz",
+  "version": "1.0.0",
+  "api": { "major": 1, "minor": 0 },
+  "executable": "ambra-qobuz",
+  "publisher": "tetrum",
+  "description": "Stream Qobuz in up to 24-bit/192 kHz.",
+  "homepage": "https://github.com/tetrumdev/ambra-qobuz",
+  "license": "GPL-3.0-only",
+  "capabilities": ["search", "catalog", "playback", "lossless", "downloads", "playlists", "playlistEdit", "recommendations", "radio", "credits", "biography", "artworkUpgrade"],
+  "display": { "icon": "icon.svg", "accent": "#ffffff", "lossless": true, "order": 10, "mixesTitle": "Your mixes", "albumsTitle": "Release Watch" },
+  "login": {
+    "pages": ["www.qobuz.com/signin/oauth"],
+    "redirects": ["http://127.0.0.1:8788/qobuz"],
+    "manualCallback": true
+  },
+  "linkHosts": ["qobuz.com", "www.qobuz.com", "play.qobuz.com", "open.qobuz.com"],
+  "artwork": {
+    "hosts": ["static.qobuz.com"],
+    "thumbnail": { "after": "_", "size": "300", "only": ["max", "#"] },
+    "largest": { "after": "_", "size": "max" }
+  }
+}

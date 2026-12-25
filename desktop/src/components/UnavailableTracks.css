@@ -14,3 +14,4 @@
 }
 .homeCard[data-unavailable="true"] { opacity: 0.38; }
 #songInfo[data-unavailable="true"] { opacity: 0.38; }
+.sidebarPlaylistGroup[data-unavailable="true"] :is(.sidebarPlaylistRow, summary) { opacity: 0.38; }

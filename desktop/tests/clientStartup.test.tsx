@@ -413,7 +413,9 @@ test("switching servers from shared playback commits pairing before releasing th
     expect(switched.indexOf("join_server")).toBeLessThan(switched.indexOf("cancel_pairing"));
     // Read the live module export after the transition.
     expect((await import("../src/api/serverConnection")).serverConnection?.baseUrl).toBe(targetBridge);
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Shared playback"]')!.checked).toBe(false);
+    // The listener's choice stands: it comes back once the new server is connected.
+    expect(switched.lastIndexOf("set_shared_output")).toBeGreaterThan(switched.indexOf("join_server"));
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Shared playback"]')!.checked).toBe(true);
     expect(switched).not.toContain("restart_app");
   } finally {
     await act(async () => root.unmount()); showSettings = false; networkState = "Offline";

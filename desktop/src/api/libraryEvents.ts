@@ -13,6 +13,8 @@ export function followLibraryEvents(
   changed: (versions: LibraryVersions) => void,
   disconnected: () => void,
   legacy: () => void,
+  /** Every line the server sends, its heartbeats included. */
+  heartbeat: () => void,
 ) {
   let resume: (() => void) | undefined;
   let stream: AbortController | undefined;
@@ -42,7 +44,7 @@ export function followLibraryEvents(
           if (!response.ok || !response.body) throw new Error(`Library events HTTP ${response.status}`);
           await readJsonLines<LibraryVersions>(response.body, versions => {
             if (!request.aborted) changed(versions);
-          }, heard);
+          }, () => { heard(); heartbeat(); });
         } catch {
           // Reopen after a stalled stream or a transport outage.
         } finally {

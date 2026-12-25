@@ -10,6 +10,7 @@ import type { LibrarySection } from "./LibraryView";
 import { librarySections } from "../utils/librarySections";
 import { closeDialog, openDialog } from "../utils/dialogs";
 import type { PlaylistServiceGroup } from "../hooks/useServicePlaylists";
+import { unavailableReason, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { musicProviderName } from "../utils/musicProviderName";
 import { DropdownChevron } from "../design-system/DropdownChevron";
 import { slideDetails } from "../utils/detailsMotion";
@@ -118,8 +119,8 @@ type SidebarProps = {
   onDeletePlaylist: (id: string) => boolean | Promise<boolean>;
   serviceGroups: PlaylistServiceGroup[];
   artworkLibrary?: { playlists: Playlist[]; tracks: Track[] };
-  servicePlaylistVisibility: Record<StreamingProvider, boolean>;
-  playlistGroups: Record<SidebarGroup, boolean>;
+  servicePlaylistVisibility: Partial<Record<StreamingProvider, boolean>>;
+  playlistGroups: Partial<Record<SidebarGroup, boolean>>;
   onTogglePlaylistGroup: (group: SidebarGroup, expanded: boolean) => void;
   onReorderPlaylists: (group: PlaylistGroup, ids: string[]) => void;
 };
@@ -165,6 +166,10 @@ export function Sidebar({
   const visibleArtworkPlaylists = query
     ? artworkLibrary?.playlists.filter(playlist => matches(playlist.name) || matches(playlistSource(playlist)))
     : artworkLibrary?.playlists;
+
+  const connected = useServiceAvailability();
+  /** Why a service's saved playlists can't be used now. */
+  const groupProblem = (provider: StreamingProvider, items: Playlist[]) => items.length ? unavailableReason(`${provider}:`, connected) : undefined;
 
   const playlistActions = (playlist: Playlist) => {
     const canEdit = !playlist.provider || playlist.editable;
@@ -276,14 +281,15 @@ export function Sidebar({
               {query && !matches("Downloaded") && !visibleArtworkPlaylists.length && (
                 <p className="sidebarSyncMessage uiMessage">No matching playlists.</p>
               )}
-              {serviceGroups.map(({ provider, error }) => servicePlaylistVisibility[provider] && error && (
+              {serviceGroups.map(({ provider, playlists, error: failure }) => ({ provider, error: groupProblem(provider, playlists) ?? failure }))
+                .map(({ provider, error }) => servicePlaylistVisibility[provider] !== false && error && (
                 <p key={provider} className="sidebarSyncMessage uiMessage" role="alert">{musicProviderName(provider)}: {error}</p>
               ))}
             </PlaylistRows>
           </> : <>
             {(() => {
               const sections = librarySections.filter(({ label }) => matches("My Library") || matches(label));
-              return sections.length > 0 && <details className="sidebarPlaylistGroup playlistDropdown sidebarLibraryGroup" open={query ? true : playlistGroups.library}
+              return sections.length > 0 && <details className="sidebarPlaylistGroup playlistDropdown sidebarLibraryGroup" open={query ? true : playlistGroups.library !== false}
                 onToggle={event => { if (!query) onTogglePlaylistGroup("library", event.currentTarget.open); }}>
                 <summary className="uiSectionLabel" onClick={slideDetails}><DropdownChevron />My Library</summary>
                 <nav className="sidebarLibrarySections" aria-label="Library sections">
@@ -301,32 +307,33 @@ export function Sidebar({
                 </nav>
               </details>;
             })()}
-            {(ambraPlaylists.length > 0 || serviceGroups.some(group => servicePlaylistVisibility[group.provider]
+            {(ambraPlaylists.length > 0 || serviceGroups.some(group => servicePlaylistVisibility[group.provider] !== false
               && (!query || filterPlaylists(musicProviderName(group.provider), group.playlists).length > 0))) && <>
               <hr className="sidebarDivider" />
               <h2 className="sidebarHeading uiSectionLabel">Playlists</h2>
             </>}
             <div id="playlistContainer">
               {/* While filtering, every group with a match stays open, without changing what's remembered. */}
-              {ambraPlaylists.length > 0 && <details className="sidebarPlaylistGroup playlistDropdown" open={query ? true : playlistGroups.ambra}
+              {ambraPlaylists.length > 0 && <details className="sidebarPlaylistGroup playlistDropdown" open={query ? true : playlistGroups.ambra !== false}
                 onToggle={event => { if (!query) onTogglePlaylistGroup("ambra", event.currentTarget.open); }}>
                 <summary onClick={slideDetails}><DropdownChevron /><ProviderIcon provider="local" label="AMBRA" /> ({playlists.length})</summary>
                 <PlaylistRows label="AMBRA playlists" playlists={ambraPlaylists} activePlaylistId={activePlaylistId} onSelectPlaylist={onSelectPlaylist}
                   onReorder={query ? undefined : ids => onReorderPlaylists("ambra", ids)} scrollRef={scrollRef}
                   actions={playlistActions} />
               </details>}
-              {(["spotify", "qobuz", "tidal"] as const).map(provider => {
-                const group = serviceGroups.find(group => group.provider === provider);
-                if (!group || !servicePlaylistVisibility[provider]) return null;
+              {serviceGroups.map(group => {
+                const { provider } = group;
+                if (servicePlaylistVisibility[provider] === false) return null;
+                const problem = groupProblem(provider, group.playlists);
                 const shown = filterPlaylists(musicProviderName(provider), group.playlists);
                 if (query && !shown.length) return null;
-                return <details className="sidebarPlaylistGroup playlistDropdown" key={provider} open={query ? true : playlistGroups[provider]}
+                return <details className="sidebarPlaylistGroup playlistDropdown" key={provider} data-unavailable={problem ? "true" : undefined} data-tooltip={problem} open={query ? true : playlistGroups[provider] !== false}
                   onToggle={event => { if (!query) onTogglePlaylistGroup(provider, event.currentTarget.open); }}>
                   <summary onClick={slideDetails}><DropdownChevron /><ProviderIcon provider={provider} /> ({group.playlists.length})</summary>
                   <PlaylistRows label={`${musicProviderName(provider)} playlists`} playlists={shown} activePlaylistId={activePlaylistId} onSelectPlaylist={onSelectPlaylist}
                     onReorder={query ? undefined : ids => onReorderPlaylists(provider, ids)} scrollRef={scrollRef}
                     actions={playlistActions}>
-                    {group.error && <p className="sidebarSyncMessage uiMessage" role="alert">{group.error}</p>}
+                    {(problem ?? group.error) && <p className="sidebarSyncMessage uiMessage" role={problem ? "status" : "alert"}>{problem ?? group.error}</p>}
                   </PlaylistRows>
                 </details>;
               })}

@@ -4,6 +4,7 @@ import { isDeviceTrack } from "../utils/nativeAudioSource";
 import { isDownloadedOnServer, offlineSource, useLocalDownloads, useServerDownloads } from "../utils/offlineDownloads";
 import { hasServerConnection, serverConnection, serverOnline, subscribeServerConnection, subscribeServerOnline } from "../api/serverConnection";
 import type { Track } from "../types/music";
+import { can, isInstalled, providerProblem, providers, subscribeProviders, type ProviderCapability } from "../utils/providers";
 
 let status: ServiceAuthStatus | null = null;
 let revision = 0;
@@ -20,7 +21,7 @@ export function updateServiceAvailability(value: ServiceAuthStatus) {
 }
 
 export function markServiceConnected(provider: StreamingProvider) {
-  updateServiceAvailability({ tidal: false, qobuz: false, spotify: false, ...status, [provider]: true });
+  updateServiceAvailability({ ...status, [provider]: true });
 }
 
 export function refreshServiceAvailability(): Promise<void> {
@@ -33,6 +34,13 @@ export function refreshServiceAvailability(): Promise<void> {
     // A network outage does not change the last known account state.
   }).finally(() => { if (pending === request) pending = undefined; });
   return pending = request;
+}
+
+/** Asks for the accounts now, without waiting for the server's next event. */
+export async function refreshServiceStatus() {
+  const current = revision;
+  const value = await serviceAuthStatus().catch(() => null);
+  if (value && current === revision) updateServiceAvailability(value);
 }
 
 function refresh() { void refreshServiceAvailability(); }
@@ -101,5 +109,28 @@ export function isTrackAvailable(track: Track | string, connected = status) {
   // The server's own copy plays while the song's service is signed out.
   if (isDownloadedOnServer(id)) return true;
   const provider = typeof track === "string" ? track.split(":", 1)[0] : track.provider;
-  return !connected || !["tidal", "qobuz", "spotify"].includes(provider) || connected[provider as StreamingProvider];
+  return !connected || provider === "local" || connected[provider] === true;
+}
+
+/** Why a song that can't play can't, for its tooltip; undefined while it can. */
+export function unavailableReason(track: Track | string, connected = status): string | undefined {
+  if (isTrackAvailable(track, connected)) return undefined;
+  if (serverConnection && (!serverOnline || !serverConnection.server)) return "The server is offline";
+  const provider = typeof track === "string" ? track.split(":", 1)[0] : track.provider;
+  return provider === "local" || !connected || connected[provider] ? "On another server" : providerProblem(provider);
+}
+
+export function useProviders() {
+  return useSyncExternalStore(subscribeProviders, providers);
+}
+
+/** Whether any signed-in service can do something; assumed until the accounts are known. */
+export function hasProviderWith(capability: ProviderCapability) {
+  return !status || providers().some(provider => status![provider.id] && can(provider, capability));
+}
+
+/** The service other devices can be played on through, signed in or ready to be. */
+export function useConnectProvider(): StreamingProvider | null {
+  const connected = useServiceStatus();
+  return useProviders().find(provider => can(provider, "connect") && (connected?.[provider.id] || isInstalled(provider)))?.id ?? null;
 }

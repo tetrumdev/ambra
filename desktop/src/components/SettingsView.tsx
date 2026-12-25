@@ -9,7 +9,8 @@ import { enabledOutputsFirst, MAX_OUTPUT_LATENCY_MS, MAX_TARGET_LUFS, MIN_TARGET
 import { ANIMATION_FPS_OPTIONS } from "../utils/frameRate";
 import { MAX_LYRICS_OFFSET_MS, type AppPreferences, type Theme } from "../utils/preferences";
 import { setVocalTiming, vocalTimingStatus, type StreamingProvider, type VocalTimingStatus } from "../api/server";
-import { musicProviderName } from "../utils/musicProviderName";
+import { useProviders } from "../hooks/useServiceAvailability";
+import { can } from "../utils/providers";
 import type { SettingsTab } from "./SettingsSidebar";
 import { ServiceSettings } from "./ServiceSettings";
 import { DspPanel } from "./settings/DspPanel";
@@ -79,7 +80,7 @@ function PreferredServiceSetting() {
   const service = useSyncExternalStore(subscribePreferredService, preferredService);
   const options: { value: PreferredService; label: string }[] = [
     { value: "off", label: "Off" },
-    ...(["qobuz", "tidal", "spotify"] as const).map(value => ({ value, label: musicProviderName(value) })),
+    ...useProviders().filter(provider => can(provider, "search")).map(({ id, name }) => ({ value: id, label: name })),
   ];
   return <div className="settingsGroup">
     <h2 className="uiSectionLabel">Search</h2>
@@ -131,6 +132,7 @@ export function SettingsView({
   const { connected, sharedPlayback } = useClientConnection();
   // Following a server, the target loudness is the playing stage's.
   const { activeStage, save: saveStages } = useStages(sharedPlayback);
+  const playlistProviders = useProviders().filter(provider => can(provider, "playlists"));
   const managed = useManagedServer(["services", "server", "devices", "configuration"].includes(tab));
   const openConnection = () => setTab("server");
   const targetLufs = activeStage?.targetLufs ?? audio.settings.normalizationTargetLufs;
@@ -178,10 +180,10 @@ export function SettingsView({
       </div>
       <div className="settingsGroup">
         <h2 className="uiSectionLabel">Library stats</h2>
-        {(["qobuz", "tidal", "spotify"] as const).map(provider => {
-          const label = `Include ${musicProviderName(provider)} playlists`;
+        {playlistProviders.map(({ id: provider, name }) => {
+          const label = `Include ${name} playlists`;
           return <SettingRow key={provider} label={label} help="Include artists and albums from these playlists in My Library.">
-            <Toggle label={label} checked={libraryStatsPlaylists[provider]} onChange={checked => {
+            <Toggle label={label} checked={libraryStatsPlaylists[provider] === true} onChange={checked => {
               onPreferencesChange({ libraryStatsPlaylists: { ...libraryStatsPlaylists, [provider]: checked } });
             }} />
           </SettingRow>;
@@ -201,12 +203,12 @@ export function SettingsView({
         <h2 className="uiSectionLabel">Library</h2>
         <SettingRow label="Sidebar style" help="Full shows playlist covers in one list.">
           <Segmented label="Sidebar style" value={librarySidebarStyle} onChange={librarySidebarStyle => onPreferencesChange({ librarySidebarStyle })}
-            options={[{ value: "default", label: "Minimal" }, { value: "spotify", label: "Full" }]} />
+            options={[{ value: "default", label: "Minimal" }, { value: "full", label: "Full" }]} />
         </SettingRow>
-        {(["tidal", "qobuz", "spotify"] as const).map(provider => {
-          const label = `Show ${musicProviderName(provider)} playlists`;
+        {playlistProviders.map(({ id: provider, name }) => {
+          const label = `Show ${name} playlists`;
           return <SettingRow key={provider} label={label}>
-            <Toggle label={label} checked={servicePlaylistVisibility[provider]}
+            <Toggle label={label} checked={servicePlaylistVisibility[provider] !== false}
               onChange={visible => onServicePlaylistVisibilityChange(provider, visible)} />
           </SettingRow>;
         })}

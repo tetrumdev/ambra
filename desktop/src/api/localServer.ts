@@ -26,14 +26,16 @@ export type LocalServerOverview = {
 };
 
 type ConfigChange = Partial<Pick<LocalServerConfig, "name" | "bind" | "discovery" | "p2p" | "tailcat" | "pwnat" | "publicEndpoint">>;
+export type ProviderChange = "install" | "enable" | "disable" | "update" | "rollback" | "restart" | "uninstall";
 export type LocalServerAction =
-  | { type: "start" | "stop" | "restart" | "update" | "network" | "identity" | "pairing" | "pairing-link" | "service-status" | "spotify-status" }
+  | { type: "start" | "stop" | "restart" | "update" | "network" | "identity" | "pairing" | "pairing-link" | "service-status" | "providers" | "spotify-status" }
   | { type: "save-config"; change: ConfigChange }
   | { type: "approve" | "deny"; code: string }
   | { type: "revoke"; client: string }
   | { type: "sign-in" | "sign-out"; provider: StreamingProvider }
   | { type: "complete-sign-in"; provider: StreamingProvider; callbackUrl: string; attemptId: string }
   | { type: "cancel-sign-in"; provider: StreamingProvider; attemptId: string }
+  | { type: "manage-provider"; provider: StreamingProvider; change: ProviderChange }
   | { type: "spotify-connect"; clientId: string }
   | { type: "soloist-setup"; apiKey?: string }
   | { type: "soloist-pair" | "soloist-check" | "soloist-reset" | "soloist-sign-out" | "soloist-disable" | "soloist-driver" };
@@ -59,6 +61,10 @@ function selectedRoute(action: LocalServerAction | SelectedOnlyAction): Route {
     case "approve": case "deny": return ["POST", `/api/local/pairing/${action.type}`, { code: action.code }];
     case "revoke": return ["POST", "/api/local/pairing/revoke", { client: action.client }];
     case "service-status": return ["GET", "/api/auth/status"];
+    case "providers": return ["GET", "/api/providers"];
+    case "manage-provider": return action.change === "install"
+      ? ["POST", "/api/local/providers/install", { id: action.provider }, 360]
+      : ["POST", `/api/local/providers/${action.provider}/${action.change}`, undefined, 360];
     case "sign-in": return ["POST", `/api/auth/${action.provider}/start?browser=true`, undefined, 30];
     case "complete-sign-in": return ["POST", `/api/auth/${action.provider}/complete`, { callbackUrl: action.callbackUrl, attemptId: action.attemptId }, 45];
     case "cancel-sign-in": return ["POST", `/api/auth/${action.provider}/cancel`, { attemptId: action.attemptId }];

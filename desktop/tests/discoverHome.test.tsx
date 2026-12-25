@@ -67,7 +67,7 @@ test("Search service choices show only icons and retain accessible names", async
   await act(async () => { trigger.click(); });
   const options = [...container.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')];
   expect(options.map(option => [option.textContent, option.getAttribute("aria-label"), option.querySelector("img")?.getAttribute("src")]))
-    .toEqual([["", "Spotify", "/spotify.svg"], ["", "Tidal", "/tidal.svg"], ["", "Qobuz", "/qobuz.svg"]]);
+    .toEqual([["", "Spotify", "/spotify.svg"], ["", "TIDAL", "/tidal.svg"], ["", "Qobuz", "/qobuz.svg"]]);
   // The trigger shows the chosen service; the menu offers only the others.
   expect(trigger.querySelector("img")?.getAttribute("src")).toBe("/routed-search.svg");
   await act(async () => { options[0].click(); });
@@ -221,6 +221,8 @@ test("Home song cards open the album and reveal the exact track, and each artist
     savePreferences({ ...defaultPreferences, ui: { ...defaultPreferences.ui, reduceMotion: true, songContextMenu: true } });
     await render(<App localOnly />);
     await click(homeButton("Discover", song.title));
+    // The album page's code loads the first time it opens.
+    for (let turn = 0; turn < 50 && !container.querySelector(".albumView h1"); turn++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     expect(container.querySelector(".albumView h1")?.textContent).toBe(song.album!.title);
     expect(container.querySelector("[data-revealed]")).toBeNull();
 
@@ -379,7 +381,7 @@ test("Provider shelves open mixes as playlists and releases as albums, then retu
     expect(container.querySelector("h1")?.textContent).toBe("Home");
     expect(trigger().textContent).toBe("Ambra");
     await key(trigger(), "ArrowDown");
-    expect(options().map(option => option.textContent)).toEqual(["Ambra", "Spotify", "TIDAL", "Qobuz"]);
+    expect(options().map(option => option.textContent)).toEqual(["Ambra", "Qobuz", "TIDAL", "Spotify"]);
     expect(document.activeElement).toBe(options()[0]);
     await key(options()[0], "ArrowDown");
     expect(document.activeElement).toBe(options()[1]);

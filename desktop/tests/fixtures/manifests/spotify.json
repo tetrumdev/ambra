@@ -1,0 +1,20 @@
+{
+  "id": "spotify",
+  "name": "Spotify",
+  "version": "1.0.0",
+  "api": { "major": 1, "minor": 0 },
+  "executable": "ambra-spotify",
+  "publisher": "tetrum",
+  "description": "Stream Spotify Premium, control Spotify Connect, and optionally play lossless through Soloist.",
+  "homepage": "https://github.com/tetrumdev/ambra-spotify",
+  "license": "GPL-3.0-only",
+  "capabilities": ["search", "catalog", "playback", "downloads", "playlists", "playlistEdit", "playlistCover", "recommendations", "connect", "live"],
+  "display": { "icon": "icon.svg", "accent": "#1ed760", "lossless": false, "order": 30 },
+  "login": {
+    "pages": ["accounts.spotify.com/authorize"],
+    "redirects": ["http://127.0.0.1:*/login"],
+    "manualCallback": false
+  },
+  "linkHosts": ["open.spotify.com", "play.spotify.com"],
+  "artwork": { "hosts": ["i.scdn.co", "mosaic.scdn.co", ".spotifycdn.com"] }
+}

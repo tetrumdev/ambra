@@ -1,11 +1,12 @@
 import { moveMenuFocus } from "../design-system/menuNavigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
-  mergeConnectDevices, scanSpotifyReceivers, sendConnectCommand,
+  mergeConnectDevices, scanConnectReceivers, sendConnectCommand,
   type ConnectCommand, type ConnectProvider, type LanReceiver,
 } from "../api/connect";
 import { serverConnectionSignal } from "../api/serverConnection";
 import { useConnectStatus } from "../hooks/useConnectStatus";
+import { musicProviderName } from "../utils/musicProviderName";
 
 const LAN_REFRESH_MS = 15_000;
 
@@ -15,7 +16,7 @@ export function ConnectDevices({ provider, connected, active = true, linked = fa
   active?: boolean;
   linked?: boolean;
 }) {
-  if (!connected) return <p className="uiMessage connectMessage">Connect to Ambra Server to use Spotify Connect.</p>;
+  if (!connected) return <p className="uiMessage connectMessage">Connect to Ambra Server to use {musicProviderName(provider)} Connect.</p>;
   return <DeviceControls key={provider} provider={provider} active={active} linked={linked} />;
 }
 
@@ -24,6 +25,7 @@ function DeviceControls({ provider, active, linked }: {
   active: boolean;
   linked: boolean;
 }) {
+  const name = musicProviderName(provider);
   const { status, statusError, refreshAfterCommand } = useConnectStatus(provider, active);
   const [receivers, setReceivers] = useState<LanReceiver[]>([]);
   const [commandError, setCommandError] = useState<string>();
@@ -35,7 +37,7 @@ function DeviceControls({ provider, active, linked }: {
     let timer: ReturnType<typeof setTimeout>;
     const scan = async () => {
       try {
-        const result = await scanSpotifyReceivers();
+        const result = await scanConnectReceivers();
         if (!disposed) setReceivers(result);
       } catch {
         // Retain the last completed LAN scan when a scan fails.
@@ -70,9 +72,9 @@ function DeviceControls({ provider, active, linked }: {
     send({ type: "volume", percent: Number(input.value) });
   };
   const updating = Boolean(statusError || status?.state === "connecting");
-  const message = statusError ?? (!status ? "Loading Spotify Connect…" :
-    status.state === "signedOut" ? "Sign in to Spotify in Settings → Services." :
-    status.state === "connecting" ? status.error ?? "Connecting to Spotify…" : null);
+  const message = statusError ?? (!status ? `Loading ${name} Connect…` :
+    status.state === "signedOut" ? `Sign in to ${name} in Settings → Services.` :
+    status.state === "connecting" ? status.error ?? `Connecting to ${name}…` : null);
   const disconnect = linked && <button type="button" className="uiButton connectDisconnect"
     disabled={!!pending} onClick={() => send({ type: "disconnect" })}>
     Return to Ambra playback
@@ -88,9 +90,9 @@ function DeviceControls({ provider, active, linked }: {
   const controls = status.controls;
   const volume = controls?.supportsVolume && controls.volumePercent !== null ? volumePreview ?? controls.volumePercent : null;
   return <>
-    <div className="audioDeviceList" role="group" aria-label="Spotify Connect devices" onKeyDown={event => moveMenuFocus(event)}>
+    <div className="audioDeviceList" role="group" aria-label={`${name} Connect devices`} onKeyDown={event => moveMenuFocus(event)}>
       <span className="uiMenuHeading">Devices</span>
-      {devices.length === 0 && <p className="uiMessage connectMessage">No Spotify devices found.</p>}
+      {devices.length === 0 && <p className="uiMessage connectMessage">No {name} devices found.</p>}
       {devices.map(device => (
         <button
           key={device.id}
@@ -101,7 +103,7 @@ function DeviceControls({ provider, active, linked }: {
           onClick={() => send({ type: "transfer", deviceId: device.id })}
         >
           <span className="audioDeviceName"
-            data-tooltip={device.restricted && !device.canTransfer ? "Spotify restricts control of this device" : device.name}
+            data-tooltip={device.restricted && !device.canTransfer ? `${name} restricts control of this device` : device.name}
             data-tooltip-overflow={device.restricted && !device.canTransfer ? undefined : ""}>{device.name}</span>
           <span className="uiMenuCheck" aria-hidden="true" />
         </button>
@@ -109,12 +111,12 @@ function DeviceControls({ provider, active, linked }: {
     </div>
     {updating && <p className="uiMessage connectMessage" role="status">{message}</p>}
     {status.webAuthorizationRequired &&
-      <p className="uiMessage connectMessage">To find more account devices, authorize Spotify Web API access on Ambra Server.</p>}
+      <p className="uiMessage connectMessage">To find more account devices, authorize {name} Web API access on Ambra Server.</p>}
     {devices.some(device => device.requiresActivation && !device.canTransfer) &&
-      <p className="uiMessage connectMessage">Start Spotify on an unavailable device to enable transfers.</p>}
+      <p className="uiMessage connectMessage">Start {name} on an unavailable device to enable transfers.</p>}
     {pending?.type === "transfer" && <p className="uiMessage connectMessage" role="status">{
       devices.find(device => device.id === pending.deviceId)?.requiresActivation
-        ? "Connecting to Spotify receiver…"
+        ? `Connecting to ${name} receiver…`
         : "Transferring playback…"
     }</p>}
     {disconnect}
@@ -122,7 +124,7 @@ function DeviceControls({ provider, active, linked }: {
     {linked && status.activeDeviceId && volume !== null && <div className="connectSettings">
       <div className="connectVolume">
         <img src={volume === 0 ? "/volume-muted.svg" : "/volume-high.svg"} alt="" />
-        <input aria-label="Spotify volume" aria-valuetext={`${volume}%`} className="volumeSlider"
+        <input aria-label={`${name} volume`} aria-valuetext={`${volume}%`} className="volumeSlider"
           type="range" min={0} max={100} value={volume} disabled={updating || !!pending}
           style={{ "--volume": `${volume}%` } as CSSProperties}
           onChange={event => setVolumePreview(Number(event.currentTarget.value))}

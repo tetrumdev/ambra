@@ -14,6 +14,8 @@ import { needsLyricsRetry, parseTrackLyrics, type LyricsSource, type TrackLyrics
 import { fromStorage, hasServerConnection, serverBaseUrl, serverUrl, subscribeServerConnection, serverConnectionSignal } from "./serverConnection";
 import { artworkPalettePath, parseArtworkPalette, type ArtworkPalette } from "../utils/artworkPalette";
 import { localArtworkSource } from "../utils/localArtwork";
+import { musicProviderName } from "../utils/musicProviderName";
+import { artworkProvider, refreshProviders } from "../utils/providers";
 
 export { serverBaseUrl } from "./serverConnection";
 
@@ -69,11 +71,11 @@ export type ServerLibrary = Omit<LibraryResponse, "tracks" | "unavailableTrackId
   unavailableTrackIds: Set<GlobalTrackId>;
 };
 
-export type SearchProvider =
-  | Extract<MusicProvider, "tidal" | "qobuz" | "spotify">
-  | "all";
+/** A music service, or "all". */
+export type SearchProvider = MusicProvider;
 
-export type StreamingProvider = Exclude<SearchProvider, "all">;
+/** A music service: any provider but "local". */
+export type StreamingProvider = MusicProvider;
 
 export type ServiceAuthStatus = Record<StreamingProvider, boolean>;
 
@@ -158,7 +160,8 @@ export async function trackLyrics(track: Track, signal: AbortSignal, prefetch = 
   });
   if (track.isrc) query.set("isrc", track.isrc);
   if (track.version) query.set("version", track.version);
-  if (track.provider === "spotify") query.set("spotifyId", track.providerTrackId);
+  // Some lyrics are filed under one service's own song ID; the server reads the ones it knows.
+  if (track.provider !== "local") query.set(`${track.provider}Id`, track.providerTrackId);
   if (source) query.set("source", source);
   const ref = vocalTrackRef(track);
   if (ref) {
@@ -202,7 +205,14 @@ export async function trackLyrics(track: Track, signal: AbortSignal, prefetch = 
   }
 }
 
-/** `live` asks Spotify whether its session still works: slower, so only for Settings. */
+/** Brings what the apps know of the server's music services up to date (utils/providers.ts). */
+export function refreshServerProviders(): Promise<void> {
+  const signal = AbortSignal.any([serverConnectionSignal(), AbortSignal.timeout(10_000)]);
+  // An unreachable server doesn't change what is known.
+  return refreshProviders(path => fetch(`${serverBaseUrl}${path}`, { signal, cache: "no-store" })).catch(() => {});
+}
+
+/** `live` asks the services whether their sessions still work: slower, so only for Settings. */
 export async function serviceAuthStatus(live = false): Promise<ServiceAuthStatus> {
   const response = await fetch(`${serverBaseUrl}/api/auth/status${live ? "?live=true" : ""}`, { signal: AbortSignal.timeout(10_000) });
   if (!response.ok) throw new Error(await responseError(response));
@@ -292,7 +302,7 @@ export async function configuredSearchProviders(signal?: AbortSignal, fresh = fa
 }
 
 export type ArtworkQuality = {
-  provider: Exclude<MusicProvider, "local">;
+  provider: StreamingProvider;
   url: string;
   width: number;
   height: number;
@@ -331,9 +341,7 @@ export function thumbnailSource(source: string): string {
   let url: URL;
   try { url = new URL(source); } catch { return source; }
   if (url.protocol !== "https:") return source;
-  const provider = url.hostname === "resources.tidal.com" ? "tidal"
-    : url.hostname === "static.qobuz.com" ? "qobuz"
-    : url.hostname === "i.scdn.co" ? "spotify" : null;
+  const provider = artworkProvider(url)?.id;
   return provider ? serverUrl(`/api/artwork/thumbnail?${new URLSearchParams({ provider, url: source })}`) : source;
 }
 
@@ -590,26 +598,26 @@ export async function refreshTrackMetadata(
   return playableTrack((await response.json()) as RemoteTrack);
 }
 
-// Search warms leading Tidal copies again on repeat visits. Keep only the
+// Search warms leading copies again on repeat visits. Keep only the
 // server metadata so each caller retains its own track and current media URL.
 let playbackMetadata = new SearchCache<TrackPlayback>(60_000, 100);
 
-async function tidalPlayback(track: Track, signal?: AbortSignal): Promise<TrackPlayback> {
+async function manifestPlayback(track: Track, signal?: AbortSignal): Promise<TrackPlayback> {
   signal?.throwIfAborted();
   const cache = playbackMetadata;
-  const key = JSON.stringify([serverBaseUrl, track.providerTrackId, track.durationSeconds]);
+  const key = JSON.stringify([serverBaseUrl, track.provider, track.providerTrackId, track.durationSeconds]);
   const cached = cache.get(key);
   if (cached) return cached;
   const parameters = new URLSearchParams({
     durationSeconds: String(track.durationSeconds),
   });
   const response = await fetch(
-    `${serverBaseUrl}/api/providers/tidal/tracks/${encodeURIComponent(track.providerTrackId)}/playback?${parameters}`,
+    `${serverBaseUrl}/api/providers/${track.provider}/tracks/${encodeURIComponent(track.providerTrackId)}/playback?${parameters}`,
     { signal },
   );
   if (!response.ok) {
     throw new Error(
-      `Tidal playback resolver returned HTTP ${response.status}`,
+      `${musicProviderName(track.provider)} playback resolver returned HTTP ${response.status}`,
     );
   }
   const details = (await response.json()) as TrackPlayback;
@@ -618,12 +626,13 @@ async function tidalPlayback(track: Track, signal?: AbortSignal): Promise<TrackP
   return details;
 }
 
+/** A song played by manifest with its exact format and address, which its catalog entry leaves out. */
 export async function resolveTrackPlayback(
   track: Track,
   signal?: AbortSignal,
 ): Promise<Track> {
-  if (track.provider !== "tidal") return track;
-  const details = await tidalPlayback(track, signal);
+  if (track.playbackKind !== "dash" || track.provider === "local") return track;
+  const details = await manifestPlayback(track, signal);
   return {
     ...track,
     audio: serverUrl(details.playback.url),
@@ -772,7 +781,7 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-/** Who made the recording, from Qobuz or Tidal even when it plays from Spotify. Local files have none. */
+/** Who made the recording, from any service with credits, whichever it plays from. Local files have none. */
 export async function loadTrackCredits(track: Track, signal?: AbortSignal): Promise<TrackCredits> {
   if (track.provider === "local") return { source: null, credits: [] };
   const key = `${track.provider}:${track.providerTrackId}`;

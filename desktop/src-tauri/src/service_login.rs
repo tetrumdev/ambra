@@ -12,20 +12,17 @@ use tokio::{
     sync::oneshot,
 };
 
-fn login_redirect(provider: &str, source: &str) -> Result<(Url, Url), String> {
+/// The sign-in page and its callback address, when the provider's description allows both. That
+/// description comes from the server, so whatever it says, only an https page opens, and the
+/// callback goes to an https address or to a port of this computer.
+fn login_redirect(source: &str, pages: &[String], redirects: &[String]) -> Result<(Url, Url), String> {
     let login = Url::parse(source).map_err(|_| "Invalid service sign-in URL")?;
+    let page = login.host_str().map(|host| format!("{host}{}", login.path()));
     let trusted = login.scheme() == "https"
         && login.username().is_empty()
         && login.password().is_none()
-        && login.port_or_known_default() == Some(443)
-        && match provider {
-            "tidal" => login.host_str() == Some("login.tidal.com") && login.path() == "/authorize",
-            "qobuz" => login.host_str() == Some("www.qobuz.com") && login.path() == "/signin/oauth",
-            "spotify" => {
-                login.host_str() == Some("accounts.spotify.com") && login.path() == "/authorize"
-            }
-            _ => false,
-        };
+        && login.port().is_none()
+        && page.is_some_and(|page| pages.contains(&page));
     if !trusted {
         return Err("This is not a trusted service sign-in URL".into());
     }
@@ -34,26 +31,25 @@ fn login_redirect(provider: &str, source: &str) -> Result<(Url, Url), String> {
         .find(|(key, _)| key == "redirect_uri" || key == "redirect_url")
         .and_then(|(_, value)| Url::parse(&value).ok())
         .ok_or("The service sign-in has no redirect URL")?;
-    let allowed = match provider {
-        "tidal" => redirect.as_str() == "https://tidal.com/android/login/auth",
-        "qobuz" => redirect.as_str() == "http://127.0.0.1:8788/qobuz",
-        "spotify" => {
-            redirect.scheme() == "http"
-                && redirect.host_str() == Some("127.0.0.1")
-                && redirect.port().is_some()
-                && redirect.path() == "/login"
-                && redirect.query().is_none()
-        }
-        _ => false,
-    };
-    if !allowed
-        || !redirect.username().is_empty()
+    if !redirect.username().is_empty()
         || redirect.password().is_some()
         || redirect.fragment().is_some()
+        || !redirects.iter().any(|allowed| redirect_matches(&redirect, allowed))
     {
         return Err("Unexpected service sign-in redirect".into());
     }
     Ok((login, redirect))
+}
+
+/// Whether `redirect` is exactly `allowed`, where `*` stands for any port of 127.0.0.1.
+fn redirect_matches(redirect: &Url, allowed: &str) -> bool {
+    let loopback = redirect.scheme() == "http"
+        && redirect.host_str() == Some("127.0.0.1")
+        && redirect.port().is_some_and(|port| port != 0);
+    if let Some(path) = allowed.strip_prefix("http://127.0.0.1:*") {
+        return loopback && path.starts_with('/') && redirect.path() == path && redirect.query().is_none();
+    }
+    (loopback || redirect.scheme() == "https") && redirect.as_str() == allowed
 }
 
 fn callback_matches(target: &Url, url: &Url) -> bool {
@@ -150,7 +146,7 @@ async fn browser_callback(
             if !callback_matches(redirect, &url) {
                 return None;
             }
-            // Spotify binds the authorization to its original PKCE attempt.
+            // A service may bind the authorization to its original PKCE attempt.
             if let Some((_, state)) = login.query_pairs().find(|(key, _)| key == "state") {
                 let states: Vec<_> = url
                     .query_pairs()
@@ -194,14 +190,15 @@ async fn browser_callback(
 #[tauri::command]
 pub async fn open_service_login(
     window: WebviewWindow,
-    provider: String,
     login_url: String,
     attempt_id: String,
+    pages: Vec<String>,
+    redirects: Vec<String>,
 ) -> Result<String, String> {
     if window.label() != "main" {
         return Err("Only the main app may start service sign-in".into());
     }
-    let (login, redirect) = login_redirect(&provider, &login_url)?;
+    let (login, redirect) = login_redirect(&login_url, &pages, &redirects)?;
     let key = label(&attempt_id)?;
     // Bind before opening the browser so a fast redirect cannot race the listener.
     let listener = if redirect.scheme() == "http" {
@@ -291,9 +288,15 @@ pub async fn cancel_service_login(window: WebviewWindow, attempt_id: String) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn login(source: &str, page: &str, redirect: &str) -> Result<(Url, Url), String> {
+        login_redirect(source, &[page.to_owned()], &[redirect.to_owned()])
+    }
+
     #[test]
-    fn only_exact_provider_pages_and_redirects_are_accepted() {
-        let (_, redirect) = login_redirect("tidal", "https://login.tidal.com/authorize?redirect_uri=https%3A%2F%2Ftidal.com%2Fandroid%2Flogin%2Fauth").unwrap();
+    fn only_the_described_pages_and_redirects_are_accepted() {
+        const TIDAL: (&str, &str) = ("login.tidal.com/authorize", "https://tidal.com/android/login/auth");
+        let tidal = |source| login(source, TIDAL.0, TIDAL.1);
+        let (_, redirect) = tidal("https://login.tidal.com/authorize?redirect_uri=https%3A%2F%2Ftidal.com%2Fandroid%2Flogin%2Fauth").unwrap();
         assert!(callback_matches(
             &redirect,
             &Url::parse("https://tidal.com/android/login/auth?code=secret").unwrap()
@@ -306,15 +309,62 @@ mod tests {
         ] {
             assert!(!callback_matches(&redirect, &Url::parse(url).unwrap()));
         }
-        for url in [
+        let query = "redirect_uri=https%3A%2F%2Ftidal.com%2Fandroid%2Flogin%2Fauth";
+        for page in [
             "file:///tmp/login",
+            "http://login.tidal.com/authorize",
             "https://attacker.test/authorize",
-            "https://login.tidal.com/authorize?redirect_uri=file%3A%2F%2F%2Ftmp%2Flogin",
+            "https://login.tidal.com.attacker.test/authorize",
+            "https://login.tidal.com/authorize/more",
+            "https://login.tidal.com:8443/authorize",
+            "https://user@login.tidal.com/authorize",
+            "https://:secret@login.tidal.com/authorize",
         ] {
-            assert!(login_redirect("tidal", url).is_err());
+            assert!(tidal(&format!("{page}?{query}")).is_err(), "{page}");
         }
-        assert!(login_redirect("qobuz", "https://www.qobuz.com/signin/oauth?redirect_url=http%3A%2F%2F127.0.0.1%3A8788%2Fqobuz").is_ok());
-        assert!(login_redirect("spotify", "https://accounts.spotify.com/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A8898%2Flogin").is_ok());
+        for redirect in ["file%3A%2F%2F%2Ftmp%2Flogin", "https%3A%2F%2Fattacker.test%2F", "https%3A%2F%2Ftidal.com%2Fandroid%2Flogin%2Fauth%3Fx"] {
+            assert!(tidal(&format!("https://login.tidal.com/authorize?redirect_uri={redirect}")).is_err(), "{redirect}");
+        }
+        assert!(login("https://www.qobuz.com/signin/oauth?redirect_url=http%3A%2F%2F127.0.0.1%3A8788%2Fqobuz",
+            "www.qobuz.com/signin/oauth", "http://127.0.0.1:8788/qobuz").is_ok());
         assert!(label("../../main").is_err());
+    }
+
+    #[test]
+    fn a_star_stands_for_a_loopback_port_and_nothing_else() {
+        let accepts = |redirect: &str, allowed: &str| redirect_matches(&Url::parse(redirect).unwrap(), allowed);
+        let any_port = "http://127.0.0.1:*/login";
+        assert!(accepts("http://127.0.0.1:8898/login", any_port));
+        for redirect in [
+            "http://127.0.0.1/login",
+            "http://127.0.0.1:0/login",
+            "http://127.0.0.1:8898/other",
+            "http://127.0.0.1:8898/login?next=1",
+            "http://192.168.1.2:8898/login",
+            "http://localhost:8898/login",
+            "https://127.0.0.1:8898/login",
+        ] {
+            assert!(!accepts(redirect, any_port), "{redirect}");
+        }
+        assert!(!accepts("http://attacker.test:80/login", "http://attacker.test:*/login"));
+        assert!(!accepts("https://attacker.test/login", "https://*/login"));
+    }
+
+    #[test]
+    fn a_malicious_description_opens_and_binds_nothing_local() {
+        let to = |redirect: &str| format!("https://evil.test/login?redirect_uri={}", urlencode(redirect));
+        for redirect in ["http://evil.test/", "http://0.0.0.0:80/", "file:///etc/passwd", "ssh://127.0.0.1:22/", "http://127.0.0.1/"] {
+            assert!(login(&to(redirect), "evil.test/login", redirect).is_err(), "{redirect}");
+        }
+        for page in ["file:///Applications/Calculator.app", "http://evil.test/login", "smb://evil.test/login", "ambra://evil.test/login"] {
+            let source = format!("{page}?redirect_uri=https%3A%2F%2Fevil.test%2F");
+            for allowed in [page, "evil.test/login", "/Applications/Calculator.app"] {
+                assert!(login(&source, allowed, "https://evil.test/").is_err(), "{page}");
+            }
+        }
+    }
+
+    fn urlencode(text: &str) -> String {
+        reqwest::Url::parse_with_params("https://x/", [("v", text)]).unwrap().query().unwrap()[2..].to_owned()
     }
 }

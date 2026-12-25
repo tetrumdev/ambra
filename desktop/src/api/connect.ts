@@ -1,8 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { MusicProvider } from "../types/music";
 import { readJsonLines } from "../utils/jsonLines";
+import { musicProviderName } from "../utils/musicProviderName";
 import { serverBaseUrl } from "./serverConnection";
 
-export type ConnectProvider = "spotify";
+/** A service with the `connect` capability. */
+export type ConnectProvider = MusicProvider;
 
 export type RepeatMode = "off" | "context" | "track";
 export type ConnectDevice = {
@@ -49,7 +52,7 @@ async function request(provider: ConnectProvider, init: RequestInit) {
   if (!response.ok) {
     const detail = await response.json().catch(() => null) as { error?: string } | null;
     throw new Error(detail?.error ?? (response.status === 404
-      ? "Update Ambra Server to use Spotify Connect."
+      ? `Update Ambra Server to use ${musicProviderName(provider)} Connect.`
       : `Connect request failed (HTTP ${response.status})`));
   }
   return response;
@@ -102,7 +105,7 @@ export async function followConnectStatus(
 
 export type LanReceiver = { id: string; name: string; aliasId: string | null; castKey?: string };
 
-export function scanSpotifyReceivers(): Promise<LanReceiver[]> {
+export function scanConnectReceivers(): Promise<LanReceiver[]> {
   return isTauri() ? invoke<LanReceiver[]>("scan_spotify_receivers") : Promise.resolve([]);
 }
 

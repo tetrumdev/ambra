@@ -1,6 +1,6 @@
 import { useTrackColumns } from "../hooks/useTrackColumns";
 import { albumForTrack, artistForTrack, type BrowseEntity, type TrackReveal } from "../utils/browse";
-import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
+import { isTrackAvailable, unavailableReason, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { coreView, subscribeCore, warmCoreTrack } from "../api/core";
 import { ProviderIcon } from "./ProviderIcon";
@@ -14,7 +14,7 @@ import {
   SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
   pauseTrackAction, trackPlaybackActions,
 } from "../utils/trackMenu";
-import { showTrackCredits } from "../utils/trackCredits";
+import { creditsAction } from "../utils/trackCredits";
 import { isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
 import { TrackArtwork } from "./TrackArtwork";
 import { VirtualSpacer } from "./VirtualSpacer";
@@ -227,7 +227,7 @@ export function TrackList({
     if (!columnHeaderRef.current?.parentElement?.contains(item)) return null;
     const track = tracks.find(candidate => candidate.globalId === item.dataset.trackId);
     if (!track) return null;
-    if (!isTrackAvailable(track, connected)) return `“${track.name}” isn't available`;
+    if (!isTrackAvailable(track, connected)) return `“${track.name}” isn't available. ${unavailableReason(track, connected)}`;
     if (action === "play") { playTrack(track.globalId); return ""; }
     if (action === "queue") { addToQueue(track.globalId); return `Added “${track.name}” to the queue`; }
     playNext(track.globalId);
@@ -455,7 +455,7 @@ export function TrackList({
             ...(onOpenEntity && menuTrack && isTrackAvailable(menuTrack, connected) && hiddenColumns.includes("album") ? [{
               label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuTrack), revealTrack: { trackId: menuTrack.globalId } }),
             }] : []),
-            ...(openMenu.kind === "collection" ? [{ label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menuTrack ?? null) }] : []),
+            ...(openMenu.kind === "collection" ? creditsAction(menuTrack ?? null) : []),
           ]}
         />
       )}
@@ -468,7 +468,7 @@ export function TrackList({
           : packed.get(trackIds[index + 1]) !== pack ? "last" : "middle");
         return (
           <TrackRow key={track.globalId} track={track} index={index} position={positions?.get(track.globalId) ?? index}
-            available={isTrackAvailable(track, connected)} removable={Boolean(removeTracks)}
+            available={isTrackAvailable(track, connected)} unavailable={unavailableReason(track, connected)} removable={Boolean(removeTracks)}
             onOpenEntity={onOpenEntity && isTrackAvailable(track, connected) ? openEntity : undefined} saved={savedTrackIds?.has(track.globalId)} showTrackNumbers={showTrackNumbers} showRank={showRank} showDiscNumbers={showDiscNumbers} showArtwork={showArtwork}
             linkTrackTitles={linkTrackTitles}
             selected={selection.selectedIds.has(track.globalId)}
@@ -508,9 +508,11 @@ function bindTiming(step: number) {
 }
 
 type RowAction = "select" | "playback" | "context" | "collection" | "combined" | "play" | "start" | "warm" | "cancelWarm";
-const TrackRow = memo(function TrackRow({ track, index, position, available, removable, onOpenEntity, linkTrackTitles, saved, showTrackNumbers, showRank, showDiscNumbers, showArtwork, selected, selecting, combinedMenu, menuOpen, collectionMenuOpen, showProviderIcon, reorderable, dragging, packagePosition, packageCarried, bindStep, withinDrag, revealed, nowPlaying, onAction, onPointerDown }: {
+const TrackRow = memo(function TrackRow({ track, index, position, available, unavailable, removable, onOpenEntity, linkTrackTitles, saved, showTrackNumbers, showRank, showDiscNumbers, showArtwork, selected, selecting, combinedMenu, menuOpen, collectionMenuOpen, showProviderIcon, reorderable, dragging, packagePosition, packageCarried, bindStep, withinDrag, revealed, nowPlaying, onAction, onPointerDown }: {
   track: Track;
   available: boolean;
+  /** Why it isn't available. */
+  unavailable?: string;
   removable: boolean;
   index: number;
   /** Where the song sits in the whole, unfiltered list. */
@@ -545,7 +547,7 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, rem
   return (
     <div
       className="libraryItem"
-      data-unavailable={!available ? "true" : undefined}
+      data-unavailable={!available ? "true" : undefined} data-tooltip={unavailable}
       data-selected={
         selected ? "true" : undefined
       }

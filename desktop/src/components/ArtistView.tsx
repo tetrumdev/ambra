@@ -101,7 +101,7 @@ export function ArtistView({ artist, ...props }: EntityViewProps<"artist"> & { a
   const biographySources = useMemo(() => {
     // The current artist needs no cross-service release match to supply its own biography.
     const trusted = [...new Map([artist, ...trustedArtistSources(artist, sources, releases)].map(source => [source.id, source])).values()];
-    return biographyProviders.flatMap(provider => trusted.filter(source => source.provider === provider));
+    return biographyProviders().flatMap(provider => trusted.filter(source => source.provider === provider));
   }, [artist, sources, releases]);
   const biographyKey = biographySources.map(source => source.id).join("|");
   const biographyPending = !sourcesFound || releasesLoading;

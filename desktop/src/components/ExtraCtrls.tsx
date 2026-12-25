@@ -1,3 +1,6 @@
+import { useConnectProvider } from "../hooks/useServiceAvailability";
+import { musicProviderName } from "../utils/musicProviderName";
+import { builtInProviders } from "../utils/providers";
 import { useClientConnection } from "../hooks/ClientConnectionContext";
 import { isTauri } from "@tauri-apps/api/core";
 import {
@@ -87,17 +90,19 @@ type ExtraCtrlsProps = {
   queuePanelId?: string;
 };
 
-type VolumePanel = "ambra" | "spotify";
+type VolumePanel = "ambra" | "connect";
 /** The menu growing or shrinking to the other panel: settles without overshoot, so no gap opens past the content. */
 const PANEL_RESIZE = spring(0.42, 1, "cubic-bezier(0.2, 0.8, 0.2, 1)");
 const volumeMenuTabKey = "ambra.volume-menu-tab.v1";
 
-function VolumeMenu({ anchor, onClose, panel, onPanelChange, spotify, children }: {
+function VolumeMenu({ anchor, onClose, panel, onPanelChange, connectName, connect, children }: {
   anchor: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
   panel: VolumePanel;
   onPanelChange: (panel: VolumePanel) => void;
-  spotify: ReactNode;
+  /** The service whose own devices the second panel lists; without one there is only Ambra's. */
+  connectName: string | undefined;
+  connect: ReactNode;
   children: ReactNode;
 }) {
   const stack = useRef<HTMLDivElement>(null);
@@ -119,15 +124,15 @@ function VolumeMenu({ anchor, onClose, panel, onPanelChange, spotify, children }
   }, [panel]);
   return (
     <AudioControlsMenu anchor={anchor} onClose={onClose} className="volumeMenu">
-      <div className="audioPanelSelector" data-panel={panel}>
+      {connectName && <div className="audioPanelSelector" data-panel={panel}>
         <Segmented label="Audio device setup" value={panel} onChange={changePanel} options={[
           { value: "ambra", label: "Ambra Devices" },
-          { value: "spotify", label: "Spotify Connect" },
+          { value: "connect", label: `${connectName} Connect` },
         ]} />
-      </div>
+      </div>}
       <div ref={stack} className="audioPanelStack">
         <div className="audioPanelContent" inert={panel !== "ambra"}>{children}</div>
-        <div className="audioPanelContent audioPanelSpotify" inert={panel !== "spotify"}>{spotify}</div>
+        {connectName && <div className="audioPanelContent audioPanelConnect" inert={panel !== "connect"}>{connect}</div>}
       </div>
     </AudioControlsMenu>
   );
@@ -149,13 +154,17 @@ export function ExtraCtrls({
   const showAudioModeToggle = hasNativeAudio;
   const [volumePreviews, setVolumePreviews] = useState(new Map<string, { volume: number }>());
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
-  const [audioPanel, setAudioPanel] = useState<VolumePanel>(() => {
+  const [savedPanel, setAudioPanel] = useState<VolumePanel>(() => {
     try {
-      return getPersistentItem(volumeMenuTabKey) === "spotify" ? "spotify" : "ambra";
+      const saved = getPersistentItem(volumeMenuTabKey);
+      // The connect panel was saved under its service's name before.
+      return saved === "connect" || builtInProviders.some(({ id }) => id === saved) ? "connect" : "ambra";
     } catch {
       return "ambra";
     }
   });
+  const connectProvider = useConnectProvider();
+  const audioPanel = connectProvider ? savedPanel : "ambra";
   const selectAudioPanel = (panel: VolumePanel) => {
     setAudioPanel(panel);
     try {
@@ -170,8 +179,8 @@ export function ExtraCtrls({
   // computer that output belongs to.
   const sharedCore = useSyncExternalStore(subscribeCore, coreView);
   const core = shared ? sharedCore : null;
-  const spotify = core?.spotifyConnect;
-  const canUseSpotify = shared && coreSession() === MAIN_SESSION;
+  const linked = core?.spotifyConnect;
+  const canUseConnect = shared && coreSession() === MAIN_SESSION;
   const coreOutput = core?.output ?? null;
   const target =
     coreOutput && coreOutput.endpointId !== serverConnection?.clientId
@@ -372,9 +381,9 @@ export function ExtraCtrls({
     groupOutputs.length > 0
       ? levels.length < groupOutputs.length
       : levels.length === 0;
-  const volume = spotify ? spotify.volumePercent ?? 100 : levels.length > 0 ? Math.max(...levels) : 100;
-  const volumeReadout = spotify
-    ? spotify.volumePercent === null ? null : `${spotify.volumePercent}%`
+  const volume = linked ? linked.volumePercent ?? 100 : levels.length > 0 ? Math.max(...levels) : 100;
+  const volumeReadout = linked
+    ? linked.volumePercent === null ? null : `${linked.volumePercent}%`
     : levels.length === 0
       ? null
       : someExclusive || levels.some((level) => level !== levels[0])
@@ -711,13 +720,13 @@ export function ExtraCtrls({
   }
   // Moves every output playing by the same step, keeping the gaps between their levels: the
   // loudest stops at 100 and the quietest at 0. Exclusive outputs stay as they are.
-  const setSpotifyVolume = (next: number) => {
+  const setConnectVolume = (next: number) => {
     latestVolume.current = next;
     void coreCommand("volume", { volume: next }).catch((error) => setTargetError(String(error)));
   };
   const stepVolume = (step: number) => {
-    if (spotify) {
-      if (spotify.volumePercent !== null) setSpotifyVolume(clampVolume(latestVolume.current + step));
+    if (linked) {
+      if (linked.volumePercent !== null) setConnectVolume(clampVolume(latestVolume.current + step));
       return;
     }
     if (groupOutputs.length === 0) {
@@ -749,13 +758,13 @@ export function ExtraCtrls({
 
   // Mutes every output playing, and gives each its own level back.
   const toggleMute = () => {
-    if (spotify) {
-      if (spotify.volumePercent === null || !spotify.deviceId) return;
+    if (linked) {
+      if (linked.volumePercent === null || !linked.deviceId) return;
       if (latestVolume.current > 0) {
-        levelsBeforeMute.set(`spotify:${spotify.deviceId}`, latestVolume.current);
-        setSpotifyVolume(0);
+        levelsBeforeMute.set(`connect:${linked.deviceId}`, latestVolume.current);
+        setConnectVolume(0);
       } else {
-        setSpotifyVolume(levelsBeforeMute.get(`spotify:${spotify.deviceId}`) ?? UNMUTE_FALLBACK_VOLUME);
+        setConnectVolume(levelsBeforeMute.get(`connect:${linked.deviceId}`) ?? UNMUTE_FALLBACK_VOLUME);
       }
       return;
     }
@@ -843,18 +852,19 @@ export function ExtraCtrls({
             onClose={closeAudioMenu}
             panel={audioPanel}
             onPanelChange={selectAudioPanel}
-            spotify={connected && !canUseSpotify ? <>
-              <p className="uiMessage connectMessage">Spotify Connect uses the main shared session.</p>
+            connectName={connectProvider ? musicProviderName(connectProvider) : undefined}
+            connect={!connectProvider ? null : connected && !canUseConnect ? <>
+              <p className="uiMessage connectMessage">{musicProviderName(connectProvider)} Connect uses the main shared session.</p>
               <button type="button" className="uiButton connectDisconnect" onClick={() => {
                 setCoreSession(MAIN_SESSION);
                 run(setSharedPlayback(true));
               }}>Open main shared session</button>
             </> : <ConnectDevices
               key={serverConnection?.baseUrl}
-              provider="spotify"
+              provider={connectProvider}
               connected={connected}
-              active={audioPanel === "spotify"}
-              linked={!!spotify}
+              active={audioPanel === "connect"}
+              linked={!!linked}
             />}
           >
             {showAudioModeToggle && editing && (
@@ -1107,7 +1117,7 @@ export function ExtraCtrls({
               <p className="audioControlsNote">Enable outputs in Settings.</p>
             )}
             {/* With a server, each output playing has its own slider in the list instead. */}
-            {!here && !spotify && (
+            {!here && !linked && (
               <input
                 className="volumeSlider"
                 type="range"
@@ -1132,7 +1142,7 @@ export function ExtraCtrls({
           id="volumeBtn"
           type="button"
           aria-label={volume <= 0 ? "Volume (muted)" : "Volume"}
-          data-tooltip={spotify?.deviceName ? `Playing on ${spotify.deviceName}` : hasNativeAudio ? "Volume and output device" : "Volume"}
+          data-tooltip={linked?.deviceName ? `Playing on ${linked.deviceName}` : hasNativeAudio ? "Volume and output device" : "Volume"}
           aria-haspopup={hasNativeAudio ? "dialog" : undefined}
           aria-expanded={hasNativeAudio ? audioMenuOpen : undefined}
           onClick={() => {
@@ -1142,7 +1152,7 @@ export function ExtraCtrls({
               return;
             }
             void audio?.refresh();
-            if (spotify) selectAudioPanel("spotify");
+            if (linked) selectAudioPanel("connect");
             setAudioMenuOpen(true);
           }}
         >
@@ -1162,8 +1172,8 @@ export function ExtraCtrls({
             ))}
           </span>
         </button>
-        {spotify?.deviceName ? (
-          <span className="volumePercentage connectOutputName" title={spotify.deviceName}>{spotify.deviceName}</span>
+        {linked?.deviceName ? (
+          <span className="volumePercentage connectOutputName" title={linked.deviceName}>{linked.deviceName}</span>
         ) : (
           <span className="volumePercentage" aria-live="polite">{volumeReadout}</span>
         )}

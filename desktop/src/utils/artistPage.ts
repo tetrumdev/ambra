@@ -1,6 +1,7 @@
 import { configuredSearchProviders, loadArtistAlbums, loadArtistProfile, searchServerCatalog, type CatalogAlbum, type CatalogArtist } from "../api/server";
 import { rememberArtistImage } from "./artistImages";
 import { bestEditions, sameAlbum, searchText } from "./catalogRanking";
+import { can, providers } from "./providers";
 export { artistBiography } from "./artistBiography";
 export { artistReleaseSections } from "./artistReleases";
 
@@ -60,5 +61,5 @@ export function trustedArtistSources(artist: CatalogArtist, sources: CatalogArti
     || releases[source.id]?.albums.some(album => own.albums.some(mine => sameAlbum(mine, album))));
 }
 
-/** Biographies come from the richest catalog that has the artist; Spotify's aren't used. */
-export const biographyProviders = ["qobuz", "tidal"] as const;
+/** The services with artist biographies, best first. */
+export const biographyProviders = () => providers().filter(provider => can(provider, "biography")).map(({ id }) => id);

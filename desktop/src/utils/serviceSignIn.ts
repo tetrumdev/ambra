@@ -2,6 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { cancelServiceAuth, completeServiceAuth, startServiceAuth, type StreamingProvider } from "../api/server";
 import { serverConnectionSignal } from "../api/serverConnection";
 import { localServerAction } from "../api/localServer";
+import { provider as describe, type ProviderLogin } from "./providers";
 
 type AuthTransport = {
   start: typeof startServiceAuth;
@@ -16,7 +17,7 @@ export const localServiceAuth: AuthTransport = {
 };
 
 /** Keep one browser attempt bound to the server selected when sign-in started. */
-export async function signInService(provider: StreamingProvider, signal: AbortSignal, onManualCallback?: (submit: ((url: string) => Promise<void>) | null) => void, transport: AuthTransport = selectedServer): Promise<void> {
+export async function signInService(provider: StreamingProvider, signal: AbortSignal, onManualCallback?: (submit: ((url: string) => Promise<void>) | null) => void, transport: AuthTransport = selectedServer, login: ProviderLogin | undefined = describe(provider)?.login): Promise<void> {
   if (!isTauri()) throw new Error("Sign in to services from the Ambra desktop app.");
   const connection = transport === selectedServer ? serverConnectionSignal() : undefined;
   const operation = connection ? AbortSignal.any([signal, connection]) : signal;
@@ -35,8 +36,8 @@ export async function signInService(provider: StreamingProvider, signal: AbortSi
   operation.addEventListener("abort", cancel, { once: true });
   try {
     operation.throwIfAborted();
-    const browser = invoke<string>("open_service_login", { provider, loginUrl: result.loginUrl, attemptId });
-    if (provider !== "spotify") onManualCallback?.(url => invoke("submit_service_login", { attemptId, callbackUrl: url }));
+    const browser = invoke<string>("open_service_login", { loginUrl: result.loginUrl, attemptId, pages: login?.pages ?? [], redirects: login?.redirects ?? [] });
+    if (login?.manualCallback) onManualCallback?.(url => invoke("submit_service_login", { attemptId, callbackUrl: url }));
     const callbackUrl = await browser;
     operation.throwIfAborted();
     if (new URL(callbackUrl).searchParams.has("error")) throw new Error("Service sign-in was declined.");

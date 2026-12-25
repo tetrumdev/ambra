@@ -1,4 +1,5 @@
 import { artistCredits, fold, foldTokens, matchEntry, matchName, variantFactor } from "./searchMatch";
+import { catalogLossless } from "./providers";
 import { serviceRank } from "./servicePreference";
 import type { CatalogArtist, CatalogAlbum } from "../api/server";
 
@@ -215,14 +216,13 @@ const albumCredits = derived((album: CatalogAlbum) => artistCredits(album.artist
 
 // A choice is filed under each credited artist, so a service listing collaborators differently still finds it.
 const preferenceKeys = (album: CatalogAlbum) => [...albumArtistNames(album)].map(name => `${name}|${albumIdentity(album)}`);
-const losslessProviders = new Set(["qobuz", "tidal", "local"]);
 /**
  * Higher is better: explicit, then bit depth and sample rate, with lossless services assumed CD
  * quality, then the service songs are settled by too (`serviceRank`), so equal copies of an
  * album and of its songs come from one service.
  */
 function editionQuality(album: CatalogAlbum): number[] {
-  const lossless = losslessProviders.has(album.provider);
+  const lossless = catalogLossless(album.provider);
   return [Number(album.explicit ?? false), album.maximumBitDepth ?? (lossless ? 16 : 0), album.maximumSamplingRateKHz ?? (lossless ? 44.1 : 0), serviceRank(album.provider)];
 }
 
@@ -230,7 +230,7 @@ const compareScores = (a: number[], b: number[]) => a.map((value, index) => valu
 
 /**
  * Compares two copies of an album by `editionQuality`, after `lead`. Some services' search leaves
- * out the sample rate (TIDAL's gives only the bit depth); a rate is then compared only when both
+ * out the sample rate (giving only the bit depth); a rate is then compared only when both
  * copies state one, rather than an unstated rate losing to any stated one.
  */
 function compareEditions(left: CatalogAlbum, right: CatalogAlbum, lead: [number, number] = [0, 0]) {
@@ -348,13 +348,13 @@ export function rankAlbums(values: CatalogAlbum[], query: string, tracks: TrackC
       group.fusion += 1 / (60 + rank);
       group.providers.add(item.provider);
     }
-    // An edition asked for, then any lossless copy over Spotify's, then the standard edition.
-    const lead = (album: CatalogAlbum) => asked(album) * 4 + Number(album.provider !== "spotify") * 2 + standard(album);
+    // An edition asked for, then any copy from a lossless catalog, then the standard edition.
+    const lead = (album: CatalogAlbum) => asked(album) * 4 + Number(catalogLossless(album.provider)) * 2 + standard(album);
     if (compareEditions(item, group.album, [lead(item), lead(group.album)]) > 0) group.album = item;
   }
-  // A release found only on Spotify, in lossy audio, follows an equally good one found elsewhere,
+  // A release found only in lossy audio follows an equally good one found elsewhere,
   // unless it is the leading song's own release (scored 1.05 above): then nothing else has it.
-  const ranked = (group: typeof groups[number]) => group.score * (group.score < 1.05 && [...group.providers].every(provider => provider === "spotify") ? 0.85 : 1);
+  const ranked = (group: typeof groups[number]) => group.score * (group.score < 1.05 && [...group.providers].every(provider => !catalogLossless(provider)) ? 0.85 : 1);
   groups.sort((a, b) => ranked(b) - ranked(a) || b.fusion - a.fusion);
   const related = groups.filter(group => group.score >= RELATED);
   return (related.length || tracks.length ? related : groups).map(group => withAlbumVersions(group.album, group.copies));

@@ -226,7 +226,7 @@ test("the volume menu restores the chosen tab after closing and after the player
     await clickVolume();
     expect(selected()).toBe("Ambra Devices");
 
-    await act(async () => document.querySelector<HTMLButtonElement>('[data-value="spotify"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-value="connect"]')!.click());
     await clickVolume();
     await clickVolume();
     expect(selected()).toBe("Spotify Connect");
@@ -438,7 +438,7 @@ test("both playback bars follow Spotify shuffle and repeat and skip unsupported 
   const render = (variant: "compact" | "expanded", selected = deviceId, compactStyle: "simple" | "familiar" = "familiar") =>
     act(async () => root!.render(<NowPlayingBar
       variant={variant} compactStyle={compactStyle} track={track} clock={clock} duration={60}
-      spotifyDeviceId={selected} audioDecks={{} as AudioDeckController} isPlaying
+      connectDeviceId={selected} audioDecks={{} as AudioDeckController} isPlaying
       previousActivation={0} nextActivation={0} canGoBack canSkip onPrevious={noop} onNext={noop}
       onTogglePlayback={noop} onOpenEntity={noop} onSeek={noop}
     />));
