@@ -40,7 +40,10 @@ pub fn capability() -> Capability {
 
 fn failure(status: i32) -> Error {
     if status == -10004 {
-        return Error::new(ErrorCode::CaptureRateChanged, "Core Audio changed the Soloist capture rate");
+        return Error::new(
+            ErrorCode::CaptureRateChanged,
+            "Core Audio changed the Soloist capture rate",
+        );
     }
     let message = match status {
         -10001 => {

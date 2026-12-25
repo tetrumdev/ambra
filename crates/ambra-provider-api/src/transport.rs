@@ -1,4 +1,5 @@
 //! The local socket both directions use: a Unix socket, or a named pipe on Windows.
+#[cfg(unix)]
 use std::io;
 
 /// `path` is a socket file, or a pipe name like `\\.\pipe\ambra-…`.

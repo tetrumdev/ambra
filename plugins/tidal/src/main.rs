@@ -247,12 +247,13 @@ impl Provider for Tidal {
             }
             None => session.playback_source(&track_id).await?,
         };
-        let metadata = session.playback_metadata(&track_id).await?;
+        // Only labels; a song plays without them.
+        let metadata = session.playback_metadata(&track_id).await.ok();
         Ok(location(
             source,
-            metadata.quality,
-            metadata.maximum_sampling_rate_khz,
-            metadata.maximum_bit_depth,
+            metadata.as_ref().map(|metadata| metadata.quality.clone()).unwrap_or_default(),
+            metadata.as_ref().and_then(|metadata| metadata.maximum_sampling_rate_khz),
+            metadata.as_ref().and_then(|metadata| metadata.maximum_bit_depth),
         ))
     }
     async fn playback_metadata(&self, track_id: String) -> Result<TrackPlaybackMetadata> {

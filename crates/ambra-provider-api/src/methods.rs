@@ -222,8 +222,6 @@ methods! {
     connect_command(command: Command) -> ();
     /// Changes the remote queue. False: it moved on from revision `base` meanwhile.
     connect_queue(base: u64, queue: serde_json::Value, play: Option<String>) -> bool;
-    /// Whether someone has the device list open, so it is kept fresher.
-    connect_watch(watching: bool) -> ();
 
     live_status() -> LiveStatus;
     live_reserve(request: LiveReserve) -> StreamInfo;

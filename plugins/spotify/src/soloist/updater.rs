@@ -96,7 +96,10 @@ pub fn installed(root: &Path) -> Option<PathBuf> {
 
 /// Installs a local executable fixture through the validation and promotion path.
 #[cfg(test)]
-pub async fn install_fixture(root: &Path, source: &Path) -> Result<(PathBuf, binary::Build), Error> {
+pub async fn install_fixture(
+    root: &Path,
+    source: &Path,
+) -> Result<(PathBuf, binary::Build), Error> {
     private_directory(root)?;
     let _lease = lock(root)?;
     clean_staging(root)?;
@@ -180,7 +183,7 @@ fn archive_name(os: &str, arch: &str) -> Result<&'static str, Error> {
         ("linux", "x86_64") => Ok("soloist_release_x86_64.tar.gz"),
         ("linux", "aarch64") => Ok("soloist_release_arm64.tar.gz"),
         // Rust's ARMv7 targets expose ARCH=arm; reject pre-v7 ARM targets.
-        ("linux", "arm") if cfg!(test) || armv7_target(env!("AMBRA_SERVER_TARGET")) => {
+        ("linux", "arm") if cfg!(test) || armv7_target(env!("AMBRA_SPOTIFY_TARGET")) => {
             Ok("soloist_release_arm32.tar.gz")
         }
         ("macos", "aarch64") => Ok("soloist_release_osx_arm64.tar.gz"),
@@ -345,7 +348,11 @@ async fn install_response(
 }
 
 /// Writes only a bounded response body. The caller owns its private staging directory.
-pub(super) async fn save_archive(response: reqwest::Response, path: &Path, limit: u64) -> Result<(), Error> {
+pub(super) async fn save_archive(
+    response: reqwest::Response,
+    path: &Path,
+    limit: u64,
+) -> Result<(), Error> {
     if response.content_length().is_some_and(|size| size > limit) {
         return Err(invalid_archive());
     }
@@ -916,7 +923,10 @@ int main(int argc, char **argv) {{
             ("exit10", "1.3.7.349", DAY, 10, true, ErrorCode::Expired),
         ] {
             let source = native(&root.0, name, version, age, exit, flags);
-            assert_eq!(install_fixture(&install, &source).await.unwrap_err().code, code);
+            assert_eq!(
+                install_fixture(&install, &source).await.unwrap_err().code,
+                code
+            );
             assert!(installed(&install).is_none());
             assert!(source.exists());
         }
@@ -1016,7 +1026,8 @@ int main(int argc, char **argv) {{
             socket.write_all(raw).await.unwrap();
             socket
         };
-        let (_socket, response) = tokio::join!(serve, reqwest::get(format!("http://{address}/archive")));
+        let (_socket, response) =
+            tokio::join!(serve, reqwest::get(format!("http://{address}/archive")));
         response.unwrap()
     }
     #[tokio::test]

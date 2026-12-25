@@ -242,6 +242,34 @@ pub struct CatalogSearchPage {
     pub albums: Vec<CatalogAlbum>,
 }
 
+impl CatalogSearchPage {
+    /// The artists and albums that `tracks` name.
+    pub fn from_tracks(tracks: Vec<TrackMetadata>) -> Self {
+        let artists = tracks.iter().flat_map(|track| track.artists.iter().map(|artist| CatalogArtist {
+            id: format!("{}:{}", track.provider, artist.provider_id),
+            provider: track.provider,
+            name: artist.name.clone(),
+            image_url: artist.image_url.clone(),
+        })).collect();
+        let albums = tracks.iter().filter_map(|track| Some((track.provider, track.album.as_ref()?))).map(|(provider, album)| CatalogAlbum {
+            id: format!("{provider}:{}", album.provider_id),
+            provider,
+            title: album.title.clone(),
+            artist: album.artists.iter().map(|artist| artist.name.clone()).collect::<Vec<_>>().join(", "),
+            artists: album.artists.clone(),
+            image_url: album.cover_url.clone(),
+            upc: album.upc.clone(),
+            release_date: album.release_date.clone(),
+            release_type: None,
+            version: album.version.clone(),
+            explicit: None,
+            maximum_bit_depth: None,
+            maximum_sampling_rate_khz: None,
+        }).collect();
+        Self { tracks, artists, albums }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogAlbumsPage {

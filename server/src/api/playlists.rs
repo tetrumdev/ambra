@@ -3,21 +3,11 @@ use crate::playlists::{
     cover_jpeg, cover_path, kept_cover, MatchTrack, PlaylistChange, PlaylistContents, PlaylistEntry, ServicePlaylist, reorder_moves,
 };
 
-/// Calls `$method` on a built-in provider, or `$plugin` on one that runs as a plugin.
-macro_rules! provider_call {
-    ($state:expr, $provider:expr, $method:ident($($argument:expr),*), $plugin:ident($($owned:expr),*)) => {
-        match $provider {
-            SPOTIFY => spotify_provider($state).await?.$method($($argument),*).await.map_err(ApiError::upstream),
-            _ => $state.plugins.client($provider).await?.$plugin($($owned),*).await.map_err(ApiError::from),
-        }
-    };
-}
-
 pub(super) async fn list(
     State(state): State<AppState>,
     Path(provider): Path<ProviderId>,
 ) -> Result<Json<Vec<ServicePlaylist>>, ApiError> {
-    let mut playlists = provider_call!(&state, provider, playlists(), playlists())?;
+    let mut playlists = state.plugins.client(provider).await?.playlists().await?;
     for playlist in &mut playlists {
         with_kept_cover(provider, playlist);
     }
@@ -53,14 +43,10 @@ pub(super) async fn set_cover(
         .map_err(ApiError::bad_request)?;
     let lock = mutation_lock(&state, provider, &id).await;
     let _guard = lock.lock().await;
-    if provider == SPOTIFY || state.plugins.can(provider, "playlistCover") {
+    if state.plugins.can(provider, "playlistCover") {
         editable_playlist(&state, provider, &id).await?;
-        let encoded = || base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &jpeg);
-        if provider == SPOTIFY {
-            spotify_provider(&state).await?.set_playlist_cover(&id, &jpeg).await.map_err(ApiError::upstream)?;
-        } else {
-            state.plugins.client(provider).await?.playlist_set_cover(id, encoded()).await?;
-        }
+        let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &jpeg);
+        state.plugins.client(provider).await?.playlist_set_cover(id, encoded).await?;
     } else {
         let path = cover_path(provider.as_str(), &id);
         if let Some(folder) = path.parent() {
@@ -113,7 +99,7 @@ pub(super) async fn contents(
     Path((provider, id)): Path<(ProviderId, String)>,
 ) -> Result<Json<ContentsResponse>, ApiError> {
     validate_id(&id)?;
-    let mut contents = provider_call!(&state, provider, playlist(&id), playlist(id.clone()))?;
+    let mut contents = state.plugins.client(provider).await?.playlist(id.clone()).await?;
     with_kept_cover(provider, &mut contents.playlist);
     let mut seen = HashSet::new();
     let entries: Vec<LibraryEntry> = contents
@@ -150,12 +136,7 @@ pub(super) async fn change(
                 matching_track(&state, provider, &track)
             )?;
             if !current.entries.iter().any(|entry| entry.track_id == target) {
-                provider_call!(
-                    &state,
-                    provider,
-                    add_playlist_track(&id, &target, &current.revision),
-                    playlist_add(id, target, current.revision)
-                )?;
+                state.plugins.client(provider).await?.playlist_add(id, target, current.revision).await?;
             }
         }
         PlaylistChange::Remove {
@@ -176,12 +157,7 @@ pub(super) async fn change(
                 .cloned()
                 .collect();
             if !entries.is_empty() {
-                provider_call!(
-                    &state,
-                    provider,
-                    remove_playlist_tracks(&id, &entries, &current.revision),
-                    playlist_remove(id, entries, current.revision)
-                )?;
+                state.plugins.client(provider).await?.playlist_remove(id, entries, current.revision).await?;
             }
         }
         PlaylistChange::Reorder {
@@ -199,12 +175,7 @@ pub(super) async fn change(
                 ApiError::bad_request("The new order doesn't match the playlist.")
             })?;
             if !moves.is_empty() {
-                provider_call!(
-                    &state,
-                    provider,
-                    move_playlist_tracks(&id, &moves, &current.revision),
-                    playlist_move(id, moves, current.entries, current.revision)
-                )?;
+                state.plugins.client(provider).await?.playlist_move(id, moves, current.entries, current.revision).await?;
             }
         }
         PlaylistChange::Rename { name } => {
@@ -214,12 +185,7 @@ pub(super) async fn change(
                 return Err(ApiError::bad_request("Enter a name up to 200 characters."));
             }
             if name != current.playlist.name {
-                provider_call!(
-                    &state,
-                    provider,
-                    rename_playlist(&id, name, &current.revision),
-                    playlist_rename(id, name.to_owned(), current.revision)
-                )?;
+                state.plugins.client(provider).await?.playlist_rename(id, name.to_owned(), current.revision).await?;
             }
         }
     }
@@ -234,7 +200,7 @@ pub(super) async fn delete(
     let lock = mutation_lock(&state, provider, &id).await;
     let _guard = lock.lock().await;
     editable_playlist(&state, provider, &id).await?;
-    provider_call!(&state, provider, delete_playlist(&id), playlist_delete(id))?;
+    state.plugins.client(provider).await?.playlist_delete(id).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -265,7 +231,7 @@ async fn editable_playlist(
     provider: ProviderId,
     id: &str,
 ) -> Result<PlaylistContents, ApiError> {
-    let current = provider_call!(state, provider, playlist(id), playlist(id.to_owned()))?;
+    let current = state.plugins.client(provider).await?.playlist(id.to_owned()).await?;
     if !current.playlist.editable {
         return Err(ApiError::bad_request("This service playlist is read-only."));
     }

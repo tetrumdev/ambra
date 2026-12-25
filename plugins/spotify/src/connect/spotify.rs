@@ -8,7 +8,10 @@ use ambra_connect_discovery::{self as lan, Receiver, valid_device_id};
 use std::{
     collections::HashMap,
     io,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -23,10 +26,10 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    providers::spotify::{ProviderResult, SpotifyProvider},
-    session::Core,
-};
+use crate::providers::spotify::{ProviderResult, SpotifyProvider};
+
+use ambra_provider_api::methods::ConnectSnapshot;
+use ambra_provider_api::plugin::{Event, Host};
 
 use super::{
     Command, ConnectionState, Controls, Device, Playback, RepeatMode, SessionOutput,
@@ -42,6 +45,7 @@ const CLUSTER_PLAYBACK_FRESHNESS: Duration = Duration::from_secs(8);
 #[derive(Default)]
 pub struct Connect {
     state: Mutex<State>,
+    linked: AtomicBool,
     pub login_changed: Notify,
     pub shutdown: CancellationToken,
     commands: tokio::sync::Mutex<()>,
@@ -99,6 +103,44 @@ struct Route {
 }
 
 impl Connect {
+    fn linked(&self) -> bool {
+        self.linked.load(Ordering::Acquire)
+    }
+
+    pub fn snapshot(&self) -> ConnectSnapshot {
+        ConnectSnapshot::new(self.status(), self.session())
+    }
+
+    /// Whether the server would show something else after `snapshot` than it works out from the one
+    /// `sent` before: it moves a playing song's position along by itself, so only a jump counts.
+    fn tells_more(snapshot: &ConnectSnapshot, sent: &(Instant, ConnectSnapshot)) -> bool {
+        const JUMP_MS: i64 = 1500;
+        let (at, before) = sent;
+        let without_position = |snapshot: &ConnectSnapshot| {
+            let mut value = serde_json::to_value(snapshot).unwrap_or_default();
+            for pointer in ["/status/playback", "/session/playback"] {
+                if let Some(serde_json::Value::Object(playback)) = value.pointer_mut(pointer) {
+                    playback.remove("positionMs");
+                }
+            }
+            value
+        };
+        let jumped = match (&snapshot.status.playback, &before.status.playback) {
+            (Some(now), Some(then)) => {
+                let moved = if then.playing && !then.buffering { at.elapsed().as_millis() as i64 } else { 0 };
+                (i64::from(now.position_ms) - i64::from(then.position_ms) - moved).abs() > JUMP_MS
+            }
+            _ => false,
+        };
+        jumped || without_position(snapshot) != without_position(before)
+    }
+
+    pub async fn leave(&self, host: &Host) {
+        if host.connect_leave().await.is_ok() {
+            self.linked.store(false, Ordering::Release);
+        }
+    }
+
     pub fn watch_devices(&self) -> watch::Receiver<u64> {
         let changes = self.changes.subscribe();
         self.refresh_devices.notify_one();
@@ -263,7 +305,7 @@ impl Connect {
         &self,
         provider: &SpotifyProvider,
         device_id: &str,
-        core: &Core,
+        host: &Host,
         login_replaced: impl Fn() -> bool,
     ) -> ProviderResult<()> {
         self.connecting(None);
@@ -309,12 +351,15 @@ impl Connect {
         }
         let discovery = self.discover_lan(device_id);
         tokio::pin!(discovery);
-        let web = self.poll_web(provider, device_id, core);
+        let web = self.poll_web(provider, device_id, host);
         tokio::pin!(web);
         let cluster_refresh = self.poll_cluster(&session, device_id);
         tokio::pin!(cluster_refresh);
-        let sync_queue = self.resolve_queue_metadata(provider, core);
+        let sync_queue = self.resolve_queue_metadata(provider, host);
         let mut changes = self.changes.subscribe();
+        let initial = self.snapshot();
+        let mut sent = (Instant::now(), initial.clone());
+        let _ = host.send(Event::Connect(Box::new(initial))).await;
         tokio::pin!(sync_queue);
         let refresh_token = async {
             let mut timer = tokio::time::interval(Duration::from_secs(30));
@@ -349,7 +394,13 @@ impl Connect {
                     web_only = true;
                 }
                 _ = &mut sync_queue => unreachable!("Spotify queue sync runs while connected"),
-                Ok(()) = changes.changed() => core.spotify_changed(),
+                Ok(()) = changes.changed() => {
+                    let snapshot = self.snapshot();
+                    if Self::tells_more(&snapshot, &sent) {
+                        sent = (Instant::now(), snapshot.clone());
+                        let _ = host.send(Event::Connect(Box::new(snapshot))).await;
+                    }
+                },
                 connection_id = connection_ids.next() => {
                     let Some(Ok(connection_id)) = connection_id else { break Some("Spotify Connect disconnected"); };
                     session.set_connection_id(&connection_id);
@@ -375,10 +426,9 @@ impl Connect {
         closed.cancel();
         self.connecting(error.map(str::to_owned));
         if login_replaced() && !self.shutdown.is_cancelled() {
-            core.leave_spotify().await;
-        } else {
-            core.spotify_changed();
+            self.leave(host).await;
         }
+        let _ = host.send(Event::Connect(Box::new(self.snapshot()))).await;
         if registered {
             let _ = tokio::time::timeout(
                 Duration::from_secs(2),
@@ -470,7 +520,7 @@ impl Connect {
         }
     }
 
-    async fn poll_web(&self, provider: &SpotifyProvider, own: &str, core: &Core) {
+    async fn poll_web(&self, provider: &SpotifyProvider, own: &str, _host: &Host) {
         let mut device_due = Instant::now();
         let mut playback_due = device_due;
         let mut queue_due = device_due;
@@ -500,7 +550,7 @@ impl Connect {
                         Err(error) => Some(error),
                     }
                 } else {
-                    let interval = if core.spotify_linked() || self.changes.receiver_count() > 2 {
+                    let interval = if self.linked() || self.changes.receiver_count() > 2 {
                         4
                     } else {
                         20
@@ -526,7 +576,7 @@ impl Connect {
                                 state.update_devices(own);
                                 self.changed();
                             }
-                            if core.spotify_linked() && now >= queue_due {
+                            if self.linked() && now >= queue_due {
                                 queue_due = now + Duration::from_secs(4);
                                 match tokio::time::timeout(
                                     Duration::from_secs(2),
@@ -607,10 +657,10 @@ impl Connect {
         }
     }
 
-    async fn resolve_queue_metadata(&self, provider: &SpotifyProvider, core: &Core) {
+    async fn resolve_queue_metadata(&self, provider: &SpotifyProvider, _host: &Host) {
         let mut changes = self.changes.subscribe();
         while changes.changed().await.is_ok() {
-            if !core.spotify_linked() {
+            if !self.linked() {
                 continue;
             }
             let missing = {
@@ -671,19 +721,19 @@ impl Connect {
 
     pub(crate) async fn change_queue(
         &self,
-        core: &Core,
+        host: &Host,
         base: u64,
         queue: &Value,
         play: Option<&str>,
     ) -> ProviderResult<bool> {
         let _commands = self.commands.lock().await;
-        if !core.spotify_linked() || self.session().queue["revision"].as_u64() != Some(base) {
+        if !self.linked() || self.session().queue["revision"].as_u64() != Some(base) {
             return Ok(false);
         }
         let connection = self.connection()?;
         tokio::select! {
             _ = connection.closed.cancelled() => Err(io::Error::other("Spotify Connect is reconnecting").into()),
-            result = self.send_queue(core, &connection, queue, play) => {
+            result = self.send_queue(host, &connection, queue, play) => {
                 result?;
                 self.refresh_web.notify_one();
                 Ok(true)
@@ -693,7 +743,7 @@ impl Connect {
 
     async fn send_queue(
         &self,
-        core: &Core,
+        host: &Host,
         connection: &Connection,
         queue: &Value,
         play: Option<&str>,
@@ -727,7 +777,7 @@ impl Connect {
             .as_array()
             .ok_or_else(|| io::Error::other("Invalid Spotify queue"))?;
         if current.is_null() {
-            return self.dispatch(Command::Pause, core, connection).await;
+            return self.dispatch(Command::Pause, host, connection).await;
         }
         if !changed_song && queue["upcoming"] == old["upcoming"] {
             return Ok(());
@@ -739,7 +789,7 @@ impl Connect {
         if !changed_song && upcoming.starts_with(old_upcoming) {
             for entry in &upcoming[old_upcoming.len()..] {
                 let uri = queue::match_uri(&connection.provider, find(entry)?).await?;
-                self.dispatch(Command::Queue { uri }, core, connection)
+                self.dispatch(Command::Queue { uri }, host, connection)
                     .await?;
             }
             return Ok(());
@@ -801,20 +851,20 @@ impl Connect {
         })).await
     }
 
-    pub async fn command(&self, command: Command, core: &Core) -> ProviderResult<()> {
+    pub async fn command(&self, command: Command, host: &Host) -> ProviderResult<()> {
         let _commands = self.commands.lock().await;
         if matches!(command, Command::Disconnect) {
             let status = self.status();
-            if core.spotify_linked() && status.playback.is_some_and(|p| p.playing || p.buffering) {
+            if self.linked() && status.playback.is_some_and(|p| p.playing || p.buffering) {
                 let connection = self.connection()?;
-                self.dispatch(Command::Pause, core, &connection).await?;
+                self.dispatch(Command::Pause, host, &connection).await?;
             }
-            core.leave_spotify().await;
+            self.leave(host).await;
             self.state.lock().unwrap().selected = None;
             self.changed();
             return Ok(());
         }
-        if !matches!(command, Command::Transfer { .. }) && !core.spotify_linked() {
+        if !matches!(command, Command::Transfer { .. }) && !self.linked() {
             return Err(io::Error::other("Select a Spotify Connect device first").into());
         }
         let connection = self.connection()?;
@@ -835,7 +885,7 @@ impl Connect {
         tokio::select! {
             biased;
             _ = connection.closed.cancelled() => Err(io::Error::other("Spotify Connect is reconnecting").into()),
-            result = self.dispatch(command, core, &connection) => {
+            result = self.dispatch(command, host, &connection) => {
                 result?;
                 if let Some(mut seek) = seek {
                     seek.accepted_at = Instant::now();
@@ -860,7 +910,7 @@ impl Connect {
     async fn dispatch(
         &self,
         command: Command,
-        core: &Core,
+        host: &Host,
         connection: &Connection,
     ) -> ProviderResult<()> {
         let status = self.status();
@@ -882,7 +932,7 @@ impl Connect {
             .as_deref()
             .filter(|id| valid_device_id(id));
         if let Command::Transfer { device_id } = command {
-            return self.transfer(&device_id, &status, core, connection).await;
+            return self.transfer(&device_id, &status, host, connection).await;
         }
         let target =
             active.ok_or_else(|| io::Error::other("No Spotify Connect device is active"))?;
@@ -930,7 +980,7 @@ impl Connect {
         &self,
         device_id: &str,
         status: &Status,
-        core: &Core,
+        host: &Host,
         connection: &Connection,
     ) -> ProviderResult<()> {
         status
@@ -957,13 +1007,13 @@ impl Connect {
         }
         // Sample Ambra's queue after receiver activation so the handoff carries
         // the current track and position even if activation took several seconds.
-        let handoff = core.spotify_handoff().await;
+        let handoff = host.connect_handoff().await?;
         let status = self.status();
         let active = status
             .active_device_id
             .as_deref()
             .filter(|id| valid_device_id(id) && status.playback.is_some());
-        if let Some(current) = handoff.current().filter(|track| {
+        if let Some(current) = handoff.current.as_ref().filter(|track| {
             matches!(
                 track["provider"].as_str(),
                 Some("qobuz" | "tidal" | "spotify")
@@ -977,12 +1027,9 @@ impl Connect {
             .map_err(|_| {
                 io::Error::other("Spotify took too long to find the matching recording")
             })??;
-            let position = core
-                .spotify_handoff_position(&handoff)
-                .await
-                .ok_or_else(|| {
-                    io::Error::other("Ambra playback changed. Choose the device again.")
-                })?;
+            let position = host.connect_position(&handoff).await?.ok_or_else(|| {
+                io::Error::other("Ambra playback changed. Choose the device again.")
+            })?;
             self.start(&route, connection, std::slice::from_ref(&uri), position)
                 .await?;
             self.wait_for_target(&route, Some(&uri)).await?;
@@ -990,7 +1037,8 @@ impl Connect {
             self.transfer_remote(connection, &route, source, &status)
                 .await?;
         }
-        core.enter_spotify(&handoff).await?;
+        host.connect_enter(&handoff).await?;
+        self.linked.store(true, Ordering::Release);
         self.state.lock().unwrap().selected = route.cluster.or(route.web);
         self.changed();
         Ok(())
@@ -1623,6 +1671,21 @@ pub(super) fn epoch_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_server_hears_of_a_seek_on_the_device_but_not_of_time_passing() {
+        let at = |position_ms: u32, playing: bool| {
+            let playback = crate::connect::Playback { uri: "spotify:track:1".into(), title: "Song".into(), position_ms, duration_ms: 200_000, playing, buffering: false };
+            ConnectSnapshot { status: Status { playback: Some(playback), ..Status::default() }, session: SessionPlayback::default() }
+        };
+        let sent = |position, playing| (Instant::now() - Duration::from_secs(10), at(position, playing));
+        assert!(!Connect::tells_more(&at(40_000, true), &sent(30_000, true)));
+        assert!(Connect::tells_more(&at(90_000, true), &sent(30_000, true)));
+        assert!(Connect::tells_more(&at(30_100, true), &sent(30_000, true)), "a seek back");
+        assert!(Connect::tells_more(&at(40_000, false), &sent(30_000, true)), "a pause");
+        assert!(!Connect::tells_more(&at(30_000, false), &sent(30_000, false)));
+    }
+
     use librespot_core::dealer::protocol;
     use librespot_protocol::player::{PlayerState, ProvidedTrack};
 

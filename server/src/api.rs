@@ -2,19 +2,21 @@ mod credits;
 mod discover;
 mod downloads;
 mod playlists;
+mod plugin_routes;
 mod provider_recommendations;
+mod providers;
 mod flac_hls;
 pub(crate) mod vocal_timing;
 
 use crate::library_sync::{Change, Events, Journal};
 use crate::loudness::Loudness;
-use crate::browser_auth::{PendingLogin, SpotifyLogin};
+use crate::browser_auth::PendingLogin;
 use crate::media_cache::MediaCache;
 use std::{
     collections::{HashMap, HashSet},
     env, fs, io,
     path::PathBuf,
-    sync::{Arc, RwLock as SyncRwLock, Weak},
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 
@@ -37,7 +39,6 @@ use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, watch};
-use tokio_stream::wrappers::ReceiverStream;
 use tower_http::compression::{CompressionLayer, Predicate, predicate::SizeAbove};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
@@ -49,9 +50,7 @@ use crate::{
         HealthResponse, LibraryResponse, SearchPage, TrackMetadata,
         TrackPlaybackMetadata,
     },
-    providers::spotify::SpotifyProvider,
 };
-use crate::SPOTIFY;
 use ambra_provider_api::{ErrorCode, ProviderId, host::Client, methods::{Location, Segments}};
 
 const DEFAULT_SEARCH_PAGE_SIZE: u32 = 10;
@@ -77,12 +76,7 @@ type ArtistMetadataCache = HashMap<
 struct AppState {
     plugins: Arc<crate::plugins::Plugins>,
     login_locks: Arc<Mutex<HashMap<ProviderId, Arc<Mutex<()>>>>>,
-    spotify: Arc<SyncRwLock<Option<SpotifyProvider>>>,
-    spotify_login: Arc<Mutex<()>>,
-    spotify_connect: Arc<crate::connect::spotify::Connect>,
-    soloist: Arc<crate::soloist::Manager>,
     pending_logins: Arc<Mutex<HashMap<ProviderId, Option<PendingLogin<()>>>>>,
-    pending_spotify_login: Arc<Mutex<Option<PendingLogin<SpotifyLogin>>>>,
     http_client: reqwest::Client,
     download_http_client: reqwest::Client,
     library: Arc<RwLock<StreamingLibrary>>,
@@ -198,7 +192,6 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         .build()?;
     let media_cache = Arc::new(RwLock::new(MediaCache::default()));
     let plugins = crate::plugins::Plugins::open()?;
-    let spotify_cell = Arc::new(SyncRwLock::new(None));
     let user_state = Arc::new(crate::user_state::UserState::new());
     let library_changes = Journal::default();
     let library_events = Events::new(crate::library_sync::Versions {
@@ -207,13 +200,8 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
     });
     let state = AppState {
         plugins: plugins.clone(),
-        spotify: spotify_cell,
-        spotify_login: Arc::new(Mutex::new(())),
-        spotify_connect: Arc::default(),
-        soloist: crate::soloist::Manager::new(),
         login_locks: Arc::default(),
         pending_logins: Arc::default(),
-        pending_spotify_login: Arc::new(Mutex::new(None)),
         artwork: Arc::new(crate::artwork_cache::ArtworkCache::with_disk(
             http_client.clone(),
             crate::storage::cache_subdirectory("artwork"),
@@ -249,12 +237,7 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         None => config.address(),
     };
     let identity = ambra_net::Identity::load_or_create(&crate::storage::config_path(crate::server_paths::NETWORK_IDENTITY_FILE))?;
-    // Derive a stable Spotify ID without sending Ambra's network public key to Spotify.
-    let spotify_device_id = {
-        use sha2::{Digest, Sha256};
-        let hash = Sha256::new().chain_update(b"ambra/spotify-connect/v1").chain_update(identity.public_key().0).finalize();
-        format!("{hash:x}")[..40].to_owned()
-    };
+    let public_identity = identity.public_key().0;
     let network = crate::network::Network::with_identity(config, identity);
     let access = crate::access::AccessPolicy::from_env(network.clone());
     let cors = CorsLayer::new()
@@ -269,22 +252,19 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
 
     // One store of shared state and one set of devices, for the routes and the core alike.
     let endpoints = Arc::new(crate::endpoints::Endpoints::default());
-    let sessions = crate::session::Sessions::open(user_state.clone(), endpoints.clone(), Some(state.soloist.clone()));
-    let connect_core = sessions.attach_connect(state.spotify_connect.clone());
+    let sessions = crate::session::Sessions::open(user_state.clone(), endpoints.clone(), Some(plugins.clone()));
+    plugins.attach(&sessions.main().ok_or("The main session is missing")?, public_identity);
     let app = Router::new()
         .merge(crate::network::public_router(network.clone()))
         .merge(crate::network::local_router(network.clone()))
         .merge(crate::endpoints::router(endpoints.clone()))
         .merge(crate::session::router(sessions.clone()))
-        .merge(crate::soloist::router(state.soloist.clone()))
-        .route("/api/connect/spotify", get(spotify_connect_status).post(spotify_connect_command)
-            .layer(Extension(connect_core.clone())))
-        .route("/api/connect/spotify/events", get(spotify_connect_events))
-        .route("/api/local/spotify/connect/authorize", post(spotify_connect_authorize))
+        .route("/api/playback/live/{stream_id}", get(plugin_routes::live).head(|| async { StatusCode::METHOD_NOT_ALLOWED }))
         .merge(crate::impulses::router())
         .merge(crate::remote::router())
         .merge(crate::local_music::router(library_events))
         .merge(crate::user_state::router(user_state.clone()))
+        .merge(providers::routes())
         .merge(downloads::routes())
         .merge(vocal_timing::routes())
         .route("/api/health", get(health))
@@ -371,6 +351,7 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
             "/api/providers/{provider}/tracks/{track_id}/dash/{segment_number}",
             get(dash_segment),
         )
+        .fallback(plugin_routes::forward)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             wait_for_providers,
@@ -393,6 +374,7 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
     // Open the port first; provider sessions restore concurrently behind it.
     tokio::spawn(restore_providers(state.clone(), providers_ready_tx));
     tokio::spawn(follow_accounts(state.clone()));
+    tokio::spawn(plugins.clone().maintain());
     downloads::start(state.clone());
     vocal_timing::start(state.clone());
 
@@ -414,7 +396,6 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
     // the CLI keep their trusted local access.
     let loopback = (!address.ip().is_loopback() && !address.ip().is_unspecified())
         .then(|| std::net::SocketAddr::from(([127, 0, 0, 1], address.port())));
-    let connect_task = tokio::spawn(run_spotify_connect(state.clone(), connect_core, spotify_device_id));
     let networking_cancel = tokio_util::sync::CancellationToken::new();
     let networking = tokio::spawn(crate::p2p::run(network.clone(), app.clone(), address, networking_cancel.clone()));
     let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
@@ -432,12 +413,11 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
     }
     Ok(()) };
     let result = tokio::select! {
-        result = serving => { state.soloist.shutdown().await; result },
-        _ = crate::server_process::stopped() => { sessions.save_transports(); state.soloist.shutdown().await; Ok(()) }
-        _ = shutdown_signal() => { sessions.save_transports(); state.soloist.shutdown().await; Ok(()) }
+        result = serving => result,
+        _ = crate::server_process::stopped() => { sessions.save_transports(); Ok(()) }
+        _ = shutdown_signal() => { sessions.save_transports(); Ok(()) }
     };
-    state.spotify_connect.shutdown.cancel();
-    let _ = tokio::time::timeout(Duration::from_secs(8), async { tokio::join!(connect_task, plugins.shutdown()) }).await;
+    let _ = tokio::time::timeout(Duration::from_secs(8), plugins.shutdown()).await;
     networking_cancel.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(4), networking).await;
     result
@@ -454,17 +434,8 @@ async fn shutdown_signal() {
 }
 
 async fn restore_providers(state: AppState, ready: watch::Sender<bool>) {
-    let _login = state.login_lock(SPOTIFY).await;
     let started = Instant::now();
-    let (spotify, ()) = tokio::join!(authenticate_spotify(), state.plugins.start_signed_in());
-    if let Ok(Some(provider)) = spotify {
-        state.soloist.set_account(Some(provider.account_id()));
-        *state
-            .spotify
-            .write()
-            .unwrap_or_else(|error| error.into_inner()) = Some(provider);
-        state.spotify_connect.login_changed.notify_one();
-    }
+    state.plugins.start_signed_in().await;
     let _ = ready.send(true);
     state.library_events.send_modify(|_| {});
     if env::var_os("AMBRA_PERF").is_some() {
@@ -502,8 +473,6 @@ fn path_needs_providers(path: &str) -> bool {
         && !path.starts_with("/api/endpoints")
         && !path.starts_with("/api/impulses/")
         && !path.starts_with("/api/session")
-        && !path.starts_with("/api/spotify/playback/")
-        && !path.starts_with("/api/connect/spotify")
         && !path.starts_with("/api/playback/live/")
         && !path.starts_with("/api/music/local/")
         // Downloaded copies play without their service; only fetching a new one needs it.
@@ -546,8 +515,10 @@ async fn wait_for_providers(
     next: Next,
 ) -> Response {
     // A plugin is waited for by the request that names it, and by no other (`Plugins::client`).
-    let names_a_plugin = request.uri().path().strip_prefix("/api/providers/").and_then(|rest| rest.split('/').next()?.parse().ok())
-        .is_some_and(|provider: ProviderId| provider != SPOTIFY);
+    let path = request.uri().path();
+    let names_a_plugin = path.strip_prefix("/api/providers/").and_then(|rest| rest.split('/').next()?.parse().ok())
+        .is_some_and(|provider: ProviderId| state.plugins.knows(provider))
+        || plugin_routes::destination(path).is_some_and(|(provider, _)| state.plugins.knows(provider));
     if request.method() != Method::OPTIONS
         && !names_a_plugin
         && path_needs_providers(request.uri().path())
@@ -556,15 +527,6 @@ async fn wait_for_providers(
         return ApiError::service_unavailable("Music services are still starting").into_response();
     }
     next.run(request).await
-}
-
-async fn authenticate_spotify() -> ServerResult<Option<SpotifyProvider>> {
-    match SpotifyProvider::authenticate_if_configured(false).await {
-        Ok(Some(provider)) => return Ok(Some(provider)),
-        Ok(None) => {}
-        Err(error) => eprintln!("Spotify saved login failed: {error}"),
-    }
-    Ok(None)
 }
 
 async fn health() -> Json<HealthResponse> {
@@ -644,29 +606,27 @@ fn cancel_login<T>(slot: &mut Option<PendingLogin<T>>, caller: &crate::access::C
 
 #[derive(Deserialize)]
 struct AuthStatusQuery {
-    /// Asks Spotify whether the session still works, rather than trusting what's known.
+    /// Asks each service whether its session still works, rather than trusting what's known.
     #[serde(default)]
     live: bool,
 }
 
 fn known_auth_status(state: &AppState) -> AuthStatus {
-    // Apps from before plugins expect these three to be there.
-    let mut status: AuthStatus = [SPOTIFY, crate::QOBUZ].map(|provider| (provider.to_string(), false)).into();
-    status.insert("tidal".into(), false);
-    status.extend(state.plugins.all().iter().map(|plugin| (plugin.manifest.id.to_string(), state.plugins.signed_in(plugin.manifest.id))));
-    status.insert(SPOTIFY.to_string(), current_spotify(state).is_some_and(|provider| provider.is_connected() || provider.needs_reconnect()));
-    status
+    state.plugins.all().iter().map(|plugin| (plugin.manifest.id.to_string(), state.plugins.signed_in(plugin.manifest.id))).collect()
 }
 
-/// Only an explicit live check asks Spotify whether its session still works.
+/// Only an explicit live check asks the services themselves.
 async fn auth_status(State(state): State<AppState>, Query(query): Query<AuthStatusQuery>) -> Json<serde_json::Map<String, serde_json::Value>> {
-    let mut status = known_auth_status(&state);
-    if query.live && let Some(provider) = current_spotify(&state) {
-        let connected = tokio::time::timeout(Duration::from_secs(5), provider.check_connection())
-            .await
-            .unwrap_or_else(|_| provider.is_connected());
-        status.insert(SPOTIFY.to_string(), connected);
+    if query.live {
+        futures_util::future::join_all(state.plugins.all().iter().filter(|plugin| state.plugins.signed_in(plugin.manifest.id)).map(|plugin| async {
+            let check = async { state.plugins.client(plugin.manifest.id).await?.account(true).await };
+            // A slow answer changes nothing; what was known stands.
+            if let Ok(Ok(account)) = tokio::time::timeout(Duration::from_secs(5), check).await {
+                state.plugins.set_account(plugin.manifest.id, account);
+            }
+        })).await;
     }
+    let status = known_auth_status(&state);
     let mut details: serde_json::Map<_, _> = status.into_iter().map(|(provider, signed_in)| (provider, signed_in.into())).collect();
     for plugin in state.plugins.all() {
         if let Some(entitlements) = state.plugins.account(plugin.manifest.id).entitlements {
@@ -683,46 +643,8 @@ async fn start_auth(
     Extension(caller): Extension<crate::access::Caller>,
 ) -> Result<Json<AuthStartResponse>, ApiError> {
     let _login = state.login_lock(provider).await;
-    match provider {
-        SPOTIFY => {
-            if caller.client_id.is_some() && !query.browser {
-                return Err(ApiError::bad_request("Start browser sign-in from this device"));
-            }
-            // Only one OAuth listener may own the callback port at a time.
-            let _login = state.spotify_login.lock().await;
-            let connected = match current_spotify(&state) {
-                Some(provider) => provider.check_connection().await,
-                None => false,
-            };
-            if !connected {
-                if query.browser {
-                    let (login, url) = SpotifyProvider::start_browser_login().map_err(ApiError::upstream)?;
-                    return stage_login(&mut *state.pending_spotify_login.lock().await, login, url, &caller);
-                }
-                let was_disconnected = crate::service_auth::disconnected("spotify");
-                let provider = SpotifyProvider::authenticate_if_configured(true)
-                    .await;
-                if provider.is_err() && was_disconnected {
-                    crate::service_auth::set_disconnected("spotify", true).map_err(ApiError::internal)?;
-                }
-                let provider = provider.map_err(ApiError::upstream)?
-                    .ok_or_else(|| {
-                        ApiError::service_unavailable("Spotify login did not complete")
-                    })?;
-                state.discover.invalidate().await;
-                state.soloist.set_account(Some(provider.account_id()));
-                // Replace a revoked session. OnceLock prevented reconnecting a
-                // service that had ever connected during this server lifetime.
-                *state
-                    .spotify
-                    .write()
-                    .unwrap_or_else(|error| error.into_inner()) = Some(provider);
-                state.spotify_connect.login_changed.notify_one();
-                state.forget_searches(SPOTIFY).await;
-            }
-            Ok(Json(AuthStartResponse::connected()))
-        }
-        _ => {
+    {
+            state.plugins.ensure_installed(provider).await?;
             let client = state.plugins.client(provider).await?;
             // Only a caller on the server's computer can use a page opened there.
             let start = client.login_start(query.browser || caller.client_id.is_some()).await?;
@@ -740,7 +662,6 @@ async fn start_auth(
                 }
             }
         }
-    }
 }
 
 async fn signed_in(state: &AppState, provider: ProviderId, account: ambra_provider_api::methods::Account) {
@@ -762,19 +683,7 @@ async fn complete_auth(
     if request.callback_url.trim().is_empty() {
         return Err(ApiError::bad_request("Paste the full callback URL"));
     }
-    match provider {
-        SPOTIFY => {
-            let _spotify = state.spotify_login.lock().await;
-            let login = take_login(&mut *state.pending_spotify_login.lock().await, &caller, &request)?;
-            let provider = SpotifyProvider::complete_browser_login(login, &request.callback_url).await.map_err(ApiError::upstream)?;
-            state.change_streaming_service(|| {
-                state.soloist.set_account(Some(provider.account_id()));
-                *state.spotify.write().unwrap_or_else(|error| error.into_inner()) = Some(provider);
-                state.spotify_connect.login_changed.notify_one();
-            }).await;
-            state.forget_searches(SPOTIFY).await;
-        }
-        _ => {
+    {
             take_login(state.pending_logins.lock().await.entry(provider).or_default(), &caller, &request)?;
             let client = state.plugins.client(provider).await?;
             // Cleared first: a login the plugin saves just before it crashes must count after a restart.
@@ -789,20 +698,16 @@ async fn complete_auth(
             };
             signed_in(&state, provider, account).await;
         }
-    }
     state.discover.invalidate().await;
     Ok(Json(AuthStartResponse::connected()))
 }
 
 async fn cancel_auth(State(state): State<AppState>, Path(provider): Path<ProviderId>, Extension(caller): Extension<crate::access::Caller>, Json(request): Json<CancelAuthRequest>) -> Result<StatusCode, ApiError> {
     let _login = state.login_lock(provider).await;
-    match provider {
-        SPOTIFY => cancel_login(&mut *state.pending_spotify_login.lock().await, &caller, &request.attempt_id)?,
-        _ => {
+    {
             cancel_login(state.pending_logins.lock().await.entry(provider).or_default(), &caller, &request.attempt_id)?;
             state.plugins.client(provider).await?.login_cancel().await?;
         }
-    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -810,35 +715,19 @@ async fn disconnect_auth(
     State(state): State<AppState>, Path(provider): Path<ProviderId>,
 ) -> Result<Json<AuthStatus>, ApiError> {
     let _login = state.login_lock(provider).await;
-    let _spotify_login = if provider == SPOTIFY { Some(state.spotify_login.lock().await) } else { None };
-    if provider == SPOTIFY { state.pending_spotify_login.lock().await.take(); }
     state.pending_logins.lock().await.remove(&provider);
     // Mark first: in-flight requests must not restore credentials after sign-out.
     crate::service_auth::set_disconnected(provider.as_str(), true).map_err(ApiError::internal)?;
-    let cleanup = match provider {
-        SPOTIFY => {
-            let _credentials = crate::service_auth::credentials_guard();
-            let files = {
-                if let Some(spotify) = state.spotify.write().unwrap_or_else(|e| e.into_inner()).take() {
-                    spotify.disconnect();
-                }
-                state.spotify_connect.login_changed.notify_one();
-                vec!["spotify/oauth.json", "spotify/credentials.json", crate::providers::spotify::CONNECT_WEB_AUTH_FILE]
-            };
-            files.into_iter().try_for_each(|file| crate::service_auth::remove(crate::storage::config_path(file))).map_err(ApiError::internal)
-        }
-        _ => {
+    let cleanup = {
             let signed_out = async { state.plugins.client(provider).await?.logout().await }.await;
             state.plugins.set_account(provider, Default::default());
             signed_out.map_err(ApiError::from)
-        }
-    };
+        };
     state.change_streaming_service(|| {}).await;
     state.forget_searches(provider).await;
     *state.media_cache.write().await = MediaCache::default();
     state.discover.invalidate().await;
     cleanup?;
-    if provider == SPOTIFY { state.soloist.disconnect().await.map_err(ApiError::upstream)?; }
     Ok(Json(known_auth_status(&state)))
 }
 
@@ -900,7 +789,6 @@ async fn resolve_artwork_quality(
                 Some(&richer) => {
                     let upc = match request.upc.clone().filter(|upc| normalized_upc(upc).is_some()) {
                         Some(upc) => Some(upc),
-                        None if provider == SPOTIFY => None,
                         None => supported(state.plugins.client(provider).await.map_err(|_| ())?.album_upc(request.album_id.clone()).await)
                             .map_err(|_| ())?.flatten(),
                     };
@@ -1172,7 +1060,7 @@ async fn library_events_stream(State(state): State<AppState>) -> Response {
                 changed = receiver.changed() => { changed.ok()?; true }
                 () = tokio::time::sleep(Duration::from_secs(10)) => false,
             };
-            // A live Spotify request can also discover revoked credentials.
+            // A live request can also discover revoked credentials.
             // Use the existing heartbeat to surface that change without another HTTP request.
             let services = (*state.providers_ready.borrow()).then(|| known_auth_status(&state));
             let mut line = if changed || services != previous_services {
@@ -1214,16 +1102,14 @@ async fn search_request_lock(
 }
 
 async fn search_providers(State(state): State<AppState>) -> Json<serde_json::Value> {
-    let mut providers = state.plugins.with("search");
-    providers.extend([SPOTIFY].into_iter().filter(|provider| provider_is_configured(&state, *provider)));
-    Json(serde_json::json!({ "providers": providers }))
+    Json(serde_json::json!({ "providers": state.plugins.with("search") }))
 }
 
 async fn search_catalog(
     State(state): State<AppState>,
     Query(request): Query<SearchTracksRequest>,
 ) -> Result<Json<crate::models::CatalogSearchPage>, ApiError> {
-    use crate::models::{CatalogAlbum, CatalogArtist, CatalogSearchPage};
+    use crate::models::CatalogSearchPage;
     let query = request.query.trim();
     if query.is_empty() {
         return Ok(Json(CatalogSearchPage::default()));
@@ -1251,65 +1137,13 @@ async fn search_catalog(
         }
     }
     let fetch = async {
-        match request.provider {
-            SPOTIFY => {
-                // Librespot exposes track search. Reuse returned metadata for entity cards
-                // instead of introducing a separate Spotify developer-app requirement.
-                let ids = spotify_provider(&state)
-                    .await?
-                    .search_track_ids(query, limit as usize, 0)
-                    .await
-                    .map_err(ApiError::upstream)?;
-                let entries = ids
-                    .into_iter()
-                    .map(|provider_track_id| LibraryEntry {
-                        provider: SPOTIFY,
-                        provider_track_id,
-                    })
-                    .collect::<Vec<_>>();
-                let tracks = load_search_tracks(&state, &entries).await;
-                let artists = tracks
-                    .iter()
-                    .flat_map(|track| &track.artists)
-                    .map(|artist| CatalogArtist {
-                        id: format!("spotify:{}", artist.provider_id),
-                        provider: SPOTIFY,
-                        name: artist.name.clone(),
-                        image_url: artist.image_url.clone(),
-                    })
-                    .collect();
-                let albums = tracks
-                    .iter()
-                    .filter_map(|track| track.album.as_ref())
-                    .map(|album| CatalogAlbum {
-                        id: format!("spotify:{}", album.provider_id),
-                        provider: SPOTIFY,
-                        title: album.title.clone(),
-                        artist: album
-                            .artists
-                            .iter()
-                            .map(|artist| artist.name.clone())
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                        artists: album.artists.clone(),
-                        image_url: album.cover_url.clone(),
-                        upc: album.upc.clone(),
-                        release_date: album.release_date.clone(),
-                        release_type: None,
-                        version: album.version.clone(),
-                        explicit: None,
-                        maximum_bit_depth: None,
-                        maximum_sampling_rate_khz: None,
-                    })
-                    .collect();
-                Ok::<_, ApiError>(CatalogSearchPage {
-                    tracks,
-                    artists,
-                    albums,
-                })
-            }
-            _ => Ok(state.plugins.client(request.provider).await?.search_catalog(query.to_owned(), limit).await?),
+        let client = state.plugins.client(request.provider).await?;
+        if let Some(page) = supported(client.search_catalog(query.to_owned(), limit).await)? {
+            return Ok(page);
         }
+        // Without a catalog search of its own, the found songs name their artists and albums.
+        let found = client.search_tracks(query.to_owned(), limit, 0).await?;
+        Ok::<_, ApiError>(CatalogSearchPage::from_tracks(found_tracks(&state, request.provider, found).await.tracks))
     };
     let page = tokio::time::timeout(Duration::from_secs(7), fetch)
         .await
@@ -1326,6 +1160,16 @@ async fn search_catalog(
     }
     cache.insert(key, (Instant::now(), page.clone()));
     Ok(Json(page))
+}
+
+/// Some catalogs only find IDs. Loading them here uses downloaded copies and what's cached.
+async fn found_tracks(state: &AppState, provider: ProviderId, mut page: SearchPage) -> SearchPage {
+    if !page.track_ids.is_empty() {
+        let entries: Vec<_> = std::mem::take(&mut page.track_ids).into_iter()
+            .map(|provider_track_id| LibraryEntry { provider, provider_track_id }).collect();
+        page.tracks.extend(load_search_tracks(state, &entries).await);
+    }
+    page
 }
 
 async fn search_tracks(
@@ -1368,40 +1212,8 @@ async fn search_tracks(
         }
     }
     let fetch = async {
-        match request.provider {
-            SPOTIFY => {
-                let mut ids = spotify_provider(&state)
-                    .await?
-                    .search_track_ids(query, limit as usize + 1, request.offset as usize)
-                    .await
-                    .map_err(ApiError::upstream)?;
-                let next_offset =
-                    (ids.len() > limit as usize).then_some(request.offset.saturating_add(limit));
-                ids.truncate(limit as usize);
-                let entries = ids
-                    .into_iter()
-                    .map(|provider_track_id| LibraryEntry {
-                        provider: request.provider,
-                        provider_track_id,
-                    })
-                    .collect::<Vec<_>>();
-                Ok::<_, ApiError>(SearchPage {
-                    tracks: load_search_tracks(&state, &entries).await,
-                    next_offset,
-                    track_ids: Vec::new(),
-                })
-            }
-            provider => {
-                let mut page = state.plugins.client(provider).await?.search_tracks(query.to_owned(), limit, request.offset).await?;
-                // Some catalogs only find IDs. Loading them here uses downloaded copies and what's cached.
-                if !page.track_ids.is_empty() {
-                    let entries: Vec<_> = std::mem::take(&mut page.track_ids).into_iter()
-                        .map(|provider_track_id| LibraryEntry { provider, provider_track_id }).collect();
-                    page.tracks.extend(load_search_tracks(&state, &entries).await);
-                }
-                Ok(page)
-            }
-        }
+        let page = state.plugins.client(request.provider).await?.search_tracks(query.to_owned(), limit, request.offset).await?;
+        Ok::<_, ApiError>(found_tracks(&state, request.provider, page).await)
     };
     let page = tokio::time::timeout(Duration::from_secs(7), fetch)
         .await
@@ -1528,9 +1340,6 @@ async fn add_album(
     Json(request): Json<AddAlbumRequest>,
 ) -> Result<Json<LibraryResponse>, ApiError> {
     let link = request.url.trim();
-    if let Some(album_id) = spotify_album_id(link) {
-        return import_album(&state, SPOTIFY, album_id).await;
-    }
     for provider in state.plugins.for_link(link) {
         if let Some(album_id) = state.plugins.client(provider).await?.album_from_link(link.to_owned()).await? {
             return import_album(&state, provider, album_id).await;
@@ -1572,14 +1381,7 @@ async fn cached_artist_metadata(
             .clone()
     };
     let fetch = async {
-        match provider {
-            SPOTIFY => spotify_provider(state)
-                .await?
-                .artist_profile(artist_id)
-                .await
-                .map_err(ApiError::upstream),
-            _ => Ok(state.plugins.client(provider).await?.artist_profile(artist_id.to_owned()).await?),
-        }
+        Ok::<_, ApiError>(state.plugins.client(provider).await?.artist_profile(artist_id.to_owned()).await?)
     };
     let profile = cell
         .get_or_try_init(|| async {
@@ -1615,14 +1417,7 @@ async fn artist_metadata(
     }
     // A library portrait must not wait for biography or popular-track requests.
     let fetch = async {
-        match provider {
-            SPOTIFY => spotify_provider(&state)
-                .await?
-                .artist_details(&artist_id)
-                .await,
-            _ => return Ok(state.plugins.client(provider).await?.artist(artist_id.clone()).await?),
-        }
-        .map_err(ApiError::upstream)
+        Ok::<_, ApiError>(state.plugins.client(provider).await?.artist(artist_id.clone()).await?)
     };
     Ok(Json(
         tokio::time::timeout(Duration::from_secs(15), fetch)
@@ -1666,14 +1461,7 @@ async fn artist_albums(
 ) -> Result<Json<crate::models::CatalogAlbumsPage>, ApiError> {
     let limit = request.limit.unwrap_or(30).clamp(1, 50);
     let fetch = async {
-        match provider {
-            SPOTIFY => spotify_provider(&state)
-                .await?
-                .artist_albums(&artist_id, request.offset, limit)
-                .await
-                .map_err(ApiError::upstream),
-            _ => Ok(state.plugins.client(provider).await?.artist_albums(artist_id.clone(), request.offset, limit).await?),
-        }
+        Ok::<_, ApiError>(state.plugins.client(provider).await?.artist_albums(artist_id.clone(), request.offset, limit).await?)
     };
     Ok(Json(
         tokio::time::timeout(Duration::from_secs(30), fetch)
@@ -1687,14 +1475,11 @@ async fn album_tracks(
     State(state): State<AppState>,
     Path((provider, album_id)): Path<(ProviderId, String)>,
 ) -> Result<Json<LibraryResponse>, ApiError> {
-    let results: Vec<(String, Result<TrackMetadata, String>)> = match provider {
-        SPOTIFY => separate_album_tracks(&state, provider, &album_id).await?,
-        _ => match supported(state.plugins.client(provider).await?.album_tracks(album_id.clone(), ALBUM_LOAD_CONCURRENCY).await)? {
+    let results: Vec<(String, Result<TrackMetadata, String>)> = match supported(state.plugins.client(provider).await?.album_tracks(album_id.clone(), ALBUM_LOAD_CONCURRENCY).await)? {
             Some(album) => album.tracks.into_iter().map(|track| (String::new(), Ok(track)))
                 .chain(album.failed.into_iter().map(|(id, error)| (id, Err(error)))).collect(),
             None => separate_album_tracks(&state, provider, &album_id).await?,
-        },
-    };
+        };
     let mut tracks = Vec::with_capacity(results.len());
     for (track_id, result) in results {
         match result {
@@ -1723,14 +1508,7 @@ async fn album_entries(
     provider: ProviderId,
     album_id: &str,
 ) -> Result<Vec<LibraryEntry>, ApiError> {
-    let track_ids = match provider {
-        SPOTIFY => spotify_provider(state)
-            .await?
-            .album_track_ids(album_id)
-            .await
-            .map_err(ApiError::upstream)?,
-        _ => state.plugins.client(provider).await?.album_track_ids(album_id.to_owned()).await?,
-    };
+    let track_ids = state.plugins.client(provider).await?.album_track_ids(album_id.to_owned()).await?;
     if track_ids.is_empty() {
         return Err(ApiError::not_found(format!(
             "{} album {album_id} contains no tracks",
@@ -1895,16 +1673,7 @@ async fn load_track(state: &AppState, entry: &LibraryEntry) -> ServerResult<Trac
 }
 
 async fn load_provider_track(state: &AppState, entry: &LibraryEntry) -> ServerResult<TrackMetadata> {
-    match entry.provider {
-        SPOTIFY => {
-            spotify_provider(state)
-                .await
-                .map_err(|error| io::Error::other(error.message))?
-                .track_metadata(&entry.provider_track_id)
-                .await
-        }
-        provider => Ok(state.plugins.client(provider).await?.track(entry.provider_track_id.clone()).await?),
-    }
+    Ok(state.plugins.client(entry.provider).await?.track(entry.provider_track_id.clone()).await?)
 }
 
 fn move_entries_to_end(library: &mut Vec<LibraryEntry>, ordered_entries: Vec<LibraryEntry>) {
@@ -1959,40 +1728,6 @@ fn save_library_entries(entries: &[LibraryEntry]) -> io::Result<()> {
     fs::rename(temporary_path, path)
 }
 
-fn spotify_album_id(link: &str) -> Option<String> {
-    let link = link.trim();
-    if let Some(album_id) = link.strip_prefix("spotify:album:") {
-        return valid_spotify_id(album_id).then(|| album_id.to_owned());
-    }
-
-    let without_scheme = link
-        .strip_prefix("https://")
-        .or_else(|| link.strip_prefix("http://"))?;
-    let (host, path) = without_scheme.split_once('/')?;
-    let host = host.split(':').next()?.to_ascii_lowercase();
-    if !matches!(host.as_str(), "open.spotify.com" | "play.spotify.com") {
-        return None;
-    }
-
-    let clean_path = path.split(['?', '#']).next()?;
-    let segments = clean_path
-        .split('/')
-        .filter(|segment| !segment.is_empty())
-        .collect::<Vec<_>>();
-    let album_id = segments
-        .windows(2)
-        .find(|segments| segments[0] == "album")?
-        .get(1)?;
-    valid_spotify_id(album_id).then(|| (*album_id).to_owned())
-}
-
-fn valid_spotify_id(id: &str) -> bool {
-    id.len() == 22
-        && id
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric())
-}
-
 #[derive(Deserialize)]
 struct TrackRadioQuery {
     limit: Option<usize>,
@@ -2013,10 +1748,7 @@ async fn stream_track(
     Path((provider, track_id)): Path<(ProviderId, String)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    match provider {
-        SPOTIFY => stream_spotify_track(&state, &track_id, &headers).await,
-        _ => stream_plugin_track(&state, provider, track_id, &headers).await,
-    }
+    stream_plugin_track(&state, provider, track_id, &headers).await
 }
 
 async fn stream_plugin_track(state: &AppState, provider: ProviderId, track_id: String, headers: &HeaderMap) -> Result<Response, ApiError> {
@@ -2044,64 +1776,6 @@ async fn stream_plugin_track(state: &AppState, provider: ProviderId, track_id: S
         }
         Location::Segmented(_) => Err(ApiError::not_found(format!("Track {track_id} uses its DASH manifest endpoint"))),
     }
-}
-
-async fn stream_spotify_track(
-    state: &AppState,
-    track_id: &str,
-    headers: &HeaderMap,
-) -> Result<Response, ApiError> {
-    let mut prepared = spotify_provider(state)
-        .await?
-        .prepare_stream(track_id)
-        .await
-        .map_err(ApiError::upstream)?;
-    let total_length = prepared.content_length();
-    let (start, end_inclusive, partial) = requested_byte_range(headers.get(RANGE), total_length)?;
-    // The player reads the loudness from its opening request; the header is downloaded first anyway.
-    let loudness = if start == 0 {
-        let (returned, loudness) = tokio::task::spawn_blocking(move || {
-            let loudness = prepared.read_loudness();
-            (prepared, loudness)
-        })
-        .await
-        .map_err(ApiError::internal)?;
-        prepared = returned;
-        loudness
-    } else {
-        Loudness::default()
-    };
-    let mime_type = prepared.mime_type();
-    let stream = ReceiverStream::new(prepared.into_byte_stream(start, end_inclusive));
-    let mut response = native_range_response(mime_type, total_length, start, end_inclusive, partial, Body::from_stream(stream))?;
-    loudness.insert_into(response.headers_mut());
-    Ok(response)
-}
-
-fn native_range_response(
-    mime_type: &str, total_length: u64, start: u64, end_inclusive: u64, partial: bool, body: Body,
-) -> Result<Response, ApiError> {
-    let response_length = end_inclusive - start + 1;
-    let mut response = Response::builder()
-        .status(if partial {
-            StatusCode::PARTIAL_CONTENT
-        } else {
-            StatusCode::OK
-        })
-        .header(CONTENT_TYPE, mime_type)
-        .header(CONTENT_LENGTH, response_length)
-        .header(ACCEPT_RANGES, "bytes")
-        .header(CACHE_CONTROL, "no-store")
-        .body(body)
-        .map_err(ApiError::internal)?;
-    if partial {
-        response.headers_mut().insert(
-            CONTENT_RANGE,
-            HeaderValue::from_str(&format!("bytes {start}-{end_inclusive}/{total_length}"))
-                .map_err(ApiError::internal)?,
-        );
-    }
-    Ok(response)
 }
 
 fn requested_byte_range(
@@ -2264,140 +1938,8 @@ async fn dash_segment(
     Ok(response)
 }
 
-fn current_spotify(state: &AppState) -> Option<SpotifyProvider> {
-    state
-        .spotify
-        .read()
-        .unwrap_or_else(|error| error.into_inner())
-        .clone()
-}
-
-async fn spotify_provider(state: &AppState) -> Result<SpotifyProvider, ApiError> {
-    let unavailable = || {
-        ApiError::service_unavailable(
-            "Spotify is not connected. Sign in from Settings → Services.",
-        )
-    };
-    let provider = current_spotify(state).ok_or_else(unavailable)?;
-    if !provider.needs_reconnect() {
-        return Ok(provider);
-    }
-
-    // Librespot sessions cannot be reused after a dropped connection. Serialize
-    // replacement with interactive sign-in so concurrent requests share it.
-    let _login = state.spotify_login.lock().await;
-    let provider = current_spotify(state).ok_or_else(unavailable)?;
-    if !provider.needs_reconnect() {
-        return Ok(provider);
-    }
-    let provider = SpotifyProvider::authenticate_if_configured(false)
-        .await
-        .map_err(ApiError::upstream)?
-        .ok_or_else(unavailable)?;
-    *state
-        .spotify
-        .write()
-        .unwrap_or_else(|error| error.into_inner()) = Some(provider.clone());
-    state.spotify_connect.login_changed.notify_one();
-    Ok(provider)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SpotifyConnectAuthorization {
-    client_id: String,
-}
-
-async fn spotify_connect_authorize(
-    State(state): State<AppState>,
-    Json(request): Json<SpotifyConnectAuthorization>,
-) -> Result<StatusCode, ApiError> {
-    let _login = state.spotify_login.lock().await;
-    let provider = current_spotify(&state).filter(SpotifyProvider::is_connected)
-        .ok_or_else(|| not_signed_in(&state, SPOTIFY))?;
-    provider.authorize_connect_web(request.client_id).await.map_err(ApiError::upstream)?;
-    state.spotify_connect.web_authorized();
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn spotify_connect_status(State(state): State<AppState>) -> impl IntoResponse {
-    ([(CACHE_CONTROL, "no-store")], Json(state.spotify_connect.status()))
-}
-
-async fn spotify_connect_events(State(state): State<AppState>) -> Response {
-    let connect = state.spotify_connect;
-    let mut receiver = connect.watch_devices();
-    receiver.borrow_and_update();
-    let lines = stream::unfold((connect, receiver, true), |(connect, mut receiver, first)| async move {
-        if !first {
-            tokio::select! {
-                result = receiver.changed() => result.ok()?,
-                _ = tokio::time::sleep(Duration::from_secs(5)) => {},
-            }
-        }
-        let mut line = serde_json::to_vec(&connect.status()).ok()?;
-        line.push(b'\n');
-        Some((Ok::<_, std::convert::Infallible>(line), (connect, receiver, false)))
-    });
-    ([(CONTENT_TYPE, "application/x-ndjson"), (CACHE_CONTROL, "no-store")], Body::from_stream(lines)).into_response()
-}
-
-async fn spotify_connect_command(
-    State(state): State<AppState>,
-    Extension(core): Extension<Arc<crate::session::Core>>,
-    Json(command): Json<crate::connect::Command>,
-) -> Result<StatusCode, ApiError> {
-    state.spotify_connect.command(command, &core).await.map_err(ApiError::upstream)?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn run_spotify_connect(state: AppState, core: Arc<crate::session::Core>, device_id: String) {
-    let connect = &state.spotify_connect;
-    let mut delay = Duration::from_secs(2);
-    while !connect.shutdown.is_cancelled() {
-        if current_spotify(&state).is_none_or(|provider| !provider.is_connected() && !provider.needs_reconnect()) {
-            connect.signed_out();
-            core.leave_spotify().await;
-            tokio::select! {
-                _ = connect.shutdown.cancelled() => break,
-                _ = connect.login_changed.notified() => continue,
-            }
-        }
-        let started = Instant::now();
-        let provider = tokio::select! {
-            _ = connect.shutdown.cancelled() => break,
-            provider = spotify_provider(&state) => provider,
-        };
-        match provider {
-            Ok(provider) => {
-                let result = connect.run(&provider, &device_id, &core, || {
-                    current_spotify(&state).is_none_or(|current| !provider.same_login(&current) || !provider.is_connected())
-                }).await;
-                if result.is_ok() {
-                    delay = Duration::from_secs(2);
-                    continue;
-                }
-                if let Err(error) = result {
-                    eprintln!("Spotify Connect interrupted: {error}");
-                }
-            }
-            Err(_) => {}
-        }
-        connect.connecting(Some("Waiting to reconnect to Spotify".into()));
-        if started.elapsed() > Duration::from_secs(60) { delay = Duration::from_secs(2); }
-        tokio::select! {
-            _ = connect.shutdown.cancelled() => break,
-            _ = connect.login_changed.notified() => {},
-            _ = tokio::time::sleep(delay) => { delay = (delay * 2).min(Duration::from_secs(30)); }
-        }
-    }
-    connect.signed_out();
-}
 fn provider_is_configured(state: &AppState, provider: ProviderId) -> bool {
-    match provider {
-        SPOTIFY => current_spotify(state).is_some(),
-        _ => state.plugins.signed_in(provider),
-    }
+    state.plugins.signed_in(provider)
 }
 
 fn not_signed_in(state: &AppState, provider: ProviderId) -> ApiError {
@@ -2405,10 +1947,7 @@ fn not_signed_in(state: &AppState, provider: ProviderId) -> ApiError {
 }
 
 fn provider_name(state: &AppState, provider: ProviderId) -> String {
-    match provider {
-        SPOTIFY => "Spotify".into(),
-        _ => state.plugins.name(provider),
-    }
+    state.plugins.name(provider)
 }
 
 async fn proxy_direct_stream(
@@ -2651,7 +2190,7 @@ mod tests {
         use super::*;
         let dir = std::env::temp_dir().join(format!("ambra-library-{}", crate::server_config::random_hex(8)));
         let state = discover::tests::state(&dir);
-        let entry = |id: &str| LibraryEntry { provider: ProviderId::from_static("tidal"), provider_track_id: id.into() };
+        let entry = |id: &str| LibraryEntry { provider: crate::TIDAL, provider_track_id: id.into() };
         let initial_cursor = {
             let mut library = state.library.write().await;
             library.entries = vec![entry("a"), entry("b")];
@@ -2746,10 +2285,9 @@ mod tests {
         }
     }
 
-
     use super::{
         LibraryEntry, hls_playlist_body, move_entries_to_end, parse_configured_tidal_track_ids,
-        requested_byte_range, spotify_album_id,
+        requested_byte_range,
     };
     use axum::http::HeaderValue;
 
@@ -2832,34 +2370,6 @@ mod tests {
     }
 
     #[test]
-    fn extracts_spotify_album_id_from_supported_links() {
-        assert_eq!(
-            spotify_album_id("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy?si=test"),
-            Some("4aawyAB9vmqN3uQ7FjRGTy".to_owned())
-        );
-        assert_eq!(
-            spotify_album_id("https://open.spotify.com/intl-de/album/4aawyAB9vmqN3uQ7FjRGTy"),
-            Some("4aawyAB9vmqN3uQ7FjRGTy".to_owned())
-        );
-        assert_eq!(
-            spotify_album_id("spotify:album:4aawyAB9vmqN3uQ7FjRGTy"),
-            Some("4aawyAB9vmqN3uQ7FjRGTy".to_owned())
-        );
-    }
-
-    #[test]
-    fn rejects_non_spotify_and_non_album_links() {
-        assert_eq!(
-            spotify_album_id("https://example.com/album/4aawyAB9vmqN3uQ7FjRGTy"),
-            None
-        );
-        assert_eq!(
-            spotify_album_id("https://open.spotify.com/track/4aawyAB9vmqN3uQ7FjRGTy"),
-            None
-        );
-    }
-
-    #[test]
     fn parses_audio_byte_ranges() {
         assert_eq!(requested_byte_range(None, 100).unwrap(), (0, 99, false));
         assert_eq!(
@@ -2876,7 +2386,7 @@ mod tests {
     #[test]
     fn moves_existing_track_into_imported_album_order() {
         let tidal = |provider_track_id: &str| LibraryEntry {
-            provider: ambra_provider_api::ProviderId::from_static("tidal"),
+            provider: crate::TIDAL,
             provider_track_id: provider_track_id.to_owned(),
         };
         let qobuz = |provider_track_id: &str| LibraryEntry {

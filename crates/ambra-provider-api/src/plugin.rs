@@ -23,8 +23,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 pub const SOCKET: &str = "AMBRA_PLUGIN_SOCKET";
 pub const TOKEN: &str = "AMBRA_PLUGIN_TOKEN";
 pub const HOST_SOCKET: &str = "AMBRA_HOST_SOCKET";
+/// 40 hex digits that name this server to the service, the same after every restart.
+pub const DEVICE_ID: &str = "AMBRA_PLUGIN_DEVICE_ID";
 /// Which paired app an extension or live request came from; absent for the server's computer.
 pub const CLIENT_HEADER: &str = "x-ambra-client";
+/// URL-encoded: a label may hold more than a header can.
 pub const QUALITY_HEADER: &str = "x-ambra-quality";
 pub const CONTAINER_HEADER: &str = "x-ambra-container";
 /// The largest control call: a playlist cover, Base64-encoded, with room to spare.
@@ -43,6 +46,12 @@ pub struct Hello {
 
 /// Serves `provider` until the server closes this process's input, which it also does by exiting.
 pub async fn run<P: Provider>(id: ProviderId, version: &str, provider: Arc<P>) -> std::io::Result<()> {
+    // `ambra <provider> …` runs this program with `cli`; a provider with commands of its own handles
+    // that before it gets here.
+    if env::args().nth(1).as_deref() == Some("cli") {
+        eprintln!("This provider has no commands of its own. `ambra providers` manages it.");
+        std::process::exit(2);
+    }
     let setting = |name: &str| {
         env::var(name).map_err(|_| std::io::Error::other(format!("{name} is not set. Ambra Server starts this program; it isn't run by hand.")))
     };
@@ -133,7 +142,7 @@ async fn audio<P: Provider>(
     if partial && let Ok(value) = HeaderValue::from_str(&format!("bytes {start}-{last}/{}", audio.length)) {
         headers.insert(header::CONTENT_RANGE, value);
     }
-    for (name, value) in [(QUALITY_HEADER, audio.quality), (CONTAINER_HEADER, audio.container)] {
+    for (name, value) in [(QUALITY_HEADER, audio.quality.map(|label| urlencoding::encode(&label).into_owned())), (CONTAINER_HEADER, audio.container)] {
         if let Some(value) = value.and_then(|value| HeaderValue::from_str(&value).ok()) {
             headers.insert(name, value);
         }

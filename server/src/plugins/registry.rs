@@ -10,6 +10,8 @@ pub struct Registered {
     pub id: ProviderId,
     /// `owner/name` on GitHub, whose releases carry the plugin.
     pub repository: String,
+    /// Signs its releases. Ed25519, Base64.
+    pub public_key: String,
     /// What servers from before plugins kept for this provider beside their own files.
     #[serde(default)]
     pub legacy_files: LegacyFiles,
