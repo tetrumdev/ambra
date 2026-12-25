@@ -142,7 +142,7 @@ fn path_matches(path: &str, prefix: &str) -> bool {
 /// Sign-in is open to paired apps on any transport; other provider administration is admin-only.
 fn browser_sign_in_path(path: &str) -> bool {
     matches!(path.strip_prefix("/api/auth/").and_then(|path| path.split_once('/')),
-        Some(("tidal" | "qobuz" | "spotify", "start" | "complete" | "cancel")))
+        Some((provider, "start" | "complete" | "cancel")) if provider.parse::<ambra_provider_api::ProviderId>().is_ok())
 }
 
 /// The token, API version, and URI without transport parameters.

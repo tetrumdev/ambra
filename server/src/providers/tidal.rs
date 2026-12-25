@@ -36,7 +36,7 @@ use futures_util::{StreamExt, stream};
 use tokio::sync::{Mutex, RwLock};
 
 use crate::models::{
-    AlbumMetadata, ArtistMetadata, MusicProvider, PlaybackKind, PlaybackMetadata, SearchPage,
+    AlbumMetadata, ArtistMetadata, PlaybackKind, PlaybackMetadata, SearchPage,
     TrackMetadata, TrackPlaybackMetadata, search_next_offset,
 };
 
@@ -365,7 +365,7 @@ impl TidalProvider {
             .await?;
         Ok(crate::models::CatalogArtist {
             id: format!("tidal:{}", artist.id),
-            provider: MusicProvider::Tidal,
+            provider: crate::TIDAL,
             name: artist.name,
             image_url: artist
                 .picture
@@ -461,7 +461,7 @@ impl TidalProvider {
                 ),
                 maximum_sampling_rate_khz: None,
                 id: format!("tidal:{}", album.id),
-                provider: MusicProvider::Tidal,
+                provider: crate::TIDAL,
                 title: album.title,
                 artist: album
                     .artists
@@ -571,7 +571,7 @@ impl TidalProvider {
                 .flat_map(|section| section.items)
                 .map(|artist| CatalogArtist {
                     id: format!("tidal:{}", artist.id),
-                    provider: MusicProvider::Tidal,
+                    provider: crate::TIDAL,
                     name: artist.name,
                     image_url: artist
                         .picture
@@ -594,7 +594,7 @@ impl TidalProvider {
                     ),
                     maximum_sampling_rate_khz: None,
                     id: format!("tidal:{}", album.id),
-                    provider: MusicProvider::Tidal,
+                    provider: crate::TIDAL,
                     title: album.title,
                     artist: album
                         .artists
@@ -641,6 +641,7 @@ impl TidalProvider {
             return Ok(SearchPage {
                 tracks: Vec::new(),
                 next_offset: None,
+                track_ids: Vec::new(),
             });
         };
         let next_offset =
@@ -655,6 +656,7 @@ impl TidalProvider {
         Ok(SearchPage {
             tracks,
             next_offset,
+            track_ids: Vec::new(),
         })
     }
 
@@ -1265,7 +1267,7 @@ fn describe_track(
 
     TrackMetadata {
         id: format!("tidal:{track_id}"),
-        provider: MusicProvider::Tidal,
+        provider: crate::TIDAL,
         provider_track_id: track_id,
         title: track.title,
         version: track.version,
@@ -1327,7 +1329,7 @@ fn search_track_metadata(track: SearchTrackHit) -> TrackMetadata {
 
     TrackMetadata {
         id: format!("tidal:{track_id}"),
-        provider: MusicProvider::Tidal,
+        provider: crate::TIDAL,
         provider_track_id: track_id.clone(),
         title: track.title,
         version: track.version,

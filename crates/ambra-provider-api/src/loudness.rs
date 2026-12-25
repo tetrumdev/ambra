@@ -1,10 +1,12 @@
 //! Each stream's loudness, reported to the desktop player in a response header so it can
 //! normalize volume without a separate request. Gains are ReplayGain 2.0 values (-18 LUFS).
 use axum::http::{HeaderMap, HeaderValue};
+use serde::{Deserialize, Serialize};
 
 pub const LOUDNESS_HEADER: &str = "x-ambra-loudness";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Loudness {
     pub track_gain_db: Option<f64>,
     pub track_peak: Option<f64>,

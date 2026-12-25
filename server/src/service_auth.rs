@@ -1,4 +1,5 @@
 //! Explicit sign-out survives restarts, including installations with environment tokens.
+use ambra_provider_api::ProviderId;
 use std::io;
 
 static CREDENTIAL_IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -9,12 +10,12 @@ pub fn credentials_guard() -> std::sync::MutexGuard<'static, ()> {
 }
 
 pub fn disconnected(provider: &str) -> bool {
-    matches!(provider, "tidal" | "qobuz" | "spotify")
+    provider.parse::<ProviderId>().is_ok()
         && crate::storage::config_path(&format!("{provider}-disconnected")).is_file()
 }
 
 pub fn set_disconnected(provider: &str, disconnected: bool) -> io::Result<()> {
-    assert!(matches!(provider, "tidal" | "qobuz" | "spotify"));
+    provider.parse::<ProviderId>().map_err(io::Error::other)?;
     let path = crate::storage::config_path(&format!("{provider}-disconnected"));
     if disconnected { std::fs::write(path, b"signed out") } else { remove(path) }
 }

@@ -1,9 +1,8 @@
 use serde::Serialize;
 
-#[path = "../../shared/artwork_palette.rs"]
-mod artwork_palette;
-
-pub use artwork_palette::ArtworkPalette;
+use ambra_shared::artwork_palette;
+pub use ambra_provider_api::support::upc::{normalized_upc, same_release_upc};
+pub use ambra_shared::artwork_palette::ArtworkPalette;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,61 +31,6 @@ pub fn highest_resolution(
             best
         }
     })
-}
-
-/// UPC-A, EAN-13, and GTIN-14 encode the same release with different numbers
-/// of leading zeroes on different services. Nothing except that padding is
-/// normalized: a title/artist similarity is never enough to cross providers.
-pub fn normalized_upc(value: &str) -> Option<String> {
-    let digits = value.trim();
-    if !(8..=14).contains(&digits.len()) || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-
-    let normalized = digits.trim_start_matches('0');
-    (!normalized.is_empty()).then(|| normalized.to_owned())
-}
-
-pub fn same_release_upc(left: &str, right: &str) -> bool {
-    normalized_upc(left)
-        .zip(normalized_upc(right))
-        .is_some_and(|(left, right)| left == right)
-}
-
-pub fn qobuz_max_artwork_url(url: &str) -> Option<String> {
-    let parsed = reqwest::Url::parse(url).ok()?;
-    if parsed.scheme() != "https" || parsed.host_str() != Some("static.qobuz.com") {
-        return None;
-    }
-
-    let filename_start = url.rfind('/')? + 1;
-    let filename = &url[filename_start..];
-    let variant_start = filename.rfind('_')?;
-    let extension_start = filename[variant_start..].find('.')? + variant_start;
-    let extension = &filename[extension_start..];
-
-    Some(format!(
-        "{}{}_max{}",
-        &url[..filename_start],
-        &filename[..variant_start],
-        extension
-    ))
-}
-
-pub fn trusted_artwork_url(provider: &str, url: &str) -> bool {
-    let Ok(parsed) = reqwest::Url::parse(url) else {
-        return false;
-    };
-    if parsed.scheme() != "https" {
-        return false;
-    }
-
-    matches!(
-        (provider, parsed.host_str()),
-        ("tidal", Some("resources.tidal.com"))
-            | ("qobuz", Some("static.qobuz.com"))
-            | ("spotify", Some("i.scdn.co" | "mosaic.scdn.co"))
-    ) || (provider == "spotify" && parsed.host_str().is_some_and(|host| host.ends_with(".spotifycdn.com")))
 }
 
 pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -173,7 +117,7 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 mod tests {
     use super::{
         ArtworkCandidate, dominant_colors, dominant_palette, highest_resolution, image_dimensions,
-        normalized_upc, qobuz_max_artwork_url, same_release_upc, trusted_artwork_url,
+        normalized_upc, same_release_upc,
     };
 
     #[test]
@@ -364,31 +308,6 @@ mod tests {
             Some("724384559953")
         );
         assert_eq!(normalized_upc("00000000"), None);
-    }
-
-    #[test]
-    fn requests_qobuz_max_without_changing_the_release_path() {
-        assert_eq!(
-            qobuz_max_artwork_url(
-                "https://static.qobuz.com/images/covers/32/24/0634904032432_600.jpg"
-            )
-            .as_deref(),
-            Some("https://static.qobuz.com/images/covers/32/24/0634904032432_max.jpg")
-        );
-        assert!(qobuz_max_artwork_url("https://example.com/cover_600.jpg").is_none());
-    }
-
-    #[test]
-    fn accepts_only_known_provider_cdns() {
-        assert!(trusted_artwork_url(
-            "tidal",
-            "https://resources.tidal.com/images/id/1280x1280.jpg"
-        ));
-        assert!(!trusted_artwork_url(
-            "tidal",
-            "https://static.qobuz.com/images/covers/id_600.jpg"
-        ));
-        assert!(!trusted_artwork_url("tidal", "http://127.0.0.1/private"));
     }
 
     #[test]

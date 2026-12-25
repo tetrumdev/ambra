@@ -1,5 +1,5 @@
 use super::*;
-use crate::providers::recommendations::{Mix, MixArtwork, Recommendations, TTL};
+use crate::recommendations::{Mix, MixArtwork, Recommendations, TTL};
 use qbz_models::{
     lenient::parse_items_array,
     types::{DynamicMixContents, TrackToAnalyse},
@@ -34,7 +34,7 @@ impl QobuzProvider {
                             artwork_fallback: mix.kind == "daily" && image_url.is_none(),
                             id: mix.kind,
                             title: mix.title,
-                            section: "Your mixes",
+                            section: "Your mixes".into(),
                             image_url,
                         }
                     })
@@ -49,7 +49,7 @@ impl QobuzProvider {
                             title: "Daily suggestions".into(),
                             image_url: None,
                             artwork_fallback: true,
-                            section: "Your mixes",
+                            section: "Your mixes".into(),
                         },
                     );
                 }
@@ -75,10 +75,10 @@ impl QobuzProvider {
     pub async fn recommendation_tracks(
         &self,
         id: &str,
-        user_state: &Arc<crate::user_state::UserState>,
+        recent_track_ids: &[u64],
     ) -> ProviderResult<Vec<TrackMetadata>> {
         if Self::is_daily_mix(id) {
-            return Ok(self.daily_mix(id, user_state).await?.tracks.clone());
+            return Ok(self.daily_mix(id, recent_track_ids).await?.tracks.clone());
         }
         self.recommendation_cache
             .tracks(id, async {
@@ -91,15 +91,15 @@ impl QobuzProvider {
     pub async fn daily_mix_artwork(
         &self,
         id: &str,
-        user_state: &Arc<crate::user_state::UserState>,
+        recent_track_ids: &[u64],
     ) -> ProviderResult<MixArtwork> {
-        Ok(self.daily_mix(id, user_state).await?.artwork.clone())
+        Ok(self.daily_mix(id, recent_track_ids).await?.artwork.clone())
     }
 
     async fn daily_mix(
         &self,
         id: &str,
-        user_state: &Arc<crate::user_state::UserState>,
+        recent_track_ids: &[u64],
     ) -> ProviderResult<Arc<DailyMix>> {
         let generated = id == GENERATED_DAILY;
         self.daily_mix
@@ -107,7 +107,7 @@ impl QobuzProvider {
                 generated,
                 async {
                     let mix = if generated {
-                        self.daily_suggestions(user_state).await?
+                        self.daily_suggestions(recent_track_ids).await?
                     } else {
                         self.client.get_dynamic_mix("daily", 100).await?
                     };
@@ -139,15 +139,11 @@ impl QobuzProvider {
 
     async fn daily_suggestions(
         &self,
-        user_state: &Arc<crate::user_state::UserState>,
+        recent_track_ids: &[u64],
     ) -> ProviderResult<DynamicMixContents> {
         // Only Qobuz plays enter this request. Favorites are already scoped
         // to the connected Qobuz account and support users new to Ambra.
-        let history = user_state
-            .value("ambra.listening-history.v1")
-            .await
-            .map_err(io::Error::other)?;
-        let mut seeds = recent_track_ids(history.as_deref());
+        let mut seeds = recent_track_ids.to_vec();
         let favorites = self.client.get_favorites("tracks", 30, 0).await;
         let favorites: Vec<Track> = match favorites {
             Ok(value) => parse_items_array(&value, "tracks", "Qobuz favorite track"),
@@ -218,10 +214,10 @@ fn album_covers(tracks: &[TrackMetadata]) -> Vec<String> {
     let mut seen = HashSet::new();
     tracks
         .iter()
-        .filter(|track| track.provider == MusicProvider::Qobuz)
+        .filter(|track| track.provider == ID)
         .filter_map(|track| track.album.as_ref()?.cover_url.as_deref())
         .filter(|url| {
-            crate::artwork_quality::trusted_artwork_url("qobuz", url) && seen.insert(*url)
+            url.starts_with("https://static.qobuz.com/") && seen.insert(*url)
         })
         .take(4)
         .map(str::to_owned)
@@ -262,51 +258,9 @@ fn playable_mix_tracks(tracks: Vec<Track>) -> Vec<TrackMetadata> {
         .collect()
 }
 
-fn recent_track_ids(history: Option<&str>) -> Vec<u64> {
-    #[derive(serde::Deserialize)]
-    struct History {
-        entries: Vec<Entry>,
-    }
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Entry {
-        track: HistoryTrack,
-        last_played_at: u64,
-    }
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct HistoryTrack {
-        global_id: String,
-    }
-
-    let Some(mut history) = history.and_then(|value| serde_json::from_str::<History>(value).ok())
-    else {
-        return Vec::new();
-    };
-    history
-        .entries
-        .sort_by_key(|entry| std::cmp::Reverse(entry.last_played_at));
-    let mut seen = HashSet::new();
-    history
-        .entries
-        .into_iter()
-        .filter_map(|entry| {
-            entry
-                .track
-                .global_id
-                .strip_prefix("qobuz:")?
-                .parse::<u64>()
-                .ok()
-        })
-        .filter(|id| seen.insert(*id))
-        .take(90)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn daily_mix_uses_other_official_sizes_when_small_artwork_is_missing() {
@@ -322,18 +276,5 @@ mod tests {
             official_cover(&images).as_deref(),
             Some("https://static.qobuz.com/mix.jpg")
         );
-    }
-
-    #[test]
-    fn daily_suggestions_only_seed_distinct_qobuz_plays_in_recent_order() {
-        let history = json!({"entries": [
-            {"lastPlayedAt": 3, "track": {"globalId": "qobuz:23"}},
-            {"lastPlayedAt": 2, "track": {"globalId": "qobuz:23"}},
-            {"lastPlayedAt": 1, "track": {"globalId": "qobuz:1"}},
-            {"lastPlayedAt": 6, "track": {"globalId": "tidal:5"}},
-            {"lastPlayedAt": 5, "track": {"globalId": "qobuz:14"}},
-            {"lastPlayedAt": 7, "track": {"globalId": "spotify:7"}}
-        ]});
-        assert_eq!(recent_track_ids(Some(&history.to_string())), [14, 23, 1]);
     }
 }

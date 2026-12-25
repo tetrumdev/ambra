@@ -9,6 +9,7 @@
 //! memory, and a write replaces that copy only once the file has been replaced. Only this
 //! process writes the file (`server_process::lock`).
 
+use ambra_provider_api::ProviderId;
 use std::{collections::BTreeMap, fs, io::Write, path::PathBuf};
 
 use axum::{
@@ -266,6 +267,11 @@ impl UserState {
         self.peek(move |saved| saved.values.get(&key).cloned()).await
     }
 
+    /// `provider`'s songs in the listening history, latest first, for its own suggestions.
+    pub async fn recent_track_ids(self: &std::sync::Arc<Self>, provider: ProviderId) -> Vec<String> {
+        recent_track_ids(self.value("ambra.listening-history.v1").await.ok().flatten().as_deref(), provider)
+    }
+
     /// Atomic recommendation inputs from the same synchronized snapshot.
     pub async fn recommendation_inputs(
         self: &std::sync::Arc<Self>,
@@ -373,10 +379,8 @@ pub(crate) fn track(value: &Value) -> bool {
     ]
     .iter()
     .all(|key| value[key].is_string())
-        && matches!(
-            value["provider"].as_str(),
-            Some("local" | "tidal" | "qobuz" | "spotify")
-        )
+        // A provider that isn't installed now may be again; its songs are never dropped.
+        && value["provider"].as_str().is_some_and(|provider| provider == "local" || provider.parse::<ProviderId>().is_ok())
         && matches!(value["playbackKind"].as_str(), Some("direct" | "dash"))
         && value["durationSeconds"]
             .as_f64()
@@ -662,9 +666,35 @@ enum Refused {
     Status(StatusCode, String),
 }
 
+fn recent_track_ids(history: Option<&str>, provider: ProviderId) -> Vec<String> {
+    let Some(history) = history.and_then(|value| serde_json::from_str::<Value>(value).ok()) else { return Vec::new() };
+    let mut entries: Vec<_> = history["entries"].as_array().into_iter().flatten().filter_map(|entry| {
+        let id = entry["track"]["globalId"].as_str()?.strip_prefix(provider.as_str())?.strip_prefix(':')?;
+        Some((std::cmp::Reverse(entry["lastPlayedAt"].as_u64()?), id))
+    }).collect();
+    entries.sort_by_key(|(played, _)| *played);
+    let mut seen = std::collections::HashSet::new();
+    entries.into_iter().filter(|(_, id)| seen.insert(*id)).take(90).map(|(_, id)| id.to_owned()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggestions_are_seeded_by_one_providers_distinct_plays_in_recent_order() {
+        let history = json!({"entries": [
+            {"lastPlayedAt": 3, "track": {"globalId": "qobuz:23"}},
+            {"lastPlayedAt": 2, "track": {"globalId": "qobuz:23"}},
+            {"lastPlayedAt": 1, "track": {"globalId": "qobuz:1"}},
+            {"lastPlayedAt": 6, "track": {"globalId": "tidal:5"}},
+            {"lastPlayedAt": 5, "track": {"globalId": "qobuz:14"}},
+            {"lastPlayedAt": 7, "track": {"globalId": "qobuz-other:7"}}
+        ]}).to_string();
+        assert_eq!(recent_track_ids(Some(&history), crate::QOBUZ), ["14", "23", "1"]);
+        assert!(recent_track_ids(None, crate::QOBUZ).is_empty());
+    }
+
     use std::sync::Arc;
 
     fn state() -> Arc<UserState> {

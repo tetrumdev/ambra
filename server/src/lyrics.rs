@@ -39,7 +39,7 @@ impl LyricsRequest {
         if self.track_name.trim().is_empty() || self.artist_name.trim().is_empty() {
             return Err("Track title and artist are required");
         }
-        if self.provider.as_deref().is_some_and(|provider| !["tidal", "qobuz", "spotify", "local"].contains(&provider))
+        if self.provider.as_deref().is_some_and(|provider| provider != "local" && provider.parse::<ambra_provider_api::ProviderId>().is_err())
             || self.track_id.as_deref().is_some_and(|id| {
                 id.is_empty() || id.len() > 200 || !id.bytes().all(|c| c.is_ascii_alphanumeric() || b"._:-".contains(&c))
             })

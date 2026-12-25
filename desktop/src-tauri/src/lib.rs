@@ -36,21 +36,18 @@ mod local_artwork;
 mod local_import;
 mod media_controls;
 mod native_audio;
-#[allow(dead_code)] // Shared protocol includes both producer and consumer helpers.
-#[path = "../../../shared/live_pcm.rs"]
-mod live_pcm;
 mod persistence;
 mod playlist_export;
 mod remote_endpoint;
 mod server_install;
 mod server_link;
 mod server_admin;
-#[path = "../../../shared/server_paths.rs"]
-mod server_paths;
 mod service_login;
 mod spotify_discovery;
 mod window_drag;
 mod window_size;
+
+use ambra_shared::{live_pcm, server_paths};
 
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 

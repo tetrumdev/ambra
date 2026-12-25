@@ -10,6 +10,7 @@ dependencies = [
  "ambra-connect-discovery",
  "ambra-lyric-sync",
  "ambra-net",
+ "ambra-shared",
  "ambra-vault",
  "axum",
  "base64 0.22.1",
@@ -172,6 +173,15 @@ dependencies = [
  "url",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "ambra-shared"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

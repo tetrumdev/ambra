@@ -3,13 +3,16 @@ use crate::artwork_quality::same_release_upc;
 use crate::credits::{AlbumInfo, TrackCredits};
 
 /// Credits and descriptions come from the richest catalog that has the recording or release.
-/// Spotify's are too thin to be worth showing.
-const SOURCES: [MusicProvider; 2] = [MusicProvider::Qobuz, MusicProvider::Tidal];
+fn sources(state: &AppState) -> Vec<ProviderId> {
+    let mut sources = state.plugins.with("credits");
+    sources.extend(state.tidal.get().map(|_| TIDAL));
+    sources
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TrackReference {
-    provider: MusicProvider,
+    provider: ProviderId,
     track_id: String,
     isrc: Option<String>,
     title: String,
@@ -19,7 +22,7 @@ pub(super) struct TrackReference {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AlbumReference {
-    provider: MusicProvider,
+    provider: ProviderId,
     album_id: String,
     title: String,
     upc: Option<String>,
@@ -32,14 +35,13 @@ pub(super) async fn track(
     Json(reference): Json<TrackReference>,
 ) -> Result<Json<TrackCredits>, ApiError> {
     let mut failed = false;
-    for source in SOURCES {
+    for source in sources(&state) {
         let Some(id) = counterpart_track(&state, source, &reference).await else {
             continue;
         };
         let credits = match source {
-            MusicProvider::Qobuz => qobuz_provider(&state)?.track_credits(&id).await,
-            MusicProvider::Tidal => tidal_provider(&state)?.track_credits(&id).await,
-            MusicProvider::Spotify => continue,
+            TIDAL => tidal_provider(&state)?.track_credits(&id).await,
+            _ => state.plugins.client(source).await?.track_credits(id).await.map_err(Into::into),
         };
         match credits {
             Ok(credits) if !credits.is_empty() => {
@@ -66,14 +68,13 @@ pub(super) async fn album(
     Json(reference): Json<AlbumReference>,
 ) -> Result<Json<AlbumInfo>, ApiError> {
     let mut failed = false;
-    for source in SOURCES {
+    for source in sources(&state) {
         let Some(id) = counterpart_album(&state, source, &reference).await else {
             continue;
         };
         let info = match source {
-            MusicProvider::Qobuz => qobuz_provider(&state)?.album_info(&id).await,
-            MusicProvider::Tidal => tidal_provider(&state)?.album_info(&id).await,
-            MusicProvider::Spotify => continue,
+            TIDAL => tidal_provider(&state)?.album_info(&id).await,
+            _ => state.plugins.client(source).await?.album_info(id).await.map_err(Into::into),
         };
         match info {
             Ok(info) if !info.credits.is_empty() || info.description.is_some() => {
@@ -98,9 +99,9 @@ pub(super) struct Biography {
 
 pub(super) async fn artist_biography(
     State(state): State<AppState>,
-    Path((provider, artist_id)): Path<(MusicProvider, String)>,
+    Path((provider, artist_id)): Path<(ProviderId, String)>,
 ) -> Result<Json<Biography>, ApiError> {
-    if provider == MusicProvider::Spotify {
+    if provider != TIDAL && !state.plugins.can(provider, "biography") {
         return Ok(Json(Biography {
             biography: None,
             biography_source: None,
@@ -113,22 +114,11 @@ pub(super) async fn artist_biography(
     }))
 }
 
-fn connected(state: &AppState, provider: MusicProvider) -> bool {
-    match provider {
-        MusicProvider::Qobuz => state.qobuz.get().is_some(),
-        MusicProvider::Tidal => state.tidal.get().is_some(),
-        MusicProvider::Spotify => false,
-    }
-}
-
 async fn counterpart_track(
     state: &AppState,
-    target: MusicProvider,
+    target: ProviderId,
     reference: &TrackReference,
 ) -> Option<String> {
-    if !connected(state, target) {
-        return None;
-    }
     if reference.provider == target {
         return Some(reference.track_id.clone());
     }
@@ -140,23 +130,15 @@ async fn counterpart_track(
 
 async fn counterpart_album(
     state: &AppState,
-    target: MusicProvider,
+    target: ProviderId,
     reference: &AlbumReference,
 ) -> Option<String> {
-    if !connected(state, target) {
-        return None;
-    }
     if reference.provider == target {
         return Some(reference.album_id.clone());
     }
-    if target == MusicProvider::Qobuz
-        && let Some(upc) = reference.upc.as_deref()
-        && let Some(id) = qobuz_provider(state)
-            .ok()?
-            .album_id_by_upc(upc)
-            .await
-            .ok()
-            .flatten()
+    if target != TIDAL
+        && let Some(upc) = reference.upc.clone()
+        && let Some(id) = state.plugins.client(target).await.ok()?.album_id_by_upc(upc).await.ok().flatten()
     {
         return Some(id);
     }
@@ -182,7 +164,7 @@ async fn counterpart_album(
 /// Matched only by ISRC: a similar title is never enough to borrow another recording's credits.
 async fn recording_by_isrc(
     state: &AppState,
-    target: MusicProvider,
+    target: ProviderId,
     isrc: &str,
     title: &str,
     artist: &str,

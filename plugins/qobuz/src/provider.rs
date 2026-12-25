@@ -6,7 +6,7 @@ mod playlists;
 use std::{
     collections::HashMap,
     env, fs,
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
     sync::{Arc, Weak},
     time::{Duration, Instant},
@@ -19,10 +19,10 @@ use qbz_qobuz::{ApiError, QobuzClient, cmaf::setup_streaming_with_http, performe
 use self::cmaf::CmafSource;
 use tokio::sync::Mutex;
 
-use crate::artwork_quality::{qobuz_max_artwork_url, same_release_upc};
+use crate::{ID, support::upc::same_release_upc};
 use crate::loudness::Loudness;
 use crate::models::{
-    AlbumMetadata, ArtistMetadata, CatalogAlbum, MusicProvider, PlaybackKind, PlaybackMetadata, SearchPage,
+    AlbumMetadata, ArtistMetadata, CatalogAlbum, PlaybackKind, PlaybackMetadata, SearchPage,
     TrackMetadata, search_next_offset,
 };
 
@@ -42,8 +42,8 @@ pub struct QobuzProvider {
     albums: Arc<Mutex<HashMap<String, Album>>>,
     /// Tracks without loudness values are remembered too, so each is asked about once.
     loudness: Arc<Mutex<HashMap<String, Loudness>>>,
-    recommendation_cache: Arc<super::recommendations::Cache>,
-    daily_mix: Arc<super::recommendations::Cached<Arc<recommendations::DailyMix>, bool>>,
+    recommendation_cache: Arc<crate::recommendations::Cache>,
+    daily_mix: Arc<crate::recommendations::Cached<Arc<recommendations::DailyMix>, bool>>,
     track_metadata_cache: Arc<Mutex<HashMap<String, TrackMetadata>>>,
     track_metadata_cache_path: Arc<PathBuf>,
 }
@@ -73,19 +73,18 @@ struct CachedPlaybackSource {
 }
 
 impl QobuzProvider {
-    /// Qobuz stays optional: an absent login must not prevent Tidal/local startup.
-    /// Configure with a saved session, AMBRA_QOBUZ_USER_AUTH_TOKEN, or interactive OAuth.
-    pub async fn authenticate_if_configured(interactive: bool) -> ProviderResult<Option<Self>> {
-        if !interactive && crate::service_auth::disconnected("qobuz") { return Ok(None); }
+    /// Uses the saved session or AMBRA_QOBUZ_USER_AUTH_TOKEN; none is not an error.
+    pub async fn authenticate_if_configured() -> ProviderResult<Option<Self>> {
+        if crate::support::service_auth::disconnected(ID) { return Ok(None); }
         let environment_token = env::var("AMBRA_QOBUZ_USER_AUTH_TOKEN")
             .ok()
             .filter(|token| !token.trim().is_empty());
-        let saved_session = if environment_token.is_none() && !interactive && session_path().is_file() {
+        let saved_session = if environment_token.is_none() && session_path().is_file() {
             Some(load_session()?)
         } else {
             None
         };
-        if saved_session.is_none() && environment_token.is_none() && !interactive {
+        if saved_session.is_none() && environment_token.is_none() {
             return Ok(None);
         }
 
@@ -94,8 +93,6 @@ impl QobuzProvider {
 
         let session = if let Some(token) = environment_token {
             client.login_with_token(token.trim()).await?
-        } else if interactive {
-            interactive_login(&client).await?
         } else if let Some(session) = saved_session {
             client.login_with_token(&session.user_auth_token).await?
         } else {
@@ -103,7 +100,7 @@ impl QobuzProvider {
         };
         save_session(&session)?;
 
-        println!("Qobuz logged in as {}", session.display_name);
+        eprintln!("Qobuz logged in as {}", session.display_name);
         Ok(Some(Self::from_client(client, session.entitlements)?))
     }
 
@@ -123,10 +120,18 @@ impl QobuzProvider {
             io::Error::new(io::ErrorKind::InvalidInput, "No Qobuz OAuth code found")
         })?;
         let session = login.client.login_with_oauth_code(&code).await?;
-        crate::service_auth::set_disconnected("qobuz", false)?;
+        crate::support::service_auth::set_disconnected(ID, false)?;
         save_session(&session)?;
-        println!("Qobuz logged in as {}", session.display_name);
+        eprintln!("Qobuz logged in as {}", session.display_name);
         Self::from_client(login.client, session.entitlements)
+    }
+
+    /// Marks the sign-out first, so a request in flight can't write the credentials back.
+    pub fn forget(clear: impl FnOnce()) -> io::Result<()> {
+        let _credentials = crate::support::service_auth::credentials_guard();
+        crate::support::service_auth::set_disconnected(ID, true)?;
+        clear();
+        crate::support::service_auth::remove(session_path())
     }
 
     fn from_client(client: QobuzClient, entitlements: Entitlements) -> ProviderResult<Self> {
@@ -135,7 +140,7 @@ impl QobuzProvider {
 
         Ok(Self {
             client: Arc::new(client),
-            cdn: crate::http_client::builder()
+            cdn: crate::support::http_client::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .no_gzip()
                 .build()?,
@@ -180,7 +185,7 @@ impl QobuzProvider {
         let artist = self.client.get_artist(id, false).await?;
         Ok(crate::models::CatalogArtist {
             id: format!("qobuz:{}", artist.id),
-            provider: MusicProvider::Qobuz,
+            provider: ID,
             name: artist.name,
             image_url: artist.image.and_then(|image| image.best().cloned()),
         })
@@ -206,7 +211,7 @@ impl QobuzProvider {
         Ok(ArtistProfileMetadata {
             artist: CatalogArtist {
                 id: format!("qobuz:{}", page.id),
-                provider: MusicProvider::Qobuz,
+                provider: ID,
                 name: page.name.display,
                 image_url,
             },
@@ -297,7 +302,7 @@ impl QobuzProvider {
                     },
                 )],
                 id: format!("qobuz:{}", album.id),
-                provider: MusicProvider::Qobuz,
+                provider: ID,
                 title: album.title,
                 artist: album
                     .artist
@@ -360,7 +365,7 @@ impl QobuzProvider {
                 .into_iter()
                 .map(|artist| CatalogArtist {
                     id: format!("qobuz:{}", artist.id),
-                    provider: MusicProvider::Qobuz,
+                    provider: ID,
                     name: artist.name,
                     image_url: artist.image.and_then(|image| image.best().cloned()),
                 })
@@ -392,6 +397,7 @@ impl QobuzProvider {
             .collect();
         Ok(SearchPage {
             tracks,
+            track_ids: Vec::new(),
             next_offset,
         })
     }
@@ -498,7 +504,7 @@ impl QobuzProvider {
             .lock()
             .await
             .insert(track_id.to_owned(), metadata.clone());
-        crate::write_behind::schedule(
+        crate::support::write_behind::schedule(
             self.track_metadata_cache.clone(),
             self.track_metadata_cache_path.clone(),
             "Qobuz metadata cache",
@@ -682,7 +688,7 @@ fn catalog_album(album: Album) -> CatalogAlbum {
     CatalogAlbum {
         artists: album_artists(&album),
         id: format!("qobuz:{}", album.id),
-        provider: MusicProvider::Qobuz,
+        provider: ID,
         title: album.title,
         artist: album.artist.name,
         image_url: album.image.best().cloned(),
@@ -745,7 +751,7 @@ fn map_search_track(track: Track) -> TrackMetadata {
 
     TrackMetadata {
         id: format!("qobuz:{track_id}"),
-        provider: MusicProvider::Qobuz,
+        provider: ID,
         provider_track_id: track_id.clone(),
         title: track.title,
         version: track.version,
@@ -820,7 +826,7 @@ fn map_track(
 
     TrackMetadata {
         id: format!("qobuz:{track_id}"),
-        provider: MusicProvider::Qobuz,
+        provider: ID,
         provider_track_id: track_id.to_owned(),
         title: track.title,
         version: track.version,
@@ -1108,26 +1114,6 @@ fn nonempty(value: String) -> Option<String> {
     (!value.trim().is_empty()).then_some(value)
 }
 
-async fn interactive_login(client: &QobuzClient) -> ProviderResult<UserSession> {
-    let app_id = client.app_id().await?;
-    let login_url = format!(
-        "https://www.qobuz.com/signin/oauth?ext_app_id={app_id}&redirect_url={}",
-        urlencoding::encode(OAUTH_REDIRECT_URL)
-    );
-    println!(
-        "Open this URL and sign in to Qobuz:\n{login_url}\n\n\
-         The redirect page may fail to load; copy its full URL from the address bar."
-    );
-    print!("Paste the full callback URL (or authorization code): ");
-    io::stdout().flush()?;
-
-    let mut callback = String::new();
-    io::stdin().read_line(&mut callback)?;
-    let code = oauth_code(callback.trim())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "No Qobuz OAuth code found"))?;
-    Ok(client.login_with_oauth_code(&code).await?)
-}
-
 fn oauth_code(input: &str) -> Option<String> {
     if input.is_empty() {
         return None;
@@ -1150,13 +1136,61 @@ fn oauth_code(input: &str) -> Option<String> {
     fallback
 }
 
-fn validate_track_id(track_id: &str) -> ProviderResult<u64> {
+fn qobuz_max_artwork_url(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    if parsed.scheme() != "https" || parsed.host_str() != Some("static.qobuz.com") {
+        return None;
+    }
+
+    let filename_start = url.rfind('/')? + 1;
+    let filename = &url[filename_start..];
+    let variant_start = filename.rfind('_')?;
+    let extension_start = filename[variant_start..].find('.')? + variant_start;
+    let extension = &filename[extension_start..];
+
+    Some(format!(
+        "{}{}_max{}",
+        &url[..filename_start],
+        &filename[..variant_start],
+        extension
+    ))
+}
+
+pub fn validate_track_id(track_id: &str) -> ProviderResult<u64> {
     Ok(track_id.parse::<u64>().map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("'{track_id}' is not a numeric Qobuz track ID"),
         )
     })?)
+}
+
+pub fn album_id_from_link(link: &str) -> Option<String> {
+    let link = link.trim();
+    let without_scheme = link
+        .strip_prefix("https://")
+        .or_else(|| link.strip_prefix("http://"))?;
+    let (host, path) = without_scheme.split_once('/')?;
+    let host = host.split(':').next()?.to_ascii_lowercase();
+    if !matches!(
+        host.as_str(),
+        "qobuz.com" | "www.qobuz.com" | "play.qobuz.com" | "open.qobuz.com"
+    ) {
+        return None;
+    }
+
+    let clean_path = path.split(['?', '#']).next()?;
+    let segments = clean_path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>();
+    let album_index = segments.iter().position(|segment| *segment == "album")?;
+    let album_id = segments.get(album_index + 1..)?.last()?;
+    (!album_id.is_empty()
+        && album_id
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-'))
+    .then(|| (*album_id).to_owned())
 }
 
 fn validate_album_id(album_id: &str) -> ProviderResult<()> {
@@ -1175,7 +1209,7 @@ fn validate_album_id(album_id: &str) -> ProviderResult<()> {
 }
 
 fn session_path() -> PathBuf {
-    crate::storage::config_path("qobuz-session.json")
+    crate::support::storage::config_path("qobuz-session.json")
 }
 
 fn load_session() -> ProviderResult<UserSession> {
@@ -1183,8 +1217,8 @@ fn load_session() -> ProviderResult<UserSession> {
 }
 
 fn save_session(session: &UserSession) -> ProviderResult<()> {
-    let _credentials = crate::service_auth::credentials_guard();
-    if crate::service_auth::disconnected("qobuz") { return Ok(()); }
+    let _credentials = crate::support::service_auth::credentials_guard();
+    if crate::support::service_auth::disconnected(ID) { return Ok(()); }
     write_private_json(&session_path(), session)
 }
 
@@ -1192,7 +1226,7 @@ fn track_metadata_cache_path() -> PathBuf {
     // v2: artists come from main/featured credits. The version bump makes
     // tracks cached with a producer as their artist load again.
     // v3: publishers, producers and band members credited as main artists are dropped.
-    crate::storage::cache_path("qobuz-metadata-cache.v3.json")
+    crate::support::storage::cache_path("qobuz-metadata-cache.v3.json")
 }
 
 fn load_track_metadata_cache(path: &Path) -> HashMap<String, TrackMetadata> {

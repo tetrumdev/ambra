@@ -81,8 +81,8 @@ struct Backoff {
 struct Cache {
     result: Option<CachedResult>,
     running: bool,
-    matches: HashMap<(i64, MusicProvider), MatchedTracks>,
-    backoff: HashMap<MusicProvider, Backoff>,
+    matches: HashMap<(i64, ProviderId), MatchedTracks>,
+    backoff: HashMap<ProviderId, Backoff>,
 }
 
 #[derive(Default)]
@@ -138,7 +138,7 @@ struct Inputs {
     saved: Value,
     local: Vec<Value>,
     excluded: BTreeSet<String>,
-    providers: Vec<MusicProvider>,
+    providers: Vec<ProviderId>,
     day: u64,
     epoch: u64,
     key: String,
@@ -164,21 +164,11 @@ async fn inputs(state: &AppState) -> Result<Inputs, String> {
         .entries
         .iter()
         .map(|entry| {
-            format!(
-                "{}:{}",
-                provider_slug(entry.provider),
-                entry.provider_track_id
-            )
+            entry.id()
         })
         .collect::<BTreeSet<_>>();
-    let providers = [
-        MusicProvider::Tidal,
-        MusicProvider::Qobuz,
-        MusicProvider::Spotify,
-    ]
-    .into_iter()
-    .filter(|provider| provider_is_configured(state, *provider))
-    .collect::<Vec<_>>();
+    let mut providers = state.plugins.with("search");
+    providers.extend([TIDAL, SPOTIFY].into_iter().filter(|provider| provider_is_configured(state, *provider)));
     let day = now() / DAY_MS;
     let epoch = state.discover.epoch.load(Ordering::SeqCst);
     tokio::task::spawn_blocking(move || {
@@ -314,7 +304,7 @@ fn allowed_cached(track: &Value, input: &Inputs) -> bool {
         || input
             .providers
             .iter()
-            .any(|p| provider_slug(*p) == provider);
+            .any(|p| p.as_str() == provider);
     connected
         && !track_keys(track)
             .iter()
@@ -473,10 +463,10 @@ fn track_keys(track: &Value) -> Vec<String> {
 /// canonical/alias name, with exactly one catalog identity across the entire search page.
 fn matching_tracks(
     artist: &Artist,
-    provider: MusicProvider,
+    provider: ProviderId,
     tracks: Vec<TrackMetadata>,
 ) -> Vec<TrackMetadata> {
-    let known = artist.provider_ids.get(provider_slug(provider));
+    let known = artist.provider_ids.get(provider.as_str());
     let possible = tracks
         .into_iter()
         .filter(|track| {
@@ -510,7 +500,7 @@ fn matching_tracks(
 async fn resolve(
     state: &AppState,
     candidate: &Candidate,
-    provider: MusicProvider,
+    provider: ProviderId,
     budget: &AtomicUsize,
     epoch: u64,
 ) -> Result<Vec<TrackMetadata>, ()> {
@@ -540,7 +530,7 @@ async fn resolve(
 async fn resolve_with<F, Fut>(
     discover: &Discover,
     candidate: &Candidate,
-    provider: MusicProvider,
+    provider: ProviderId,
     budget: &AtomicUsize,
     epoch: u64,
     search: F,

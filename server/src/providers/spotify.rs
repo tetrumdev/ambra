@@ -31,7 +31,7 @@ use tokio::sync::{Mutex, mpsc};
 
 use crate::loudness::Loudness;
 use crate::models::{
-    AlbumMetadata, ArtistMetadata, MusicProvider, PlaybackKind, PlaybackMetadata, TrackMetadata,
+    AlbumMetadata, ArtistMetadata, PlaybackKind, PlaybackMetadata, TrackMetadata,
 };
 
 const SPOTIFY_OGG_HEADER_END: u64 = 0xa7;
@@ -336,7 +336,7 @@ impl SpotifyProvider {
         let artist = Artist::get(&self.session, &spotify_uri("artist", artist_id)?).await?;
         Ok(crate::models::CatalogArtist {
             id: format!("spotify:{}", artist.id.to_id()?),
-            provider: MusicProvider::Spotify,
+            provider: crate::SPOTIFY,
             name: artist.name.clone(),
             image_url: best_image_url(&artist.portraits),
         })
@@ -352,7 +352,7 @@ impl SpotifyProvider {
         Ok(ArtistProfileMetadata {
             artist: CatalogArtist {
                 id: format!("spotify:{}", artist.id.to_id()?),
-                provider: MusicProvider::Spotify,
+                provider: crate::SPOTIFY,
                 name: artist.name.clone(),
                 image_url: best_image_url(&artist.portraits),
             },
@@ -396,7 +396,7 @@ impl SpotifyProvider {
             let album = Album::get(&self.session, &id).await?;
             albums.push(CatalogAlbum {
                 id: format!("spotify:{}", album.id.to_id()?),
-                provider: MusicProvider::Spotify,
+                provider: crate::SPOTIFY,
                 title: album.name.clone(),
                 artist: album
                     .artists
@@ -919,7 +919,7 @@ fn describe_track(
 
     Ok(TrackMetadata {
         id: format!("spotify:{track_id}"),
-        provider: MusicProvider::Spotify,
+        provider: crate::SPOTIFY,
         provider_track_id: track_id.to_owned(),
         title: track.name.clone(),
         version: nonempty(&track.version_title),

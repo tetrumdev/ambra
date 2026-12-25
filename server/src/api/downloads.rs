@@ -33,13 +33,13 @@ const STREAM_PIECE: usize = 256 * 1024;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TrackRef {
-    provider: MusicProvider,
+    provider: ProviderId,
     provider_track_id: String,
 }
 
 impl TrackRef {
     fn id(&self) -> String {
-        format!("{}:{}", provider_slug(self.provider), self.provider_track_id)
+        format!("{}:{}", self.provider, self.provider_track_id)
     }
 }
 
@@ -188,7 +188,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/downloads/clients/{client_id}/progress", post(progress))
         .route("/api/downloads/source/{provider}/{track_id}", get(source))
         .route("/api/downloads/play/{provider}/{track_id}", get(play))
-        // The phone plays FLAC downloads as HLS, which Apple's player can seek exactly (qobuz_hls).
+        // The phone plays FLAC downloads as HLS, which Apple's player can seek exactly (flac_hls).
         .route("/api/downloads/play/{provider}/{track_id}/playlist.m3u8", get(play_playlist))
         .route("/api/downloads/play/{provider}/{track_id}/dash/init", get(play_initialization))
         .route("/api/downloads/play/{provider}/{track_id}/dash/{segment}", get(play_segment))
@@ -243,15 +243,6 @@ fn valid_client_id(id: &str) -> bool {
 
 fn valid_track_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-}
-
-fn parse_provider(provider: &str) -> Result<MusicProvider, ApiError> {
-    match provider {
-        "tidal" => Ok(MusicProvider::Tidal),
-        "qobuz" => Ok(MusicProvider::Qobuz),
-        "spotify" => Ok(MusicProvider::Spotify),
-        _ => Err(ApiError::not_found(format!("Music provider '{provider}' can't be downloaded from"))),
-    }
 }
 
 #[derive(Serialize)]
@@ -485,10 +476,10 @@ struct SourceQuery {
 /// own copy is used when it matches; otherwise the song is fetched from its service for this.
 async fn source(
     State(state): State<AppState>,
-    Path((provider, track_id)): Path<(String, String)>,
+    Path((provider, track_id)): Path<(ProviderId, String)>,
     Query(query): Query<SourceQuery>,
 ) -> Result<Response, ApiError> {
-    let track = TrackRef { provider: parse_provider(&provider)?, provider_track_id: track_id };
+    let track = TrackRef { provider, provider_track_id: track_id };
     if !valid_track_id(&track.provider_track_id) {
         return Err(ApiError::bad_request("Invalid track ID"));
     }
@@ -543,10 +534,10 @@ async fn source(
 /// its service instead, as it would have if it had never been downloaded.
 async fn play(
     State(state): State<AppState>,
-    Path((provider, track_id)): Path<(String, String)>,
+    Path((provider, track_id)): Path<(ProviderId, String)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let id = format!("{}:{track_id}", provider_slug(parse_provider(&provider)?));
+    let id = format!("{provider}:{track_id}");
     match state.downloads.server_entry(&id) {
         Some(entry) => decrypted_response(&state, entry.file, false, Some(&headers), &entry.mime_type),
         None => stream_track(State(state), Path((provider, track_id)), headers).await,
@@ -554,8 +545,8 @@ async fn play(
 }
 
 /// The server's FLAC download of a track, for the HLS routes; anything else isn't served as HLS.
-fn flac_download(state: &AppState, provider: &str, track_id: &str) -> Result<String, ApiError> {
-    let id = format!("{}:{track_id}", provider_slug(parse_provider(provider)?));
+fn flac_download(state: &AppState, provider: ProviderId, track_id: &str) -> Result<String, ApiError> {
+    let id = format!("{provider}:{track_id}");
     match state.downloads.server_entry(&id) {
         Some(entry) if entry.container == "flac" => Ok(entry.file),
         _ => Err(ApiError::not_found(format!("{id} isn't downloaded as FLAC on the server"))),
@@ -564,20 +555,20 @@ fn flac_download(state: &AppState, provider: &str, track_id: &str) -> Result<Str
 
 async fn play_playlist(
     State(state): State<AppState>,
-    Path((provider, track_id)): Path<(String, String)>,
+    Path((provider, track_id)): Path<(ProviderId, String)>,
     access: Option<Extension<crate::access::MediaAccessToken>>,
 ) -> Result<Response, ApiError> {
-    let file = flac_download(&state, &provider, &track_id)?;
+    let file = flac_download(&state, provider, &track_id)?;
     let query = access.as_ref().map_or_else(String::new, |Extension(token)| crate::access::media_query(&token.0));
-    super::qobuz_hls::download_playlist(&state, &file, &query).await
+    super::flac_hls::download_playlist(&state, &file, &query).await
 }
 
-async fn play_initialization(State(state): State<AppState>, Path((provider, track_id)): Path<(String, String)>) -> Result<Response, ApiError> {
-    super::qobuz_hls::download_initialization(&state, &flac_download(&state, &provider, &track_id)?).await
+async fn play_initialization(State(state): State<AppState>, Path((provider, track_id)): Path<(ProviderId, String)>) -> Result<Response, ApiError> {
+    super::flac_hls::download_initialization(&state, &flac_download(&state, provider, &track_id)?).await
 }
 
-async fn play_segment(State(state): State<AppState>, Path((provider, track_id, segment)): Path<(String, String, u32)>) -> Result<Response, ApiError> {
-    super::qobuz_hls::download_segment(&state, &flac_download(&state, &provider, &track_id)?, segment).await
+async fn play_segment(State(state): State<AppState>, Path((provider, track_id, segment)): Path<(ProviderId, String, u32)>) -> Result<Response, ApiError> {
+    super::flac_hls::download_segment(&state, &flac_download(&state, provider, &track_id)?, segment).await
 }
 
 fn decrypted_response(
@@ -652,7 +643,7 @@ async fn save_on_server(state: &AppState, track: &TrackRef, quality: Quality) ->
     store
         .record(Entry {
             id: id.clone(),
-            provider: provider_slug(track.provider).into(),
+            provider: track.provider.to_string(),
             provider_track_id: track.provider_track_id.clone(),
             file: produced.file,
             container: produced.container,
@@ -681,7 +672,7 @@ pub(super) async fn analysis_copy(
     provider_track_id: &str,
 ) -> Result<(ambra_vault::Reader<fs::File>, String, Option<String>), String> {
     let track = TrackRef {
-        provider: parse_provider(provider).map_err(|error| error.message)?,
+        provider: provider.parse().map_err(str::to_owned)?,
         provider_track_id: provider_track_id.to_owned(),
     };
     if let Ok(store) = state.downloads.store()
@@ -767,7 +758,10 @@ fn transfer_error(error: reqwest::Error) -> String {
 
 /// Streams `url` into `writer`.
 async fn fetch_into(client: &reqwest::Client, url: &str, writer: &mut impl Write) -> Result<(), String> {
-    let response = client.get(url).send().await.map_err(transfer_error)?.error_for_status().map_err(transfer_error)?;
+    save_body(client.get(url).send().await.map_err(transfer_error)?.error_for_status().map_err(transfer_error)?, writer).await
+}
+
+async fn save_body(response: reqwest::Response, writer: &mut impl Write) -> Result<(), String> {
     let mut body = response.bytes_stream();
     while let Some(chunk) = body.next().await {
         writer.write_all(&chunk.map_err(transfer_error)?).map_err(text)?;
@@ -785,44 +779,8 @@ async fn produce(
     duration_seconds: Option<u64>,
 ) -> Result<Produced, String> {
     let id = &track.provider_track_id;
-    match track.provider {
-        MusicProvider::Qobuz => {
-            use qbz_models::Quality as QobuzQuality;
-            let requested = match quality {
-                Quality::Max => QobuzQuality::UltraHiRes,
-                Quality::HiRes => QobuzQuality::HiRes,
-                Quality::Cd => QobuzQuality::Lossless,
-                Quality::Lossy => QobuzQuality::Mp3,
-            };
-            let source = qobuz_provider(state).map_err(|error| error.message)?.download_source(id, requested).await.map_err(text)?;
-            let container = container_for_mime(&source.mime_type, "flac");
-            let file = format!("{stem}.{container}");
-            let mut pending = store.begin(&file).map_err(text)?;
-            match source.location {
-                QobuzPlaybackLocation::Direct(url) => {
-                    fetch_into(&state.download_http_client, &url, pending.writer()).await?;
-                }
-                QobuzPlaybackLocation::Cmaf(source) => {
-                    let length = source.content_length();
-                    let chunks = source.bytes(0..length);
-                    tokio::pin!(chunks);
-                    while let Some(chunk) = chunks.next().await {
-                        pending.writer().write_all(&chunk.map_err(text)?).map_err(text)?;
-                    }
-                }
-            }
-            let size = store.finish(pending).map_err(text)?;
-            Ok(Produced {
-                file,
-                mime_type: mime_for_container(&container).into(),
-                container,
-                quality_label: source.quality,
-                sample_rate_khz: source.sampling_rate_khz,
-                bit_depth: source.bit_depth,
-                size,
-            })
-        }
-        MusicProvider::Tidal => {
+    let source = match track.provider {
+        TIDAL => {
             let provider = tidal_provider(state).map_err(|error| error.message)?;
             let audio_quality = match quality {
                 // Tidal has no tier between CD and its best (up to 24-bit/192 kHz).
@@ -835,105 +793,144 @@ async fn produce(
                 None => provider.track_metadata(id).await.map_err(text)?.duration_seconds,
             };
             let download = provider.download_source(id, audio_quality, duration).await.map_err(text)?;
-            match download.source {
-                PlaybackSource::Direct { url, mime_type } => {
-                    let container = container_for_mime(&mime_type, "m4a");
-                    let file = format!("{stem}.{container}");
-                    let mut pending = store.begin(&file).map_err(text)?;
-                    fetch_into(&state.download_http_client, &url, pending.writer()).await?;
-                    let size = store.finish(pending).map_err(text)?;
-                    Ok(Produced {
-                        file,
-                        mime_type: mime_for_container(&container).into(),
-                        container,
-                        quality_label: download.quality,
-                        sample_rate_khz: download.sampling_rate_khz,
-                        bit_depth: download.bit_depth,
-                        size,
-                    })
-                }
-                PlaybackSource::Dash { initialization_url, media_url_template, start_number, segment_count, .. } => {
-                    let init = download_media_bytes(&state.download_http_client, &initialization_url).await.map_err(|error| error.message)?;
-                    let segment_url = |number: u32| media_url_template.replace("$Number$", &number.to_string());
-                    let last = segment_count.map_or(start_number.saturating_add(MAX_SEGMENTS), |count| start_number.saturating_add(count));
-                    let known_count = segment_count.is_some();
-                    let (file, container, size) = if let Some(mut remuxer) = Remuxer::new(&init) {
-                        // Frames first (the header needs their total length), then the file.
-                        let frames_file = format!("{stem}.frames");
-                        let mut frames = store.begin(&frames_file).map_err(text)?;
-                        for number in start_number..last {
-                            let segment = match download_media_bytes(&state.download_http_client, &segment_url(number)).await {
-                                Ok(segment) => segment,
-                                Err(_) if !known_count && number > start_number => break,
-                                Err(error) => return Err(error.message),
-                            };
-                            remuxer.push_segment(&segment, frames.writer()).map_err(text)?;
-                        }
-                        store.finish(frames).map_err(text)?;
-                        let file = format!("{stem}.flac");
-                        let header = remuxer.header();
-                        let assembled = tokio::task::block_in_place(|| -> io::Result<u64> {
-                            let mut pending = store.begin(&file)?;
-                            pending.writer().write_all(&header)?;
-                            let mut frames = store.open_file(&frames_file)?;
-                            io::copy(&mut frames, pending.writer())?;
-                            store.finish(pending)
-                        });
-                        let _ = fs::remove_file(store.path(&frames_file));
-                        (file, "flac".to_owned(), assembled.map_err(text)?)
-                    } else {
-                        let file = format!("{stem}.m4a");
-                        let mut pending = store.begin(&file).map_err(text)?;
-                        pending.writer().write_all(&init).map_err(text)?;
-                        for number in start_number..last {
-                            let segment = match download_media_bytes(&state.download_http_client, &segment_url(number)).await {
-                                Ok(segment) => segment,
-                                Err(_) if !known_count && number > start_number => break,
-                                Err(error) => return Err(error.message),
-                            };
-                            pending.writer().write_all(&segment).map_err(text)?;
-                        }
-                        let size = store.finish(pending).map_err(text)?;
-                        (file, "m4a".to_owned(), size)
-                    };
-                    Ok(Produced {
-                        file,
-                        mime_type: mime_for_container(&container).into(),
-                        container,
-                        quality_label: download.quality,
-                        sample_rate_khz: download.sampling_rate_khz,
-                        bit_depth: download.bit_depth,
-                        size,
-                    })
-                }
+            let (location, mime_type) = match download.source {
+                PlaybackSource::Direct { url, mime_type } => (Location::Url { url }, mime_type),
+                PlaybackSource::Dash {
+                    initialization_url, media_url_template, mime_type, codecs, bandwidth, timescale, segment_duration, start_number,
+                    segment_count, track_duration_seconds,
+                } => (Location::Segmented(Segments {
+                    initialization_url, media_url_template, codecs, bandwidth, timescale, segment_duration, start_number, segment_count,
+                    track_duration_seconds,
+                }), mime_type),
+            };
+            ambra_provider_api::methods::PlaybackSource {
+                location, mime_type, quality: download.quality, sampling_rate_khz: download.sampling_rate_khz, bit_depth: download.bit_depth,
             }
         }
-        MusicProvider::Spotify => {
-            let prepared = spotify_provider(state).await.map_err(|error| error.message)?.prepare_download(id).await.map_err(text)?;
-            let length = prepared.content_length();
-            let container = prepared.container().to_owned();
-            let quality_label = prepared.quality_label().to_owned();
+        SPOTIFY => return produce_spotify(state, store, id, stem).await,
+        provider => {
+            let client = state.plugins.client(provider).await.map_err(text)?;
+            client.playback_source(id.clone(), Some(tier(quality)), duration_seconds).await.map_err(text)?
+        }
+    };
+    let (file, container, size) = match source.location {
+        Location::Url { url } => {
+            let container = container_for_mime(&source.mime_type, "flac");
             let file = format!("{stem}.{container}");
             let mut pending = store.begin(&file).map_err(text)?;
-            let mut receiver = prepared.into_byte_stream(0, length.saturating_sub(1));
-            while let Some(chunk) = receiver.recv().await {
-                pending.writer().write_all(&chunk.map_err(text)?).map_err(text)?;
-            }
-            if pending.writer().len() != length {
-                return Err("Spotify ended the download early".into());
-            }
-            let size = store.finish(pending).map_err(text)?;
-            Ok(Produced {
-                file,
-                mime_type: mime_for_container(&container).into(),
-                container,
-                quality_label,
-                sample_rate_khz: None,
-                bit_depth: None,
-                size,
-            })
+            fetch_into(&state.download_http_client, &url, pending.writer()).await?;
+            (file, container, store.finish(pending).map_err(text)?)
         }
+        Location::Stream => {
+            let client = state.plugins.client(track.provider).await.map_err(text)?;
+            let audio = client.audio(id, Some(tier(quality)), None).await.map_err(text)?;
+            let length = audio.content_length();
+            let container = audio.headers().get(ambra_provider_api::plugin::CONTAINER_HEADER).and_then(|value| value.to_str().ok())
+                // It names the file, so only a plain extension will do.
+                .filter(|container| !container.is_empty() && container.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+                .map_or_else(|| container_for_mime(&source.mime_type, "flac"), str::to_owned);
+            let file = format!("{stem}.{container}");
+            let mut pending = store.begin(&file).map_err(text)?;
+            save_body(audio, pending.writer()).await?;
+            if length.is_some_and(|length| pending.writer().len() != length) {
+                return Err("The service ended the download early".into());
+            }
+            (file, container, store.finish(pending).map_err(text)?)
+        }
+        Location::Segmented(segments) => produce_segments(state, store, &segments, stem).await?,
+    };
+    Ok(Produced {
+        file,
+        mime_type: mime_for_container(&container).into(),
+        container,
+        quality_label: source.quality,
+        sample_rate_khz: source.sampling_rate_khz,
+        bit_depth: source.bit_depth,
+        size,
+    })
+}
+
+fn tier(quality: Quality) -> ambra_provider_api::methods::Quality {
+    use ambra_provider_api::methods::Quality as Tier;
+    match quality {
+        Quality::Max => Tier::Max,
+        Quality::HiRes => Tier::HiRes,
+        Quality::Cd => Tier::Cd,
+        Quality::Lossy => Tier::Lossy,
     }
+}
+
+/// Joins a track's segments into one file: FLAC when that's what they carry, else MP4 as it is.
+async fn produce_segments(state: &AppState, store: &Store, segments: &Segments, stem: &str) -> Result<(String, String, u64), String> {
+    let init = download_media_bytes(&state.download_http_client, &segments.initialization_url).await.map_err(|error| error.message)?;
+    let segment_url = |number: u32| segments.media_url_template.replace("$Number$", &number.to_string());
+    let first = segments.start_number;
+    let last = first.saturating_add(segments.segment_count.unwrap_or(MAX_SEGMENTS));
+    let known_count = segments.segment_count.is_some();
+    if let Some(mut remuxer) = Remuxer::new(&init) {
+        // Frames first (the header needs their total length), then the file.
+        let frames_file = format!("{stem}.frames");
+        let mut frames = store.begin(&frames_file).map_err(text)?;
+        for number in first..last {
+            let segment = match download_media_bytes(&state.download_http_client, &segment_url(number)).await {
+                Ok(segment) => segment,
+                Err(_) if !known_count && number > first => break,
+                Err(error) => return Err(error.message),
+            };
+            remuxer.push_segment(&segment, frames.writer()).map_err(text)?;
+        }
+        store.finish(frames).map_err(text)?;
+        let file = format!("{stem}.flac");
+        let header = remuxer.header();
+        let assembled = tokio::task::block_in_place(|| -> io::Result<u64> {
+            let mut pending = store.begin(&file)?;
+            pending.writer().write_all(&header)?;
+            let mut frames = store.open_file(&frames_file)?;
+            io::copy(&mut frames, pending.writer())?;
+            store.finish(pending)
+        });
+        let _ = fs::remove_file(store.path(&frames_file));
+        return Ok((file, "flac".to_owned(), assembled.map_err(text)?));
+    }
+    let file = format!("{stem}.m4a");
+    let mut pending = store.begin(&file).map_err(text)?;
+    pending.writer().write_all(&init).map_err(text)?;
+    for number in first..last {
+        let segment = match download_media_bytes(&state.download_http_client, &segment_url(number)).await {
+            Ok(segment) => segment,
+            Err(_) if !known_count && number > first => break,
+            Err(error) => return Err(error.message),
+        };
+        pending.writer().write_all(&segment).map_err(text)?;
+    }
+    let size = store.finish(pending).map_err(text)?;
+    Ok((file, "m4a".to_owned(), size))
+}
+
+async fn produce_spotify(state: &AppState, store: &Store, id: &str, stem: &str) -> Result<Produced, String> {
+    let prepared = spotify_provider(state).await.map_err(|error| error.message)?.prepare_download(id).await.map_err(text)?;
+    let length = prepared.content_length();
+    let container = prepared.container().to_owned();
+    let quality_label = prepared.quality_label().to_owned();
+    let file = format!("{stem}.{container}");
+    let mut pending = store.begin(&file).map_err(text)?;
+    let mut receiver = prepared.into_byte_stream(0, length.saturating_sub(1));
+    while let Some(chunk) = receiver.recv().await {
+        pending.writer().write_all(&chunk.map_err(text)?).map_err(text)?;
+    }
+    if pending.writer().len() != length {
+        return Err("Spotify ended the download early".into());
+    }
+    let size = store.finish(pending).map_err(text)?;
+    Ok(Produced {
+        file,
+        mime_type: mime_for_container(&container).into(),
+        container,
+        quality_label,
+        sample_rate_khz: None,
+        bit_depth: None,
+        size,
+    })
 }
 
 #[cfg(test)]

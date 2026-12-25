@@ -5,42 +5,39 @@ mod artwork_quality;
 mod browser_auth;
 mod cli;
 mod connect;
-mod credits;
 mod discovery;
 mod endpoints;
 mod firewall;
 mod flac_remux;
-mod http_client;
 mod impulses;
-mod loudness;
 mod library_sync;
 mod local_music;
 mod lyrics;
-mod media_cache;
 mod metadata_store;
-mod models;
 mod network;
 mod p2p;
 mod playlists;
+mod plugins;
 mod providers;
 mod recommendations;
 mod remote;
-#[path = "../../shared/server_paths.rs"]
-mod server_paths;
 mod server_process;
 mod server_config;
 mod session;
 mod service_auth;
 mod soloist;
-#[allow(dead_code)] // Shared protocol includes both producer and consumer helpers.
-#[path = "../../shared/live_pcm.rs"]
-mod live_pcm;
 mod storage;
 mod tray;
 mod update;
 mod user_state;
 mod vocal_timing;
-mod write_behind;
+
+use ambra_provider_api::{ProviderId, credits, loudness, models, support::{http_client, media_cache, write_behind}};
+use ambra_shared::{live_pcm, server_paths};
+
+pub(crate) const TIDAL: ProviderId = ProviderId::from_static("tidal");
+pub(crate) const SPOTIFY: ProviderId = ProviderId::from_static("spotify");
+pub(crate) const QOBUZ: ProviderId = ProviderId::from_static("qobuz");
 
 /// The server runs for days with a worker thread per core. glibc keeps a separate pool of
 /// memory for each thread and returns freed memory only from the top of one: after a burst

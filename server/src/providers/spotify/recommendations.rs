@@ -68,7 +68,7 @@ impl SpotifyProvider {
                             title: "daylist".into(),
                             image_url: None,
                             artwork_fallback: true,
-                            section: MADE_FOR_YOU_TITLE,
+                            section: MADE_FOR_YOU_TITLE.into(),
                         },
                     );
                 }
@@ -340,7 +340,7 @@ fn playlist(item: &Value, section: &'static str) -> Option<Mix> {
         id: id.to_owned(),
         title,
         image_url,
-        section,
+        section: section.into(),
     })
 }
 
