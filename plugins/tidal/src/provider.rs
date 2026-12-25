@@ -12,8 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::media_cache::MediaCache;
-use crate::loudness::Loudness;
+use ambra_provider_api::support::media_cache::MediaCache;
+use ambra_provider_api::loudness::Loudness;
 use base64::{Engine, engine::general_purpose};
 use quick_xml::{Reader, events::Event};
 use serde::Deserialize;
@@ -35,7 +35,7 @@ use tidlers::{
 use futures_util::{StreamExt, stream};
 use tokio::sync::{Mutex, RwLock};
 
-use crate::models::{
+use ambra_provider_api::models::{
     AlbumMetadata, ArtistMetadata, PlaybackKind, PlaybackMetadata, SearchPage,
     TrackMetadata, TrackPlaybackMetadata, search_next_offset,
 };
@@ -54,7 +54,7 @@ pub struct TidalProvider {
     playback_fetches: Arc<Mutex<HashMap<String, Weak<Mutex<()>>>>>,
     maximum_playback_cache: Arc<Mutex<HashMap<String, CachedMaximumPlayback>>>,
     loudness: Arc<Mutex<HashMap<String, Loudness>>>,
-    recommendation_cache: Arc<super::recommendations::Cache>,
+    recommendation_cache: Arc<ambra_provider_api::recommendations::Cache>,
     track_metadata_cache: Arc<Mutex<HashMap<String, TrackMetadata>>>,
     track_metadata_cache_path: Arc<PathBuf>,
 }
@@ -164,9 +164,9 @@ struct MaximumPlaybackInfo {
 }
 
 impl TidalProvider {
-    pub async fn authenticate_if_configured(interactive: bool) -> ProviderResult<Option<Self>> {
-        if !interactive && crate::service_auth::disconnected("tidal") { return Ok(None); }
-        let Some(client) = authenticated_client(interactive).await? else {
+    pub async fn authenticate_if_configured() -> ProviderResult<Option<Self>> {
+        if ambra_provider_api::support::service_auth::disconnected(crate::ID) { return Ok(None); }
+        let Some(client) = restore_session().await? else {
             return Ok(None);
         };
 
@@ -183,7 +183,7 @@ impl TidalProvider {
     pub async fn complete_login(mut login: TidalLogin, callback_url: &str) -> ProviderResult<Self> {
         login.client.finish_pkce_login(callback_url.trim()).await?;
         login.client.refresh_user_info().await?;
-        crate::service_auth::set_disconnected("tidal", false)?;
+        ambra_provider_api::support::service_auth::set_disconnected(crate::ID, false)?;
         save_session(&login.client)?;
         Ok(Self::from_client(login.client)?)
     }
@@ -195,7 +195,7 @@ impl TidalProvider {
         Ok(Self {
             media_cache: Arc::new(RwLock::new(MediaCache::default())),
             client: Arc::new(Mutex::new(client)),
-            http_client: crate::http_client::builder()
+            http_client: ambra_provider_api::support::http_client::builder()
                 .connect_timeout(Duration::from_secs(3))
                 .timeout(Duration::from_secs(15))
                 .pool_idle_timeout(Duration::from_secs(90))
@@ -313,7 +313,7 @@ impl TidalProvider {
             .lock()
             .await
             .insert(track_id.to_owned(), metadata.clone());
-        crate::write_behind::schedule(
+        ambra_provider_api::support::write_behind::schedule(
             self.track_metadata_cache.clone(),
             self.track_metadata_cache_path.clone(),
             "Tidal metadata cache",
@@ -354,7 +354,7 @@ impl TidalProvider {
     pub async fn artist_details(
         &self,
         artist_id: &str,
-    ) -> ProviderResult<crate::models::CatalogArtist> {
+    ) -> ProviderResult<ambra_provider_api::models::CatalogArtist> {
         if artist_id.is_empty() || !artist_id.chars().all(|c| c.is_ascii_digit()) {
             return Err(io::Error::other("Invalid Tidal artist ID").into());
         }
@@ -363,9 +363,9 @@ impl TidalProvider {
                 |client| async move { client.get_artist(artist_id.to_owned()).await },
             )
             .await?;
-        Ok(crate::models::CatalogArtist {
+        Ok(ambra_provider_api::models::CatalogArtist {
             id: format!("tidal:{}", artist.id),
-            provider: crate::TIDAL,
+            provider: crate::ID,
             name: artist.name,
             image_url: artist
                 .picture
@@ -377,8 +377,8 @@ impl TidalProvider {
     pub async fn artist_profile(
         &self,
         artist_id: &str,
-    ) -> ProviderResult<crate::models::ArtistProfileMetadata> {
-        use crate::models::ArtistProfileMetadata;
+    ) -> ProviderResult<ambra_provider_api::models::ArtistProfileMetadata> {
+        use ambra_provider_api::models::ArtistProfileMetadata;
         if artist_id.is_empty() || !artist_id.chars().all(|c| c.is_ascii_digit()) {
             return Err(io::Error::other("Invalid Tidal artist ID").into());
         }
@@ -403,7 +403,7 @@ impl TidalProvider {
             artist,
             biography: biography
                 .as_ref()
-                .map(|bio| crate::credits::plain_tidal_text(&bio.text)),
+                .map(|bio| ambra_provider_api::credits::plain_tidal_text(&bio.text)),
             biography_source: biography.map(|bio| bio.source),
             popular_track_ids: top
                 .map(|page| {
@@ -423,8 +423,8 @@ impl TidalProvider {
         artist_id: &str,
         offset: u32,
         limit: u32,
-    ) -> ProviderResult<crate::models::CatalogAlbumsPage> {
-        use crate::models::{CatalogAlbum, CatalogAlbumsPage, search_next_offset};
+    ) -> ProviderResult<ambra_provider_api::models::CatalogAlbumsPage> {
+        use ambra_provider_api::models::{CatalogAlbum, CatalogAlbumsPage, search_next_offset};
         if artist_id.is_empty() || !artist_id.chars().all(|c| c.is_ascii_digit()) {
             return Err(io::Error::other("Invalid Tidal artist ID").into());
         }
@@ -461,7 +461,7 @@ impl TidalProvider {
                 ),
                 maximum_sampling_rate_khz: None,
                 id: format!("tidal:{}", album.id),
-                provider: crate::TIDAL,
+                provider: crate::ID,
                 title: album.title,
                 artist: album
                     .artists
@@ -550,8 +550,8 @@ impl TidalProvider {
         &self,
         query: &str,
         limit: u32,
-    ) -> ProviderResult<crate::models::CatalogSearchPage> {
-        use crate::models::{CatalogAlbum, CatalogArtist, CatalogSearchPage};
+    ) -> ProviderResult<ambra_provider_api::models::CatalogSearchPage> {
+        use ambra_provider_api::models::{CatalogAlbum, CatalogArtist, CatalogSearchPage};
         let response = self
             .search_response(query, "TRACKS,ARTISTS,ALBUMS", limit, 0)
             .await?;
@@ -571,7 +571,7 @@ impl TidalProvider {
                 .flat_map(|section| section.items)
                 .map(|artist| CatalogArtist {
                     id: format!("tidal:{}", artist.id),
-                    provider: crate::TIDAL,
+                    provider: crate::ID,
                     name: artist.name,
                     image_url: artist
                         .picture
@@ -594,7 +594,7 @@ impl TidalProvider {
                     ),
                     maximum_sampling_rate_khz: None,
                     id: format!("tidal:{}", album.id),
-                    provider: crate::TIDAL,
+                    provider: crate::ID,
                     title: album.title,
                     artist: album
                         .artists
@@ -1267,7 +1267,7 @@ fn describe_track(
 
     TrackMetadata {
         id: format!("tidal:{track_id}"),
-        provider: crate::TIDAL,
+        provider: crate::ID,
         provider_track_id: track_id,
         title: track.title,
         version: track.version,
@@ -1329,7 +1329,7 @@ fn search_track_metadata(track: SearchTrackHit) -> TrackMetadata {
 
     TrackMetadata {
         id: format!("tidal:{track_id}"),
-        provider: crate::TIDAL,
+        provider: crate::ID,
         provider_track_id: track_id.clone(),
         title: track.title,
         version: track.version,
@@ -1584,39 +1584,6 @@ fn normalize_dash_url(url: &str) -> String {
     url.replace("&amp;", "&")
 }
 
-async fn authenticated_client(interactive: bool) -> ProviderResult<Option<TidalClient>> {
-    if let Some(client) = restore_session().await? {
-        println!("Using saved Tidal session");
-        return Ok(Some(client));
-    }
-    if !interactive {
-        return Ok(None);
-    }
-
-    let auth = TidalAuth::with_pkce();
-    let mut client = TidalClient::new(&auth);
-    let login_url = client.initiate_pkce_login()?;
-
-    println!("Visit this URL and sign in:\n{login_url}\n");
-    print!("Paste the full callback URL: ");
-    io::stdout().flush()?;
-
-    let mut redirect_url = String::new();
-    io::stdin().read_line(&mut redirect_url)?;
-    client.finish_pkce_login(redirect_url.trim()).await?;
-    client.refresh_user_info().await?;
-    save_session(&client)?;
-
-    let username = client
-        .user_info
-        .as_ref()
-        .map(|user| user.username.as_str())
-        .unwrap_or("unknown user");
-    println!("Logged in as {username}");
-
-    Ok(Some(client))
-}
-
 async fn restore_session() -> ProviderResult<Option<TidalClient>> {
     let session_json = match fs::read_to_string(session_path()) {
         Ok(session_json) => session_json,
@@ -1647,8 +1614,8 @@ async fn restore_session() -> ProviderResult<Option<TidalClient>> {
 }
 
 fn save_session(client: &TidalClient) -> ProviderResult<()> {
-    let _credentials = crate::service_auth::credentials_guard();
-    if crate::service_auth::disconnected("tidal") { return Ok(()); }
+    let _credentials = ambra_provider_api::support::service_auth::credentials_guard();
+    if ambra_provider_api::support::service_auth::disconnected(crate::ID) { return Ok(()); }
     let path = session_path();
     let mut options = fs::OpenOptions::new();
     options.create(true).truncate(true).write(true);
@@ -1672,11 +1639,11 @@ fn save_session(client: &TidalClient) -> ProviderResult<()> {
 }
 
 fn session_path() -> PathBuf {
-    crate::storage::config_path("tidal-session.json")
+    ambra_provider_api::support::storage::config_path("tidal-session.json")
 }
 
 fn track_metadata_cache_path() -> PathBuf {
-    crate::storage::cache_path("tidal-metadata-cache.json")
+    ambra_provider_api::support::storage::cache_path("tidal-metadata-cache.json")
 }
 
 fn load_track_metadata_cache(path: &PathBuf) -> HashMap<String, TrackMetadata> {
@@ -1858,7 +1825,7 @@ mod tests {
 
     #[tokio::test]
     async fn timing_downloads_run_together_and_warm_playback_cache() {
-        use crate::media_cache::MediaCache;
+        use ambra_provider_api::support::media_cache::MediaCache;
         use axum::{Router, http::Uri};
         use std::sync::{
             Arc,
@@ -1946,7 +1913,7 @@ mod tests {
 
     #[tokio::test]
     async fn single_segment_timeline_resolves_without_probing_another_segment() {
-        use crate::media_cache::MediaCache;
+        use ambra_provider_api::support::media_cache::MediaCache;
         use axum::{
             Router,
             http::{StatusCode, Uri},

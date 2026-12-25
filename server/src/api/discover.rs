@@ -168,7 +168,7 @@ async fn inputs(state: &AppState) -> Result<Inputs, String> {
         })
         .collect::<BTreeSet<_>>();
     let mut providers = state.plugins.with("search");
-    providers.extend([TIDAL, SPOTIFY].into_iter().filter(|provider| provider_is_configured(state, *provider)));
+    providers.extend([SPOTIFY].into_iter().filter(|provider| provider_is_configured(state, *provider)));
     let day = now() / DAY_MS;
     let epoch = state.discover.epoch.load(Ordering::SeqCst);
     tokio::task::spawn_blocking(move || {

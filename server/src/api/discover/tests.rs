@@ -1,6 +1,8 @@
 use super::*;
 use crate::models::{ArtistMetadata, PlaybackKind, PlaybackMetadata};
 
+const TIDAL: ProviderId = ProviderId::from_static("tidal");
+
 fn artist() -> Artist {
     Artist {
         id: 1,
@@ -309,14 +311,12 @@ pub(in crate::api) fn state(directory: &std::path::Path) -> AppState {
     let client = reqwest::Client::new();
     let plugins = crate::plugins::Plugins::at(directory.join("plugins"), directory.join("config/plugins"), directory.join("cache/plugins"), Vec::new()).unwrap();
     AppState {
-        tidal: Arc::new(ProviderSlot::new()),
         plugins: plugins.clone(),
         spotify: Arc::new(SyncRwLock::new(None)),
         login_locks: Arc::default(),
         spotify_login: Arc::new(Mutex::new(())),
         spotify_connect: Arc::default(),
         soloist: crate::soloist::tests::manager(directory, false),
-        pending_tidal_login: Arc::new(Mutex::new(None)),
         pending_logins: Arc::default(),
         pending_spotify_login: Arc::new(Mutex::new(None)),
         http_client: client.clone(),

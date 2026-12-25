@@ -1,5 +1,5 @@
 use super::*;
-use crate::credits::{
+use ambra_provider_api::credits::{
     AlbumInfo, Contribution, CreditGroup, album_credits, plain_tidal_text, track_credits,
 };
 use serde_json::Value;
@@ -61,7 +61,7 @@ impl TidalProvider {
             .ok()
             .map(|(review, _)| review);
         Ok(AlbumInfo {
-            source: Some(crate::TIDAL),
+            source: Some(crate::ID),
             description: review
                 .as_ref()
                 .and_then(|review| review["text"].as_str())
