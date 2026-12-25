@@ -6,10 +6,7 @@ use std::{
 };
 use tauri::Manager;
 
-#[path = "../../../shared/artwork_palette.rs"]
-mod artwork_palette;
-
-use artwork_palette::{ArtworkPalette, dominant_palette};
+use ambra_shared::artwork_palette::{ArtworkPalette, dominant_palette};
 
 #[tauri::command]
 pub async fn local_artwork_palette(

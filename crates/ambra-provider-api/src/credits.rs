@@ -2,29 +2,29 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::models::MusicProvider;
+use crate::ProviderId;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreditGroup {
     pub role: String,
     pub names: Vec<String>,
     /// The source catalog's artist ID for each name that has an artist page there.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub artist_ids: BTreeMap<String, String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackCredits {
     /// The catalog the credits came from; none when no catalog had them.
-    pub source: Option<MusicProvider>,
+    pub source: Option<ProviderId>,
     pub credits: Vec<CreditGroup>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumContributor {
     pub name: String,
@@ -35,17 +35,17 @@ pub struct AlbumContributor {
     pub tracks: Vec<u32>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumCreditGroup {
     pub role: String,
     pub contributors: Vec<AlbumContributor>,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumInfo {
-    pub source: Option<MusicProvider>,
+    pub source: Option<ProviderId>,
     pub description: Option<String>,
     pub description_source: Option<String>,
     pub label: Option<String>,

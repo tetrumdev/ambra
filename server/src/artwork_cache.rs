@@ -13,7 +13,9 @@ use std::{
 use bytes::Bytes;
 use tokio::sync::{Mutex, OnceCell, Semaphore};
 
-use crate::artwork_quality::{ArtworkPalette, dominant_palette, trusted_artwork_url};
+use crate::plugins::Plugins;
+use ambra_provider_api::ProviderId;
+use crate::artwork_quality::{ArtworkPalette, dominant_palette};
 
 const CAPACITY: usize = 512;
 const MAX_DOWNLOAD: usize = 16 * 1024 * 1024;
@@ -160,23 +162,25 @@ pub(crate) struct ArtworkCache {
     fetches: Mutex<std::collections::HashMap<String, Weak<Mutex<()>>>>,
     slots: Semaphore,
     disk: Option<PathBuf>,
+    plugins: Arc<Plugins>,
 }
 
 impl ArtworkCache {
-    pub fn new(client: reqwest::Client) -> Self {
+    pub fn new(client: reqwest::Client, plugins: Arc<Plugins>) -> Self {
         Self {
             client,
             entries: Mutex::new(VecDeque::new()),
             fetches: Mutex::new(Default::default()),
             slots: Semaphore::new(4),
             disk: None,
+            plugins,
         }
     }
 
     /// Like `new`, but thumbnails and palettes also persist in `directory`, so
     /// covers render after a restart (or with the network down) without any
     /// download or recomputation. Must be called inside a Tokio runtime.
-    pub fn with_disk(client: reqwest::Client, directory: PathBuf) -> Self {
+    pub fn with_disk(client: reqwest::Client, directory: PathBuf, plugins: Arc<Plugins>) -> Self {
         let pruned = directory.clone();
         tokio::spawn(async move {
             tokio::time::sleep(PRUNE_DELAY).await;
@@ -185,7 +189,7 @@ impl ArtworkCache {
         });
         Self {
             disk: Some(directory),
-            ..Self::new(client)
+            ..Self::new(client, plugins)
         }
     }
 
@@ -206,11 +210,11 @@ impl ArtworkCache {
         Some(artwork)
     }
 
-    pub async fn get(&self, provider: &str, url: &str) -> Result<Arc<Artwork>, String> {
-        if !trusted_artwork_url(provider, url) {
+    pub async fn get(&self, provider: ProviderId, url: &str) -> Result<Arc<Artwork>, String> {
+        if !self.plugins.trusts_artwork(provider, url) {
             return Err("Artwork URL does not belong to the selected provider".into());
         }
-        self.load(&thumbnail_source(provider, url)).await
+        self.load(&self.plugins.thumbnail(provider, url).unwrap_or_else(|| url.to_owned())).await
     }
 
     async fn load(&self, url: &str) -> Result<Arc<Artwork>, String> {
@@ -306,56 +310,12 @@ fn make_thumbnail(bytes: &[u8]) -> Result<Bytes, String> {
     Ok(Bytes::from(encoded))
 }
 
-fn thumbnail_source(provider: &str, url: &str) -> String {
-    let Some((base, filename)) = url.rsplit_once('/') else {
-        return url.to_owned();
-    };
-    if provider == "tidal" && filename.ends_with(".jpg") {
-        return format!("{base}/320x320.jpg");
-    }
-    if provider == "qobuz" {
-        if let Some((stem, size)) = filename.rsplit_once('_') {
-            // Artist portraits can contain underscores but have no album-size variants.
-            if size == "max.jpg"
-                || size.strip_suffix(".jpg").is_some_and(|size| {
-                    !size.is_empty() && size.chars().all(|c| c.is_ascii_digit())
-                })
-            {
-                return format!("{base}/{stem}_300.jpg");
-            }
-        }
-    }
-    url.to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn source_uses_provider_thumbnail_variants() {
-        assert_eq!(
-            thumbnail_source(
-                "tidal",
-                "https://resources.tidal.com/images/id/1280x1280.jpg"
-            ),
-            "https://resources.tidal.com/images/id/320x320.jpg"
-        );
-        assert_eq!(
-            thumbnail_source("qobuz", "https://static.qobuz.com/images/id_max.jpg"),
-            "https://static.qobuz.com/images/id_300.jpg"
-        );
-        assert_eq!(
-            thumbnail_source("spotify", "https://i.scdn.co/image/id"),
-            "https://i.scdn.co/image/id"
-        );
-        assert_eq!(
-            thumbnail_source(
-                "qobuz",
-                "https://static.qobuz.com/images/artists/artist_portrait.jpg"
-            ),
-            "https://static.qobuz.com/images/artists/artist_portrait.jpg"
-        );
+    fn plugins(directory: &Path) -> Arc<Plugins> {
+        Plugins::at(directory.join("plugins"), directory.join("config/plugins"), directory.join("cache/plugins"), Vec::new()).unwrap()
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -393,7 +353,7 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let directory = scratch("restart");
 
-        let first = ArtworkCache::with_disk(reqwest::Client::new(), directory.clone());
+        let first = ArtworkCache::with_disk(reqwest::Client::new(), directory.clone(), plugins(&directory));
         let artwork = first.load(&url).await.unwrap();
         let colors = artwork.colors().await;
         let palette = artwork.palette().await;
@@ -402,7 +362,7 @@ mod tests {
 
         // A brand-new cache (a restart) with the upstream gone entirely.
         server.abort();
-        let second = ArtworkCache::with_disk(reqwest::Client::new(), directory.clone());
+        let second = ArtworkCache::with_disk(reqwest::Client::new(), directory.clone(), plugins(&directory));
         let started = std::time::Instant::now();
         let restored = second.load(&url).await.unwrap();
         let load_time = started.elapsed();
@@ -490,7 +450,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/cover", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let cache = ArtworkCache::new(reqwest::Client::new());
+        let cache = ArtworkCache::new(reqwest::Client::new(), plugins(&scratch("plugins")));
         let started = std::time::Instant::now();
         let results = futures_util::future::join_all((0..10).map(|_| cache.load(&url))).await;
         let cold = started.elapsed();

@@ -3,21 +3,22 @@ use crate::playlists::{
     cover_jpeg, cover_path, kept_cover, MatchTrack, PlaylistChange, PlaylistContents, PlaylistEntry, ServicePlaylist, reorder_moves,
 };
 
+/// Calls `$method` on a built-in provider, or `$plugin` on one that runs as a plugin.
 macro_rules! provider_call {
-    ($state:expr, $provider:expr, $method:ident $(, $argument:expr)*) => {
+    ($state:expr, $provider:expr, $method:ident($($argument:expr),*), $plugin:ident($($owned:expr),*)) => {
         match $provider {
-            MusicProvider::Tidal => tidal_provider($state)?.$method($($argument),*).await,
-            MusicProvider::Qobuz => qobuz_provider($state)?.$method($($argument),*).await,
-            MusicProvider::Spotify => spotify_provider($state).await?.$method($($argument),*).await,
-        }.map_err(ApiError::upstream)
+            TIDAL => tidal_provider($state)?.$method($($argument),*).await.map_err(ApiError::upstream),
+            SPOTIFY => spotify_provider($state).await?.$method($($argument),*).await.map_err(ApiError::upstream),
+            _ => $state.plugins.client($provider).await?.$plugin($($owned),*).await.map_err(ApiError::from),
+        }
     };
 }
 
 pub(super) async fn list(
     State(state): State<AppState>,
-    Path(provider): Path<MusicProvider>,
+    Path(provider): Path<ProviderId>,
 ) -> Result<Json<Vec<ServicePlaylist>>, ApiError> {
-    let mut playlists = provider_call!(&state, provider, playlists)?;
+    let mut playlists = provider_call!(&state, provider, playlists(), playlists())?;
     for playlist in &mut playlists {
         with_kept_cover(provider, playlist);
     }
@@ -25,8 +26,8 @@ pub(super) async fn list(
 }
 
 /// A cover chosen in AMBRA stands in for the service's own.
-fn with_kept_cover(provider: MusicProvider, playlist: &mut ServicePlaylist) {
-    if let Some(cover) = kept_cover(provider_slug(provider), &playlist.id) {
+fn with_kept_cover(provider: ProviderId, playlist: &mut ServicePlaylist) {
+    if let Some(cover) = kept_cover(provider.as_str(), &playlist.id) {
         playlist.artwork = vec![cover];
     }
 }
@@ -37,11 +38,11 @@ pub(super) struct CoverUpload {
     image: String,
 }
 
-/// Sets a playlist's cover: on Spotify itself, which keeps its own; for Tidal and Qobuz, which
-/// offer no way to, AMBRA keeps it and shows it in place of theirs.
+/// Sets a playlist's cover: on the service itself when it offers a way to. Otherwise AMBRA
+/// keeps it and shows it in place of theirs.
 pub(super) async fn set_cover(
     State(state): State<AppState>,
-    Path((provider, id)): Path<(MusicProvider, String)>,
+    Path((provider, id)): Path<(ProviderId, String)>,
     Json(upload): Json<CoverUpload>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     validate_id(&id)?;
@@ -53,15 +54,16 @@ pub(super) async fn set_cover(
         .map_err(ApiError::bad_request)?;
     let lock = mutation_lock(&state, provider, &id).await;
     let _guard = lock.lock().await;
-    if provider == MusicProvider::Spotify {
+    if provider == SPOTIFY || state.plugins.can(provider, "playlistCover") {
         editable_playlist(&state, provider, &id).await?;
-        spotify_provider(&state)
-            .await?
-            .set_playlist_cover(&id, &jpeg)
-            .await
-            .map_err(ApiError::upstream)?;
+        let encoded = || base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &jpeg);
+        if provider == SPOTIFY {
+            spotify_provider(&state).await?.set_playlist_cover(&id, &jpeg).await.map_err(ApiError::upstream)?;
+        } else {
+            state.plugins.client(provider).await?.playlist_set_cover(id, encoded()).await?;
+        }
     } else {
-        let path = cover_path(provider_slug(provider), &id);
+        let path = cover_path(provider.as_str(), &id);
         if let Some(folder) = path.parent() {
             tokio::fs::create_dir_all(folder).await.map_err(ApiError::internal)?;
         }
@@ -72,10 +74,10 @@ pub(super) async fn set_cover(
 
 /// Puts back the service's own cover where AMBRA kept one.
 pub(super) async fn remove_cover(
-    Path((provider, id)): Path<(MusicProvider, String)>,
+    Path((provider, id)): Path<(ProviderId, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     validate_id(&id)?;
-    match tokio::fs::remove_file(cover_path(provider_slug(provider), &id)).await {
+    match tokio::fs::remove_file(cover_path(provider.as_str(), &id)).await {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(ApiError::internal(error)),
@@ -84,10 +86,10 @@ pub(super) async fn remove_cover(
 }
 
 pub(super) async fn cover(
-    Path((provider, id)): Path<(MusicProvider, String)>,
+    Path((provider, id)): Path<(ProviderId, String)>,
 ) -> Result<Response, ApiError> {
     validate_id(&id)?;
-    let bytes = tokio::fs::read(cover_path(provider_slug(provider), &id))
+    let bytes = tokio::fs::read(cover_path(provider.as_str(), &id))
         .await
         .map_err(|_| ApiError::not_found("This playlist has no cover of its own.".into()))?;
     Response::builder()
@@ -109,10 +111,10 @@ pub(super) struct ContentsResponse {
 
 pub(super) async fn contents(
     State(state): State<AppState>,
-    Path((provider, id)): Path<(MusicProvider, String)>,
+    Path((provider, id)): Path<(ProviderId, String)>,
 ) -> Result<Json<ContentsResponse>, ApiError> {
     validate_id(&id)?;
-    let mut contents = provider_call!(&state, provider, playlist, &id)?;
+    let mut contents = provider_call!(&state, provider, playlist(&id), playlist(id.clone()))?;
     with_kept_cover(provider, &mut contents.playlist);
     let mut seen = HashSet::new();
     let entries: Vec<LibraryEntry> = contents
@@ -135,7 +137,7 @@ pub(super) async fn contents(
 
 pub(super) async fn change(
     State(state): State<AppState>,
-    Path((provider, id)): Path<(MusicProvider, String)>,
+    Path((provider, id)): Path<(ProviderId, String)>,
     Json(change): Json<PlaylistChange>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     validate_id(&id)?;
@@ -152,10 +154,8 @@ pub(super) async fn change(
                 provider_call!(
                     &state,
                     provider,
-                    add_playlist_track,
-                    &id,
-                    &target,
-                    &current.revision
+                    add_playlist_track(&id, &target, &current.revision),
+                    playlist_add(id, target, current.revision)
                 )?;
             }
         }
@@ -180,10 +180,8 @@ pub(super) async fn change(
                 provider_call!(
                     &state,
                     provider,
-                    remove_playlist_tracks,
-                    &id,
-                    &entries,
-                    &current.revision
+                    remove_playlist_tracks(&id, &entries, &current.revision),
+                    playlist_remove(id, entries, current.revision)
                 )?;
             }
         }
@@ -202,18 +200,12 @@ pub(super) async fn change(
                 ApiError::bad_request("The new order doesn't match the playlist.")
             })?;
             if !moves.is_empty() {
-                match provider {
-                    MusicProvider::Qobuz => qobuz_provider(&state)?
-                        .move_playlist_tracks(&id, &moves, &current.entries)
-                        .await,
-                    MusicProvider::Spotify => spotify_provider(&state).await?
-                        .move_playlist_tracks(&id, &moves, &current.revision)
-                        .await,
-                    MusicProvider::Tidal => tidal_provider(&state)?
-                        .move_playlist_tracks(&id, &moves, &current.revision)
-                        .await,
-                }
-                .map_err(ApiError::upstream)?;
+                provider_call!(
+                    &state,
+                    provider,
+                    move_playlist_tracks(&id, &moves, &current.revision),
+                    playlist_move(id, moves, current.entries, current.revision)
+                )?;
             }
         }
         PlaylistChange::Rename { name } => {
@@ -226,10 +218,8 @@ pub(super) async fn change(
                 provider_call!(
                     &state,
                     provider,
-                    rename_playlist,
-                    &id,
-                    name,
-                    &current.revision
+                    rename_playlist(&id, name, &current.revision),
+                    playlist_rename(id, name.to_owned(), current.revision)
                 )?;
             }
         }
@@ -239,13 +229,13 @@ pub(super) async fn change(
 
 pub(super) async fn delete(
     State(state): State<AppState>,
-    Path((provider, id)): Path<(MusicProvider, String)>,
+    Path((provider, id)): Path<(ProviderId, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     validate_id(&id)?;
     let lock = mutation_lock(&state, provider, &id).await;
     let _guard = lock.lock().await;
     editable_playlist(&state, provider, &id).await?;
-    provider_call!(&state, provider, delete_playlist, &id)?;
+    provider_call!(&state, provider, delete_playlist(&id), playlist_delete(id))?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -258,8 +248,8 @@ fn changed_elsewhere() -> ApiError {
 }
 
 /// Serializes changes to one service playlist.
-async fn mutation_lock(state: &AppState, provider: MusicProvider, id: &str) -> Arc<Mutex<()>> {
-    let key = format!("{}:{id}", provider_slug(provider));
+async fn mutation_lock(state: &AppState, provider: ProviderId, id: &str) -> Arc<Mutex<()>> {
+    let key = format!("{}:{id}", provider.as_str());
     let mut locks = state.playlist_mutations.lock().await;
     locks.retain(|_, lock| lock.strong_count() > 0);
     if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
@@ -273,10 +263,10 @@ async fn mutation_lock(state: &AppState, provider: MusicProvider, id: &str) -> A
 
 async fn editable_playlist(
     state: &AppState,
-    provider: MusicProvider,
+    provider: ProviderId,
     id: &str,
 ) -> Result<PlaylistContents, ApiError> {
-    let current = provider_call!(state, provider, playlist, id)?;
+    let current = provider_call!(state, provider, playlist(id), playlist(id.to_owned()))?;
     if !current.playlist.editable {
         return Err(ApiError::bad_request("This service playlist is read-only."));
     }
@@ -297,7 +287,7 @@ fn validate_id(id: &str) -> Result<(), ApiError> {
 
 async fn matching_track(
     state: &AppState,
-    provider: MusicProvider,
+    provider: ProviderId,
     source: &MatchTrack,
 ) -> Result<String, ApiError> {
     if source.name.trim().is_empty()
@@ -310,7 +300,7 @@ async fn matching_track(
     {
         return Err(ApiError::bad_request("Invalid track metadata"));
     }
-    if source.provider == provider_slug(provider) {
+    if source.provider == provider.as_str() {
         validate_id(&source.provider_track_id)?;
         return Ok(source.provider_track_id.clone());
     }
@@ -343,6 +333,6 @@ async fn matching_track(
     }
     Err(ApiError::bad_request(format!(
         "No matching recording found on {}. Nothing was added.",
-        provider_name(provider)
+        provider_name(state, provider)
     )))
 }

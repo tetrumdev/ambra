@@ -12,7 +12,7 @@ struct Slot {
     next: usize,
 }
 
-pub(crate) struct MediaCache {
+pub struct MediaCache {
     entries: HashMap<Arc<str>, (Bytes, usize)>,
     order: Vec<Slot>,
     free: Vec<usize>,
@@ -47,7 +47,7 @@ impl MediaCache {
         self.order[0].previous = index;
     }
 
-    pub(crate) fn get(&mut self, key: &str) -> Option<Bytes> {
+    pub fn get(&mut self, key: &str) -> Option<Bytes> {
         let (bytes, index) = self.entries.get(key)?.clone();
         if index != self.order[0].previous {
             self.unlink(index);
@@ -56,7 +56,7 @@ impl MediaCache {
         Some(bytes)
     }
 
-    pub(crate) fn insert(&mut self, key: String, bytes: Bytes) {
+    pub fn insert(&mut self, key: String, bytes: Bytes) {
         if bytes.len() > self.limit_bytes || self.entries.contains_key(key.as_str()) {
             return;
         }

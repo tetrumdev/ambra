@@ -1,37 +1,5 @@
-use serde::{Deserialize, Serialize};
-use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
-};
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ServicePlaylist {
-    pub id: String,
-    pub name: String,
-    pub editable: bool,
-    pub track_count: u64,
-    /// The playlist's cover: one image, or up to four that tile into one, best first.
-    pub artwork: Vec<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Hash)]
-#[serde(rename_all = "camelCase")]
-pub struct PlaylistEntry {
-    pub id: String,
-    pub track_id: String,
-    /// Index in the service's full list, which can hold items AMBRA skips (like videos).
-    #[serde(skip)]
-    pub position: usize,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PlaylistContents {
-    pub playlist: ServicePlaylist,
-    pub entries: Vec<PlaylistEntry>,
-    pub revision: String,
-}
+pub use ambra_provider_api::playlists::{PlaylistContents, PlaylistEntry, PlaylistMove, ServicePlaylist};
+use serde::Deserialize;
 
 /// Where AMBRA keeps a cover chosen for a playlist whose service can't hold one.
 pub fn cover_path(provider: &str, id: &str) -> std::path::PathBuf {
@@ -71,13 +39,6 @@ pub fn cover_jpeg(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Err("That image couldn't be made small enough for a cover.".into())
 }
 
-pub fn revision(name: &str, entries: &[PlaylistEntry]) -> String {
-    let mut hash = DefaultHasher::new();
-    name.hash(&mut hash);
-    entries.hash(&mut hash);
-    format!("{:x}", hash.finish())
-}
-
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum PlaylistChange {
@@ -98,16 +59,6 @@ pub enum PlaylistChange {
         track_ids: Vec<String>,
         revision: String,
     },
-}
-
-/// One reorder step: the `length` items starting at `from` move up to start at `to`.
-/// Steps only move items up (`to < from`), where "insert before" and "final index"
-/// name the same position on every service.
-#[derive(Debug, PartialEq)]
-pub struct PlaylistMove {
-    pub from: usize,
-    pub length: usize,
-    pub to: usize,
 }
 
 /// Plans the moves that put tracks in `order`, moving as few items as it can.

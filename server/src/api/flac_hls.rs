@@ -1,6 +1,6 @@
-//! Qobuz songs as HLS for the phone (`ambra_net::flac_hls`): Apple's player can't seek inside
+//! FLAC songs as HLS for the phone (`ambra_net::flac_hls`): Apple's player can't seek inside
 //! a FLAC file, so it plays `playlist.m3u8`, `dash/init` and `dash/{n}` instead of `stream`,
-//! the same routes Tidal's segmented songs use. Each segment is whole FLAC frames, read from
+//! the same routes segmented songs use. Each segment is whole FLAC frames, read from
 //! the same bytes `stream` serves. The server's own FLAC downloads are served the same way
 //! (`/api/downloads/play/.../playlist.m3u8`), read from the vault.
 
@@ -19,10 +19,8 @@ use axum::{
     },
     response::Response,
 };
-use futures_util::TryStreamExt;
-
-use super::{ApiError, AppState, qobuz_provider};
-use crate::providers::qobuz::PlaybackLocation;
+use super::{ApiError, AppState};
+use ambra_provider_api::{ProviderId, host::Client, methods::Location};
 
 /// How a song's file was cut into segments, kept so each segment doesn't read the header again.
 #[derive(Clone)]
@@ -35,24 +33,29 @@ static PLANS: Mutex<Option<HashMap<String, Plan>>> = Mutex::new(None);
 /// Plans kept at once; a song's is cheap to work out again.
 const PLANS_KEPT: usize = 64;
 
-/// Reads byte ranges of a FLAC file: the one `stream` serves for a Qobuz track, or a download.
+/// Reads byte ranges of a FLAC file: the one `stream` serves for a track, or a download.
 enum File {
-    Qobuz { location: PlaybackLocation, http: reqwest::Client },
+    Url { url: String, http: reqwest::Client },
+    /// Only its provider's plugin can produce the bytes.
+    Plugin { client: Client, track_id: String },
     /// The server's downloaded copy, decrypted as it's read.
     Download { downloads: Arc<super::downloads::Downloads>, file: String },
 }
 
 impl File {
-    async fn open(state: &AppState, track_id: &str) -> Result<Self, ApiError> {
-        let provider = qobuz_provider(state)?;
-        let source = provider.playback_source(track_id).await.map_err(ApiError::upstream)?;
-        Ok(Self::Qobuz { location: source.location, http: state.download_http_client.clone() })
+    async fn open(state: &AppState, provider: ProviderId, track_id: &str) -> Result<Self, ApiError> {
+        let client = state.plugins.client(provider).await?;
+        let source = client.playback_source(track_id.to_owned(), None, None).await?;
+        Ok(match source.location {
+            Location::Url { url } => Self::Url { url, http: state.download_http_client.clone() },
+            Location::Stream => Self::Plugin { client, track_id: track_id.to_owned() },
+            Location::Segmented(_) => return Err(ApiError::not_found(format!("Track {track_id} is served in its own segments"))),
+        })
     }
 
     /// The bytes in `range`, and the file's whole length.
     async fn read(&self, range: Range<u64>) -> Result<(Vec<u8>, u64), ApiError> {
-        let (location, http) = match self {
-            Self::Qobuz { location, http } => (location, http),
+        let response = match self {
             Self::Download { downloads, file } => {
                 let mut reader = downloads.store()?.open_file(file).map_err(ApiError::internal)?;
                 return tokio::task::spawn_blocking(move || {
@@ -68,34 +71,28 @@ impl File {
                 .map_err(ApiError::internal)?
                 .map_err(ApiError::internal);
             }
+            Self::Plugin { client, track_id } => client.audio(track_id, None, Some(&bytes_header(&range))).await?,
+            Self::Url { url, http } => http.get(url).header(ACCEPT_ENCODING, "identity").header(RANGE, bytes_header(&range))
+                .send().await.map_err(|error| ApiError::upstream(error.without_url()))?,
         };
-        match location {
-            PlaybackLocation::Cmaf(source) => {
-                let length = source.content_length();
-                let range = range.start.min(length)..range.end.min(length);
-                let bytes: Vec<bytes::Bytes> = source.clone().bytes(range).try_collect().await.map_err(ApiError::upstream)?;
-                Ok((bytes.concat(), length))
-            }
-            PlaybackLocation::Direct(url) => {
-                let response = http.get(url).header(ACCEPT_ENCODING, "identity")
-                    .header(RANGE, format!("bytes={}-{}", range.start, range.end.saturating_sub(1)))
-                    .send().await.map_err(|error| ApiError::upstream(error.without_url()))?;
-                let length = response.headers().get(CONTENT_RANGE).and_then(|value| value.to_str().ok())
-                    .and_then(|value| value.rsplit('/').next()).and_then(|total| total.parse().ok())
-                    .or_else(|| response.content_length())
-                    .ok_or_else(|| ApiError::upstream("Qobuz didn't say how long the song is"))?;
-                let partial = response.status() == StatusCode::PARTIAL_CONTENT;
-                let bytes = response.bytes().await.map_err(|error| ApiError::upstream(error.without_url()))?;
-                // A server that ignores the range sends the whole file.
-                let bytes = if partial { bytes.to_vec() } else { bytes.get(range.start as usize..(range.end as usize).min(bytes.len())).unwrap_or_default().to_vec() };
-                Ok((bytes, length))
-            }
-        }
+        let length = response.headers().get(CONTENT_RANGE).and_then(|value| value.to_str().ok())
+            .and_then(|value| value.rsplit('/').next()).and_then(|total| total.parse().ok())
+            .or_else(|| response.content_length())
+            .ok_or_else(|| ApiError::upstream("The service didn't say how long the song is"))?;
+        let partial = response.status() == StatusCode::PARTIAL_CONTENT;
+        let bytes = response.bytes().await.map_err(|error| ApiError::upstream(error.without_url()))?;
+        // A server that ignores the range sends the whole file.
+        let bytes = if partial { bytes.to_vec() } else { bytes.get(range.start as usize..(range.end as usize).min(bytes.len())).unwrap_or_default().to_vec() };
+        Ok((bytes, length))
     }
 }
 
-async fn plan(state: &AppState, track_id: &str) -> Result<(File, Plan), ApiError> {
-    plan_for(File::open(state, track_id).await?, track_id).await
+fn bytes_header(range: &Range<u64>) -> String {
+    format!("bytes={}-{}", range.start, range.end.saturating_sub(1))
+}
+
+async fn plan(state: &AppState, provider: ProviderId, track_id: &str) -> Result<(File, Plan), ApiError> {
+    plan_for(File::open(state, provider, track_id).await?, &format!("{provider}:{track_id}")).await
 }
 
 /// How `file` is cut into segments, kept under `track_id`.
@@ -114,8 +111,8 @@ async fn plan_for(file: File, track_id: &str) -> Result<(File, Plan), ApiError> 
     let segments = match header.segments(length) {
         Some(segments) => segments,
         None => {
-            // shortcut: a file without a seek table is read through once (all of it) before it plays; fine for Qobuz's
-            // CMAF songs, which always have one (cmaf.rs), and rare otherwise.
+            // shortcut: a file without a seek table is read through once (all of it) before it plays; rare, since
+            // providers' FLAC files carry one.
             let mut scan = Scan::new(&header, length);
             while !scan.done() {
                 let from = scan.wanted();
@@ -147,16 +144,16 @@ fn respond(content_type: &'static str, body: Vec<u8>) -> Result<Response, ApiErr
         .map_err(ApiError::internal)
 }
 
-pub async fn playlist(state: &AppState, track_id: &str, query: &str) -> Result<Response, ApiError> {
-    playlist_of(plan(state, track_id).await?, query)
+pub async fn playlist(state: &AppState, provider: ProviderId, track_id: &str, query: &str) -> Result<Response, ApiError> {
+    playlist_of(plan(state, provider, track_id).await?, query)
 }
 
-pub async fn initialization(state: &AppState, track_id: &str) -> Result<Response, ApiError> {
-    initialization_of(plan(state, track_id).await?)
+pub async fn initialization(state: &AppState, provider: ProviderId, track_id: &str) -> Result<Response, ApiError> {
+    initialization_of(plan(state, provider, track_id).await?)
 }
 
-pub async fn segment(state: &AppState, track_id: &str, index: u32) -> Result<Response, ApiError> {
-    segment_of(plan(state, track_id).await?, track_id, index).await
+pub async fn segment(state: &AppState, provider: ProviderId, track_id: &str, index: u32) -> Result<Response, ApiError> {
+    segment_of(plan(state, provider, track_id).await?, track_id, index).await
 }
 
 /// The server's FLAC download `file`, planned under its own key.

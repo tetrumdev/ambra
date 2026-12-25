@@ -151,7 +151,7 @@ fn personalized_mix(item: &Value) -> Option<Mix> {
         title,
         image_url,
         artwork_fallback: false,
-        section,
+        section: section.into(),
     })
 }
 

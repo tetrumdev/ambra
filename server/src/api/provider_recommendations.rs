@@ -1,70 +1,68 @@
 use super::*;
-use crate::providers::recommendations::{MixArtwork, Recommendations};
+use ambra_provider_api::recommendations::{MixArtwork, Recommendations};
 
 pub(super) async fn list(
     State(state): State<AppState>,
-    Path(provider): Path<MusicProvider>,
+    Path(provider): Path<ProviderId>,
 ) -> Result<Json<Recommendations>, ApiError> {
     let result = match provider {
-        MusicProvider::Spotify => spotify_provider(&state).await?.recommendations().await,
-        MusicProvider::Tidal => tidal_provider(&state)?.recommendations().await,
-        MusicProvider::Qobuz => qobuz_provider(&state)?.recommendations().await,
+        SPOTIFY => spotify_provider(&state).await?.recommendations().await,
+        TIDAL => tidal_provider(&state)?.recommendations().await,
+        _ => plugin(&state, provider).await?.recommendations().await.map_err(Into::into),
     };
-    result.map(Json).map_err(|error| upstream(provider, error))
+    result.map(Json).map_err(|error| upstream(&state, provider, error))
 }
 
 pub(super) async fn tracks(
     State(state): State<AppState>,
-    Path((provider, id)): Path<(MusicProvider, String)>,
+    Path((provider, id)): Path<(ProviderId, String)>,
 ) -> Result<Json<Vec<TrackMetadata>>, ApiError> {
     let result = match provider {
-        MusicProvider::Spotify => {
+        SPOTIFY => {
             let spotify = spotify_provider(&state).await?;
-            require_mix(spotify.recommendations().await, provider, &id)?;
+            require_mix(spotify.recommendations().await, provider, &id, &state)?;
             spotify.recommendation_tracks(&id).await
         }
-        MusicProvider::Tidal => {
+        TIDAL => {
             let tidal = tidal_provider(&state)?;
-            require_mix(tidal.recommendations().await, provider, &id)?;
+            require_mix(tidal.recommendations().await, provider, &id, &state)?;
             tidal.recommendation_tracks(&id).await
         }
-        MusicProvider::Qobuz => {
-            let qobuz = qobuz_provider(&state)?;
-            require_mix(qobuz.recommendations().await, provider, &id)?;
-            qobuz.recommendation_tracks(&id, &state.user_state).await
+        _ => {
+            let client = plugin(&state, provider).await?;
+            require_mix(client.recommendations().await.map_err(Into::into), provider, &id, &state)?;
+            client.recommendation_tracks(id, state.user_state.recent_track_ids(provider).await).await.map_err(Into::into)
         }
     };
-    result.map(Json).map_err(|error| upstream(provider, error))
+    result.map(Json).map_err(|error| upstream(&state, provider, error))
 }
 
 pub(super) async fn artwork(
     State(state): State<AppState>,
-    Path((provider, id)): Path<(MusicProvider, String)>,
+    Path((provider, id)): Path<(ProviderId, String)>,
 ) -> Result<Json<MixArtwork>, ApiError> {
     let result = match provider {
-        MusicProvider::Spotify if id == SpotifyProvider::DAYLIST => {
+        SPOTIFY if id == SpotifyProvider::DAYLIST => {
             spotify_provider(&state).await?.daylist_artwork().await
         }
-        MusicProvider::Qobuz if QobuzProvider::is_daily_mix(&id) => {
-            qobuz_provider(&state)?
-                .daily_mix_artwork(&id, &state.user_state)
-                .await
+        TIDAL | SPOTIFY => {
+            return Err(ApiError::not_found("This mix has no fallback artwork.".into()));
         }
         _ => {
-            return Err(ApiError::not_found(
-                "This mix has no fallback artwork.".into(),
-            ));
+            let artwork = plugin(&state, provider).await?.recommendation_artwork(id, state.user_state.recent_track_ids(provider).await).await;
+            supported(artwork)?.ok_or_else(|| ApiError::not_found("This mix has no fallback artwork.".into())).map(Ok)?
         }
     };
-    result.map(Json).map_err(|error| upstream(provider, error))
+    result.map(Json).map_err(|error| upstream(&state, provider, error))
 }
 
 fn require_mix(
     result: ServerResult<Recommendations>,
-    provider: MusicProvider,
+    provider: ProviderId,
     id: &str,
+    state: &AppState,
 ) -> Result<(), ApiError> {
-    let recommendations = result.map_err(|error| upstream(provider, error))?;
+    let recommendations = result.map_err(|error| upstream(&state, provider, error))?;
     if recommendations.mixes.iter().any(|mix| mix.id == id) {
         return Ok(());
     }
@@ -73,8 +71,12 @@ fn require_mix(
     ))
 }
 
-fn upstream(provider: MusicProvider, error: impl std::fmt::Display) -> ApiError {
-    let name = provider_name(provider);
+async fn plugin(state: &AppState, provider: ProviderId) -> Result<Client, ApiError> {
+    Ok(state.plugins.client(provider).await?)
+}
+
+fn upstream(state: &AppState, provider: ProviderId, error: impl std::fmt::Display) -> ApiError {
+    let name = provider_name(state, provider);
     eprintln!("Could not load {name} recommendations: {error}");
     ApiError::upstream(format!("Could not load {name} recommendations. Try again."))
 }

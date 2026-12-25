@@ -1,12 +1,5 @@
+use crate::ProviderId;
 use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum MusicProvider {
-    Tidal,
-    Qobuz,
-    Spotify,
-}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,7 +43,7 @@ pub struct PlaybackMetadata {
     pub url: String,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackPlaybackMetadata {
     pub quality: String,
@@ -67,7 +60,7 @@ pub struct TrackPlaybackMetadata {
 pub struct TrackMetadata {
     /// Stable application-wide ID. Provider prefix prevents collisions.
     pub id: String,
-    pub provider: MusicProvider,
+    pub provider: ProviderId,
     pub provider_track_id: String,
     pub title: String,
     #[serde(default)]
@@ -92,10 +85,13 @@ pub struct TrackMetadata {
 }
 
 /// Pagination is measured before availability filtering, so a short playable page is not exhaustion.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchPage {
     pub tracks: Vec<TrackMetadata>,
+    /// Results a provider can only name; the server loads each one, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub track_ids: Vec<String>,
     pub next_offset: Option<u32>,
 }
 
@@ -132,7 +128,7 @@ pub struct HealthResponse {
 #[cfg(test)]
 mod tests {
     use super::{
-        ArtistMetadata, MusicProvider, PlaybackKind, PlaybackMetadata, TrackMetadata,
+        ArtistMetadata, PlaybackKind, PlaybackMetadata, TrackMetadata,
         TrackPlaybackMetadata,
     };
 
@@ -159,7 +155,7 @@ mod tests {
     fn serializes_provider_neutral_metadata_for_desktop() {
         let track = TrackMetadata {
             id: "qobuz:1".into(),
-            provider: MusicProvider::Qobuz,
+            provider: crate::ProviderId::from_static("qobuz"),
             provider_track_id: "1".into(),
             title: "Track".into(),
             version: None,
@@ -209,20 +205,20 @@ mod search_tests {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogArtist {
     pub id: String,
-    pub provider: MusicProvider,
+    pub provider: ProviderId,
     pub name: String,
     pub image_url: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogAlbum {
     pub id: String,
-    pub provider: MusicProvider,
+    pub provider: ProviderId,
     pub title: String,
     pub artist: String,
     /// Credited album artists, so each one can open its own page.
@@ -238,7 +234,7 @@ pub struct CatalogAlbum {
     pub maximum_sampling_rate_khz: Option<f64>,
 }
 
-#[derive(Clone, Debug, Serialize, Default)]
+#[derive(Clone, Debug, Deserialize, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogSearchPage {
     pub tracks: Vec<TrackMetadata>,
@@ -246,14 +242,14 @@ pub struct CatalogSearchPage {
     pub albums: Vec<CatalogAlbum>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogAlbumsPage {
     pub albums: Vec<CatalogAlbum>,
     pub next_offset: Option<u32>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogArtistProfile {
     pub artist: CatalogArtist,
@@ -263,7 +259,8 @@ pub struct CatalogArtistProfile {
     pub popular_tracks_error: Option<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ArtistProfileMetadata {
     pub artist: CatalogArtist,
     pub biography: Option<String>,

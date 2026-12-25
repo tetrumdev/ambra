@@ -17,7 +17,7 @@ impl QobuzProvider {
             .map(|tracks| tracks.items.as_slice())
             .unwrap_or_default();
         Ok(AlbumInfo {
-            source: Some(MusicProvider::Qobuz),
+            source: Some(ID),
             description: album
                 .description
                 .clone()

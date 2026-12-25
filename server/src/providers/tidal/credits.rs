@@ -61,7 +61,7 @@ impl TidalProvider {
             .ok()
             .map(|(review, _)| review);
         Ok(AlbumInfo {
-            source: Some(MusicProvider::Tidal),
+            source: Some(crate::TIDAL),
             description: review
                 .as_ref()
                 .and_then(|review| review["text"].as_str())

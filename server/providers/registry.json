@@ -1,0 +1,27 @@
+[
+  {
+    "id": "qobuz",
+    "repository": "tetrumdev/ambra-qobuz",
+    "legacyFiles": {
+      "config": ["qobuz-session.json"],
+      "cache": ["qobuz-metadata-cache.v3.json"]
+    }
+  },
+  {
+    "id": "tidal",
+    "repository": "tetrumdev/ambra-tidal",
+    "legacyFiles": {
+      "config": ["tidal-session.json"],
+      "cache": ["tidal-metadata-cache.json"]
+    }
+  },
+  {
+    "id": "spotify",
+    "repository": "tetrumdev/ambra-spotify",
+    "legacyFiles": {
+      "config": ["spotify", "spotify-playback.json", "soloist"],
+      "data": ["soloist"],
+      "cache": ["spotify", "spotify-metadata.sqlite", "soloist"]
+    }
+  }
+]
