@@ -5,9 +5,11 @@
 //! produce, and `url-…` is an address the server fetches itself.
 use ambra_provider_api::{
     Error, ErrorCode, Provider, ProviderId, Result,
+    connect::{Command, Playback},
     loudness::Loudness,
-    methods::{Account, Audio, Location, LoginStart, PlaybackSource, Quality},
+    methods::{Account, Audio, ConnectSnapshot, Location, LoginStart, PlaybackSource, Quality},
     models::{ArtistMetadata, PlaybackKind, PlaybackMetadata, SearchPage, TrackMetadata},
+    plugin::{Event, Host},
     support::{storage, write_private},
 };
 use bytes::Bytes;
@@ -142,12 +144,41 @@ impl Provider for Demo {
         })
     }
 
+    /// A pretend speaker that can take over what the server plays.
+    async fn connect_snapshot(&self) -> Result<ConnectSnapshot> {
+        Ok(ConnectSnapshot::default())
+    }
+    async fn connect_command(&self, command: Command) -> Result<()> {
+        let host = Host::from_env()?;
+        match command {
+            Command::Transfer { device_id } => {
+                let handoff = host.connect_handoff().await?;
+                // Refused once playback has moved on since that moment.
+                if host.connect_position(&handoff).await?.is_none() {
+                    return Err(Error::new(ErrorCode::Conflict, "Playback changed"));
+                }
+                host.connect_enter(&handoff).await?;
+                let mut snapshot = ConnectSnapshot::default();
+                snapshot.session.output.device_id = Some(device_id);
+                snapshot.session.playback = Some(Playback {
+                    uri: "demo:1".into(), title: "Remote song".into(), position_ms: 1000, duration_ms: 180_000, playing: true, buffering: false,
+                });
+                host.send(Event::Connect(Box::new(snapshot))).await
+            }
+            Command::Disconnect => host.connect_leave().await,
+            _ => Err(Error::unsupported("this")),
+        }
+    }
+
     /// Extra routes: `/api/demo/hello` for every app, `/api/local/demo/settings` for the server's computer.
     fn routes(&self) -> axum::Router {
         use axum::{extract::RawQuery, http::HeaderMap, routing::{get, post}};
         axum::Router::new()
             .route("/shared/demo/hello", get(|RawQuery(query): RawQuery, headers: HeaderMap| async move {
                 axum::Json(serde_json::json!({ "query": query, "authorization": headers.contains_key("cookie") }))
+            }))
+            .route("/shared/connect/demo", post(|axum::Json(command): axum::Json<Command>| async move {
+                Demo.connect_command(command).await.map(|()| axum::Json(()))
             }))
             .route("/local/demo/settings", post(|body: String| async move { (axum::http::StatusCode::ACCEPTED, body) }))
     }

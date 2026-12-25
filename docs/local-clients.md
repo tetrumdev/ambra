@@ -105,11 +105,11 @@ Hosting, network settings, QR generation, approval, denial, revocation, provider
 and optional Spotify playback setup run through `ambra`. Provider controls include:
 
 ```sh
+ambra providers list
+ambra providers install qobuz    # or tidal, spotify
 ambra login spotify
 ambra login tidal
-ambra login qobuz
 ambra login complete tidal
-ambra login complete qobuz
 ambra logout spotify
 ambra services status
 ambra spotify soloist setup
