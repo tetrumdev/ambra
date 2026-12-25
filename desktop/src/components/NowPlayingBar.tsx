@@ -74,6 +74,7 @@ function PlaybackErrorPill({ error }: { error: string }) {
 
 type NowPlayingBarProps = {
   variant: PlayerBarVariant;
+  minimal?: boolean;
   compactStyle: PlaybackBarStyle;
   onOpenEntity: (entity: BrowseEntity) => void;
   songMenu?: ComponentProps<typeof SongInfo>["menu"];
@@ -111,6 +112,7 @@ type NowPlayingBarProps = {
 
 export function NowPlayingBar({
   variant,
+  minimal = false,
   compactStyle,
   onOpenEntity,
   songMenu,
@@ -148,7 +150,8 @@ export function NowPlayingBar({
   const spotifyOptions = useSpotifyPlaybackOptions(showPlaybackOptions && onSpotify, spotifyDeviceId ?? null);
   const options = onSpotify ? spotifyOptions : playbackOptions;
   const error = spotifyOptions.error ?? playbackError;
-  const qualityLight = track && showAudioQuality ? <QualityLight track={track} audioQuality={audioQuality} /> : null;
+  const qualityLight = !minimal && track && showAudioQuality ? <QualityLight track={track} audioQuality={audioQuality} /> : null;
+  const credit = minimal && track ? [track.artist, track.album].filter(Boolean).join(" · ") : null;
 
   // A new song's details ease in from the side the player moved towards, the way the big
   // cover does. Only what actually changed moves: the next song on the same album slides in
@@ -207,7 +210,7 @@ export function NowPlayingBar({
           <img src="/ambraIcon.svg" alt="" />
         )}
       </button>
-      <SongInfo track={track} onOpenEntity={onOpenEntity} menu={songMenu} />
+      {!minimal && <SongInfo track={track} onOpenEntity={onOpenEntity} menu={songMenu} />}
       <div id="playbackCluster">
         <PlayerControls
           desktop
@@ -233,6 +236,10 @@ export function NowPlayingBar({
             songKey={track?.globalId}
             queueStep={queueStep}
           />
+          {minimal && <div className="minimalTrackDetails">
+            <div className="minimalTrackTitle" title={track?.name}>{track?.name ?? "Nothing Playing"}</div>
+            {credit && <div className="minimalTrackCredit" title={credit}>{credit}</div>}
+          </div>}
           {!defaultBar && qualityLight}
         </div>
       </div>

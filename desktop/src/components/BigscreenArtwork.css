@@ -41,6 +41,48 @@
     visibility: visible;
 }
 
+:root[data-bigscreen-minimal] {
+    --minimal-cover-size: min(70vmin, calc(100vh - 164px), 640px);
+    --minimal-cover-x: 50%;
+    --minimal-cover-top: calc(50% - 38px - var(--minimal-cover-size) / 2);
+    --minimal-panel-inset: max(var(--library-titlebar-height), 8vh);
+}
+
+:root[data-bigscreen-minimal]:not([data-bigscreen-minimal="center"]) {
+    --minimal-cover-size: min(34vw, calc(100vh - 164px), 600px);
+    --minimal-cover-x: 25%;
+}
+
+:root[data-bigscreen-minimal] #albumCover[data-active="true"] {
+    width: var(--minimal-cover-size);
+    height: var(--minimal-cover-size);
+    top: var(--minimal-cover-top);
+    left: var(--minimal-cover-x);
+    transform: translateX(-50%);
+}
+
+:root[data-bigscreen-minimal] #albumCover :is(.albumCoverImg, .albumCoverPlaceholder) {
+    width: 100%;
+    height: 100%;
+    clip-path: inset(0 round var(--radius-sm));
+    scale: 1;
+}
+
+:root[data-bigscreen-minimal] .coverGlow {
+    display: none;
+}
+
+@media (width < 800px) {
+    :root[data-bigscreen-minimal]:not([data-bigscreen-minimal="center"]) {
+        --minimal-cover-size: min(88vw, 420px);
+        --minimal-cover-x: 50%;
+    }
+
+    :root[data-bigscreen-minimal] #albumCover:is([data-layout="lyrics"], [data-layout="queue"]) {
+        visibility: hidden;
+    }
+}
+
 /* As on the phone, the cover steps back while paused. Its layers shrink rather than the cover,
    whose transform places it and glides it between layouts; `scale` adds to their own motion. */
 /* An explicit 1 rather than `none`, so the step back starts from a number and glides. */
@@ -218,6 +260,14 @@
     visibility: visible;
 }
 
+:root[data-bigscreen-minimal] #backgroundFX::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / var(--minimal-background-shade, 0));
+    transition: background-color var(--motion-panel);
+}
+
 /* Nothing playing leaves the logo alone on true black, unlike the app's off-black surfaces. */
 #backgroundFX[data-empty="true"] {
     background: #000;
@@ -234,6 +284,7 @@
 :root[data-reduce-motion] .albumCoverImg,
 :root[data-reduce-motion] .albumCoverPlaceholder,
 :root[data-reduce-motion] #backgroundFX,
+:root[data-reduce-motion] #backgroundFX::after,
 :root[data-reduce-motion] #backgroundFX > *,
 :root[data-reduce-motion] .coverGlow {
     transition: none;

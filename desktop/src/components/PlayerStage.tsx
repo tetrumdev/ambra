@@ -15,6 +15,7 @@ export const WAKE_PLAYER_EVENT = "ambra:wake-player";
 
 type PlayerStageProps = {
   screen: AppScreen;
+  minimal: boolean;
   preferredView: PlayerView;
   isFullscreen: boolean | null;
   track: Track | undefined;
@@ -38,7 +39,7 @@ type PlayerStageProps = {
 };
 
 export const PlayerStage = memo(function PlayerStage({
-  screen, preferredView, isFullscreen, track, clock, duration, playing, onSeek,
+  screen, minimal, preferredView, isFullscreen, track, clock, duration, playing, onSeek,
   motion, autoSync, globalOffsetMs, animateSwirl, queueOpen, skipDirection, openedByKey, onExit, onSelectView,
   lyricsOpenedFor, canGoBack, canGoForward, onNavigate,
 }: PlayerStageProps) {
@@ -64,6 +65,13 @@ export const PlayerStage = memo(function PlayerStage({
   // Settling back after the next song starts drifts too, as gently as the lyrics left.
   const { resting: lyricsResting, gentle: lyricsDrift } = useLyricsRest(track, clock, screen === "lyrics" && showLyrics, autoSync);
   const lyricsOnStage = showLyrics && !lyricsResting && !queueOpen;
+  const coverLayout = queueOpen ? "queue" : lyricsOnStage ? "lyrics" : "center";
+  useInsertionEffect(() => {
+    if (!isPlayerView || !minimal) return;
+    const root = document.documentElement;
+    root.dataset.bigscreenMinimal = coverLayout;
+    return () => root.removeAttribute("data-bigscreen-minimal");
+  }, [isPlayerView, minimal, coverLayout]);
   // Opening the player shows its lyrics at once; switching between them and the cover fades (LyricsView.css).
   const [lyricsShown, setLyricsShown] = useState(lyricsOnStage && isPlayerView);
   const playerWasOpen = useRef(isPlayerView);
@@ -188,7 +196,8 @@ export const PlayerStage = memo(function PlayerStage({
         <AlbumArtwork
           track={track}
           active={isPlayerView}
-          layout={queueOpen ? "queue" : lyricsOnStage ? "lyrics" : "center"}
+          layout={coverLayout}
+          minimal={minimal}
           resting={lyricsDrift}
           direction={skipDirection}
           paused={!playing}

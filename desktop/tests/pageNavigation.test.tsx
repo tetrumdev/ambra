@@ -146,6 +146,54 @@ test("L toggles full-screen lyrics in the player and sidebar lyrics outside it",
   }
 });
 
+test("minimal Big Screen keeps the queue and lyrics shortcuts available", async () => {
+  let navigation!: ReturnType<typeof useAppNavigation>;
+  function Harness() {
+    const [preferences, setPreferences] = useState(defaultPreferences);
+    const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+    navigation = useAppNavigation({
+      preferences, setPreferences, selectedPlaylistId, setSelectedPlaylistId,
+      currentTrackId: "qobuz:track", localOnly: false,
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  const press = (code: string, repeat = false) => act(async () => {
+    dom.dispatchEvent(new dom.KeyboardEvent("keydown", { code, repeat, cancelable: true }));
+  });
+  try {
+    await act(async () => root.render(<Harness />));
+    await press("KeyH");
+    expect(navigation.minimalPlayer).toBe(false);
+    await act(async () => navigation.openPlayer());
+    await press("KeyH");
+    expect(navigation.minimalPlayer).toBe(true);
+    await press("KeyH", true);
+    expect(navigation.minimalPlayer).toBe(true);
+
+    await press("KeyL");
+    expect(navigation.screen).toBe("lyrics");
+    dom.document.documentElement.dataset.bigscreenIdle = "true";
+    await press("KeyQ");
+    expect(navigation.sidebarView).toBe("queue");
+    await press("KeyQ");
+    expect(navigation.sidebarView).toBeNull();
+    expect(navigation.screen).toBe("lyrics");
+    expect(navigation.minimalPlayer).toBe(true);
+
+    await press("KeyH");
+    expect(navigation.minimalPlayer).toBe(false);
+    await press("KeyH");
+    await act(async () => navigation.closeCurrentScreen());
+    await act(async () => navigation.openPlayer());
+    expect(navigation.minimalPlayer).toBe(false);
+  } finally {
+    dom.document.documentElement.removeAttribute("data-bigscreen-idle");
+    await act(async () => root.unmount());
+  }
+});
+
 for (const playerView of ["bigscreen", "lyrics"] as const) {
   test(`Escape exits the ${playerView} player view with the queue open`, async () => {
     let navigation!: ReturnType<typeof useAppNavigation>;

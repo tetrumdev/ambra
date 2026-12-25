@@ -39,6 +39,7 @@ export const shortcutDefinitions = {
   toggleQueue: { label: "Open or close the queue", category: "Screens", defaults: [key("KeyQ")] },
   toggleLyrics: { label: "Open or close lyrics", category: "Screens", defaults: [key("KeyL")], hint: "Full-screen lyrics in the player, sidebar lyrics elsewhere" },
   switchPlayerView: { label: "Switch player view", category: "Screens", defaults: [key("KeyV")], hint: "Between album art and lyrics" },
+  toggleMinimalPlayer: { label: "Toggle minimal player", category: "Screens", defaults: [key("KeyH")], hint: "While Big Screen is open" },
   openSettings: { label: "Open settings", category: "Screens", defaults: [key("Comma", { mod: true })] },
   closeScreen: { label: "Close player, queue or settings", category: "Screens", defaults: [key("Escape")] },
   back: {

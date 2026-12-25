@@ -79,6 +79,34 @@
     height: 63px;
 }
 
+:root[data-bigscreen-minimal] #lyricsPage .lyricsStage {
+    margin-block: var(--minimal-panel-inset);
+}
+
+:root[data-bigscreen-minimal] #lyricsPage .lyricsStage::after,
+:root[data-bigscreen-minimal] #lyricsPage .lyricsControls:not([data-resume="true"]),
+:root[data-bigscreen-minimal] #lyricsPage .lyricsControls::before,
+:root[data-bigscreen-minimal] #lyricsPage .lyricsSyncMenu {
+    display: none;
+}
+
+:root[data-bigscreen-minimal] #lyricsPage .lyricsControls[data-resume="true"] {
+    bottom: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+}
+
+@media (width < 800px) {
+    :root[data-bigscreen-minimal] #lyricsPage {
+        padding-block: var(--minimal-panel-inset) 104px;
+    }
+
+    :root[data-bigscreen-minimal] #lyricsPage .lyricsStage {
+        margin-block: 0;
+    }
+}
+
 .lyricsViewport {
     position: relative;
     flex: 1;

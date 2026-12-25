@@ -608,6 +608,7 @@ function App({
   const {
     screen,
     isPlayerView,
+    minimalPlayer,
     isSettingsView,
     isHomeView,
     isSearchView,
@@ -1233,6 +1234,7 @@ function App({
       >
         <PlayerStage
           screen={screen}
+          minimal={minimalPlayer}
           preferredView={preferences.ui.playerView}
           isFullscreen={isFullscreen}
           track={player.currentTrack}
@@ -1656,6 +1658,7 @@ function App({
           onOpenEntity={openEntity}
           songMenu={currentSongMenu}
           variant={isPlayerView ? "expanded" : "compact"}
+          minimal={minimalPlayer}
           compactStyle={preferences.ui.playbackBarStyle}
           track={player.currentTrack}
           audioQuality={player.audioQuality}
