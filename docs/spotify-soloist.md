@@ -139,13 +139,13 @@ place. Ambra sets audio preferences in its private Soloist profile. At runtime i
 back to High when Soloist fails to authenticate, play the requested track, or confirm
 the private audio route.
 
-Validated binaries live at `soloist/bin/<sha256>/soloist[.exe]` under the server data root.
+Validated binaries live at `soloist/bin/<sha256>/soloist[.exe]` under the plugin's data folder (`plugins/spotify/data/` in the server data root).
 An atomic `managed.json` pointer retains current and previous versions. Running renderers
 keep their immutable binary path; updates never stop them. Failed validation or promotion
 preserves the old pointer. Interrupted staging is cleaned under the update lease.
 
-`spotify-playback.json`, `soloist/api-key`, and `soloist/session/` use the server config
-root. Audio/cache and private capture use the server cache root. Existing `AMBRA_CONFIG_DIR`,
+`spotify-playback.json`, `soloist/api-key`, and `soloist/session/` use the plugin's config
+folder (`plugins/spotify/` in the server config root). Audio/cache and private capture use its cache folder. Existing `AMBRA_CONFIG_DIR`,
 `AMBRA_DATA_DIR`, and `AMBRA_CACHE_DIR` overrides apply. Unix files/directories are private;
 Windows uses the user's application-data ACLs. Credentials are separate from binaries.
 The key is never serialized into status or logs. Soloist requires the key in process
@@ -202,7 +202,7 @@ and verifies the actual route rather than trusting a successful setter. An unava
 interface fails closed to High. Native Windows playback and speaker-silence validation
 must still be performed on a Windows server; compilation is not playback evidence.
 
-All capture implementations remain under `server/src/soloist/capture/`. The shared interface
+All capture implementations are under `src/soloist/capture/` in this repository. The shared interface
 covers initialization, process targeting, route verification, bounded reads, cancellation,
 and cleanup. Updated desktop outputs negotiate FLAC packets over the existing live framing.
 FLAC preserves all 32 captured bits and the stereo capture rate. Clients can also

@@ -201,7 +201,7 @@ server processes from opening the same library concurrently.
 
 ## Disconnecting a music service
 
-`ambra logout spotify|tidal|qobuz` signs the selected service out of this server for every
+`ambra logout <provider>` signs the selected service out of this server for every
 connected device. It deletes Ambra's saved credentials and pending login, drops the active
 session, and prevents automatic reauthorization after restart (including environment tokens).
 It does not delete playlists in the service account or change native Ambra playlists.

@@ -28,15 +28,15 @@ mod update;
 mod user_state;
 mod vocal_timing;
 
-use ambra_provider_api::{ProviderId, connect, credits, loudness, models, support::{http_client, media_cache}};
+use ambra_provider_api::{connect, credits, loudness, models, support::{http_client, media_cache}};
 use ambra_shared::{live_pcm, server_paths};
 
 #[cfg(test)]
-pub(crate) const TIDAL: ProviderId = ProviderId::from_static("tidal");
+pub(crate) const TIDAL: ambra_provider_api::ProviderId = ambra_provider_api::ProviderId::from_static("tidal");
 #[cfg(test)]
-pub(crate) const SPOTIFY: ProviderId = ProviderId::from_static("spotify");
+pub(crate) const SPOTIFY: ambra_provider_api::ProviderId = ambra_provider_api::ProviderId::from_static("spotify");
 #[cfg(test)]
-pub(crate) const QOBUZ: ProviderId = ProviderId::from_static("qobuz");
+pub(crate) const QOBUZ: ambra_provider_api::ProviderId = ambra_provider_api::ProviderId::from_static("qobuz");
 
 /// The server runs for days with a worker thread per core. glibc keeps a separate pool of
 /// memory for each thread and returns freed memory only from the top of one: after a burst

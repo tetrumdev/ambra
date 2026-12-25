@@ -26,7 +26,7 @@ pub fn unpacked(directory: &Path, api_major: u32) -> PathBuf {
     std::fs::copy(demo(), plugin.join(exe("demo-plugin"))).unwrap();
     std::fs::write(plugin.join("plugin.json"), json!({
         "id": "demo", "name": "Demo", "version": "1.0.0", "api": { "major": api_major, "minor": 0 }, "executable": "demo-plugin",
-        "capabilities": ["search", "playback"], "linkHosts": ["demo.example"],
+        "capabilities": ["search", "playback", "connect"], "linkHosts": ["demo.example"],
     }).to_string()).unwrap();
     plugin
 }

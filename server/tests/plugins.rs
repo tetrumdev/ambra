@@ -133,6 +133,38 @@ async fn a_providers_own_routes_are_passed_on_after_the_access_check() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_providers_own_device_takes_over_the_session_and_gives_it_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let plugin = unpacked(directory.path(), 1);
+    let server = start(directory.path(), Some(&plugin), &[]).await;
+    server.sign_in().await;
+    let transfer = || server.post("/api/connect/demo", json!({ "type": "transfer", "deviceId": "speaker" }));
+    let (status, answer) = transfer().await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (_, session) = server.get("/api/session").await;
+    assert_eq!((&session["connectProvider"], &session["spotifyConnect"]["deviceId"]), (&json!("demo"), &json!("speaker")), "{session}");
+    // The server moves the remote position along between the provider's messages.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(server.get("/api/session").await.1["positionSeconds"].as_f64().unwrap() >= 1.25);
+
+    // Choosing one of the server's own outputs again asks the provider to let go.
+    let own = json!({ "action": "output", "output": { "endpointId": "desk", "deviceId": "spk", "endpointName": "Desk", "deviceName": "Speakers" } });
+    assert_eq!(server.post("/api/session/command", own).await.0, StatusCode::OK);
+    assert_eq!(server.get("/api/session").await.1["spotifyConnect"], Value::Null);
+
+    // A provider that dies while its device plays gives the session back too.
+    assert_eq!(transfer().await.0, StatusCode::OK);
+    server.get("/api/search/tracks?provider=demo&query=crash").await;
+    for _ in 0..50 {
+        if server.get("/api/session").await.1["spotifyConnect"].is_null() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the session stayed with a device nobody can reach");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_for_another_protocol_is_refused_and_says_why() {
     let directory = tempfile::tempdir().unwrap();
     let plugin = unpacked(directory.path(), 2);
