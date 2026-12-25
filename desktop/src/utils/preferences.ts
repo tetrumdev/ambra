@@ -6,14 +6,15 @@ import type { BrowseEntity } from "./browse";
 import type { LibrarySection } from "../components/LibraryView";
 import type { SettingsTab } from "../components/SettingsSidebar";
 import type { PlaybackSidebarView } from "../components/PlaybackSidebar";
-import { builtInProviders, isProviderId } from "./providers";
+import { isProviderId } from "./providers";
 import { readShortcutOverrides, type ShortcutOverrides } from "./shortcuts";
 
 export type AppScreen = "bigscreen" | "lyrics" | "home" | "library" | "search" | "settings";
 export type LyricMotion = "system" | "full" | "reduced";
 export type PlayerView = Extract<AppScreen, "bigscreen" | "lyrics">;
 export type PlaybackBarStyle = "simple" | "familiar";
-export type LibrarySidebarStyle = "default" | "full";
+/** "spotify" names a look, covers in one list, and not a service: it is saved and shared with older apps under that name. */
+export type LibrarySidebarStyle = "default" | "spotify";
 export type Theme = "dark" | "ambra" | "light";
 
 export function isPlayerScreen(screen: AppScreen): screen is PlayerView {
@@ -216,8 +217,7 @@ function migratePreferences(value: unknown): AppPreferences {
   // "default" was the old name for the familiar layout.
   const playbackBarStyle = ui.playbackBarStyle === "familiar" || ui.playbackBarStyle === "default" ? "familiar" : defaultPreferences.ui.playbackBarStyle;
   const theme = ui.theme === "ambra" || ui.theme === "light" ? ui.theme : defaultPreferences.ui.theme;
-  // "full" was saved under a service's name before.
-  const librarySidebarStyle = ui.librarySidebarStyle === "full" || builtInProviders.some(({ id }) => id === ui.librarySidebarStyle) ? "full" : "default";
+  const librarySidebarStyle = ui.librarySidebarStyle === "spotify" ? "spotify" : defaultPreferences.ui.librarySidebarStyle;
   const songContextMenu = ui.songContextMenu === true;
   const reduceMotion = typeof ui.reduceMotion === "boolean"
     ? ui.reduceMotion

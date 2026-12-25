@@ -7,6 +7,7 @@ mock.module("expo-secure-store", () => ({
   setItemAsync: async (key: string, value: string) => { if (failWrites) throw new Error("Storage unavailable"); store.set(key, value); },
   deleteItemAsync: async (key: string) => { store.delete(key); },
 }));
+mock.module("expo-file-system/legacy", () => ({ documentDirectory: null }));
 mock.module("react-native", () => ({ AppState: { addEventListener: () => ({ remove() {} }) } }));
 mock.module("../modules/ambra-network/src", () => ({ nativeNetworkAvailable: true, networkCall: async () => ({ baseUrl: "http://phone.test/capability" }) }));
 const client = await import("../src/client");
@@ -25,20 +26,22 @@ const remote = (provider: string, id = "1") => ({
 });
 
 test("service preferences preserve defaults and reject corrupt values without disabling local music", () => {
-  expect(preferences.parseServicePreferences(null)).toEqual({ tidal: true, qobuz: true, spotify: true });
-  expect(preferences.parseServicePreferences("bad json")).toEqual({ tidal: true, qobuz: true, spotify: true });
-  expect(preferences.parseServicePreferences('{"spotify":false,"tidal":"false"}')).toEqual({ tidal: true, qobuz: true, spotify: false });
+  expect(preferences.parseServicePreferences(null)).toEqual({});
+  expect(preferences.parseServicePreferences("bad json")).toEqual({});
+  expect(preferences.parseServicePreferences('{"spotify":false,"tidal":"false","gone":false,"../x":true}')).toEqual({ spotify: false, gone: false });
+  expect(preferences.serviceAllowed("tidal", { spotify: false })).toBe(true);
+  expect(preferences.serviceAllowed("spotify", { spotify: false })).toBe(false);
   expect(preferences.serviceAllowed("local", { tidal: false, qobuz: false, spotify: false })).toBe(true);
 });
 
 test("phone switches persist independently and failed storage writes keep the last saved choice", async () => {
   await preferences.loadServicePreferences();
   await Promise.all([preferences.setServiceEnabled("spotify", false), preferences.setServiceEnabled("qobuz", false)]);
-  expect(preferences.servicePreferences()).toEqual({ tidal: true, qobuz: false, spotify: false });
+  expect(preferences.servicePreferences()).toEqual({ qobuz: false, spotify: false });
   expect(JSON.parse(store.get("ambra.mobile.services.v1")!)).toEqual(preferences.servicePreferences());
   failWrites = true;
   await expect(preferences.setServiceEnabled("tidal", false)).rejects.toThrow("Storage unavailable");
-  expect(preferences.servicePreferences().tidal).toBe(true);
+  expect(preferences.serviceAllowed("tidal", preferences.servicePreferences())).toBe(true);
   failWrites = false;
   await preferences.setServiceEnabled("qobuz", true);
   expect(preferences.servicePreferences().qobuz).toBe(true);

@@ -8,6 +8,11 @@ const dom = new Window({ url: "http://localhost/" });
 const originalFetch = globalThis.fetch;
 const requests: { url: string; body: Record<string, unknown> }[] = [];
 const native: { command: string; args?: Record<string, unknown> }[] = [];
+const pages = {
+  tidal: "https://login.tidal.com/authorize?redirect_uri=https%3A%2F%2Ftidal.com%2Fandroid%2Flogin%2Fauth",
+  qobuz: "https://www.qobuz.com/signin/oauth?redirect_url=http%3A%2F%2F127.0.0.1%3A8788%2Fqobuz",
+  spotify: "https://accounts.spotify.com/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A8898%2Flogin",
+} as Record<string, string>;
 let address = "first";
 let connected: ServiceAuthStatus = { tidal: false, qobuz: false, spotify: false };
 let finish!: (url: string) => void;
@@ -71,7 +76,7 @@ beforeAll(() => {
       return update ? Response.json(update) : new Response(null, { status: 404 });
     }
     const provider = url.match(/\/api\/auth\/(tidal|qobuz|spotify)\//)?.[1] as StreamingProvider;
-    if (url.endsWith("/start?browser=true")) return Response.json({ status: "callbackRequired", loginUrl: `https://login.example/${provider}`, attemptId: "a".repeat(32) });
+    if (url.endsWith("/start?browser=true")) return Response.json({ status: "callbackRequired", loginUrl: pages[provider], attemptId: "a".repeat(32) });
     if (url.endsWith("/complete")) { connected[provider] = true; return Response.json({ status: "connected" }); }
     if (url.endsWith("/cancel")) return new Response(null, { status: 204 });
     throw new Error(`Unexpected request: ${url}`);
@@ -96,7 +101,7 @@ for (const provider of ["tidal", "qobuz", "spotify"] as const) {
     const result = signInService(provider, new AbortController().signal);
     await flush();
     expect(native.find(call => call.command === "open_service_login")?.args).toEqual({
-      loginUrl: `https://login.example/${provider}`, attemptId: "a".repeat(32), pages: logins[provider][0], redirects: logins[provider][1],
+      loginUrl: pages[provider], attemptId: "a".repeat(32), pages: logins[provider][0], redirects: logins[provider][1],
     });
     const callback = `http://127.0.0.1/login?code=${provider}-test-code`;
     finish(callback);

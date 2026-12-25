@@ -42,7 +42,7 @@ test("the playback bar defaults to the simplified layout and remembers the famil
   }
 });
 
-test("the library sidebar defaults to Default and remembers the Full style", () => {
+test("the library sidebar defaults to Default and remembers the Full style, under the name older apps know", () => {
   const previous = getPersistentItem(preferencesKey);
   try {
     for (const version of [1, 2, 3, 4]) {
@@ -50,11 +50,8 @@ test("the library sidebar defaults to Default and remembers the Full style", () 
       expect(loadPreferences().ui.librarySidebarStyle).toBe("default");
     }
     const preferences = loadPreferences();
-    savePreferences({ ...preferences, ui: { ...preferences.ui, librarySidebarStyle: "full" } });
-    expect(loadPreferences().ui.librarySidebarStyle).toBe("full");
-    // Its name in preferences saved before.
-    setPersistentItem(preferencesKey, JSON.stringify({ version: 4, ui: { librarySidebarStyle: "spotify" } }));
-    expect(loadPreferences().ui.librarySidebarStyle).toBe("full");
+    savePreferences({ ...preferences, ui: { ...preferences.ui, librarySidebarStyle: "spotify" } });
+    expect(loadPreferences().ui.librarySidebarStyle).toBe("spotify");
     setPersistentItem(preferencesKey, JSON.stringify({ version: 4, ui: { librarySidebarStyle: "unknown" } }));
     expect(loadPreferences().ui.librarySidebarStyle).toBe("default");
   } finally {

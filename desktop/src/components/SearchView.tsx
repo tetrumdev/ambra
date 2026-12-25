@@ -17,11 +17,9 @@ import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
 import { isTrackAvailable, unavailableReason, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
 import { AlbumVersionsDialog } from "./AlbumDialogs";
-import {
+import { creditsAction,
   SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
-  pauseTrackAction, trackPlaybackActions, useMenuHighlight,
-} from "../utils/trackMenu";
-import { creditsAction } from "../utils/trackCredits";
+  pauseTrackAction, trackPlaybackActions, useMenuHighlight, } from "../utils/trackMenu";
 import { ArtworkImage } from "./ArtworkImage";
 import "./LibraryView.css";
 import "./SearchView.css";

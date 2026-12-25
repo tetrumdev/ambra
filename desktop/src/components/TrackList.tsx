@@ -10,11 +10,9 @@ import { useOptimisticOrder, useTrackReorder, type ReorderRules } from "../hooks
 import { movePackaged, packageDrop, packageIndex } from "../utils/playlistPackages";
 import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
-import {
+import { creditsAction,
   SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
-  pauseTrackAction, trackPlaybackActions,
-} from "../utils/trackMenu";
-import { creditsAction } from "../utils/trackCredits";
+  pauseTrackAction, trackPlaybackActions, } from "../utils/trackMenu";
 import { isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
 import { TrackArtwork } from "./TrackArtwork";
 import { VirtualSpacer } from "./VirtualSpacer";

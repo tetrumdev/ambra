@@ -265,7 +265,7 @@ function App({
     !localOnly,
     preferences.ui.screen === "home",
     preferences.ui.libraryStatsPlaylists,
-    preferences.ui.librarySidebarStyle === "full"
+    preferences.ui.librarySidebarStyle === "spotify"
       ? preferences.ui.servicePlaylistVisibility
       : undefined,
   );
@@ -1355,7 +1355,7 @@ function App({
                   playlists={ambraPlaylists}
                   serviceGroups={serviceGroups}
                   artworkLibrary={
-                    preferences.ui.librarySidebarStyle === "full"
+                    preferences.ui.librarySidebarStyle === "spotify"
                       ? { playlists: visiblePlaylists, tracks: availableTracks }
                       : undefined
                   }

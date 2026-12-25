@@ -7,11 +7,9 @@ import { useVirtualWindow } from "../hooks/useVirtualWindow";
 import type { QueueEntry, QueueHistoryEntry, QueueId, Track } from "../types/music";
 import { albumForTrack, type BrowseEntity } from "../utils/browse";
 import { formatTotalDuration } from "../utils/totalDuration";
-import { creditsAction } from "../utils/trackCredits";
-import {
+import { creditsAction,
   isEntityLink, isKeyboardMenuClick, SongContextMenu, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
-  pauseTrackAction, trackPlaybackActions,
-} from "../utils/trackMenu";
+  pauseTrackAction, trackPlaybackActions, } from "../utils/trackMenu";
 import { ArtistLinks } from "./ArtistLinks";
 import { SidebarResize } from "./SidebarResize";
 import { DropdownChevron } from "../design-system/DropdownChevron";

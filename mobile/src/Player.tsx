@@ -87,6 +87,7 @@ import { SearchScreen } from "./SearchScreen";
 import { DOCK_FIELD_GAP, DockBarHost } from "./shell/DockField";
 import { useKeyboardHeight } from "./shell/keyboard";
 import { SettingsScreen } from "./SettingsScreen";
+import { connectProviderName } from "./providers";
 import { loadServicePreferences } from "./servicePreferences";
 import { ContextMenuHost, menuOpen, openMenu, subscribeMenu } from "./shell/ContextMenu";
 import { HoldWarmup } from "./reorder";
@@ -206,7 +207,7 @@ function PlayerVolume({ view, active }: { view: SessionView | null; active: bool
   const spotify = view?.spotifyConnect;
   const volumeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(volumeTimer.current), [spotify?.deviceId]);
-  if (spotify) return <VolumeSlider thin value={spotify.volumePercent ?? 0} disabled={spotify.volumePercent === null} label="Spotify volume"
+  if (spotify) return <VolumeSlider thin value={spotify.volumePercent ?? 0} disabled={spotify.volumePercent === null} label={`${connectProviderName()} volume`}
     onChange={volume => {
       clearTimeout(volumeTimer.current);
       volumeTimer.current = setTimeout(() => void command("volume", { volume }).catch(() => {}), 80);
@@ -1524,8 +1525,10 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
       case "downloadProgress": return <DownloadProgressScreen />;
       case "audio": return <AudioScreen />;
       case "stats": return <StatsScreen />;
-      case "spotify": return <SpotifyScreen />;
+      case "servicePlayback": return <SpotifyScreen />;
       case "serverAdmin": return <ServerAdminScreen />;
+      // A page remembered under a name an older version gave it (place.ts); all of those were settings pages.
+      default: return <SettingsScreen onChangeServer={() => changeServer.current()} />;
     }
   }, []);
   return (

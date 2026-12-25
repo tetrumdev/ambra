@@ -10,7 +10,6 @@ import { downloadClients, downloadQualities, isDownloadable, rememberCollection,
 import { Icon } from "./Icons";
 import { addToPlaylist, addToServicePlaylist, createPlaylist, trackCredits, useLibrary, type CreditGroup } from "./library";
 import { reason, showToast } from "./navigation";
-import { services } from "./servicePreferences";
 import { Sheet, SheetScrollView } from "./Sheet";
 import { colors, fonts, haptic, radius, space, textSize } from "./theme";
 import { Button, Field } from "./DesignControls";
@@ -199,9 +198,9 @@ export function PlaylistPicker({ tracks, onClose }: { tracks: Track[]; onClose: 
             {added && <Icon name="check" size={14} />}
           </Touchable>;
         })}
-        {single && services.map(service => {
-          const editable = library.servicePlaylists[service].filter(playlist => playlist.editable);
-          if (!editable.length || single.provider !== service) return null;
+        {single && [single.provider].map(service => {
+          const editable = (library.servicePlaylists[service] ?? []).filter(playlist => playlist.editable);
+          if (!editable.length) return null;
           return <View key={service}>
             <Text style={styles.section}>{musicProviderName(service)}</Text>
             {editable.map(playlist => <Touchable key={playlist.id} accessibilityRole="button" highlight onPress={() => add(close, () => addToServicePlaylist(service, playlist.id, single), playlist.name)} style={styles.option}>
@@ -235,7 +234,7 @@ export function CreditsSheet({ request, onClose }: { request: CreditsRequest; on
           <Text style={styles.section}>{group.role}</Text>
           <Text style={styles.label}>{group.names.join(", ")}</Text>
         </View>)}
-        {credits?.source && <Text style={styles.detail}>From {musicProviderName(credits.source as "tidal")}</Text>}
+        {credits?.source && <Text style={styles.detail}>From {musicProviderName(credits.source)}</Text>}
       </SheetScrollView>}
     </Sheet>
   );

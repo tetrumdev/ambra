@@ -4,7 +4,7 @@ import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { BlendColor, Blur, Canvas, ColorMatrix, Group, ImageSVG, LinearGradient, Paint, Path, RoundedRect, Skia, rect, rrect, useSVG, vec } from "@shopify/react-native-skia";
 import Animated, { Easing, interpolate, interpolateColor, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
-import { iconAsset, PACK_SCALE, type IconName } from "../Icons";
+import { iconAsset, PACK_SCALE, type AssetName } from "../Icons";
 import { colors, fonts, haptic, rubberBand, springs, textSize } from "../theme";
 import type { RowLeave } from "../Touchable";
 import { LOOSE_GEL, squish, useFluid } from "./fluid";
@@ -12,7 +12,7 @@ import { usePageGesture } from "./gestures";
 import { claimTouch, noClaim, type TouchClaim } from "./touches";
 
 /** `run` may resolve to whether it worked: a removal that didn't brings its row back. */
-export type SwipeAction = { icon: IconName; label: string; run: () => unknown; tone: keyof typeof tones };
+export type SwipeAction = { icon: AssetName; label: string; run: () => unknown; tone: keyof typeof tones };
 /** Each side's actions, outermost first: the outermost is what a full swipe does, unless it's `secondary`, which only takes a tap. */
 export type Swipes = { start?: SwipeAction[]; end?: SwipeAction[] };
 /** How far the row around is swiped aside, for parts of it that step back while it moves. */

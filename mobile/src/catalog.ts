@@ -6,7 +6,7 @@ import { SearchCache } from "../../desktop/src/utils/searchCache";
 import { leaderWarmup } from "../../desktop/src/utils/searchWarmup";
 import { albumTracks, withPlayback } from "./library";
 import { phoneMediaUrl, request, serverAddress } from "./client";
-import { services, type EnabledServices, type Service } from "./servicePreferences";
+import { serviceAllowed, type EnabledServices, type Service } from "./servicePreferences";
 
 export const serviceStatus = (signal: AbortSignal) => request<ServiceAuthStatus>("/api/auth/status", { signal, timeoutMs: 10_000 });
 export const serverInfo = (signal: AbortSignal) => request<{ name: string; version?: string }>("/api/server/info", { signal, timeoutMs: 10_000 });
@@ -66,7 +66,7 @@ export async function configuredProviders() {
 export async function openSearch(query: string, selected: EnabledServices, provider: "all" | Service, signal: AbortSignal, onUpdate: (snapshot: SearchSnapshot) => void) {
   const configured = await configuredProviders();
   if (signal.aborted) return null;
-  const providers = services.filter(service => selected[service] && configured.providers.includes(service) && (provider === "all" || provider === service));
+  const providers = configured.providers.filter(service => serviceAllowed(service, selected) && (provider === "all" || provider === service));
   const session = new SearchSession({ query, providers, combined: provider === "all", fetchPage: firstPageFromCatalog, onUpdate, albumTracks });
   signal.addEventListener("abort", () => session.cancel(), { once: true });
   if (signal.aborted) { session.cancel(); return null; }
@@ -91,7 +91,7 @@ export function startSearch(trimmed: string, selected: EnabledServices, provider
   // Asked during the debounce, so the search starts as soon as it ends.
   if (trimmed) configuredProviders().catch(() => {});
   let session: SearchSession | null = null;
-  // As on desktop: the leading TIDAL copies' exact quality, which can change the copy shown.
+  // As on desktop: the leading copies' exact quality, which can change the copy shown.
   const warm = leaderWarmup(trimmed, signal, withPlayback, track => session?.replaceTrack(track));
   const timer = setTimeout(() => {
     if (!trimmed) return;

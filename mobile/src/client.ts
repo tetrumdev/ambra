@@ -337,10 +337,11 @@ export async function trackLyrics(track: Track, signal: AbortSignal, source?: Ly
   const query = new URLSearchParams({ trackName: track.name, artistName: track.artist, albumName: track.album, durationSeconds: String(track.durationSeconds) });
   if (track.isrc) query.set("isrc", track.isrc);
   if (track.version) query.set("version", track.version);
-  if (track.provider === "spotify" && track.providerTrackId) query.set("spotifyId", track.providerTrackId);
+  // Some lyrics are filed under one service's own song ID; the server reads the ones it knows.
+  if (track.provider !== "local" && track.providerTrackId) query.set(`${track.provider}Id`, track.providerTrackId);
   if (source) query.set("source", source);
   // Names the recording, so lyrics come back with line endings from the server's vocal analysis.
-  if (track.providerTrackId && ["tidal", "qobuz", "spotify"].includes(track.provider)) {
+  if (track.providerTrackId && track.provider !== "local") {
     query.set("provider", track.provider);
     query.set("trackId", track.providerTrackId);
   }
@@ -348,7 +349,7 @@ export async function trackLyrics(track: Track, signal: AbortSignal, source?: Ly
 }
 
 /** The recording the server measures vocals for, as `trackLyrics` names it; null for one it doesn't. */
-const vocalRef = (track: Track) => track.providerTrackId && ["tidal", "qobuz", "spotify"].includes(track.provider) ? { provider: track.provider, trackId: track.providerTrackId } : null;
+const vocalRef = (track: Track) => track.providerTrackId && track.provider !== "local" ? { provider: track.provider, trackId: track.providerTrackId } : null;
 
 /**
  * Lyric auto-sync, run by the server against the song's isolated vocals, as desktop runs it on
@@ -400,6 +401,20 @@ function heard(status?: number) {
   answered(status === undefined || !unreachable(status));
 }
 
+const accessHeaders = () => ({ ...(directMode ? serverApiHeaders : {}), ...(directToken ? { Authorization: `Bearer ${directToken}` } : {}) });
+
+/** The server's answer as it is, whatever its status, for one that isn't JSON or whose refusal means something. */
+export async function serverResponse(path: string): Promise<Response> {
+  const epoch = connectionEpoch;
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), 10_000);
+  try {
+    const response = await fetch(`${baseUrl}${path}`, { signal: timeout.signal, headers: accessHeaders() });
+    assertConnection(epoch);
+    return response;
+  } finally { clearTimeout(timer); }
+}
+
 // Connection policy and retry live in Rust. A possibly delivered mutation is never replayed.
 export async function request<T>(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
   return send<T>(path, init);
@@ -418,8 +433,7 @@ async function send<T>(path: string, init: RequestInit & { timeoutMs?: number } 
       signal: timeout.signal,
       headers: {
         ...(init.body ? { "Content-Type": "application/json" } : {}),
-        ...(directMode ? serverApiHeaders : {}),
-        ...(directToken ? { Authorization: `Bearer ${directToken}` } : {}),
+        ...accessHeaders(),
       },
     });
     assertConnection(epoch);

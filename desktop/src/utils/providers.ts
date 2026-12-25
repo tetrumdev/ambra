@@ -28,7 +28,8 @@ export type ProviderDescriptor = {
   account: { signedIn: boolean; capabilities: string[] };
   previousVersion: string | null;
   availableVersion: string | null;
-  installing: boolean;
+  /** How far an install or update has come, from 0 to 1. */
+  installing: number | null;
   /** An image source for its logo, once loaded, and the version it came with. */
   icon: string | null;
   iconVersion: string | null;
@@ -64,7 +65,7 @@ function parse(value: unknown): ProviderDescriptor | null {
     state: states.includes(state) ? state as ProviderState : "stopped", error: optional(error),
     account: { signedIn: account.signedIn === true, capabilities: strings(account.capabilities) },
     previousVersion: optional(previousVersion), availableVersion: optional(availableVersion),
-    installing: installing != null && installing !== false,
+    installing: typeof installing === "number" ? Math.min(1, Math.max(0, installing)) : null,
     // Only an image that loads nothing: drawn from the text itself, or bundled with the app.
     icon: /^(?:data:image\/svg\+xml,|\/[a-z]+\.svg$)/.test(text(icon)) ? text(icon) : null, iconVersion: optional(iconVersion),
   };
@@ -177,6 +178,11 @@ export function providerCan(id: string, capability: ProviderCapability) {
 /** Whether the service is there to be signed in to and used. */
 export function isInstalled({ state }: ProviderDescriptor) {
   return state !== "notInstalled" && state !== "disabled";
+}
+
+/** The service with playback settings of its own (devices, live playback), signed in or ready to be. */
+export function playbackProvider(list: readonly ProviderDescriptor[], connected: Record<string, boolean> | null) {
+  return list.find(provider => (connected?.[provider.id] || isInstalled(provider)) && (can(provider, "live") || can(provider, "connect")));
 }
 
 /** Whether a service's whole catalog is lossless, so its copies count as at least CD quality. */
