@@ -17,13 +17,14 @@ static CAPTURED: Mutex<Option<String>> = Mutex::new(None);
 
 const PAGE: &str = "<!doctype html><meta name=viewport content='width=device-width'><body style='background:#000;color:#fff;font:17px -apple-system,sans-serif;text-align:center;padding-top:30vh'>Signed in. You can return to AMBRA.</body>";
 
-/// Only the loopback redirects the services use; anything else is refused.
+/// Only a plain address on this phone. The app has checked it against what the server says the
+/// service uses.
 fn parse(redirect: &str) -> Result<(u16, String)> {
     let rest = redirect.strip_prefix("http://127.0.0.1:").ok_or("This service signs in through a pasted address")?;
     let (port, path) = rest.split_once('/').ok_or("Invalid sign-in redirect")?;
     let port = port.parse::<u16>().map_err(|_| "Invalid sign-in redirect port")?;
     let path = format!("/{path}");
-    if port < 1024 || path.contains(['?', '#']) || !matches!(path.as_str(), "/qobuz" | "/login") {
+    if port < 1024 || path.len() > 100 || !path.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"/-_.".contains(&byte)) {
         return Err("Unexpected sign-in redirect".into());
     }
     Ok((port, path))
@@ -81,7 +82,10 @@ mod tests {
         assert_eq!(parse("http://127.0.0.1:5588/login").unwrap(), (5588, "/login".into()));
         assert!(parse("https://tidal.com/android/login/auth").is_err());
         assert!(parse("http://127.0.0.1:80/qobuz").is_err());
-        assert!(parse("http://127.0.0.1:8788/elsewhere").is_err());
+        assert!(parse("http://127.0.0.1:8790/a-new-service").is_ok());
+        for path in ["qobuz?next=1", "qobuz#x", "a b", "a\r\nX: y"] {
+            assert!(parse(&format!("http://127.0.0.1:8788/{path}")).is_err(), "{path}");
+        }
         assert!(parse("http://evil.example:8788/qobuz").is_err());
     }
 

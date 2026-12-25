@@ -5,6 +5,7 @@ import type { OffsetEvidence } from "../../desktop/src/utils/lyricsSyncModel";
 import { networkCall, nativeNetworkAvailable } from "../modules/ambra-network/src";
 import { SessionClock } from "./sessionClock";
 import { artworkPalettePath, parseArtworkPalette } from "../../desktop/src/utils/artworkPalette";
+import { provider } from "../../desktop/src/utils/providers";
 import { applyQueuePatch, queuePatchApplies, type QueuePatch } from "../../desktop/src/utils/queuePatch";
 import { readJsonLines } from "../../desktop/src/utils/jsonLines";
 import { serverApiHeaders, withMediaAccess, withoutMediaAccess } from "../../desktop/src/utils/serverApiVersion";
@@ -1159,12 +1160,13 @@ export function prefetchMedia(source: string) {
 }
 
 /**
- * What this phone's player opens for a song from the server. A Qobuz song comes as HLS
- * (server `qobuz_hls.rs`): Apple's player can't seek inside a FLAC file, and lands far from
- * where it says it is.
+ * What this phone's player opens for a song from the server. A service whose streams are
+ * FLAC files comes as HLS (server `flac_hls.rs`): Apple's player can't seek inside a FLAC file,
+ * and lands far from where it says it is.
  */
 export const phonePlaybackSource = (source: string, serverFlac: (id: string) => boolean = () => false) => source
-  .replace(/(\/api\/providers\/qobuz\/tracks\/[^/?#]+)\/stream(?=$|[?#])/, "$1/playlist.m3u8")
+  .replace(/(\/api\/providers\/([^/?#]+)\/tracks\/[^/?#]+)\/stream(?=$|[?#])/, (whole, path: string, id: string) =>
+    provider(id)?.capabilities.includes("flacStreams") ? `${path}/playlist.m3u8` : whole)
   // The server's own FLAC downloads too; anything else it keeps isn't served that way.
   .replace(/(\/api\/downloads\/play\/([^/?#]+)\/([^/?#]+))(?=$|[?#])/, (whole, path: string, provider: string, id: string) =>
     serverFlac(`${provider}:${decodeURIComponent(id)}`) ? `${path}/playlist.m3u8` : whole);
