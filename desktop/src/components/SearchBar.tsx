@@ -5,24 +5,13 @@ import type { SearchProvider, StreamingProvider } from "../api/server";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Dropdown } from "../design-system/Dropdown";
 import { moveMenuFocus } from "../design-system/menuNavigation";
+import { useProviders } from "../hooks/useServiceAvailability";
 import { motion } from "../utils/motion";
+import { musicProviderName } from "../utils/musicProviderName";
+import { providerIcon } from "./ProviderIcon";
 import { reducedMotion } from "../utils/reducedMotion";
 import { lowGraphics } from "../utils/graphicsTier";
 import { forgetSearch, rememberSearch, useSearchHistory } from "../utils/searchHistory";
-
-const providerNames: Record<SearchProvider, string> = {
-  all: "All services",
-  tidal: "Tidal",
-  qobuz: "Qobuz",
-  spotify: "Spotify",
-};
-
-const providerIcons: Record<SearchProvider, string> = {
-  all: "/routed-search.svg",
-  tidal: "/tidal.svg",
-  qobuz: "/qobuz.svg",
-  spotify: "/spotify.svg",
-};
 
 const searchIcon = "/search.svg";
 
@@ -180,6 +169,7 @@ export function SearchBar({
     setSearchExpanded(true);
   }, [focusRequest]);
 
+  useProviders();
   const options: SearchProvider[] = ["all", ...providers];
 
   return (
@@ -271,7 +261,8 @@ export function SearchBar({
         )}
       </div>
       <Dropdown label="Search service" className="searchProviderControl" iconOnly value={provider} disabled={away !== undefined}
-        options={options.map(value => ({ value, label: providerNames[value], icon: providerIcons[value] }))}
+        options={options.map(value => value === "all" ? { value, label: "All services", icon: "/routed-search.svg" }
+          : { value, label: musicProviderName(value), icon: providerIcon(value) })}
         onChange={onProviderChange} />
       <div className="searchHistory" data-open={historyOpen || undefined} inert={!historyOpen}
         // Keeps focus in the field, so a click picks or removes a search and typing carries on.

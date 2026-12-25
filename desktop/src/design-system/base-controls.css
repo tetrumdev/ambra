@@ -157,10 +157,12 @@ textarea {
     [src="/ambraIcon.svg"], [src="/back.svg"], [src="/bind.svg"], [src="/check.svg"], [src="/credits.svg"],
     [src="/delete.svg"], [src="/download.svg"], [src="/duplicate.svg"], [src="/edit.svg"],
     [src="/lyrics.svg"], [src="/lyrics-fill.svg"], [src="/menu.svg"], [src="/no-select.svg"], [src="/pause.svg"],
-    [src="/play-next.svg"], [src="/play.svg"], [src="/playlist-add.svg"], [src="/qobuz.svg"], [src="/queue.svg"], [src="/resync.svg"],
+    [src="/play-next.svg"], [src="/play.svg"], [src="/playlist-add.svg"], [src="/queue.svg"], [src="/resync.svg"],
     [src="/routed-search.svg"], [src="/search.svg"], [src="/select.svg"], [src="/settings.svg"],
-    [src="/shuffle.svg"], [src="/skip.svg"], [src="/sparkle.svg"], [src="/spotify.svg"], [src="/tidal.svg"], [src="/unbind.svg"], [src="/versions.svg"],
-    [src="/volume-high.svg"], [src="/volume-mid.svg"], [src="/volume-muted.svg"], [src="/x.svg"]
+    [src="/shuffle.svg"], [src="/skip.svg"], [src="/sparkle.svg"], [src="/unbind.svg"], [src="/versions.svg"],
+    [src="/volume-high.svg"], [src="/volume-mid.svg"], [src="/volume-muted.svg"], [src="/x.svg"],
+    /* The services' logos: loaded from the server (providers.ts), or the bundled ones until then. */
+    [src$="#provider"], [src="/qobuz.svg"], [src="/spotify.svg"], [src="/tidal.svg"]
 ) {
     filter: invert(var(--icon-invert)) var(--icon-press-filter, );
 }

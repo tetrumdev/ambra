@@ -65,7 +65,7 @@ export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, a
     input.click();
   }
 
-  // A cover AMBRA keeps (on the server, or in an AMBRA playlist) can be taken away again; Spotify's belongs to Spotify.
+  // A cover AMBRA keeps (on the server, or in an AMBRA playlist) can be taken away again; one the service keeps belongs to it.
   const currentCover = playlist.artwork?.length === 1 ? playlist.artwork[0] : null;
   const shownCover = cover === undefined ? currentCover && playlistArtworkUrl(currentCover) : coverPreview;
   const coverRemovable = cover ? true : cover === undefined && Boolean(currentCover?.startsWith("/api/") || currentCover?.startsWith("data:"));

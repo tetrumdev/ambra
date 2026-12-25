@@ -6,7 +6,7 @@ import { MenuDotsIcon } from "./MenuDotsIcon";
 import { TrackCollectionMenu, type PlaylistMenuOptions, type TrackCollectionAction } from "./TrackCollectionMenu";
 import type { Track } from "../types/music";
 import "./SongInfo.css";
-import { showTrackCredits } from "../utils/trackCredits";
+import { creditsAction } from "../utils/trackCredits";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { SongContextMenu, pauseTrackAction, playSongOnDoubleClick, songMenuPosition, suppressSongClick } from "../utils/trackMenu";
 import { useNowPlaying } from "../hooks/useNowPlaying";
@@ -46,7 +46,7 @@ export function SongInfo({ track, onOpenEntity, menu }: SongInfoProps) {
       : []),
     ...(!combinedMenu ? [
       ...(menu.showAlbumLink ? [{ label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(track), revealTrack: { trackId: track.globalId } }) }] : []),
-      { label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(track) },
+      ...creditsAction(track),
     ] : []),
   ] : [];
   return (

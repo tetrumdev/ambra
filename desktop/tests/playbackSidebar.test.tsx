@@ -87,6 +87,8 @@ test("the shuffle button toggles the queue order and Command-click reshuffles", 
   const second = song("Second");
   localStorage.setItem("ambra.playback.v1", JSON.stringify({ trackId: current.globalId, positionSeconds: 0 }));
   localStorage.setItem("ambra.queue.v1", JSON.stringify(queueSnapshot([], queueSong(current, 0), [first, second].map(queueSong))));
+  // The simplified bar, the default, has no shuffle button.
+  localStorage.setItem("ambra.ui-preferences.v1", JSON.stringify({ version: 4, ui: { playbackBarStyle: "familiar" } }));
 
   const { default: App } = await import("../src/App");
   const host = document.createElement("div");
@@ -123,6 +125,7 @@ test("the shuffle button toggles the queue order and Command-click reshuffles", 
     host.remove();
     localStorage.removeItem("ambra.playback.v1");
     localStorage.removeItem("ambra.queue.v1");
+    localStorage.removeItem("ambra.ui-preferences.v1");
   }
 });
 
@@ -527,12 +530,12 @@ test("Combined song menus open from the dots without starting playback", async (
 
     await click(".sidebarSettingsButton");
     const playlistStats = (provider: string) => `[aria-label="Include ${provider} playlists"]`;
-    expect(loadPreferences().ui.libraryStatsPlaylists).toEqual({ qobuz: false, tidal: false, spotify: false });
+    expect(loadPreferences().ui.libraryStatsPlaylists).toEqual({});
     await click(playlistStats("Qobuz"));
     await click(playlistStats("Spotify"));
-    expect(loadPreferences().ui.libraryStatsPlaylists).toEqual({ qobuz: true, tidal: false, spotify: true });
+    expect(loadPreferences().ui.libraryStatsPlaylists).toEqual({ qobuz: true, spotify: true });
     await click(playlistStats("Qobuz"));
-    await click(playlistStats("Tidal"));
+    await click(playlistStats("TIDAL"));
     expect(loadPreferences().ui.libraryStatsPlaylists).toEqual({ qobuz: false, tidal: true, spotify: true });
     expect(viewport.querySelector(`#settings-panel-general ${trigger}`)).toBeNull();
     await click("#settings-tab-appearance");

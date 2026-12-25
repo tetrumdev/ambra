@@ -21,7 +21,7 @@ export type PlaylistMenuOptions = {
   onAddTracks: (playlistId: string, tracks: Track[]) => boolean | Promise<boolean>;
   onCreateWithTracks: (name: string, tracks: Track[]) => boolean | Promise<boolean>;
   /** Which groups show expanded, remembered between pickers. */
-  groups: Record<PlaylistGroup, boolean>;
+  groups: Partial<Record<PlaylistGroup, boolean>>;
   onToggleGroup: (group: PlaylistGroup, expanded: boolean) => void;
 };
 
@@ -211,11 +211,11 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, son
           <button type="button" className="menuItem menuBack" aria-label={startWithPlaylistPicker ? "Close playlist picker" : "Back to actions"} onClick={backToActions}><DropdownChevron />Add to Playlist</button>
           <div className="playlistMenuList">
             {playlistOptions.playlists.length === 0 && <p>No playlists yet. Create one below.</p>}
-            {([undefined, "spotify", "qobuz", "tidal"] as const).map(provider => {
+            {[...new Set([undefined, ...playlistOptions.playlists.map(playlist => playlist.provider)])].map(provider => {
               const playlists = playlistOptions.playlists.filter(playlist => playlist.provider === provider);
               if (!playlists.length) return null;
               return <details className="playlistMenuGroup playlistDropdown" key={provider ?? "ambra"}
-                open={playlistOptions.groups[provider ?? "ambra"]} onToggle={event => playlistOptions.onToggleGroup(provider ?? "ambra", event.currentTarget.open)}>
+                open={playlistOptions.groups[provider ?? "ambra"] !== false} onToggle={event => playlistOptions.onToggleGroup(provider ?? "ambra", event.currentTarget.open)}>
                 <summary><DropdownChevron /><ProviderIcon provider={provider ?? "local"} label={provider ? undefined : "AMBRA"} /></summary>
                 {playlists.map(playlist => {
               const added = collection

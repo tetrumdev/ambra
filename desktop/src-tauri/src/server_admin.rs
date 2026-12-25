@@ -24,21 +24,35 @@ pub struct Overview {
     windows: bool,
 }
 
+/// A music service's ID, which goes into the server's paths: lowercase letters, digits and `-`.
 #[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Provider {
-    Spotify,
-    Tidal,
-    Qobuz,
+#[serde(try_from = "String")]
+pub struct Provider(String);
+impl TryFrom<String> for Provider {
+    type Error = &'static str;
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        let valid = id.len() <= 31
+            && id.starts_with(|first: char| first.is_ascii_lowercase())
+            && id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+        valid.then_some(Self(id)).ok_or("Invalid music service")
+    }
 }
 impl Provider {
-    fn slug(&self) -> &'static str {
-        match self {
-            Self::Spotify => "spotify",
-            Self::Tidal => "tidal",
-            Self::Qobuz => "qobuz",
-        }
+    fn slug(&self) -> &str {
+        &self.0
     }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderChange {
+    Install,
+    Enable,
+    Disable,
+    Update,
+    Rollback,
+    Restart,
+    Uninstall,
 }
 
 #[derive(Deserialize)]
@@ -65,6 +79,11 @@ pub enum Action {
         client: String,
     },
     ServiceStatus,
+    Providers,
+    ManageProvider {
+        provider: Provider,
+        change: ProviderChange,
+    },
     SignIn {
         provider: Provider,
     },
@@ -175,7 +194,9 @@ async fn request(
         Err(error) => return Err(error.without_url().to_string()),
     };
     let status = response.status();
-    if status == StatusCode::NO_CONTENT {
+    // A server from before services could be installed doesn't describe them.
+    let undescribed = status == StatusCode::NOT_FOUND && path == "/api/providers";
+    if status == StatusCode::NO_CONTENT || undescribed {
         return Ok(Some(Value::Null));
     }
     let value = response.json::<Value>().await;
@@ -375,6 +396,19 @@ pub async fn local_server_action(action: Action) -> Result<Value, String> {
             10,
         ),
         ServiceStatus => (Method::GET, "/api/auth/status".into(), None, 10),
+        Providers => (Method::GET, "/api/providers".into(), None, 10),
+        ManageProvider { provider, change } => {
+            let (path, body) = match change {
+                ProviderChange::Install => ("install".into(), Some(json!({ "id": provider.slug() }))),
+                ProviderChange::Enable => (format!("{}/enable", provider.slug()), None),
+                ProviderChange::Disable => (format!("{}/disable", provider.slug()), None),
+                ProviderChange::Update => (format!("{}/update", provider.slug()), None),
+                ProviderChange::Rollback => (format!("{}/rollback", provider.slug()), None),
+                ProviderChange::Restart => (format!("{}/restart", provider.slug()), None),
+                ProviderChange::Uninstall => (format!("{}/uninstall", provider.slug()), None),
+            };
+            (Method::POST, format!("/api/local/providers/{path}"), body, 360)
+        }
         SignIn { provider } => (
             Method::POST,
             format!("/api/auth/{}/start?browser=true", provider.slug()),
@@ -460,4 +494,18 @@ pub async fn local_server_action(action: Action) -> Result<Value, String> {
     request(method, &path, body, seconds)
         .await?
         .ok_or_else(|| "Start the Ambra server on this computer to use this control.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_provider_is_a_plain_id_that_cannot_change_the_path() {
+        let action = |id: &str| serde_json::from_value::<Action>(json!({ "type": "manage-provider", "provider": id, "change": "restart" }));
+        assert!(action("spotify").is_ok() && action("my-service2").is_ok());
+        for id in ["", "../stop", "a/b", "Tidal", "2fast", "a?b", &"a".repeat(32)] {
+            assert!(action(id).is_err(), "{id}");
+        }
+    }
 }

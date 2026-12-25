@@ -6,22 +6,24 @@ import type { BrowseEntity } from "./browse";
 import type { LibrarySection } from "../components/LibraryView";
 import type { SettingsTab } from "../components/SettingsSidebar";
 import type { PlaybackSidebarView } from "../components/PlaybackSidebar";
+import { builtInProviders, isProviderId } from "./providers";
 import { readShortcutOverrides, type ShortcutOverrides } from "./shortcuts";
 
 export type AppScreen = "bigscreen" | "lyrics" | "home" | "library" | "search" | "settings";
 export type LyricMotion = "system" | "full" | "reduced";
 export type PlayerView = Extract<AppScreen, "bigscreen" | "lyrics">;
 export type PlaybackBarStyle = "simple" | "familiar";
-export type LibrarySidebarStyle = "default" | "spotify";
+export type LibrarySidebarStyle = "default" | "full";
 export type Theme = "dark" | "ambra" | "light";
 
 export function isPlayerScreen(screen: AppScreen): screen is PlayerView {
   return screen === "bigscreen" || screen === "lyrics";
 }
 
-export type PlaylistGroup = "ambra" | "spotify" | "qobuz" | "tidal";
+/** "ambra", or the service whose playlists it holds. */
+export type PlaylistGroup = string;
 /** A sidebar dropdown: My Library or a playlist group. */
-export type SidebarGroup = PlaylistGroup | "library";
+export type SidebarGroup = PlaylistGroup;
 
 type NavigationPreferences = {
   playerReturnScreen: Exclude<AppScreen, "bigscreen" | "lyrics">;
@@ -64,13 +66,14 @@ export type AppPreferences = {
     playerView: PlayerView;
     /** The page behind the player, restored with the last open screen. */
     navigation?: NavigationPreferences;
-    playlistGroups: Record<SidebarGroup, boolean>;
+    /** Services without an entry in the maps below have the default: open, shown, and left out of the stats. */
+    playlistGroups: Partial<Record<SidebarGroup, boolean>>;
     /** Which groups the Add to Playlist picker shows expanded. */
-    playlistPickerGroups: Record<PlaylistGroup, boolean>;
+    playlistPickerGroups: Partial<Record<PlaylistGroup, boolean>>;
     /** Playlist IDs in the order the user dragged them to; unlisted ones follow. */
-    playlistOrder: Record<PlaylistGroup, string[]>;
-    servicePlaylistVisibility: Record<StreamingProvider, boolean>;
-    libraryStatsPlaylists: Record<StreamingProvider, boolean>;
+    playlistOrder: Partial<Record<PlaylistGroup, string[]>>;
+    servicePlaylistVisibility: Partial<Record<StreamingProvider, boolean>>;
+    libraryStatsPlaylists: Partial<Record<StreamingProvider, boolean>>;
     /** Optional columns shown in every song list. */
     trackColumns: OptionalColumnKey[];
     /** Standard columns left out of every song list. */
@@ -112,11 +115,11 @@ export const defaultPreferences: AppPreferences = {
     autoSyncLyrics: false,
     lyricsOffsetMs: 0,
     playerView: "bigscreen",
-    playlistGroups: { library: true, ambra: true, spotify: true, qobuz: true, tidal: true },
-    playlistPickerGroups: { ambra: true, spotify: true, qobuz: true, tidal: true },
-    playlistOrder: { ambra: [], spotify: [], qobuz: [], tidal: [] },
-    servicePlaylistVisibility: { spotify: true, qobuz: true, tidal: true },
-    libraryStatsPlaylists: { spotify: false, qobuz: false, tidal: false },
+    playlistGroups: {},
+    playlistPickerGroups: {},
+    playlistOrder: {},
+    servicePlaylistVisibility: {},
+    libraryStatsPlaylists: {},
     trackColumns: [],
     hiddenTrackColumns: [],
     shortcuts: {},
@@ -147,13 +150,17 @@ function isAppScreen(value: unknown): value is AppScreen {
 }
 
 function isSearchProvider(value: unknown): value is SearchProvider {
-  return (
-    value === "all" ||
-    value === "tidal" ||
-    value === "qobuz" ||
-    value === "spotify"
-  );
+  return isProviderId(value) && value !== "local";
 }
+
+/** The entries of a saved per-service map that are still what they should be. */
+function readGroups<T>(value: unknown, read: (entry: unknown) => T | undefined): Record<string, T> {
+  return Object.fromEntries(Object.entries(isRecord(value) ? value : {}).flatMap(([group, entry]) => {
+    const kept = isProviderId(group) ? read(entry) : undefined;
+    return kept === undefined ? [] : [[group, kept]];
+  }));
+}
+const readFlag = (value: unknown) => typeof value === "boolean" ? value : undefined;
 
 function readNavigation(value: unknown): NavigationPreferences | undefined {
   if (!isRecord(value)) return undefined;
@@ -166,7 +173,7 @@ function readNavigation(value: unknown): NavigationPreferences | undefined {
       : value.entity.kind === "artist" ? value.entity.artist
       : value.entity.kind === "mix" ? value.entity.mix : null;
     if (isRecord(candidate) && typeof candidate.id === "string"
-      && ["local", "tidal", "qobuz", "spotify"].includes(String(candidate.provider))
+      && isProviderId(candidate.provider)
       && (candidate.imageUrl === null || typeof candidate.imageUrl === "string")
       && (value.entity.kind === "album" ? typeof candidate.title === "string" && typeof candidate.artist === "string"
         : value.entity.kind === "mix" ? typeof candidate.title === "string" && candidate.provider !== "local"
@@ -209,7 +216,8 @@ function migratePreferences(value: unknown): AppPreferences {
   // "default" was the old name for the familiar layout.
   const playbackBarStyle = ui.playbackBarStyle === "familiar" || ui.playbackBarStyle === "default" ? "familiar" : defaultPreferences.ui.playbackBarStyle;
   const theme = ui.theme === "ambra" || ui.theme === "light" ? ui.theme : defaultPreferences.ui.theme;
-  const librarySidebarStyle = ui.librarySidebarStyle === "spotify" ? "spotify" : defaultPreferences.ui.librarySidebarStyle;
+  // "full" was saved under a service's name before.
+  const librarySidebarStyle = ui.librarySidebarStyle === "full" || builtInProviders.some(({ id }) => id === ui.librarySidebarStyle) ? "full" : "default";
   const songContextMenu = ui.songContextMenu === true;
   const reduceMotion = typeof ui.reduceMotion === "boolean"
     ? ui.reduceMotion
@@ -232,35 +240,12 @@ function migratePreferences(value: unknown): AppPreferences {
     : 0;
   const playerView: PlayerView = ui.playerView === "lyrics" ? "lyrics" : "bigscreen";
   const navigation = readNavigation(ui.navigation);
-  const playlistGroups = { ...defaultPreferences.ui.playlistGroups };
-  if (isRecord(ui.playlistGroups)) {
-    for (const group of ["library", "ambra", "spotify", "qobuz", "tidal"] as const) {
-      if (typeof ui.playlistGroups[group] === "boolean") playlistGroups[group] = ui.playlistGroups[group];
-    }
-  }
-  const playlistPickerGroups = { ...defaultPreferences.ui.playlistPickerGroups };
-  if (isRecord(ui.playlistPickerGroups)) {
-    for (const group of ["ambra", "spotify", "qobuz", "tidal"] as const) {
-      if (typeof ui.playlistPickerGroups[group] === "boolean") playlistPickerGroups[group] = ui.playlistPickerGroups[group];
-    }
-  }
-  const playlistOrder: Record<PlaylistGroup, string[]> = { ambra: [], spotify: [], qobuz: [], tidal: [] };
-  if (isRecord(ui.playlistOrder)) {
-    for (const group of ["ambra", "spotify", "qobuz", "tidal"] as const) {
-      const ids = ui.playlistOrder[group];
-      if (Array.isArray(ids)) playlistOrder[group] = ids.filter((id): id is string => typeof id === "string").slice(0, 10_000);
-    }
-  }
-  const servicePlaylistVisibility = { ...defaultPreferences.ui.servicePlaylistVisibility };
-  const libraryStatsPlaylists = { ...defaultPreferences.ui.libraryStatsPlaylists };
-  for (const provider of ["spotify", "qobuz", "tidal"] as const) {
-    if (isRecord(ui.servicePlaylistVisibility) && typeof ui.servicePlaylistVisibility[provider] === "boolean") {
-      servicePlaylistVisibility[provider] = ui.servicePlaylistVisibility[provider];
-    }
-    if (isRecord(ui.libraryStatsPlaylists) && typeof ui.libraryStatsPlaylists[provider] === "boolean") {
-      libraryStatsPlaylists[provider] = ui.libraryStatsPlaylists[provider];
-    }
-  }
+  const playlistGroups = readGroups(ui.playlistGroups, readFlag);
+  const playlistPickerGroups = readGroups(ui.playlistPickerGroups, readFlag);
+  const playlistOrder = readGroups(ui.playlistOrder, ids => Array.isArray(ids)
+    ? ids.filter((id): id is string => typeof id === "string").slice(0, 10_000) : undefined);
+  const servicePlaylistVisibility = readGroups(ui.servicePlaylistVisibility, readFlag);
+  const libraryStatsPlaylists = readGroups(ui.libraryStatsPlaylists, readFlag);
 
   const trackColumns = Array.isArray(ui.trackColumns)
     ? orderedOptionalColumns(ui.trackColumns.filter((key): key is string => typeof key === "string")).map(column => column.key)

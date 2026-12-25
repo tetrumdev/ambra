@@ -24,6 +24,7 @@ import { AboutDialog } from "./AboutDialog";
 import { TrackColumnsContext, useTrackColumns } from "../hooks/useTrackColumns";
 import type { ColumnKey } from "../utils/trackColumnWidths";
 import { AlbumCreditsDialog, AlbumVersionsDialog } from "./AlbumDialogs";
+import { hasProviderWith } from "../hooks/useServiceAvailability";
 import { albumAudioQuality } from "../utils/albumVersions";
 import { AlbumActions } from "./AlbumActions";
 import "./EntityView.css";
@@ -172,7 +173,7 @@ function AlbumView({
             <AlbumArtistLinks album={album} tracks={catalogTracks ?? saved} onOpenEntity={props.onOpenEntity} />
             {album.releaseDate ? ` · ${album.releaseDate.slice(0, 4)}` : ""}
             {streamed && <>
-              <button type="button" className="entityBylineAction" aria-haspopup="dialog" onClick={() => setDialog("credits")}>Credits</button>
+              {hasProviderWith("credits") && <button type="button" className="entityBylineAction" aria-haspopup="dialog" onClick={() => setDialog("credits")}>Credits</button>}
               <button type="button" className="entityBylineAction" aria-haspopup="dialog" onClick={() => setDialog("about")}>About</button>
             </>}
           </p>

@@ -1,7 +1,9 @@
 import { useRef, useState } from "react";
 import { connectStatus, sendConnectCommand, type ConnectCommand, type RepeatMode } from "../api/connect";
 import { serverConnectionSignal } from "../api/serverConnection";
+import { musicProviderName } from "../utils/musicProviderName";
 import { useConnectStatus } from "./useConnectStatus";
+import { useConnectProvider } from "./useServiceAvailability";
 
 const repeatOrder: Record<RepeatMode, RepeatMode[]> = {
   off: ["context", "track"],
@@ -9,8 +11,10 @@ const repeatOrder: Record<RepeatMode, RepeatMode[]> = {
   track: ["off"],
 };
 
-export function useSpotifyPlaybackOptions(active: boolean, deviceId: string | null) {
-  const { status, statusError, refreshAfterCommand } = useConnectStatus("spotify", active);
+export function useConnectPlaybackOptions(enabled: boolean, deviceId: string | null) {
+  const provider = useConnectProvider() ?? "";
+  const active = enabled && provider !== "";
+  const { status, statusError, refreshAfterCommand } = useConnectStatus(provider, active);
   const [error, setError] = useState<{ deviceId: string; signal: AbortSignal; message: string }>();
   const [pending, setPending] = useState<"command" | "reshuffle">();
   const request = useRef(false);
@@ -30,16 +34,16 @@ export function useSpotifyPlaybackOptions(active: boolean, deviceId: string | nu
     const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
     const run = async () => {
       if (!reshuffle) {
-        await sendConnectCommand("spotify", command, requestSignal);
+        await sendConnectCommand(provider, command, requestSignal);
         return;
       }
       const shuffleOnDevice = async () => {
-        const current = await connectStatus("spotify", requestSignal);
+        const current = await connectStatus(provider, requestSignal);
         if (current.state !== "ready" || current.activeDeviceId !== deviceId) {
-          throw new Error("The active Spotify Connect device changed.");
+          throw new Error(`The active ${musicProviderName(provider)} Connect device changed.`);
         }
         if (current.controls?.shuffle == null || current.controls.disallowed.includes("toggling_shuffle")) {
-          throw new Error("Shuffle is unavailable on this Spotify Connect device.");
+          throw new Error(`Shuffle is unavailable on this ${musicProviderName(provider)} Connect device.`);
         }
         return current.controls.shuffle;
       };
@@ -49,16 +53,16 @@ export function useSpotifyPlaybackOptions(active: boolean, deviceId: string | nu
         }
       };
       if (await shuffleOnDevice()) {
-        await sendConnectCommand("spotify", { type: "shuffle", enabled: false }, requestSignal);
-        // Wait for Spotify to apply the change so the next command starts a new shuffle.
+        await sendConnectCommand(provider, { type: "shuffle", enabled: false }, requestSignal);
+        // Wait for the service to apply the change so the next command starts a new shuffle.
         await waitForShuffle(false);
       }
-      await sendConnectCommand("spotify", command, requestSignal);
+      await sendConnectCommand(provider, command, requestSignal);
       await waitForShuffle(true);
     };
     void run().catch(error => {
       if (!signal.aborted) setError({
-        deviceId, signal, message: error instanceof Error ? error.message : "Could not control Spotify playback.",
+        deviceId, signal, message: error instanceof Error ? error.message : `Could not control ${musicProviderName(provider)} playback.`,
       });
     }).finally(() => {
       request.current = false;

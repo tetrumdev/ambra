@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { connectStatus, followConnectStatus, type ConnectProvider, type ConnectStatus } from "../api/connect";
 import { serverConnectionSignal } from "../api/serverConnection";
+import { musicProviderName } from "../utils/musicProviderName";
 
 const RETRY_MS = 1000;
 const STATUS_REFRESH_MS = 5000;
@@ -29,7 +30,7 @@ export function useConnectStatus(provider: ConnectProvider, active: boolean) {
         receive(await connectStatus(provider, signal));
       } catch (error) {
         if (signal.aborted) return;
-        setStatusError(error instanceof Error ? error.message : "Could not reach Spotify Connect.");
+        setStatusError(error instanceof Error ? error.message : `Could not reach ${musicProviderName(provider)} Connect.`);
       }
       if (!signal.aborted) timer = setTimeout(poll, STATUS_REFRESH_MS);
     };
@@ -52,7 +53,7 @@ export function useConnectStatus(provider: ConnectProvider, active: boolean) {
     };
     const pollOnce = async () => {
       try { receive(await connectStatus(provider, signal)); }
-      catch { if (!signal.aborted) setStatusError("Could not reach Spotify Connect."); }
+      catch { if (!signal.aborted) setStatusError(`Could not reach ${musicProviderName(provider)} Connect.`); }
     };
     void stream();
     return () => { live.current = false; controller.abort(); clearTimeout(timer); };

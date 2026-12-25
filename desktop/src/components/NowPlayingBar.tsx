@@ -16,7 +16,7 @@ import { TrackArtwork } from "./TrackArtwork";
 import { cancelMotion, expressiveMotion, motion } from "../utils/motion";
 import { lowGraphics } from "../utils/graphicsTier";
 import { reducedMotion } from "../utils/reducedMotion";
-import { useSpotifyPlaybackOptions } from "../hooks/useSpotifyPlaybackOptions";
+import { useConnectPlaybackOptions } from "../hooks/useConnectPlaybackOptions";
 import { preloadIcons } from "../utils/iconPreload";
 
 preloadIcons();
@@ -94,8 +94,8 @@ type NowPlayingBarProps = {
   onTogglePlayback: () => void | Promise<void>;
   onNext: () => void;
   playbackOptions?: PlaybackOptions;
-  /** Null while Spotify Connect is linked without an active device. */
-  spotifyDeviceId?: string | null;
+  /** Null while a service's own devices are linked without an active device. */
+  connectDeviceId?: string | null;
   canGoBack: boolean;
   /** How the queue got to the song, for the progress bar. */
   queueStep?: QueueStep | null;
@@ -132,7 +132,7 @@ export function NowPlayingBar({
   onTogglePlayback,
   onNext,
   playbackOptions,
-  spotifyDeviceId,
+  connectDeviceId,
   canGoBack,
   queueStep,
   canSkip,
@@ -146,10 +146,10 @@ export function NowPlayingBar({
   const isEmpty = track === undefined;
   const showPlaybackOptions = compactStyle === "familiar";
   const defaultBar = variant === "compact" && showPlaybackOptions;
-  const onSpotify = spotifyDeviceId !== undefined;
-  const spotifyOptions = useSpotifyPlaybackOptions(showPlaybackOptions && onSpotify, spotifyDeviceId ?? null);
-  const options = onSpotify ? spotifyOptions : playbackOptions;
-  const error = spotifyOptions.error ?? playbackError;
+  const onConnect = connectDeviceId !== undefined;
+  const connectOptions = useConnectPlaybackOptions(showPlaybackOptions && onConnect, connectDeviceId ?? null);
+  const options = onConnect ? connectOptions : playbackOptions;
+  const error = connectOptions.error ?? playbackError;
   const qualityLight = !minimal && track && showAudioQuality ? <QualityLight track={track} audioQuality={audioQuality} /> : null;
   const credit = minimal && track ? [track.artist, track.album].filter(Boolean).join(" · ") : null;
 

@@ -4,6 +4,7 @@ import type { Track } from "../types/music";
 import { albumTitleFamily, asksForClean, distinctFirst, explicitAudio, groupSearchResults, lossless, rankSearchGroups, sameSong, STRONG_MATCH, type RecordingGroup } from "./searchRanking";
 import { artistCredits, matchTrack, queryVariants } from "./searchMatch";
 import { musicProviderName } from "./musicProviderName";
+import { catalogLossless } from "./providers";
 import { albumOfTrack } from "./catalogSearch";
 
 export type SearchSnapshot = {
@@ -35,7 +36,7 @@ type Options = {
   query: string;
   providers: StreamingProvider[];
   combined: boolean;
-  fetchPage: (query: string, provider: StreamingProvider, signal: AbortSignal, offset: number, limit: number) => Promise<SearchPage>;
+  fetchPage(query: string, provider: StreamingProvider, signal: AbortSignal, offset: number, limit: number): Promise<SearchPage>;
   onUpdate: (snapshot: SearchSnapshot) => void;
   timeoutMs?: number;
   initialMergeWindowMs?: number;
@@ -58,8 +59,6 @@ const MAX_VARIANTS = 2;
 /** How many songs a search shows before "Show all", and how much a shown song's place is held. */
 const SHOWN = 5;
 const HOLD = 0.05;
-/** Services with no lossless audio: their answer can't replace a lossless copy already found. */
-const LOSSY = new Set<StreamingProvider>(["spotify"]);
 
 // Sources keep independent cursors and failures; the first display waits briefly
 // for a combined result set so provider timing doesn't immediately swap cards.
@@ -121,7 +120,7 @@ export class SearchSession {
     const order = categoryOrder(this.options.query, candidates, artistCandidates, albumCandidates, this.shownLead);
     const intent = order[0];
     // The leading song's own album, from the copy shown: a service may return the song but not its
-    // album, leaving only another service's (often Spotify's) card for it.
+    // album, leaving only another service's card for it.
     const lead = named[0];
     const own = lead?.albumId && lead.provider !== "local" ? [albumOfTrack(lead, lead.provider)] : [];
     const albums = rankAlbums([...albumCandidates, ...own], this.options.query, intent === "albums" ? [] : named, intent === "tracks");
@@ -157,7 +156,7 @@ export class SearchSession {
   private settled(next: SearchSnapshot) {
     if (!this.options.combined || this.improving > 0) return false;
     const waiting = [...this.sources].filter(([, source]) => source.pending);
-    if (!waiting.every(([provider, source]) => source.answered ? false : LOSSY.has(provider))) return false;
+    if (!waiting.every(([provider, source]) => source.answered ? false : !catalogLossless(provider))) return false;
     const leader = next.results[0];
     return !!leader && lossless(leader) && matchTrack(leader, this.options.query).score >= STRONG_MATCH;
   }
@@ -258,7 +257,8 @@ export class SearchSession {
         if (!leader && !releases.length) continue;
         this.completions.add(key);
         this.completing++;
-        const improves = !LOSSY.has(provider);
+        // A service with no lossless audio can't replace a lossless copy already found.
+        const improves = catalogLossless(provider);
         if (improves) this.improving++;
         void this.findCopies(provider, group, releases, leader && index < ALBUM_SEARCHED_GROUPS, onlyClean, !leader)
           .then(({ copies, album }) => {

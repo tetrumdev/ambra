@@ -1,12 +1,6 @@
 import type { MusicProvider } from "../types/music";
-
-const names: Record<MusicProvider, string> = {
-  local: "Local",
-  tidal: "Tidal",
-  qobuz: "Qobuz",
-  spotify: "Spotify",
-};
+import { provider as describe } from "./providers";
 
 export function musicProviderName(provider: MusicProvider): string {
-  return names[provider];
+  return provider === "local" ? "Local" : describe(provider)?.name ?? provider;
 }

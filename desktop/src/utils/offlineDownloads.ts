@@ -4,6 +4,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import type { RemoteTrack } from "../api/server";
 import { getServerConnection, serverBaseUrl, serverConnectionSignal, subscribeServerConnection } from "../api/serverConnection";
 import type { GlobalTrackId, Track } from "../types/music";
+import { providerCan } from "./providers";
 import { remoteTrack } from "./remoteTrack";
 
 /**
@@ -65,7 +66,6 @@ type DownloadState = {
 
 let state: DownloadState = { local: new Map(), server: new Set(), serverEntries: [], jobs: [] };
 const listeners = new Set<() => void>();
-const DOWNLOADABLE = new Set(["tidal", "qobuz", "spotify"]);
 
 function sameDownloads(previous: ReadonlySet<GlobalTrackId>, next: ReadonlySet<GlobalTrackId>) {
   if (previous.size !== next.size) return false;
@@ -122,7 +122,7 @@ export function isDownloadedOnServer(id: GlobalTrackId) {
 
 /** Only songs from a streaming service can be downloaded; device files already are local. */
 export function isDownloadable(id: GlobalTrackId) {
-  return DOWNLOADABLE.has(id.split(":", 1)[0]);
+  return providerCan(id.split(":", 1)[0], "downloads");
 }
 
 /** A downloaded song as the app shows it, with its saved cover, for use without a server. */

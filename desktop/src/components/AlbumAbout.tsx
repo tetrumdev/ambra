@@ -4,7 +4,7 @@ import type { Track } from "../types/music";
 import { artistBiography } from "../utils/artistPage";
 import { musicProviderName } from "../utils/musicProviderName";
 
-/** The album's description and release details, from Qobuz or Tidal; its credits open from the header. */
+/** The album's description and release details, from a service that has them; its credits open from the header. */
 export function AlbumAbout({ album, track }: { album: CatalogAlbum; track?: Track }) {
   const [info, setInfo] = useState<AlbumInfo | null>(null);
   const [error, setError] = useState<string | null>(null);

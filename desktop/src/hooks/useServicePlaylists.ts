@@ -5,7 +5,8 @@ import { changeServicePlaylist, deleteServicePlaylist, servicePlaylistContents, 
 import type { Playlist, Track } from "../types/music";
 import { musicProviderName } from "../utils/musicProviderName";
 import { loadServicePlaylistCache, outdatedContents, saveServicePlaylistCache, TRACK_DETAILS_VERSION, type CachedPlaylistContents } from "../utils/servicePlaylistCache";
-import { isTrackAvailable, useServiceAvailability } from "./useServiceAvailability";
+import { can, providerCan } from "../utils/providers";
+import { isTrackAvailable, useProviders, useServerOnline, useServiceAvailability } from "./useServiceAvailability";
 
 export type PlaylistServiceGroup = {
   provider: StreamingProvider;
@@ -13,7 +14,6 @@ export type PlaylistServiceGroup = {
   error: string | null;
 };
 
-const providers: StreamingProvider[] = ["spotify", "qobuz", "tidal"];
 const emptyTracks: readonly Track[] = [];
 // A background fetch replaces one contents object at a time. Reuse all other ID lists.
 const cachedIds = new WeakMap<CachedPlaylistContents, string[]>();
@@ -54,13 +54,16 @@ export function useServicePlaylists(
   selectedId: string | null,
   enabled: boolean,
   preloadHome = false,
-  libraryStatsPlaylists?: Readonly<Record<StreamingProvider, boolean>>,
-  sidebarArtworkSources?: Readonly<Record<StreamingProvider, boolean>>,
+  libraryStatsPlaylists?: Readonly<Partial<Record<StreamingProvider, boolean>>>,
+  sidebarArtworkSources?: Readonly<Partial<Record<StreamingProvider, boolean>>>,
 ) {
   const connection = useSyncExternalStore(subscribeServerConnection, getServerConnection);
   const serverKey = connection?.baseUrl ?? serverBaseUrl;
   const cacheServer = useRef(serverKey);
   const connectedServices = useServiceAvailability();
+  const online = useServerOnline();
+  const known = useProviders();
+  const playlistProviders = known.filter(provider => can(provider, "playlists")).map(({ id }) => id).join();
   const [groups, setGroups] = useState<PlaylistServiceGroup[]>([]);
   const [contents, setContents] = useState<Record<string, CachedPlaylistContents>>({});
   const [loading, setLoading] = useState<ReadonlySet<string>>(new Set());
@@ -82,17 +85,12 @@ export function useServicePlaylists(
   const alive = useRef(true);
   const [hydrated, setHydrated] = useState(false);
 
+  // A service that is signed out, turned off or gone keeps its playlists here; they only can't be loaded or changed.
   useEffect(() => {
     if (!connectedServices) return;
-    const available = (provider: StreamingProvider) => connectedServices[provider];
     for (const [id, request] of requests.current) {
-      if (providers.some(provider => !available(provider) && id.startsWith(`service:${provider}:`))) request.controller.abort();
+      if (!connectedServices[id.split(":", 2)[1]]) request.controller.abort();
     }
-    currentGroups.current = currentGroups.current.filter(group => available(group.provider));
-    setGroups(currentGroups.current);
-    currentContents.current = Object.fromEntries(Object.entries(currentContents.current).filter(([id]) =>
-      !providers.some(provider => !available(provider) && id.startsWith(`service:${provider}:`))));
-    setContents(currentContents.current);
   }, [connectedServices]);
 
   const load = useCallback((playlist: Playlist, mode: LoadMode = "open"): Promise<void> => {
@@ -133,7 +131,8 @@ export function useServicePlaylists(
     if (!enabled) return;
     try {
       const connected = await serviceAuthStatus();
-      await Promise.all(providers.filter(provider => connected[provider]).map(async provider => {
+      const signedIn = Object.keys(connected).filter(provider => connected[provider] && providerCan(provider, "playlists"));
+      await Promise.all(signedIn.map(async provider => {
         try {
           const remote = await servicePlaylists(provider, signal);
           if (!alive.current || signal?.aborted || !isTrackAvailable(`${provider}:`)) return;
@@ -173,17 +172,12 @@ export function useServicePlaylists(
         }
       }));
       if (!alive.current || signal?.aborted) return;
-      setGroups(current => {
-        const next = current.filter(group => connected[group.provider] && isTrackAvailable(`${group.provider}:`));
-        if (next.length === current.length) return current;
-        currentGroups.current = next;
-        return next;
-      });
       setError(null);
     } catch (reason) {
       if (alive.current && !signal?.aborted) setError(`Could not refresh service playlists. ${message(reason)}`);
     }
-  }, [load, enabled]);
+    // Another service, or one that gained playlists, is asked at once.
+  }, [load, enabled, playlistProviders]);
 
   // Cached playlists show at once; anything a refresh already fetched takes precedence.
   useEffect(() => {
@@ -193,12 +187,11 @@ export function useServicePlaylists(
       if (cancelled) return;
       if (cache) {
         const groups = [...currentGroups.current, ...cache.groups
-          .filter(group => isTrackAvailable(`${group.provider}:`) && !currentGroups.current.some(current => current.provider === group.provider))
+          .filter(group => !currentGroups.current.some(current => current.provider === group.provider))
           .map(group => ({ ...group, error: null }))];
         currentGroups.current = groups;
         setGroups(groups);
-        currentContents.current = { ...Object.fromEntries(Object.entries(cache.contents).filter(([id]) =>
-          !providers.some(provider => !isTrackAvailable(`${provider}:`) && id.startsWith(`service:${provider}:`)))), ...currentContents.current };
+        currentContents.current = { ...cache.contents, ...currentContents.current };
         setContents(currentContents.current);
       }
       setHydrated(true);
@@ -282,10 +275,9 @@ export function useServicePlaylists(
 
   useEffect(() => {
     if (!enabled || (!preloadHome && !sidebarArtworkSources && statsPlaylists.length === 0)) return;
-    const coverPlaylists = providers.flatMap(provider => {
-      const items = groups.find(group => group.provider === provider)?.playlists ?? [];
+    const coverPlaylists = groups.flatMap(({ provider, playlists: items }) => {
       if (preloadHome) return items;
-      return sidebarArtworkSources?.[provider] ? items.filter(playlist => !playlist.artwork?.length) : [];
+      return sidebarArtworkSources && sidebarArtworkSources[provider] !== false ? items.filter(playlist => !playlist.artwork?.length) : [];
     });
     const playlists = [...new Set([...statsPlaylists, ...coverPlaylists])].flatMap(playlist => {
       const mode: LoadMode = playlist.provider && libraryStatsPlaylists?.[playlist.provider] ? "open" : "preload";
@@ -315,8 +307,19 @@ export function useServicePlaylists(
     return [...byId.values()];
   }, [statsPlaylists, contents]);
 
+  // In the services' order, and read-only while a service can't take changes.
+  const shownGroups = useMemo(() => {
+    const rank = new Map(known.map(({ id }, index) => [id, index]));
+    const order = (group: PlaylistServiceGroup) => rank.get(group.provider) ?? known.length;
+    return [...groups].sort((a, b) => order(a) - order(b)).map(group => {
+      const changeable = isTrackAvailable(`${group.provider}:`, connectedServices) && providerCan(group.provider, "playlistEdit");
+      return changeable || !group.playlists.some(playlist => playlist.editable) ? group
+        : { ...group, playlists: group.playlists.map(playlist => ({ ...playlist, editable: false })) };
+    });
+  }, [groups, known, connectedServices, online]);
+
   // Keep speculative rows out of the persistent cache and provider revisions.
-  const playlists = useMemo(() => providers.flatMap(provider => groups.find(group => group.provider === provider)?.playlists ?? []).map(playlist => {
+  const playlists = useMemo(() => shownGroups.flatMap(group => group.playlists).map(playlist => {
     const result = contents[playlist.id];
     const extra = pending.get(playlist.id);
     if (!result && !extra) return playlist;
@@ -325,7 +328,7 @@ export function useServicePlaylists(
     const before = ids.size;
     for (const track of extra ?? []) ids.add(track.globalId);
     return { ...playlist, trackIds: [...ids], trackCount: (result?.playlist.trackCount ?? playlist.trackCount ?? 0) + ids.size - before };
-  }), [groups, contents, pending]);
+  }), [shownGroups, contents, pending]);
   const catalog = useMemo(() => {
     const byId = new Map<string, Track>();
     for (const { tracks } of Object.values(contents)) {
@@ -462,15 +465,16 @@ export function useServicePlaylists(
   async function setCover(id: string, image: Blob | null): Promise<boolean> {
     const playlist = playlists.find(item => item.id === id);
     if (!playlist?.provider || !playlist.remoteId || mutations.current.has(id)) return false;
-    // A Spotify cover is its owner's to change; AMBRA keeps its own for any Tidal or Qobuz playlist.
-    if (playlist.provider === "spotify" && !playlist.editable) return false;
+    // A cover the service keeps is its owner's to change; AMBRA keeps its own for the other services' playlists.
+    const kept = providerCan(playlist.provider, "playlistCover");
+    if (kept && !playlist.editable) return false;
     mutations.current.add(id);
     setBusy(new Set(mutations.current));
     setError(null);
     try {
       await setServicePlaylistCover(playlist.provider, playlist.remoteId, image);
       if (!alive.current) return true;
-      // Shown at once: Spotify takes a moment to make its own copy of a new cover.
+      // Shown at once: a service takes a moment to make its own copy of a new cover.
       if (image) {
         const shown = [URL.createObjectURL(image)];
         setGroups(current => {
@@ -482,7 +486,7 @@ export function useServicePlaylists(
           return next;
         });
       }
-      if (playlist.provider === "spotify") setTimeout(() => { if (alive.current) void refresh(); }, 10_000);
+      if (kept) setTimeout(() => { if (alive.current) void refresh(); }, 10_000);
       else void refresh();
       return true;
     } catch (reason) {
@@ -494,5 +498,5 @@ export function useServicePlaylists(
     }
   }
 
-  return { setCover, groups, playlists, tracks, statsTracks, contents, loading, busy, errors, error, refresh, load, rename: (id: string, name: string) => edit(id, name), deletePlaylist: (id: string) => edit(id), addTracks, addTrack: (id: string, track: Track) => addTracks(id, [track]), removeTracks: (id: string, trackIds: string[]) => change(id, { action: "remove", trackIds }), reorderTracks: (id: string, trackIds: string[]) => change(id, { action: "reorder", trackIds }) };
+  return { setCover, groups: shownGroups, playlists, tracks, statsTracks, contents, loading, busy, errors, error, refresh, load, rename: (id: string, name: string) => edit(id, name), deletePlaylist: (id: string) => edit(id), addTracks, addTrack: (id: string, track: Track) => addTracks(id, [track]), removeTracks: (id: string, trackIds: string[]) => change(id, { action: "remove", trackIds }), reorderTracks: (id: string, trackIds: string[]) => change(id, { action: "reorder", trackIds }) };
 }

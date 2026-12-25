@@ -1,13 +1,13 @@
 import { memo, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { ListeningEntry } from "../hooks/useListeningHistory";
 import { useRangeSelection } from "../hooks/useRangeSelection";
-import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
+import { isTrackAvailable, unavailableReason, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { useOptimisticOrder, useTrackReorder } from "../hooks/useTrackReorder";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
 import type { QueueEntry, QueueHistoryEntry, QueueId, Track } from "../types/music";
 import { albumForTrack, type BrowseEntity } from "../utils/browse";
 import { formatTotalDuration } from "../utils/totalDuration";
-import { showTrackCredits } from "../utils/trackCredits";
+import { creditsAction } from "../utils/trackCredits";
 import {
   isEntityLink, isKeyboardMenuClick, SongContextMenu, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
   pauseTrackAction, trackPlaybackActions,
@@ -357,7 +357,7 @@ function SidebarTracks({
             ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => addToLibrary(menuEntry.track) }] : []),
           ...(menu.kind === "collection" ? [
             { label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuEntry.track), revealTrack: { trackId: menuEntry.track.globalId } }) },
-            { label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menuEntry.track) },
+            ...creditsAction(menuEntry.track),
           ] : []),
           ...(menuEntry.current || menu.kind !== "combined" ? [] : [{
             label: menuEntrySelected ? "Deselect Song" : "Select Song",
@@ -497,7 +497,7 @@ const SidebarRow = memo(function SidebarRow({
   const pausing = entry.current && isPlaying;
   return (
     <div className="libraryItem playbackSidebarRow" role="listitem" data-track-id={entry.id} data-virtual-item=""
-      data-unavailable={!available ? "true" : undefined} data-played={entry.historyId !== undefined ? "true" : undefined}
+      data-unavailable={!available ? "true" : undefined} data-tooltip={unavailableReason(track, connected)} data-played={entry.historyId !== undefined ? "true" : undefined}
       data-now-playing={entry.current ? isPlaying ? "playing" : "paused" : undefined}
       aria-current={entry.current ? "true" : undefined}
       data-selecting={selecting ? "true" : undefined} data-selected={selected ? "true" : undefined}

@@ -1,6 +1,7 @@
 import type { StreamingProvider } from "../api/server";
 import type { GlobalTrackId, Track } from "../types/music";
 import { searchTrackTitle } from "./catalogRanking";
+import { providers as knownProviders } from "./providers";
 import { albumTitleFamily, bestPlaylistCopy, byCodePoint, compareSoundQuality, sameAlbumFamily, sameFormat, sameRecording } from "./searchRanking";
 
 /**
@@ -16,13 +17,13 @@ export type UpgradeServices = {
   providers(signal: AbortSignal): Promise<StreamingProvider[]>;
   /** Songs a catalog search for `query` finds on `provider`. */
   catalog(query: string, provider: StreamingProvider, signal: AbortSignal): Promise<Track[]>;
-  /** The song with its exact format, for services whose search only names a tier (TIDAL). */
+  /** The song with its exact format, for services whose search only names a tier. */
   playback(track: Track, signal: AbortSignal): Promise<Track>;
 };
 
-// TIDAL search results only name a tier; its manifest reports the real format.
+// Search results of a service that plays by manifest only name a tier; the manifest reports the real format.
 async function withPlayback(services: UpgradeServices, track: Track, signal: AbortSignal) {
-  return track.provider === "tidal" ? services.playback(track, signal).catch(() => track) : track;
+  return track.playbackKind === "dash" ? services.playback(track, signal).catch(() => track) : track;
 }
 
 /** The song as it is, then every other copy of its recording found on the connected services. */
@@ -30,8 +31,9 @@ export async function copiesOf(services: UpgradeServices, track: Track, provider
   const query = `${searchTrackTitle(track.name)} ${track.artist}`;
   const searches = providers.map(provider => ({ provider, query }));
   // A title search stops at 20 results, which a popular song's compilations can fill before its
-  // album appears. Qobuz answers an ISRC with every release of that recording.
-  if (track.isrc && providers.includes("qobuz")) searches.push({ provider: "qobuz", query: track.isrc });
+  // album appears. The first lossless catalog is also asked for every release of that recording.
+  const lossless = knownProviders().find(({ id, display }) => display.lossless && providers.includes(id));
+  if (track.isrc && lossless) searches.push({ provider: lossless.id, query: track.isrc });
   // A failed search rejects the whole lookup: a partial answer could move a song to a worse service.
   const pages = await Promise.all(searches.map(search => services.catalog(search.query, search.provider, signal)));
   const seen = new Set([track.globalId]);

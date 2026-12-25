@@ -4,6 +4,7 @@ import type { ServicePlaylistContents } from "../api/playlists";
 import type { Playlist } from "../types/music";
 import { normalizeCachedTracks } from "./libraryCache";
 import { getPersistentItem, setPersistentItem } from "./persistentStorage";
+import { isProviderId } from "./providers";
 import { forStorage, fromStorage, serverCacheKey, subscribeServerConnection, serverConnectionSignal, serverConnection } from "../api/serverConnection";
 
 const CACHE_KEY = "ambra.service-playlists.v1";
@@ -33,15 +34,13 @@ export type ServicePlaylistCache = {
   contents: Record<string, CachedPlaylistContents>;
 };
 
-const providers: readonly string[] = ["spotify", "qobuz", "tidal"];
-
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
 function isPlaylist(value: unknown): value is Playlist {
   return record(value) && typeof value.id === "string" && typeof value.name === "string"
-    && typeof value.remoteId === "string" && providers.includes(String(value.provider));
+    && typeof value.remoteId === "string" && isProviderId(value.provider);
 }
 
 function parseContents(value: unknown): CachedPlaylistContents | null {
@@ -63,8 +62,8 @@ function parse(encoded: string | null): ServicePlaylistCache | null {
   try {
     const value: unknown = JSON.parse(encoded);
     if (!record(value) || value.version !== 1 || !Array.isArray(value.groups) || !record(value.contents)) return null;
-    const groups = value.groups.flatMap(group => record(group) && providers.includes(String(group.provider)) && Array.isArray(group.playlists)
-      ? [{ provider: group.provider as StreamingProvider, playlists: group.playlists.filter(isPlaylist).map(playlist => ({ ...playlist, trackIds: [] })) }]
+    const groups = value.groups.flatMap(group => record(group) && isProviderId(group.provider) && Array.isArray(group.playlists)
+      ? [{ provider: group.provider, playlists: group.playlists.filter(isPlaylist).map(playlist => ({ ...playlist, trackIds: [] })) }]
       : []);
     const contents: Record<string, CachedPlaylistContents> = {};
     for (const [id, item] of Object.entries(value.contents)) {

@@ -2,6 +2,7 @@ import { configuredSearchProviders, searchServerCatalog, type CatalogAlbum } fro
 import type { Track } from "../types/music";
 import { formatAudioQuality } from "./audioQuality";
 import { albumBaseTitle, sameAlbum } from "./catalogRanking";
+import { catalogLossless } from "./providers";
 
 /**
  * The same album on every connected service, and its other editions (deluxe, remastered,
@@ -35,8 +36,7 @@ export function albumAudioQuality(tracks: Track[]): string | null {
   if (!streamed.length) return null;
   const formats = streamed.map(track => {
     // The album advertises available catalog quality; the player reports decoded source quality.
-    const catalogLossless = track.provider === "qobuz" || track.provider === "tidal";
-    const advertised = catalogLossless && (track.maximumBitDepth || track.maximumSamplingRateKHz)
+    const advertised = track.provider !== "local" && catalogLossless(track.provider) && (track.maximumBitDepth || track.maximumSamplingRateKHz)
       ? { ...track, quality: ["FLAC", track.maximumBitDepth ? `${track.maximumBitDepth}-bit` : null,
           track.maximumSamplingRateKHz ? `${track.maximumSamplingRateKHz} kHz` : null].filter(Boolean).join(" ") }
       : track;

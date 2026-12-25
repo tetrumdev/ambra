@@ -195,7 +195,7 @@ test("older servers still use the legacy library endpoints", async () => {
   try {
     await act(async () => { root.render(createElement(Harness)); });
     expect(names).toEqual(["Legacy Stream", "Legacy Local"]);
-    expect(requests).toEqual(["/api/library/events", "/api/music/local/tracks?known=", "/api/library"]);
+    expect(requests).toEqual(["/api/library/events", "/api/music/local/tracks?known=", "/api/providers", "/api/library"]);
   } finally {
     await act(async () => root.unmount());
     dom.happyDOM.abort();

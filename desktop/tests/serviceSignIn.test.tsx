@@ -86,12 +86,17 @@ beforeEach(async () => {
 afterAll(() => { globalThis.fetch = originalFetch; dom.happyDOM.abort(); });
 const flush = async () => { await new Promise(resolve => setTimeout(resolve, 0)); };
 
+const logins = {
+  tidal: [["login.tidal.com/authorize"], ["https://tidal.com/android/login/auth"]],
+  qobuz: [["www.qobuz.com/signin/oauth"], ["http://127.0.0.1:8788/qobuz"]],
+  spotify: [["accounts.spotify.com/authorize"], ["http://127.0.0.1:*/login"]],
+};
 for (const provider of ["tidal", "qobuz", "spotify"] as const) {
   test(`${provider} browser redirects complete sign-in automatically on the selected server`, async () => {
     const result = signInService(provider, new AbortController().signal);
     await flush();
     expect(native.find(call => call.command === "open_service_login")?.args).toEqual({
-      provider, loginUrl: `https://login.example/${provider}`, attemptId: "a".repeat(32),
+      loginUrl: `https://login.example/${provider}`, attemptId: "a".repeat(32), pages: logins[provider][0], redirects: logins[provider][1],
     });
     const callback = `http://127.0.0.1/login?code=${provider}-test-code`;
     finish(callback);
@@ -134,14 +139,14 @@ test("Services completes automatic sign-in with optional callback entry availabl
       connected: true, sharedPlayback: false, network: { state: "ConnectedLocal" },
       setSharedPlayback: async () => {}, reconnect: () => {},
     }}><Services onConnected={onConnected} /></ClientConnectionContext.Provider>));
-    const button = container.querySelector<HTMLButtonElement>('[aria-label="Sign in to Tidal"]')!;
+    const button = container.querySelector<HTMLButtonElement>('[aria-label="Sign in to TIDAL"]')!;
     await act(async () => { button.click(); });
     expect(container.textContent).toContain("Waiting for sign-in");
-    expect(container.querySelector('[aria-label="Tidal callback URL"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="TIDAL callback URL"]')).not.toBeNull();
     const callbacks = onConnected.mock.calls.length;
     await act(async () => { finish("https://tidal.com/android/login/auth?code=test-code"); });
     // A signed-in account on the selected server can be signed out from here.
-    expect(container.querySelector('[aria-label="Sign out of Tidal"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Sign out of TIDAL"]')).not.toBeNull();
     expect(onConnected.mock.calls.length).toBe(callbacks + 1);
   } finally {
     await act(async () => root.unmount());
@@ -161,10 +166,10 @@ test("local account sign-out is routed to this computer when another server is s
       connected: true, sharedPlayback: false, network: { state: "ConnectedLocal" },
       setSharedPlayback: async () => {}, reconnect: () => {},
     }}><Services onConnected={onConnected} /></ClientConnectionContext.Provider>));
-    expect(button("Sign out of Tidal")).toBeUndefined();
+    expect(button("Sign out of TIDAL")).toBeUndefined();
     await act(async () => { button("Server: first").click(); });
     await act(async () => { button("This computer").click(); });
-    await act(async () => { button("Sign out of Tidal").click(); });
+    await act(async () => { button("Sign out of TIDAL").click(); });
     await act(async () => { document.querySelector<HTMLButtonElement>("dialog .uiButtonPrimary")!.click(); });
     expect(native.some(call => call.command === "local_server_action" &&
       JSON.stringify(call.args?.action) === JSON.stringify({ type: "sign-out", provider: "tidal" }))).toBe(true);

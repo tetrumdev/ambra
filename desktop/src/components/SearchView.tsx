@@ -3,6 +3,7 @@ import { nowPlayingState, useNowPlaying } from "../hooks/useNowPlaying";
 import { ArtistLinks } from "./ArtistLinks";
 import { AlbumArtistLinks } from "./AlbumArtistLinks";
 import type { SearchCategory } from "../utils/catalogRanking";
+import { musicProviderName } from "../utils/musicProviderName";
 import { ProviderIcon } from "./ProviderIcon";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TrackArtwork } from "./TrackArtwork";
@@ -13,14 +14,14 @@ import { AlbumMenu } from "./AlbumMenu";
 import type { EntityAction } from "./EntityView";
 import type { GlobalTrackId, Track } from "../types/music";
 import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
-import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
+import { isTrackAvailable, unavailableReason, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
 import { AlbumVersionsDialog } from "./AlbumDialogs";
 import {
   SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
   pauseTrackAction, trackPlaybackActions, useMenuHighlight,
 } from "../utils/trackMenu";
-import { showTrackCredits } from "../utils/trackCredits";
+import { creditsAction } from "../utils/trackCredits";
 import { ArtworkImage } from "./ArtworkImage";
 import "./LibraryView.css";
 import "./SearchView.css";
@@ -86,13 +87,6 @@ type SearchResultProps = {
     event: React.MouseEvent<HTMLElement>,
     trackId: GlobalTrackId,
   ) => void;
-};
-
-const providerNames: Record<SearchProvider, string> = {
-  all: "connected services",
-  tidal: "Tidal",
-  qobuz: "Qobuz",
-  spotify: "Spotify",
 };
 
 /** Album quality in the same shape tracks report it, e.g. "24-bit/96 kHz". */
@@ -218,7 +212,7 @@ function SearchResult({
       data-now-playing={state}
       data-menu-open={menuOpen || undefined}
       aria-current={state ? "true" : undefined}
-      data-unavailable={!available ? "true" : undefined}
+      data-unavailable={!available ? "true" : undefined} data-tooltip={unavailableReason(track, connected)}
       data-variant={variant}
       data-track-id={track.globalId}
       data-glide={`track:${track.globalId}`}
@@ -332,7 +326,8 @@ export function SearchView({
   const menuTrack = openMenu && "trackId" in openMenu ? shownTracks.find(track => track.globalId === openMenu.trackId) : undefined;
   const sectionStyle = (category: typeof order[number]) => ({ order: order.indexOf(category), gridColumn: order[0] === category ? "1 / -1" : undefined });
   const count = shownTracks.length + shownArtists.length + shownAlbums.length;
-  const status = isSearching ? `Searching ${providerNames[provider]}…` : `${count} results from ${error ? "available services" : providerNames[provider]}`;
+  const searched = provider === "all" ? "connected services" : musicProviderName(provider);
+  const status = isSearching ? `Searching ${searched}…` : `${count} results from ${error ? "available services" : searched}`;
 
   // The keyboard's selected result (utils/keyboardNav.ts); albums, artists and "Show all" open as clicked.
   useNavActions((action, item) => {
@@ -451,7 +446,7 @@ export function SearchView({
               ...trackPlaybackActions(menuTrack.globalId, { playStandalone, playNext, addToQueue }),
             ] : []),
             { label: "Add to Library", icon: "/add.svg", onSelect: () => addToLibrary(openMenu.trackId) },
-            ...(openMenu.kind === "collection" ? [{ label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menuTrack ?? null) }] : []),
+            ...(openMenu.kind === "collection" ? creditsAction(menuTrack ?? null) : []),
           ]}
         />
       )}

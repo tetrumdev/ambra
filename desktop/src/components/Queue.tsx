@@ -8,8 +8,8 @@ import type { QueueEntryRef } from "../utils/queueNavigation";
 import { formatTotalDuration } from "../utils/totalDuration";
 import { TrackArtwork } from "./TrackArtwork";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
-import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
-import { showTrackCredits } from "../utils/trackCredits";
+import { isTrackAvailable, unavailableReason, useServiceAvailability } from "../hooks/useServiceAvailability";
+import { creditsAction } from "../utils/trackCredits";
 import { TrackColumnHeader } from "./TrackColumnHeader";
 import { TrackExtraCells } from "./TrackExtraCells";
 import { PerfProfiler } from "./PerfProfiler";
@@ -217,7 +217,7 @@ function Queue({ open, ...props }: QueueProps & { open: boolean }) {
           ...(!isTrackAvailable(menu.entry.track) ? [{ label: menu.entry.historyId ? "Remove from history" : "Remove from queue", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => removeEntries([menu.entry]) }] : []),
           ...(props.addToLibrary && menu.entry.track.provider !== "local" && !props.savedTrackIds?.has(menu.entry.track.globalId)
             ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => props.addToLibrary!(menu.entry.track) }] : []),
-          { label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(menu.entry.track) },
+          ...creditsAction(menu.entry.track),
         ]} />, document.body)}
       <div className="queueView">
         <header className="queueHeader">
@@ -412,7 +412,7 @@ const QueueRow = memo(function QueueRow({ entry, index, selecting: selectionActi
   const collectionMenuOpen = menuOpen && menuKind === "collection";
   return (
     <div className="libraryItem queueItem" role="listitem" data-virtual-item="" data-track-id={entry.id}
-      data-unavailable={!available ? "true" : undefined}
+      data-unavailable={!available ? "true" : undefined} data-tooltip={unavailableReason(entry.track, connected)}
       data-selected={selected ? "true" : undefined} data-selecting={selecting ? "true" : undefined}
       data-menu-open={menuOpen ? "true" : undefined} data-revealed={revealed ? "true" : undefined}
       data-reorderable={onPointerDown && available ? "true" : undefined}
