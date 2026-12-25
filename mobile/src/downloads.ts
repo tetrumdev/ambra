@@ -1,3 +1,4 @@
+import { isProviderId, providerCan } from "../../desktop/src/utils/providers";
 import Constants from "expo-constants";
 import * as FileSystem from "expo-file-system/legacy";
 import { Platform } from "react-native";
@@ -84,8 +85,9 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 export const downloadsSnapshot = () => state;
 export const useDownloads = () => useSyncExternalStore(subscribe, downloadsSnapshot);
 
-const DOWNLOADABLE = new Set(["tidal", "qobuz", "spotify"]);
-export const isDownloadable = (id: string) => DOWNLOADABLE.has(id.split(":", 1)[0]);
+/** A song from a music service, rather than a file of the listener's own. */
+export const isStreaming = (id: string) => id.includes(":") && isProviderId(id.split(":", 1)[0]) && !id.startsWith("local:");
+export const isDownloadable = (id: string) => providerCan(id.split(":", 1)[0], "downloads");
 export const onPhone = (id: string) => state.phone.has(id);
 export const onServer = (id: string) => state.server.has(id);
 export const flacOnServer = (id: string) => state.serverFlac.has(id);

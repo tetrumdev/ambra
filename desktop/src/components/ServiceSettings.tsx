@@ -1,43 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { localServerAction, selectedServerAction, type ProviderChange } from "../api/localServer";
+import { localServerAction, selectedServerAction } from "../api/localServer";
 import { refreshServerProviders, type ServiceAuthStatus, type StreamingProvider } from "../api/server";
 import { getServerConnection } from "../api/serverConnection";
 import { localServiceAuth, signInService } from "../utils/serviceSignIn";
 import { markServiceConnected, refreshServiceStatus, updateServiceAvailability, useProviders, useServiceStatus } from "../hooks/useServiceAvailability";
-import { builtInProviders, can, isInstalled, parseProviders, type ProviderDescriptor } from "../utils/providers";
+import { installedChanges, isManageable, neededChange, providerChanges, providerStateText, uninstallWarning, type ProviderChange } from "../utils/providerManagement";
+import { builtInProviders, parseProviders, playbackProvider, type ProviderDescriptor } from "../utils/providers";
 import { useClientConnection } from "../hooks/ClientConnectionContext";
 import { SpotifyPlaybackSettings } from "./SpotifyPlaybackSettings";
 import { ManagedServerHeader, ServerUnavailable, type ManagedServer } from "./settings/ManagedServer";
 import { ServerActionDialog, type ServerConfirmation } from "./settings/ServerActionDialog";
 import { ServerDisclosure } from "./settings/ServerDisclosure";
 import { SettingRow } from "./settings/SettingsControls";
-
-const isBroken = ({ state }: ProviderDescriptor) => state === "failed" || state === "backingOff" || state === "incompatible";
-
-function stateHint(provider: ProviderDescriptor, signedIn: boolean | undefined) {
-  if (provider.installing) return "Installing…";
-  if (signedIn) return "Connected";
-  switch (provider.state) {
-    case "notInstalled": return "Not installed";
-    case "disabled": return "Turned off";
-    case "starting": return "Starting…";
-    case "backingOff": return "Stopped working. Restarting…";
-    case "failed": return provider.error ? `Stopped working. ${provider.error}` : "Stopped working";
-    case "incompatible": return provider.error ?? "Needs an update to work with this server";
-    default: return signedIn === undefined ? "Checking account…" : "Signed out";
-  }
-}
-
-const changes: Record<ProviderChange, { label: string; busy: string; done: (name: string) => string }> = {
-  install: { label: "Install", busy: "Installing…", done: name => `${name} installed.` },
-  enable: { label: "Turn on", busy: "Turning on…", done: name => `${name} turned on.` },
-  disable: { label: "Turn off", busy: "Turning off…", done: name => `${name} turned off.` },
-  update: { label: "Update", busy: "Updating…", done: name => `${name} updated.` },
-  rollback: { label: "Roll back", busy: "Rolling back…", done: name => `${name} is back on its previous version.` },
-  restart: { label: "Restart", busy: "Restarting…", done: name => `${name} restarted.` },
-  uninstall: { label: "Uninstall", busy: "Uninstalling…", done: name => `${name} uninstalled.` },
-};
 
 type Props = {
   active: boolean;
@@ -144,7 +119,7 @@ export function ServiceSettings({ active, managed, onServiceConnected, onOpenCon
     setChanging({ id, change }); setError(""); setMessage("");
     try {
       await managed.admin({ type: "manage-provider", provider: id, change });
-      setMessage(changes[change].done(name));
+      setMessage(providerChanges[change].done(name));
     } catch (reason) { setError(String(reason)); }
     // Read again either way: a failed update can still have changed what is installed.
     if (!manageLocal || getServerConnection()?.server?.id === config?.id) {
@@ -155,22 +130,22 @@ export function ServiceSettings({ active, managed, onServiceConnected, onOpenCon
   const working = Boolean(busy || signingOut || changing);
   const changeButton = (id: StreamingProvider, change: ProviderChange, primary = false, run: () => void = () => void changeProvider(id, change)) =>
     <button key={change} type="button" className={`uiButton${primary ? " uiButtonPrimary" : ""}`} disabled={working}
-      aria-label={`${changes[change].label} ${nameOf(id)}`} onClick={run}>
-      {changing?.id === id && changing.change === change ? changes[change].busy : changes[change].label}</button>;
+      aria-label={`${providerChanges[change].label} ${nameOf(id)}`} onClick={run}>
+      {changing?.id === id && changing.change === change ? providerChanges[change].busy : providerChanges[change].label}</button>;
   const serverName = manageLocal ? "the server on this computer" : selected?.name ?? "the selected server";
   const accounts = manageLocal ? localStatus : status;
-  // A server from before services could be installed gives no versions.
-  const manageable = providers.filter(provider => provider.version && provider.state !== "notInstalled");
-  const playback = providers.find(provider => (accounts?.[provider.id] || isInstalled(provider)) && (can(provider, "live") || can(provider, "connect")));
+  const manageable = providers.filter(isManageable);
+  const playback = playbackProvider(providers, accounts);
   return <>
     <ManagedServerHeader title="Services" managed={managed} disabled={working} />
     {!accountsAvailable && <ServerUnavailable managed={managed} purpose="use streaming services" onOpenConnection={onOpenConnection} />}
     {accountsAvailable && <div className="settingsGroup">
       <h2 className="uiSectionLabel">Accounts</h2>
       {providers.map(provider => {
-        const { id, name, state } = provider;
+        const { id, name } = provider;
+        const needed = neededChange(provider);
         const signedIn = accounts?.[id];
-        return <SettingRow key={id} label={name} hint={stateHint(provider, accounts ? signedIn === true : undefined)}>
+        return <SettingRow key={id} label={name} hint={providerStateText(provider, accounts ? signedIn === true : undefined)}>
           {signedIn && (manageLocal || connected)
             ? <button type="button" className="uiButton" disabled={working} aria-label={`Sign out of ${name}`}
               onClick={() => setConfirmation({
@@ -178,9 +153,7 @@ export function ServiceSettings({ active, managed, onServiceConnected, onOpenCon
                 description: `This removes the account from ${serverName}. Devices using this server will lose access to the service until you sign in again.`,
                 confirm: "Sign out", run: () => void signOut(id),
               })}>{signingOut === id ? "Signing out…" : "Sign out"}</button>
-            : state === "notInstalled" ? changeButton(id, "install", true)
-            : state === "disabled" ? changeButton(id, "enable", true)
-            : isBroken(provider) ? changeButton(id, state === "incompatible" && provider.availableVersion ? "update" : "restart", true)
+            : needed ? changeButton(id, needed, true)
             : <button type="button" className={`uiButton${signedIn ? "" : " uiButtonPrimary"}`}
               disabled={!accounts || !isTauri() || working || signedIn === true}
               onClick={() => void signIn(id)} aria-label={`Sign in to ${name}`}>
@@ -214,16 +187,12 @@ export function ServiceSettings({ active, managed, onServiceConnected, onOpenCon
     {accountsAvailable && manageable.length > 0 && <div className="settingsGroup">
       <ServerDisclosure title="Manage services">
         {manageable.map(provider => {
-          const { id, name, version, state, availableVersion, previousVersion } = provider;
+          const { id, name, version, availableVersion } = provider;
           return <SettingRow key={id} label={name} hint={`Version ${version}${availableVersion ? `. ${availableVersion} is available` : ""}`}>
-            {availableVersion && changeButton(id, "update", true)}
-            {previousVersion && changeButton(id, "rollback")}
-            {state === "disabled" ? changeButton(id, "enable") : <>{changeButton(id, "restart")}{changeButton(id, "disable")}</>}
-            {changeButton(id, "uninstall", false, () => setConfirmation({
-              title: `Uninstall ${name}?`,
-              description: `This removes ${name} and its account from ${serverName}. Your library, playlists, favourites and history are kept, but its songs can’t play until you install it again.`,
-              confirm: "Uninstall", run: () => void changeProvider(id, "uninstall"),
-            }))}
+            {installedChanges(provider).map(change => change === "uninstall" ? changeButton(id, change, false, () => setConfirmation({
+              title: `Uninstall ${name}?`, description: uninstallWarning(name, serverName),
+              confirm: "Uninstall", run: () => void changeProvider(id, change),
+            })) : changeButton(id, change, change === "update"))}
           </SettingRow>;
         })}
       </ServerDisclosure>

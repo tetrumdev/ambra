@@ -1,3 +1,5 @@
+import { provider } from "../../desktop/src/utils/providers";
+import { loginRedirect } from "../../desktop/src/utils/serviceLogin";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
@@ -8,7 +10,7 @@ import { findUpgrades, type UpgradeServices } from "../../desktop/src/utils/play
 import { networkCall } from "../modules/ambra-network/src";
 import { request } from "./client";
 import { catalogSearch, playlistSongs, refreshLibrary, replacePlaylistTracks, withPlayback } from "./library";
-import { services as allServices, type Service } from "./servicePreferences";
+import type { Service } from "./servicePreferences";
 
 /**
  * Desktop's playlist and service tools on the phone: Improve Playlist and Export Playlist
@@ -16,8 +18,8 @@ import { services as allServices, type Service } from "./servicePreferences";
  */
 
 const phoneServices: UpgradeServices = {
-  providers: signal => request<{ providers: Service[] }>("/api/search/providers", { signal, timeoutMs: 10_000 }).then(value => value.providers.filter(provider => allServices.includes(provider))),
-  catalog: (query, provider, signal) => catalogSearch(query, provider as Service, signal).then(page => page.tracks),
+  providers: signal => request<{ providers: Service[] }>("/api/search/providers", { signal, timeoutMs: 10_000 }).then(value => value.providers),
+  catalog: (query, provider, signal) => catalogSearch(query, provider, signal).then(page => page.tracks),
   playback: (track, signal) => withPlayback(track, signal),
 };
 
@@ -69,23 +71,23 @@ export async function importMusic(onProgress: (done: number, total: number) => v
 type AuthStart = { status: "connected" | "callbackRequired"; loginUrl: string | null; attemptId?: string };
 
 /**
- * Signs a service in on the server through an in-app browser on this phone. Qobuz and
- * Spotify redirect to a loopback address this phone listens on; Tidal's final address is
+ * Signs a service in on the server through an in-app browser on this phone. A service that
+ * redirects to a loopback address has this phone listening there; another's final address is
  * pasted, as on desktop. `onPaste` gets a submit function while that paste is wanted.
  */
-export async function signIn(provider: Service, signal: AbortSignal, onPaste: (submit: ((url: string) => Promise<void>) | null) => void): Promise<void> {
-  const start = await request<AuthStart>(`/api/auth/${provider}/start?browser=true`, { method: "POST", signal, timeoutMs: 30_000 });
+export async function signIn(service: Service, signal: AbortSignal, onPaste: (submit: ((url: string) => Promise<void>) | null) => void): Promise<void> {
+  const start = await request<AuthStart>(`/api/auth/${service}/start?browser=true`, { method: "POST", signal, timeoutMs: 30_000 });
   if (start.status === "connected") return;
   if (!start.loginUrl || !start.attemptId) throw new Error("Update the Ambra server to sign in from your phone.");
+  const redirect = loginRedirect(start.loginUrl, provider(service)?.login);
   const attemptId = start.attemptId;
   const complete = (callbackUrl: string) => {
     if (new URL(callbackUrl).searchParams.has("error")) throw new Error("Service sign-in was declined.");
-    return request(`/api/auth/${provider}/complete`, { method: "POST", body: JSON.stringify({ callbackUrl, attemptId }), timeoutMs: 60_000 });
+    return request(`/api/auth/${service}/complete`, { method: "POST", body: JSON.stringify({ callbackUrl, attemptId }), timeoutMs: 60_000 });
   };
-  const redirect = new URL(start.loginUrl).searchParams.get("redirect_uri") ?? new URL(start.loginUrl).searchParams.get("redirect_url") ?? "";
   try {
-    if (redirect.startsWith("http://127.0.0.1:")) {
-      await networkCall("login_listen", { redirect });
+    if (redirect.protocol === "http:") {
+      await networkCall("login_listen", { redirect: redirect.href });
       void WebBrowser.openBrowserAsync(start.loginUrl, { presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET });
       // The browser stays in the app, so this phone's listener answers the service's redirect.
       for (;;) {
@@ -95,7 +97,7 @@ export async function signIn(provider: Service, signal: AbortSignal, onPaste: (s
         if (url) { WebBrowser.dismissBrowser(); await complete(url); return; }
       }
     }
-    // Tidal ends on its own site: the listener pastes the final address, as on desktop.
+    // This service ends on its own site: the listener pastes the final address, as on desktop.
     let finish: (() => void) | undefined;
     let fail: ((error: unknown) => void) | undefined;
     const pasted = new Promise<void>((resolve, reject) => { finish = resolve; fail = reject; });
@@ -105,7 +107,7 @@ export async function signIn(provider: Service, signal: AbortSignal, onPaste: (s
     await pasted;
   } catch (error) {
     WebBrowser.dismissBrowser();
-    await request(`/api/auth/${provider}/cancel`, { method: "POST", body: JSON.stringify({ attemptId }), timeoutMs: 10_000 }).catch(() => {});
+    await request(`/api/auth/${service}/cancel`, { method: "POST", body: JSON.stringify({ attemptId }), timeoutMs: 10_000 }).catch(() => {});
     throw error;
   } finally {
     onPaste(null);

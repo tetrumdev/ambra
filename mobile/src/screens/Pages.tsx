@@ -16,7 +16,9 @@ import {
 } from "../library";
 import { CompactBar, DockBar, PageHeader, reason, showToast, FrontPageScroll, useNavigation, useRun, type Route } from "../navigation";
 import { enqueueEntries, playEntries, shuffledEntries } from "../queueModel";
-import { services, type Service } from "../servicePreferences";
+import type { Service } from "../servicePreferences";
+import { can, providerCan, providerProblem } from "../../../desktop/src/utils/providers";
+import { canAny, useProviders } from "../providers";
 import { openMenu, type Lifted, type MenuAction } from "../shell/ContextMenu";
 import { useSettled } from "../shell/chrome";
 import { DOCK_FIELD_ROOM, DockField } from "../shell/DockField";
@@ -91,7 +93,7 @@ const artistCard = (artist: CatalogArtist & { trackCount?: number }, push: (rout
     // Their popular songs, as their page plays; the library's, for artists no catalog knows.
     onLongPress: collectionHold(run, artist.name, `artist:${artist.id}`, () => artistProfile(artist).then(profile => profile.popularTracks)
       .catch(failure => { const known = tracksForEntity({ kind: "artist", artist }, librarySnapshot().tracks); if (known.length) return known; throw failure; }),
-      <PlaylistLine entry={{ key: artist.id, id: artist.id, name: artist.name, detail: subtitle ?? musicProviderName(artist.provider === "local" ? "tidal" : artist.provider), editable: false, art: <CardArt image={artist.imageUrl} size={48} round label={artist.name} /> }} />),
+      <PlaylistLine entry={{ key: artist.id, id: artist.id, name: artist.name, detail: subtitle ?? musicProviderName(artist.provider), editable: false, art: <CardArt image={artist.imageUrl} size={48} round label={artist.name} /> }} />),
   };
 };
 
@@ -107,7 +109,7 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
   const [reload, setReload] = useState(0);
   const [improving, setImproving] = useState<{ done: number; total: number } | null>(null);
   const [status, setStatus] = useState<string | null>(null);
-  /** A cover just chosen, shown until this page closes: Spotify takes a moment to make its copy. */
+  /** A cover just chosen, shown until this page closes: a service takes a moment to make its copy. */
   const [picked, setPicked] = useState<string | null>(null);
   const improvement = useRef<AbortController | null>(null);
   useEffect(() => () => improvement.current?.abort(), []);
@@ -130,10 +132,12 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
     return [...rows, ...pending.filter(track => !known.has(track.globalId))];
   }, [ambra, library, contents, pending]);
   const title = ambra?.name ?? contents?.playlist.name ?? name;
-  const editable = !provider || !!contents?.playlist.editable;
-  const artwork = contents?.playlist.artwork ?? (provider ? library.servicePlaylists[provider].find(playlist => playlist.id === id)?.artwork : undefined);
-  // Spotify keeps a cover only its owner can change; the server keeps one for any Tidal or Qobuz playlist.
-  const coverable = !!provider && !!contents && (provider !== "spotify" || editable);
+  // Signed out, or gone from the server: what is known can still be looked at.
+  const usable = !provider || library.connected?.[provider] !== false;
+  const editable = !provider || (usable && providerCan(provider, "playlistEdit") && !!contents?.playlist.editable);
+  const artwork = contents?.playlist.artwork ?? (provider ? library.servicePlaylists[provider]?.find(playlist => playlist.id === id)?.artwork : undefined);
+  // A service that keeps covers lets only the owner change one; the server keeps one for any other service's playlist.
+  const coverable = !!provider && !!contents && usable && (!providerCan(provider, "playlistCover") || editable);
   const changeCover = (cover: PickedCover | null) => {
     if (!provider) return;
     setPicked(cover?.uri ?? null);
@@ -146,7 +150,7 @@ export function PlaylistScreen({ id, provider, name }: { id: string; provider?: 
       onSubmit: value => provider ? renameServicePlaylist(provider, id, value).then(() => setReload(count => count + 1)) : renamePlaylist(id, value) }) }] : []),
     ...(coverable ? [{ label: "Change Cover", icon: "edit" as const, run: () => void pickCover().then(cover => { if (cover) changeCover(cover); })
       .catch(failure => showToast(reason(failure, "Couldn't open your photos."), true)) }] : []),
-    // A cover the server keeps can be taken away again; Spotify's belongs to Spotify.
+    // A cover the server keeps can be taken away again; one the service keeps belongs to it.
     ...(coverable && artwork?.[0]?.startsWith("/api/") ? [{ label: "Remove Cover", icon: "remove" as const, run: () => changeCover(null) }] : []),
     { label: "Duplicate Playlist", icon: "duplicate", run: () => void duplicatePlaylist(title, tracks).then(() => showToast("Playlist duplicated")).catch(failure => showToast(reason(failure, "Couldn't duplicate this playlist."), true)) },
     { label: "Download Playlist", icon: "download", disabled: !tracks.length, run: () => openDownloadSheet(tracks, title, { id: provider ? `${provider}:${id}` : id, kind: "playlist" }) },
@@ -260,7 +264,7 @@ export function AlbumScreen({ album, reveal }: { album: CatalogAlbum; reveal?: s
     error={error}
     collectionActions={offlineActive() ? [] : [
       { label: "Download Album", icon: "download", disabled: !shown.length, run: () => openDownloadSheet(shown, album.title, { id: album.id, kind: "album" }) },
-      ...(info?.credits.length ? [{ label: "Credits", icon: "credits" as const, run: () => openAlbumCredits(album, info) }] : []),
+      ...(info?.credits.length && canAny(library.connected, "credits") ? [{ label: "Credits", icon: "credits" as const, run: () => openAlbumCredits(album, info) }] : []),
     ]}
     footer={info?.source && (about || release) ? <View style={styles.about}>
       {!!about && <Touchable accessibilityRole="button" accessibilityLabel={expanded ? "Show less" : "Read more"} haptic="tick" scale={0.98} onPress={() => setExpanded(value => !value)}>
@@ -316,7 +320,7 @@ export function ArtistScreen({ artist }: { artist: CatalogArtist }) {
   }, [library.tracks, shown.name, settled]);
   return <TrackListScreen
     title={shown.name}
-    subtitle={musicProviderName(shown.provider === "local" ? "tidal" : shown.provider)}
+    subtitle={musicProviderName(shown.provider)}
     art={<CardArt image={shown.imageUrl ?? artist.imageUrl} label={shown.name} round size={180} />}
     deferRows
     tracks={popular}
@@ -566,9 +570,10 @@ export function LibraryScreen() {
     return library.playlists.map((playlist): PlaylistEntry => ({ key: playlist.id, id: playlist.id, name: playlist.name, detail: `AMBRA · ${songs(playlist.trackIds.length)}`, editable: true,
       art: <CardArt image={playlist.artwork?.[0] ?? null} images={covers(playlist.trackIds)} size={48} /> }));
   }, [library.playlists, library.playlistTracks, library.tracks]);
-  const serviceEntries = useMemo(() => services.map(service => ({ service, entries: library.servicePlaylists[service].map((playlist): PlaylistEntry => ({
+  const known = useProviders();
+  const serviceEntries = useMemo(() => known.map(({ id: service }) => ({ service, entries: (library.servicePlaylists[service] ?? []).map((playlist): PlaylistEntry => ({
     key: `service:${service}:${playlist.id}`, id: playlist.id, name: playlist.name, detail: songs(playlist.trackCount), provider: service, editable: playlist.editable,
-    art: <CardArt image={null} images={playlist.artwork?.map(url => playlistArtwork(service, url))} size={48} icon={service} /> })) })), [library.servicePlaylists]);
+    art: <CardArt image={null} images={playlist.artwork?.map(url => playlistArtwork(service, url))} size={48} icon={`service:${service}`} /> })) })), [known, library.servicePlaylists]);
   return <View style={styles.screen}>
     <FrontPageScroll as={Animated.ScrollView} list={list} scrollEnabled={!dragging} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen} contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
       onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}
@@ -605,8 +610,9 @@ export function LibraryScreen() {
         <Text style={styles.group}>Playlists</Text>
         {library.loading && !library.loadedAt && <ActivityIndicator color={colors.muted} style={styles.loading} />}
         <PlaylistGroup group="ambra" push={push} onDragging={setDragging} entries={ambraEntries} />
-        {serviceEntries.map(({ service, entries }) => entries.length > 0 && <View key={service}>
+        {serviceEntries.map(({ service, entries }) => entries.length > 0 && <View key={service} style={library.connected?.[service] === false && styles.away}>
           <Text style={styles.group}>{musicProviderName(service)}</Text>
+          {library.connected?.[service] === false && <Text style={styles.awayReason}>{providerProblem(service)}</Text>}
           <PlaylistGroup group={service} push={push} onDragging={setDragging} entries={entries} />
         </View>)}
       </>}
@@ -639,7 +645,8 @@ const ProviderHome = memo(function ProviderHome({ provider }: { provider: Servic
     }).catch(failure => { if (!abort.signal.aborted) setError(reason(failure, `Couldn't load ${musicProviderName(provider)} recommendations.`)); });
     return () => abort.abort();
   }, [provider]);
-  const fallback = provider === "qobuz" ? "Your mixes" : "Made for you";
+  const display = useProviders().find(({ id }) => id === provider)?.display;
+  const fallback = display?.mixesTitle ?? "Made for you";
   const sections = new Map<string, RecommendationMix[]>();
   for (const mix of value?.mixes ?? []) sections.set(mix.section || fallback, [...(sections.get(mix.section || fallback) ?? []), mix]);
   const albums = (value?.albums ?? []).filter(album => album.provider === provider)
@@ -653,7 +660,7 @@ const ProviderHome = memo(function ProviderHome({ provider }: { provider: Servic
         onLongPress: collectionHold(run, mix.title, `mix:${provider}:${mix.id}`, () => recommendationMix(provider, mix.id),
           <PlaylistLine entry={{ key: `mix:${provider}:${mix.id}`, id: mix.id, name: mix.title, detail: `${musicProviderName(provider)} mix`, editable: false, art: <CardArt image={imageUrl} images={images} size={48} /> }} />, { id: `${provider}:${mix.id}`, kind: "mix" }) };
     })} />)}
-    {albums.length > 0 && <CardRow title={provider === "qobuz" ? "Release Watch" : "Recommended albums"} cards={albums.map(album => albumCard(album, push, run))} />}
+    {albums.length > 0 && <CardRow title={display?.albumsTitle ?? "Recommended albums"} cards={albums.map(album => albumCard(album, push, run))} />}
   </>;
 });
 
@@ -687,7 +694,8 @@ export function HomeScreen() {
   const [found, setFound] = useState<Discover | null>(null);
   const [discoverError, setDiscoverError] = useState<string | null>(null);
   const offline = offlineActive();
-  const connected = services.filter(service => library.connected?.[service]);
+  const known = useProviders();
+  const connected = known.filter(item => library.connected?.[item.id] && can(item, "recommendations")).map(({ id }) => id);
   const shownSource = source !== "ambra" && connected.includes(source) ? source : "ambra";
   // Each source's home stays built once opened, so going back to one shows it at once. The
   // services' homes are built ahead, out of sight, once this one has had a moment to settle:
@@ -743,9 +751,9 @@ export function HomeScreen() {
                 // The card turns into its row in the library as its menu opens, as it is held there.
                 onLongPress: (lift: Lifted) => openPlaylistMenu({ id: playlist.id, name: playlist.name, editable: true }, { ...lift, row: <PlaylistLine entry={{ key: playlist.id, id: playlist.id, name: playlist.name, detail: `AMBRA · ${songs(playlist.trackIds.length)}`, editable: true,
                   art: <CardArt image={playlist.artwork?.[0] ?? null} images={covers(playlist.trackIds)} size={48} /> }} /> }) })),
-              ...services.flatMap(service => library.servicePlaylists[service].map(playlist => ({ key: `${service}:${playlist.id}`, title: playlist.name, subtitle: musicProviderName(service), image: null, images: playlist.artwork?.map(url => playlistArtwork(service, url)), icon: service, onPress: () => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name }),
+              ...known.flatMap(({ id: service }) => (library.servicePlaylists[service] ?? []).map(playlist => ({ key: `${service}:${playlist.id}`, title: playlist.name, subtitle: musicProviderName(service), image: null, images: playlist.artwork?.map(url => playlistArtwork(service, url)), icon: `service:${service}` as const, onPress: () => push({ kind: "playlist", id: playlist.id, provider: service, name: playlist.name }),
                 onLongPress: (lift: Lifted) => openPlaylistMenu({ id: playlist.id, name: playlist.name, provider: service, editable: playlist.editable }, { ...lift, row: <PlaylistLine entry={{ key: `service:${service}:${playlist.id}`, id: playlist.id, name: playlist.name, detail: songs(playlist.trackCount), provider: service, editable: playlist.editable,
-                  art: <CardArt image={null} images={playlist.artwork?.map(url => playlistArtwork(service, url))} size={48} icon={service} /> }} /> }) }))),
+                  art: <CardArt image={null} images={playlist.artwork?.map(url => playlistArtwork(service, url))} size={48} icon={`service:${service}`} /> }} /> }) }))),
             ]} />
             {older.length > 0 && <CardRow title="Haven’t Played in a While" cards={trackCards(older, "older")} />}
             {(!found || found.tracks.length > 0) && <CardRow title="Discover" cards={trackCards(found?.tracks ?? [], "discover")} empty={discoverError ?? (found ? undefined : "Finding music for you…")} />}
@@ -764,6 +772,9 @@ export { albumCard, artistCard };
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.base },
   hidden: { display: "none" },
+  /** A signed-out service's playlists, dimmed as desktop dims them. */
+  away: { opacity: 0.38 },
+  awayReason: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail, marginHorizontal: 20, marginBottom: 8 },
   headerButtons: { flexDirection: "row", gap: 8, paddingBottom: 6 },
   homeHeaderButtons: { flexDirection: "row", gap: 8 },
   roundButton: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },

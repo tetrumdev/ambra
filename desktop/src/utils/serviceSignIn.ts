@@ -2,6 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { cancelServiceAuth, completeServiceAuth, startServiceAuth, type StreamingProvider } from "../api/server";
 import { serverConnectionSignal } from "../api/serverConnection";
 import { localServerAction } from "../api/localServer";
+import { loginRedirect } from "./serviceLogin";
 import { provider as describe, type ProviderLogin } from "./providers";
 
 type AuthTransport = {
@@ -29,6 +30,7 @@ export async function signInService(provider: StreamingProvider, signal: AbortSi
   operation.throwIfAborted();
   if (result.status === "connected") return;
   if (!result.loginUrl || !result.attemptId) throw new Error("Update the Ambra server to use automatic sign-in.");
+  loginRedirect(result.loginUrl, login);
   const attemptId = result.attemptId;
   const cancel = () => {
     void invoke("cancel_service_login", { attemptId }).catch(() => {});

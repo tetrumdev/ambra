@@ -1,3 +1,4 @@
+import { creditsAction } from "../utils/trackMenu";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { QueueEntry, QueueHistoryEntry, QueueId, Track } from "../types/music";
@@ -9,7 +10,6 @@ import { formatTotalDuration } from "../utils/totalDuration";
 import { TrackArtwork } from "./TrackArtwork";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
 import { isTrackAvailable, unavailableReason, useServiceAvailability } from "../hooks/useServiceAvailability";
-import { creditsAction } from "../utils/trackCredits";
 import { TrackColumnHeader } from "./TrackColumnHeader";
 import { TrackExtraCells } from "./TrackExtraCells";
 import { PerfProfiler } from "./PerfProfiler";

@@ -3,6 +3,7 @@ import { editUpcoming, enqueueEntries, playlistEntries, shuffledEntries } from "
 import type { QueueSnapshot, SessionView, Track } from "../../mobile/src/client";
 import { refreshLyricPlayback } from "../../mobile/src/lyricsPlayback";
 
+mock.module("expo-file-system/legacy", () => ({ documentDirectory: null }));
 mock.module("../../mobile/node_modules/expo-constants", () => ({ default: { expoConfig: { hostUri: "100.64.0.10:8081" } } }));
 let legacyPairing = false;
 const savedValues: [string, string][] = [];

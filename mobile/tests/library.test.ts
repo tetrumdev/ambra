@@ -173,7 +173,7 @@ test("service adds update counts immediately, deduplicate pending taps and roll 
     return respond({ tracks: [] });
   }) as typeof globalThis.fetch;
   await library.refreshLibrary();
-  const count = () => library.librarySnapshot().servicePlaylists.tidal[0].trackCount;
+  const count = () => library.librarySnapshot().servicePlaylists.tidal![0].trackCount;
   const track = { globalId: "tidal:fast" } as import("../../desktop/src/types/music").Track;
   const saving = library.addToServicePlaylist("tidal", "fast", track);
   expect(count()).toBe(3);

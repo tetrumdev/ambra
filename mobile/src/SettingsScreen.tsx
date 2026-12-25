@@ -3,16 +3,19 @@ import { ActivityIndicator, Animated, StyleSheet, Text, View, useAnimatedValue, 
 import Reanimated, { interpolateColor, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import Constants from "expo-constants";
 import type { ServiceAuthStatus, VocalTimingStatus } from "../../desktop/src/api/server";
+import { installedChanges, isManageable, neededChange, providerChangeRequest, providerChanges, providerStateText, uninstallWarning, type ProviderChange } from "../../desktop/src/utils/providerManagement";
+import { playbackProvider, provider as describe, providerCan, type ProviderDescriptor } from "../../desktop/src/utils/providers";
 import { musicProviderName } from "../../desktop/src/utils/musicProviderName";
 import { serverInfo, serviceStatus } from "./catalog";
 import { connectionMethod, currentSession, directMode, networkStatus, playingOutputs, request, sessions as readSessions, setConnectionMethod, setSession, syncSessionSettings, type ConnectionMethod, type Session } from "./client";
 import { preferredService, subscribePreferredService, type PreferredService } from "../../desktop/src/utils/servicePreference";
-import { openMenu } from "./shell/ContextMenu";
+import { refreshServerProviders, useProviders } from "./providers";
+import { askFirst, openMenu } from "./shell/ContextMenu";
 import { Segmented } from "./shell/Segmented";
 
-import { loadServicePreferences, savePreferredService, services, servicePreferences, setServiceEnabled, subscribeServicePreferences, type Service } from "./servicePreferences";
+import { loadServicePreferences, savePreferredService, serviceAllowed, servicePreferences, setServiceEnabled, subscribeServicePreferences, type Service } from "./servicePreferences";
 import { Button, Field, settingsGroup } from "./DesignControls";
-import { Icon } from "./Icons";
+import { Icon, type IconName } from "./Icons";
 import { Touchable } from "./Touchable";
 import { CompactBar, PageHeader, FrontPageScroll, useNavigation } from "./navigation";
 import { useDownloads } from "./downloads";
@@ -54,6 +57,7 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
   useEffect(() => {
     const abort = new AbortController();
     void loadServicePreferences().catch(reason => { if (!abort.signal.aborted) setError(String(reason)); });
+    void refreshServerProviders();
     void Promise.allSettled([serverInfo(abort.signal), serviceStatus(abort.signal), networkStatus()]).then(results => {
       if (abort.signal.aborted) return;
       const [info, status, network] = results;
@@ -79,7 +83,7 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
     setSigningIn(service); setServiceMessage(null); setError(null); setPasted("");
     void signIn(service, controller.signal, submit => setPaste(() => submit))
       .then(() => {
-        setConnected(current => ({ tidal: false, qobuz: false, spotify: false, ...current, [service]: true }));
+        setConnected(current => ({ ...current, [service]: true }));
         setServiceMessage(`${musicProviderName(service)} connected.`);
         void refreshLibrary();
       })
@@ -91,6 +95,45 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
     setBusy(service); setError(null);
     void signOut(service).then(() => setConnected(current => current && { ...current, [service]: false }))
       .catch(failure => setError(failure instanceof Error ? failure.message : "Couldn't sign out.")).finally(() => setBusy(null));
+  };
+  const providers = useProviders();
+  const [changing, setChanging] = useState<{ id: Service; change: ProviderChange } | null>(null);
+  const changeProvider = (service: Service, change: ProviderChange) => {
+    if (changing) return;
+    const name = musicProviderName(service);
+    setChanging({ id: service, change }); setError(null); setServiceMessage(null);
+    // An install reports how far it is in the services' descriptions.
+    const progress = setInterval(() => void refreshServerProviders(), 2000);
+    const { path, body } = providerChangeRequest(service, change);
+    void request(path, { method: "POST", ...(body ? { body: JSON.stringify(body) } : {}), timeoutMs: 360_000 })
+      .then(() => setServiceMessage(providerChanges[change].done(name)), failure => setError(failure instanceof Error ? failure.message : String(failure)))
+      // Read again either way: a failed update can still have changed what is installed.
+      .then(async () => {
+        clearInterval(progress);
+        await refreshServerProviders();
+        await serviceStatus(new AbortController().signal).then(setConnected).catch(() => {});
+        void refreshLibrary();
+      })
+      .finally(() => setChanging(null));
+  };
+  const manage = (provider: ProviderDescriptor) => openMenu({
+    title: provider.name, subtitle: `Version ${provider.version}${provider.availableVersion ? `. ${provider.availableVersion} is available` : ""}`,
+    actions: installedChanges(provider).map(change => ({
+      label: providerChanges[change].label, icon: changeIcons[change], destructive: change === "uninstall",
+      run: () => change === "uninstall"
+        ? askFirst(`Uninstall ${provider.name}?`, uninstallWarning(provider.name, server), { label: "Uninstall", icon: "remove", destructive: true, run: () => changeProvider(provider.id, change) })
+        : changeProvider(provider.id, change),
+    })),
+  });
+  const accounts = (provider: ProviderDescriptor) => {
+    const { id, name } = provider;
+    const needed = neededChange(provider);
+    if (!connected) return null;
+    if (connected[id]) return <Button title="Sign out" accessibilityLabel={`Sign out of ${name}`} disabled={busy !== null || signingIn !== null || changing !== null} onPress={() => disconnect(id)} />;
+    if (changing?.id === id) return <Button title={providerChanges[changing.change].busy} disabled onPress={() => {}} />;
+    // Only an admin of the server can get a service going; anyone else sees why it isn't.
+    if (needed) return directMode ? null : <Button title={providerChanges[needed].label} accessibilityLabel={`${providerChanges[needed].label} ${name}`} disabled={changing !== null} onPress={() => changeProvider(id, needed)} />;
+    return <Button title={signingIn === id ? "Waiting…" : "Sign in"} accessibilityLabel={`Sign in to ${name}`} disabled={signingIn !== null || changing !== null} onPress={() => startSignIn(id)} />;
   };
   const toggle = (service: Service, value: boolean) => {
     setBusy(service);
@@ -118,24 +161,28 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
     </View>
     <Text accessibilityRole="header" style={styles.sectionTitle}>Music services</Text>
     <View style={styles.card}>
-      {services.map((service, index) => <View key={service} style={[styles.service, index > 0 && styles.divider]}>
-        <View style={styles.serviceText}>
-          <Text style={styles.name}>{musicProviderName(service)}</Text>
-          <Text style={styles.detail}>{!enabled[service] ? "Off on this phone" : connected ? connected[service] ? "Connected on server" : "Not connected on server" : "Checking server…"}</Text>
-        </View>
-        {connected && (connected[service]
-          ? <Button title="Sign out" accessibilityLabel={`Sign out of ${musicProviderName(service)}`} disabled={busy !== null || signingIn !== null} onPress={() => disconnect(service)} />
-          : <Button title={signingIn === service ? "Waiting…" : "Sign in"} accessibilityLabel={`Sign in to ${musicProviderName(service)}`} disabled={signingIn !== null} onPress={() => startSignIn(service)} />)}
-        <Toggle accessibilityLabel={`Use ${musicProviderName(service)} on this phone`} value={enabled[service]} disabled={busy !== null} onValueChange={value => toggle(service, value)} />
-      </View>)}
-      {connected?.spotify && <PageRow title="Spotify playback" detail="Lossless playback through Soloist, and Spotify Connect, on the server." onPress={() => push({ kind: "spotify" })} divided />}
+      {providers.map((provider, index) => {
+        const { id, name } = provider;
+        const allowed = serviceAllowed(id, enabled);
+        return <View key={id} style={[styles.service, index > 0 && styles.divider]}>
+          <View style={styles.serviceText}>
+            <Text style={styles.name}>{name}</Text>
+            <Text style={styles.detail}>{allowed ? providerStateText(provider, connected ? connected[id] === true : undefined) : "Off on this phone"}</Text>
+          </View>
+          {accounts(provider)}
+          {!directMode && isManageable(provider) && <Touchable accessibilityRole="button" accessibilityLabel={`Manage ${name}`} haptic="tap" scale={0.85} disabled={changing !== null} onPress={() => manage(provider)} style={styles.manage}>
+            <Icon name="more" size={18} color={colors.muted} /></Touchable>}
+          <Toggle accessibilityLabel={`Use ${name} on this phone`} value={allowed} disabled={busy !== null} onValueChange={value => toggle(id, value)} />
+        </View>;
+      })}
+      {connected && playbackProvider(providers, connected) && <PageRow title={`${playbackProvider(providers, connected)!.name} playback`} detail="Lossless playback and playing on other devices, on the server." onPress={() => push({ kind: "servicePlayback" })} divided />}
       <PreferredServiceSetting />
     </View>
     {signingIn && <View style={styles.signIn}>
       <Text style={styles.note}>Finish signing in to {musicProviderName(signingIn)} in the browser.</Text>
       {paste && <>
-        <Text style={styles.note}>After signing in to Tidal, copy the final address from the browser’s address bar and paste it here.</Text>
-        <Field value={pasted} onChangeText={setPasted} placeholder="https://tidal.com/android/login/auth?code=…" autoCapitalize="none" autoCorrect={false} style={styles.input} accessibilityLabel="Tidal sign-in address" />
+        <Text style={styles.note}>After signing in to {musicProviderName(signingIn)}, copy the final address from the browser’s address bar and paste it here.</Text>
+        <Field value={pasted} onChangeText={setPasted} placeholder={`${describe(signingIn)?.login.redirects[0] ?? "https://…"}?code=…`} autoCapitalize="none" autoCorrect={false} style={styles.input} accessibilityLabel={`${musicProviderName(signingIn)} sign-in address`} />
         <Button title="Finish sign-in" disabled={!pasted.trim()} onPress={() => void paste(pasted).catch(failure => setError(failure instanceof Error ? failure.message : String(failure)))} style={styles.button} />
       </>}
       <Button title="Cancel" onPress={cancelSignIn} style={styles.button} />
@@ -168,19 +215,18 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
   </FrontPageScroll><ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} /><CompactBar title="Settings" scroll={scroll} /></View>;
 }
 
-const preferredItems: { value: PreferredService; label: string }[] = [
-  { value: "off", label: "Off" },
-  ...(["qobuz", "tidal", "spotify"] as const).map(value => ({ value, label: musicProviderName(value) })),
-];
+const changeIcons = { install: "download", enable: "check", disable: "close", update: "download", rollback: "back", restart: "play", uninstall: "remove" } as const satisfies Record<ProviderChange, IconName>;
 
 /** Desktop's Preferred service: whose copy shows when several services have a song or album in the same quality. */
 function PreferredServiceSetting() {
   const service = useSyncExternalStore(subscribePreferredService, preferredService);
+  const items: { value: PreferredService; label: string }[] = [{ value: "off", label: "Off" },
+    ...useProviders().filter(({ id }) => providerCan(id, "search")).map(({ id, name }) => ({ value: id, label: name }))];
   return <View style={[styles.choice, styles.divider]}>
     <Text style={styles.name}>Preferred service</Text>
     <Text style={styles.detail}>Shown when several services have a song or album in the same quality. Songs and their albums always come from the same service.</Text>
     <View style={styles.methods}>
-      <Segmented<PreferredService> label="Preferred service" value={service} items={preferredItems} onChange={next => { void savePreferredService(next).catch(() => {}); }} />
+      <Segmented<PreferredService> label="Preferred service" value={service} items={items} onChange={next => { void savePreferredService(next).catch(() => {}); }} />
     </View>
   </View>;
 }
@@ -336,6 +382,7 @@ const styles = StyleSheet.create({
   buttonText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.small, fontWeight: "500" },
   service: { flexDirection: "row", alignItems: "center", minHeight: 64, paddingVertical: 12, gap: space.lg },
   serviceText: { flex: 1 },
+  manage: { width: 32, height: 44, alignItems: "center", justifyContent: "center" },
   divider: { borderTopColor: colors.line, borderTopWidth: StyleSheet.hairlineWidth },
   errorBox: { marginTop: 20, gap: space.sm },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.small },

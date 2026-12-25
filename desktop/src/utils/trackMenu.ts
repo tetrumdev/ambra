@@ -1,3 +1,6 @@
+import { hasProviderWith } from "../hooks/useServiceAvailability";
+import type { Track } from "../types/music";
+import { showTrackCredits } from "./trackCredits";
 import { createContext, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import type { GlobalTrackId } from "../types/music";
 
@@ -121,4 +124,10 @@ export function useMenuHighlight(openId: string | null | undefined) {
     return () => document.removeEventListener("pointermove", release);
   }, [held]);
   return openId ?? held;
+}
+
+/** The credits entry of a song's menu; none while no service here has credits. */
+export function creditsAction(track: Track | null) {
+  return hasProviderWith("credits")
+    ? [{ label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(track) }] : [];
 }

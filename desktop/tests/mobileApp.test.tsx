@@ -25,6 +25,7 @@ mock.module("../../mobile/src/downloads", () => ({
   startPhoneDownloads: async () => {}, refreshServerDownloads: async () => {},
   followPhoneDownloads: () => () => {}, useDownloads: () => ({ phone: new Map() }),
 }));
+mock.module("../../mobile/src/providers", () => ({ loadProviders: async () => {} }));
 mock.module("../../mobile/src/library", () => ({ refreshLibrary: async () => {} }));
 mock.module("../../mobile/src/sharedState", () => ({ forgetState: () => {} }));
 mock.module("../../mobile/src/offlineSession", () => ({ useOfflineSession: () => {} }));

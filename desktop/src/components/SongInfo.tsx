@@ -6,9 +6,8 @@ import { MenuDotsIcon } from "./MenuDotsIcon";
 import { TrackCollectionMenu, type PlaylistMenuOptions, type TrackCollectionAction } from "./TrackCollectionMenu";
 import type { Track } from "../types/music";
 import "./SongInfo.css";
-import { creditsAction } from "../utils/trackCredits";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
-import { SongContextMenu, pauseTrackAction, playSongOnDoubleClick, songMenuPosition, suppressSongClick } from "../utils/trackMenu";
+import { creditsAction, SongContextMenu, pauseTrackAction, playSongOnDoubleClick, songMenuPosition, suppressSongClick } from "../utils/trackMenu";
 import { useNowPlaying } from "../hooks/useNowPlaying";
 
 type SongInfoProps = {

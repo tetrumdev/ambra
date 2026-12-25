@@ -9,7 +9,9 @@ import { applyServerLibraryDelta } from "../../desktop/src/utils/trackReconcile"
 import { phoneMediaUrl, rebased, request, serverAddress } from "./client";
 import { normalizePackages } from "./queueModel";
 import { editState, readState, stateValue } from "./sharedState";
-import { services, type Service } from "./servicePreferences";
+import { providerCan } from "../../desktop/src/utils/providers";
+import { refreshServerProviders } from "./providers";
+import type { Service } from "./servicePreferences";
 
 /**
  * The library as desktop shows it (`desktop/src/hooks/useMusicLibrary.ts`, `usePlaylists.ts`):
@@ -26,7 +28,8 @@ const HISTORY_KEY = "ambra.listening-history.v1";
 /** MEGA keeps its fixed ID on every device. */
 export const MEGA_PLAYLIST_ID = "1255df67-7977-4f0e-8e69-23420d41c563";
 
-export type ServicePlaylists = Record<Service, ServicePlaylist[]>;
+/** A service that was never signed in has no entry. */
+export type ServicePlaylists = Partial<Record<Service, ServicePlaylist[]>>;
 export type HistoryEntry = ListeningEntry;
 export type LibrarySnapshot = {
   tracks: Track[];
@@ -41,9 +44,8 @@ export type LibrarySnapshot = {
   loadedAt: number;
 };
 
-const emptyServices = (): ServicePlaylists => ({ tidal: [], qobuz: [], spotify: [] });
 let snapshot: LibrarySnapshot = {
-  tracks: [], playlists: [], playlistTracks: new Map(), servicePlaylists: emptyServices(),
+  tracks: [], playlists: [], playlistTracks: new Map(), servicePlaylists: {},
   connected: null, history: [], loading: true, error: null, loadedAt: 0,
 };
 const listeners = new Set<() => void>();
@@ -130,6 +132,7 @@ let refreshing: Promise<void> | null = null;
 export function refreshLibrary(): Promise<void> {
   refreshing ??= (async () => {
     publish({ loading: true });
+    const describing = refreshServerProviders();
     try {
       const [libraryTracks, imported, state, connected] = await Promise.all([
         librarySongs(),
@@ -147,14 +150,16 @@ export function refreshLibrary(): Promise<void> {
       publish({ tracks, playlists, playlistTracks, connected, history, error: null, loadedAt: Date.now() });
       // Show each service as it answers. Keep the last listing through transient failures.
       if (connected) {
-        const lists = { ...snapshot.servicePlaylists };
-        for (const service of services) if (!connected[service]) lists[service] = [];
-        publish({ servicePlaylists: lists });
+        // A signed-out service's playlists stay, and can only be looked at.
+        publish({ servicePlaylists: Object.fromEntries(Object.entries(snapshot.servicePlaylists).map(([service, list]) =>
+          [service, connected[service] ? list : list?.map(playlist => ({ ...playlist, editable: false }))])) });
       }
-      await Promise.all(services.filter(service => connected?.[service]).map(async service => {
+      await describing;
+      await Promise.all(Object.keys(connected ?? {}).filter(service => connected![service] && providerCan(service, "playlists")).map(async service => {
         const fetched = await request<ServicePlaylist[]>(`/api/providers/${service}/playlists`, { timeoutMs: 60_000 }).catch(() => null);
         if (!fetched) return;
-        const list = ordered(fetched, playlistOrder[service], playlist => `service:${service}:${playlist.id}`);
+        const editable = providerCan(service, "playlistEdit");
+        const list = ordered(fetched.map(playlist => editable ? playlist : { ...playlist, editable }), playlistOrder[service], playlist => `service:${service}:${playlist.id}`);
         publish({ servicePlaylists: { ...snapshot.servicePlaylists, [service]: list } });
       }));
     } catch (reason) {
@@ -213,7 +218,7 @@ export async function servicePlaylistContents(provider: Service, id: string, sig
     recent.set(key, contents);
     if (recent.size > 8) recent.delete(recent.keys().next().value!);
     const list = snapshot.servicePlaylists[provider];
-    if (list.some(item => item.id === id && item.trackCount !== result.playlist.trackCount)) {
+    if (list?.some(item => item.id === id && item.trackCount !== result.playlist.trackCount)) {
       publish({ servicePlaylists: { ...snapshot.servicePlaylists, [provider]: list.map(item => item.id === id ? result.playlist : item) } });
     }
   }
@@ -289,10 +294,10 @@ export async function addToServicePlaylist(provider: Service, playlistId: string
   if (pending.some(item => item.globalId === track.globalId)) return;
   const cached = recent.get(key);
   const known = cached?.tracks.some(item => item.globalId === track.globalId);
-  const original = snapshot.servicePlaylists[provider].find(item => item.id === playlistId);
+  const original = snapshot.servicePlaylists[provider]?.find(item => item.id === playlistId);
   const adjust = (delta: number) => {
     if (key !== playlistKey(provider, playlistId)) return;
-    const list = snapshot.servicePlaylists[provider].map(item => item.id === playlistId && !known && original
+    const list = (snapshot.servicePlaylists[provider] ?? []).map(item => item.id === playlistId && !known && original
       ? { ...item, trackCount: Math.max(0, item.trackCount + delta) } : item);
     publish({ servicePlaylists: { ...snapshot.servicePlaylists, [provider]: list } });
   };
@@ -324,7 +329,7 @@ export async function removeFromServicePlaylist(provider: Service, playlistId: s
 
 /**
  * Sets a service playlist's cover from a Base64 JPEG or PNG, or with `null` puts the service's own
- * back: on Spotify itself, otherwise kept by the server.
+ * back: on the service itself where it keeps covers, otherwise kept by the server.
  */
 export async function setServicePlaylistCover(provider: Service, playlistId: string, base64: string | null) {
   await request(`/api/providers/${provider}/playlists/${encodeURIComponent(playlistId)}/cover`, base64
@@ -560,7 +565,7 @@ export async function reorderPlaylists(group: "ambra" | Service, ids: string[]) 
   const rank = new Map(ids.map((id, index) => [id, index]));
   const place = <T,>(items: T[], id: (item: T) => string) => [...items].sort((a, b) => (rank.get(id(a)) ?? ids.length) - (rank.get(id(b)) ?? ids.length));
   if (group === "ambra") publish({ playlists: place(snapshot.playlists, playlist => playlist.id) });
-  else publish({ servicePlaylists: { ...snapshot.servicePlaylists, [group]: place(snapshot.servicePlaylists[group], playlist => `service:${group}:${playlist.id}`) } });
+  else publish({ servicePlaylists: { ...snapshot.servicePlaylists, [group]: place(snapshot.servicePlaylists[group] ?? [], playlist => `service:${group}:${playlist.id}`) } });
   await editState(PLAYLIST_ORDER_KEY, raw => JSON.stringify({ ...parseJson<Record<string, unknown>>(raw, {}), [group]: ids }));
 }
 
@@ -592,11 +597,11 @@ export function replacePlaylistTracks(playlistId: string, replacements: Map<stri
   }));
 }
 
-/** TIDAL search names only a tier; its playback details give the exact format. */
+/** Search names only a tier for songs played by manifest; their playback details give the exact format. */
 export async function withPlayback(track: Track, signal?: AbortSignal): Promise<Track> {
-  if (track.provider !== "tidal") return track;
+  if (track.playbackKind !== "dash" || track.provider === "local") return track;
   const details = await request<{ quality: string; maximumSamplingRateKHz: number | null; maximumBitDepth: number | null; bitrateKbps?: number | null; playback: { kind: "direct" | "dash"; url: string } }>(
-    `/api/providers/tidal/tracks/${encodeURIComponent(track.providerTrackId)}/playback?durationSeconds=${track.durationSeconds}`, { signal, timeoutMs: 30_000 });
+    `/api/providers/${track.provider}/tracks/${encodeURIComponent(track.providerTrackId)}/playback?durationSeconds=${track.durationSeconds}`, { signal, timeoutMs: 30_000 });
   return { ...track, audio: phoneMediaUrl(details.playback.url), playbackKind: details.playback.kind, quality: details.quality,
     bitrateKbps: details.bitrateKbps ?? null, maximumSamplingRateKHz: details.maximumSamplingRateKHz, maximumBitDepth: details.maximumBitDepth };
 }

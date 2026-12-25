@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import { hasProviderWith } from "../hooks/useServiceAvailability";
 import type { Track } from "../types/music";
 
 // Any track menu can open the one credits dialog App shows.
@@ -9,12 +8,6 @@ const listeners = new Set<() => void>();
 export function showTrackCredits(track: Track | null) {
   shown = track;
   for (const listener of listeners) listener();
-}
-
-/** The credits entry of a song's menu; none while no service here has credits. */
-export function creditsAction(track: Track | null) {
-  return hasProviderWith("credits")
-    ? [{ label: "Credits", icon: "/credits.svg", group: "details" as const, onSelect: () => showTrackCredits(track) }] : [];
 }
 
 function subscribe(listener: () => void) {

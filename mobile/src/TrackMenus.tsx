@@ -3,8 +3,9 @@ import { useCallback } from "react";
 import type { Track } from "../../desktop/src/types/music";
 import { albumForTrack, artistForTrack } from "../../desktop/src/utils/browse";
 import { changeQueue, offlineActive, sessionView, type QueueItem } from "./client";
-import { isDownloadable, onPhone, onServer, removePhoneDownloads, removeServerDownloads } from "./downloads";
-import { addToLibrary, inLibrary, prefetchPages } from "./library";
+import { isDownloadable, isStreaming, onPhone, onServer, removePhoneDownloads, removeServerDownloads } from "./downloads";
+import { addToLibrary, inLibrary, librarySnapshot, prefetchPages } from "./library";
+import { canAny } from "./providers";
 import { useNavigation, useRun, type Route } from "./navigation";
 import { enqueueEntries, playEntries } from "./queueModel";
 import { openMenu, type Lifted, type MenuAction } from "./shell/ContextMenu";
@@ -31,9 +32,9 @@ export function playbackActions(index: number, entries: QueueItem[], tracks: Tra
 
 /** The song's album page, opened at the song (desktop's revealTrack), if it has one to go to. */
 export const albumRoute = (track: Track): Route | null =>
-  !offlineActive() && isDownloadable(track.globalId) && track.albumId ? { kind: "album", album: albumForTrack(track), revealTrack: track.globalId } : null;
+  !offlineActive() && isStreaming(track.globalId) && track.albumId ? { kind: "album", album: albumForTrack(track), revealTrack: track.globalId } : null;
 export const artistRoute = (track: Track): Route | null =>
-  !offlineActive() && isDownloadable(track.globalId) && track.artists?.[0]?.providerId ? { kind: "artist", artist: artistForTrack(track) } : null;
+  !offlineActive() && isStreaming(track.globalId) && track.artists?.[0]?.providerId ? { kind: "artist", artist: artistForTrack(track) } : null;
 /** Starts loading the song's album and artist pages, for a menu or player that can open them. */
 export function prefetchTrackPages(track: Track) {
   const album = albumRoute(track);
@@ -49,7 +50,7 @@ export function prefetchTrackPages(track: Track) {
 /** Desktop's edit menu (TrackCollectionMenu, with Download). */
 export function editActions(track: Track, push: (route: Route) => void, run: Run, remove?: RemoveAction): MenuAction[] {
   const offline = offlineActive();
-  const streaming = isDownloadable(track.globalId);
+  const streaming = isStreaming(track.globalId);
   const album = albumRoute(track);
   const artist = artistRoute(track);
   prefetchTrackPages(track);
@@ -61,8 +62,8 @@ export function editActions(track: Track, push: (route: Route) => void, run: Run
     ...(!offline ? [{ label: "Add to Playlist", short: "Playlist", icon: "playlistAdd" as const, run: () => openPlaylistPicker([track]) }] : []),
     ...(album ? [{ label: "Go to Album", icon: "album" as const, leaves: true, run: () => push(album) }] : []),
     ...(artist ? [{ label: "Go to Artist", icon: "artist" as const, leaves: true, run: () => push(artist) }] : []),
-    ...(!offline && streaming ? [{ label: "Download", icon: "download" as const, run: () => openDownloadSheet([track], track.name) }] : []),
-    ...(!offline && streaming ? [{ label: "Credits", icon: "credits" as const, run: () => openCredits(track) }] : []),
+    ...(!offline && isDownloadable(track.globalId) ? [{ label: "Download", icon: "download" as const, run: () => openDownloadSheet([track], track.name) }] : []),
+    ...(!offline && streaming && canAny(librarySnapshot().connected, "credits") ? [{ label: "Credits", icon: "credits" as const, run: () => openCredits(track) }] : []),
     ...(onPhone(track.globalId) ? [{ label: "Remove Download", icon: "remove" as const, destructive: true, run: () => run(() => removePhoneDownloads([track.globalId]), "Removed from this phone", false) }] : []),
     ...(!offline && onServer(track.globalId) ? [{ label: "Remove from Server Downloads", icon: "remove" as const, destructive: true, run: () => run(() => removeServerDownloads([track.globalId]), "Removed from the server", false) }] : []),
     ...(remove && !offline ? [{ label: remove.label, icon: "remove" as const, destructive: true, removes: true, run: () => run(() => remove.run(track), undefined, false) }] : []),
@@ -101,7 +102,7 @@ export function useTrackMenus(remove?: RemoveAction) {
   const swipes = useCallback((index: number, entries: QueueItem[], tracks: Track[]): Swipes => {
     const track = tracks[index];
     const offline = offlineActive();
-    const addable = !offline && isDownloadable(track.globalId) && !inLibrary(track.globalId);
+    const addable = !offline && isStreaming(track.globalId) && !inLibrary(track.globalId);
     return {
       start: [
         { icon: "addToQueue", label: "Add to Queue", tone: "primary", run: () => enqueue(index, entries, tracks, false) },

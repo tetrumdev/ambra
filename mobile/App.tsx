@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AppState, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { loadProviders } from "./src/providers";
 import { Unpaired, follow, hasServerView, restore, networkStatus, serverAnswering, subscribe, subscribeReachability, wantsOffline } from "./src/client";
 import { deviceOnline, subscribeDevicePath } from "./modules/ambra-network/src";
 import { Pairing } from "./src/Pairing";
@@ -109,7 +110,8 @@ export default function App() {
   }, [unreachableSince]);
   useEffect(() => {
     let disposed = false;
-    void restore().then(value => { if (!disposed) setSaved(value); }).catch(error => {
+    // The services' names and icons with it, so the first screen shows them.
+    void Promise.all([restore(), loadProviders()]).then(([value]) => { if (!disposed) setSaved(value); }).catch(error => {
       if (!disposed) { setNetworkError(String(error)); setSaved({ address: null, paired: false }); }
     });
     return () => { disposed = true; };

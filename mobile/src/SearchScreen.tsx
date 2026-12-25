@@ -13,7 +13,10 @@ import { CompactBar, DockBar, FrontPageScroll, PageHeader, useKeyboardWanted, us
 import { useTrackMenus } from "./TrackMenus";
 import { CardRow } from "./screens/Cards";
 import { albumCard, artistCard } from "./screens/Pages";
-import { servicePreferences, services, subscribeServicePreferences, type Service } from "./servicePreferences";
+import { providerCan } from "../../desktop/src/utils/providers";
+import { useLibrary } from "./library";
+import { useProviders } from "./providers";
+import { serviceAllowed, servicePreferences, subscribeServicePreferences, type Service } from "./servicePreferences";
 import { DOCK_FIELD_ROOM, DockField, DockPicker } from "./shell/DockField";
 import { forgetSearch, loadSearchHistory, rememberSearch, useSearchHistory } from "./searchHistory";
 import { Icon } from "./Icons";
@@ -107,7 +110,9 @@ export function SearchScreen() {
   const selected = useSyncExternalStore(subscribeServicePreferences, servicePreferences);
   const [query, setQuery] = useState("");
   const [filter, setProvider] = useState<"all" | Service>("all");
-  const provider = filter !== "all" && !selected[filter] ? "all" : filter;
+  const connected = useLibrary().connected;
+  const searchable = useProviders().filter(({ id }) => connected?.[id] !== false && serviceAllowed(id, selected) && providerCan(id, "search"));
+  const provider = searchable.some(({ id }) => id === filter) ? filter : "all";
   const [response, setResponse] = useState({ key: "", snapshot: empty });
   const [attempt, setAttempt] = useState(0);
   const { openSong, swipes } = useTrackMenus();
@@ -195,7 +200,7 @@ export function SearchScreen() {
     <DockBar>
       <DockField input={input} value={query} onChangeText={setQuery} onBlur={() => rememberSearch(query)} placeholder="Songs, artists, albums" accessibilityLabel="Search Ambra">
         <DockPicker<"all" | Service> label="Search service" value={provider} onChange={setProvider}
-          options={[{ value: "all" as const, label: "All services", icon: "routedSearch" as const }, ...services.filter(service => selected[service]).map(service => ({ value: service, label: musicProviderName(service), icon: service }))]} />
+          options={[{ value: "all" as const, label: "All services", icon: "routedSearch" as const }, ...searchable.map(({ id, name }) => ({ value: id, label: name, icon: `service:${id}` as const }))]} />
       </DockField>
     </DockBar>
   </View></GestureDetector>;

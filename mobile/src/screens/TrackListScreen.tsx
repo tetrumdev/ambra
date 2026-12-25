@@ -3,7 +3,7 @@ import { ActivityIndicator, Animated, FlatList, Platform, RefreshControl, StyleS
 import { GestureDetector } from "react-native-gesture-handler";
 import type { Track } from "../../../desktop/src/types/music";
 import { changeQueue, command, currentTrack, offlineActive, sessionView, thumbnailArtwork, type QueueItem } from "../client";
-import { isDownloadable } from "../downloads";
+import { isStreaming } from "../downloads";
 import { addToLibrary, inLibrary } from "../library";
 import { openPlaylistPicker } from "../Sheets";
 import { Icon } from "../Icons";
@@ -127,7 +127,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
         { label: "Add to Queue", icon: "addToQueue", run: () => enqueue(false, order) },
       ] });
     };
-    const unsaved = offlineActive() || source.kind === "library" ? [] : shown.filter(track => isDownloadable(track.globalId) && !inLibrary(track.globalId));
+    const unsaved = offlineActive() || source.kind === "library" ? [] : shown.filter(track => isStreaming(track.globalId) && !inLibrary(track.globalId));
     return [
       { label: "Play and…", icon: "play", run: () => andThen(false) },
       { label: "Shuffle and…", icon: "shuffle", run: () => andThen(true) },
