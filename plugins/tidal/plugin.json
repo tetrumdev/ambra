@@ -1,0 +1,23 @@
+{
+  "id": "tidal",
+  "name": "TIDAL",
+  "version": "1.0.0",
+  "api": { "major": 1, "minor": 0 },
+  "executable": "ambra-tidal",
+  "publisher": "tetrum",
+  "description": "Stream TIDAL in up to 24-bit/192 kHz.",
+  "homepage": "https://github.com/tetrumdev/ambra-tidal",
+  "license": "GPL-3.0-only",
+  "capabilities": ["search", "catalog", "playback", "lossless", "downloads", "playlists", "playlistEdit", "recommendations", "credits", "biography"],
+  "display": { "icon": "icon.svg", "accent": "#ffffff", "lossless": true, "order": 20 },
+  "login": {
+    "pages": ["login.tidal.com/authorize"],
+    "redirects": ["https://tidal.com/android/login/auth"],
+    "manualCallback": true
+  },
+  "linkHosts": ["tidal.com", "www.tidal.com", "listen.tidal.com"],
+  "artwork": {
+    "hosts": ["resources.tidal.com"],
+    "thumbnail": { "after": "", "size": "320x320" }
+  }
+}

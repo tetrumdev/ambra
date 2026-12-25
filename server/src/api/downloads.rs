@@ -780,33 +780,6 @@ async fn produce(
 ) -> Result<Produced, String> {
     let id = &track.provider_track_id;
     let source = match track.provider {
-        TIDAL => {
-            let provider = tidal_provider(state).map_err(|error| error.message)?;
-            let audio_quality = match quality {
-                // Tidal has no tier between CD and its best (up to 24-bit/192 kHz).
-                Quality::Max | Quality::HiRes => "HI_RES_LOSSLESS",
-                Quality::Cd => "LOSSLESS",
-                Quality::Lossy => "HIGH",
-            };
-            let duration = match duration_seconds {
-                Some(duration) => duration,
-                None => provider.track_metadata(id).await.map_err(text)?.duration_seconds,
-            };
-            let download = provider.download_source(id, audio_quality, duration).await.map_err(text)?;
-            let (location, mime_type) = match download.source {
-                PlaybackSource::Direct { url, mime_type } => (Location::Url { url }, mime_type),
-                PlaybackSource::Dash {
-                    initialization_url, media_url_template, mime_type, codecs, bandwidth, timescale, segment_duration, start_number,
-                    segment_count, track_duration_seconds,
-                } => (Location::Segmented(Segments {
-                    initialization_url, media_url_template, codecs, bandwidth, timescale, segment_duration, start_number, segment_count,
-                    track_duration_seconds,
-                }), mime_type),
-            };
-            ambra_provider_api::methods::PlaybackSource {
-                location, mime_type, quality: download.quality, sampling_rate_khz: download.sampling_rate_khz, bit_depth: download.bit_depth,
-            }
-        }
         SPOTIFY => return produce_spotify(state, store, id, stem).await,
         provider => state.plugins.playback_source(provider, id, Some(tier(quality)), duration_seconds).await.map_err(text)?,
     };

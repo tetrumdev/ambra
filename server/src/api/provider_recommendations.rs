@@ -7,7 +7,6 @@ pub(super) async fn list(
 ) -> Result<Json<Recommendations>, ApiError> {
     let result = match provider {
         SPOTIFY => spotify_provider(&state).await?.recommendations().await,
-        TIDAL => tidal_provider(&state)?.recommendations().await,
         _ => plugin(&state, provider).await?.recommendations().await.map_err(Into::into),
     };
     result.map(Json).map_err(|error| upstream(&state, provider, error))
@@ -22,11 +21,6 @@ pub(super) async fn tracks(
             let spotify = spotify_provider(&state).await?;
             require_mix(spotify.recommendations().await, provider, &id, &state)?;
             spotify.recommendation_tracks(&id).await
-        }
-        TIDAL => {
-            let tidal = tidal_provider(&state)?;
-            require_mix(tidal.recommendations().await, provider, &id, &state)?;
-            tidal.recommendation_tracks(&id).await
         }
         _ => {
             let client = plugin(&state, provider).await?;
@@ -45,7 +39,7 @@ pub(super) async fn artwork(
         SPOTIFY if id == SpotifyProvider::DAYLIST => {
             spotify_provider(&state).await?.daylist_artwork().await
         }
-        TIDAL | SPOTIFY => {
+        SPOTIFY => {
             return Err(ApiError::not_found("This mix has no fallback artwork.".into()));
         }
         _ => {

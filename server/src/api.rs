@@ -50,9 +50,8 @@ use crate::{
         TrackPlaybackMetadata,
     },
     providers::spotify::SpotifyProvider,
-    providers::tidal::{PlaybackSource, TidalLogin, TidalProvider},
 };
-use crate::{SPOTIFY, TIDAL};
+use crate::SPOTIFY;
 use ambra_provider_api::{ErrorCode, ProviderId, host::Client, methods::{Location, Segments}};
 
 const DEFAULT_SEARCH_PAGE_SIZE: u32 = 10;
@@ -76,14 +75,12 @@ type ArtistMetadataCache = HashMap<
 
 #[derive(Clone)]
 struct AppState {
-    tidal: Arc<ProviderSlot<TidalProvider>>,
     plugins: Arc<crate::plugins::Plugins>,
     login_locks: Arc<Mutex<HashMap<ProviderId, Arc<Mutex<()>>>>>,
     spotify: Arc<SyncRwLock<Option<SpotifyProvider>>>,
     spotify_login: Arc<Mutex<()>>,
     spotify_connect: Arc<crate::connect::spotify::Connect>,
     soloist: Arc<crate::soloist::Manager>,
-    pending_tidal_login: Arc<Mutex<Option<PendingLogin<TidalLogin>>>>,
     pending_logins: Arc<Mutex<HashMap<ProviderId, Option<PendingLogin<()>>>>>,
     pending_spotify_login: Arc<Mutex<Option<PendingLogin<SpotifyLogin>>>>,
     http_client: reqwest::Client,
@@ -107,16 +104,6 @@ struct AppState {
     user_state: Arc<crate::user_state::UserState>,
     downloads: Arc<downloads::Downloads>,
     vocal_timing: Arc<vocal_timing::VocalTiming>,
-}
-
-/// Requests own a cheap provider clone; signing out can remove the active session.
-#[derive(Default)]
-struct ProviderSlot<T>(SyncRwLock<Option<T>>);
-impl<T: Clone> ProviderSlot<T> {
-    fn new() -> Self { Self(SyncRwLock::new(None)) }
-    fn get(&self) -> Option<T> { self.0.read().unwrap_or_else(|e| e.into_inner()).clone() }
-    fn set(&self, provider: T) { *self.0.write().unwrap_or_else(|e| e.into_inner()) = Some(provider); }
-    fn clear(&self) { *self.0.write().unwrap_or_else(|e| e.into_inner()) = None; }
 }
 
 impl AppState {
@@ -210,7 +197,6 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         .tcp_keepalive(Duration::from_secs(30))
         .build()?;
     let media_cache = Arc::new(RwLock::new(MediaCache::default()));
-    let tidal_cell = Arc::new(ProviderSlot::new());
     let plugins = crate::plugins::Plugins::open()?;
     let spotify_cell = Arc::new(SyncRwLock::new(None));
     let user_state = Arc::new(crate::user_state::UserState::new());
@@ -220,14 +206,12 @@ pub async fn serve(bind: Option<String>) -> ServerResult<()> {
         local: String::new(),
     });
     let state = AppState {
-        tidal: tidal_cell,
         plugins: plugins.clone(),
         spotify: spotify_cell,
         spotify_login: Arc::new(Mutex::new(())),
         spotify_connect: Arc::default(),
         soloist: crate::soloist::Manager::new(),
         login_locks: Arc::default(),
-        pending_tidal_login: Arc::new(Mutex::new(None)),
         pending_logins: Arc::default(),
         pending_spotify_login: Arc::new(Mutex::new(None)),
         artwork: Arc::new(crate::artwork_cache::ArtworkCache::with_disk(
@@ -470,22 +454,9 @@ async fn shutdown_signal() {
 }
 
 async fn restore_providers(state: AppState, ready: watch::Sender<bool>) {
-    let _login = (state.login_lock(TIDAL).await, state.login_lock(SPOTIFY).await);
+    let _login = state.login_lock(SPOTIFY).await;
     let started = Instant::now();
-    let (tidal, spotify, ()) = tokio::join!(
-        authenticate_tidal(),
-        authenticate_spotify(),
-        state.plugins.start_signed_in(),
-    );
-    let tidal_restored = !matches!(tidal, Err(_));
-    if let Ok(Some(mut provider)) = tidal {
-        // Timing downloads and served segments share one bounded cache.
-        provider.media_cache = state.media_cache.clone();
-        let _ = state.tidal.set(provider);
-    }
-    // A saved login that failed for a moment (no network yet, a TLS hiccup) is tried again,
-    // rather than leaving the service off until the next restart.
-    if !tidal_restored { tokio::spawn(retry_tidal_login(state.clone())); }
+    let (spotify, ()) = tokio::join!(authenticate_spotify(), state.plugins.start_signed_in());
     if let Ok(Some(provider)) = spotify {
         state.soloist.set_account(Some(provider.account_id()));
         *state
@@ -576,7 +547,7 @@ async fn wait_for_providers(
 ) -> Response {
     // A plugin is waited for by the request that names it, and by no other (`Plugins::client`).
     let names_a_plugin = request.uri().path().strip_prefix("/api/providers/").and_then(|rest| rest.split('/').next()?.parse().ok())
-        .is_some_and(|provider: ProviderId| provider != TIDAL && provider != SPOTIFY);
+        .is_some_and(|provider: ProviderId| provider != SPOTIFY);
     if request.method() != Method::OPTIONS
         && !names_a_plugin
         && path_needs_providers(request.uri().path())
@@ -585,47 +556,6 @@ async fn wait_for_providers(
         return ApiError::service_unavailable("Music services are still starting").into_response();
     }
     next.run(request).await
-}
-
-/// Waits between attempts to restore a saved login that failed at startup.
-const LOGIN_RETRY_DELAYS: [Duration; 5] = [
-    Duration::from_secs(5),
-    Duration::from_secs(15),
-    Duration::from_secs(30),
-    Duration::from_secs(60),
-    Duration::from_secs(120),
-];
-
-/// Tries a saved Tidal login again until it works. It stops when there's no saved
-/// login (or it was signed out), or when the service is connected some other way meanwhile.
-async fn retry_tidal_login(state: AppState) {
-    for attempt in 0.. {
-        tokio::time::sleep(LOGIN_RETRY_DELAYS[attempt.min(LOGIN_RETRY_DELAYS.len() - 1)]).await;
-        if state.tidal.get().is_some() { return; }
-        let _login = state.login_lock(TIDAL).await;
-        match TidalProvider::authenticate_if_configured(false).await {
-            Ok(Some(mut provider)) => {
-                provider.media_cache = state.media_cache.clone();
-                state.change_streaming_service(|| { let _ = state.tidal.set(provider); }).await;
-                eprintln!("Tidal saved login restored after {} retries", attempt + 1);
-                return;
-            }
-            Ok(None) => return,
-            Err(error) => eprintln!("Tidal saved login still failing: {error}"),
-        }
-    }
-}
-
-async fn authenticate_tidal() -> ServerResult<Option<TidalProvider>> {
-    match TidalProvider::authenticate_if_configured(false).await {
-        Ok(Some(provider)) => Ok(Some(provider)),
-        Ok(None) => Ok(None),
-        // Kept as a failure, so it is tried again (`retry_tidal_login`).
-        Err(error) => {
-            eprintln!("Tidal saved login failed: {error}");
-            Err(error.to_string().into())
-        }
-    }
 }
 
 async fn authenticate_spotify() -> ServerResult<Option<SpotifyProvider>> {
@@ -721,9 +651,9 @@ struct AuthStatusQuery {
 
 fn known_auth_status(state: &AppState) -> AuthStatus {
     // Apps from before plugins expect these three to be there.
-    let mut status: AuthStatus = [TIDAL, SPOTIFY, crate::QOBUZ].map(|provider| (provider.to_string(), false)).into();
+    let mut status: AuthStatus = [SPOTIFY, crate::QOBUZ].map(|provider| (provider.to_string(), false)).into();
+    status.insert("tidal".into(), false);
     status.extend(state.plugins.all().iter().map(|plugin| (plugin.manifest.id.to_string(), state.plugins.signed_in(plugin.manifest.id))));
-    status.insert(TIDAL.to_string(), state.tidal.get().is_some());
     status.insert(SPOTIFY.to_string(), current_spotify(state).is_some_and(|provider| provider.is_connected() || provider.needs_reconnect()));
     status
 }
@@ -754,13 +684,6 @@ async fn start_auth(
 ) -> Result<Json<AuthStartResponse>, ApiError> {
     let _login = state.login_lock(provider).await;
     match provider {
-        TIDAL => {
-            if state.tidal.get().is_some() {
-                return Ok(Json(AuthStartResponse::connected()));
-            }
-            let (login, login_url) = TidalProvider::start_login().map_err(ApiError::upstream)?;
-            stage_login(&mut *state.pending_tidal_login.lock().await, login, login_url, &caller)
-        }
         SPOTIFY => {
             if caller.client_id.is_some() && !query.browser {
                 return Err(ApiError::bad_request("Start browser sign-in from this device"));
@@ -840,13 +763,6 @@ async fn complete_auth(
         return Err(ApiError::bad_request("Paste the full callback URL"));
     }
     match provider {
-        TIDAL => {
-            let login = take_login(&mut *state.pending_tidal_login.lock().await, &caller, &request)?;
-            let provider = TidalProvider::complete_login(login, &request.callback_url)
-                .await
-                .map_err(ApiError::upstream)?;
-            state.change_streaming_service(|| { let _ = state.tidal.set(provider); }).await;
-        }
         SPOTIFY => {
             let _spotify = state.spotify_login.lock().await;
             let login = take_login(&mut *state.pending_spotify_login.lock().await, &caller, &request)?;
@@ -881,7 +797,6 @@ async fn complete_auth(
 async fn cancel_auth(State(state): State<AppState>, Path(provider): Path<ProviderId>, Extension(caller): Extension<crate::access::Caller>, Json(request): Json<CancelAuthRequest>) -> Result<StatusCode, ApiError> {
     let _login = state.login_lock(provider).await;
     match provider {
-        TIDAL => cancel_login(&mut *state.pending_tidal_login.lock().await, &caller, &request.attempt_id)?,
         SPOTIFY => cancel_login(&mut *state.pending_spotify_login.lock().await, &caller, &request.attempt_id)?,
         _ => {
             cancel_login(state.pending_logins.lock().await.entry(provider).or_default(), &caller, &request.attempt_id)?;
@@ -896,18 +811,14 @@ async fn disconnect_auth(
 ) -> Result<Json<AuthStatus>, ApiError> {
     let _login = state.login_lock(provider).await;
     let _spotify_login = if provider == SPOTIFY { Some(state.spotify_login.lock().await) } else { None };
-    if provider == TIDAL { state.pending_tidal_login.lock().await.take(); }
     if provider == SPOTIFY { state.pending_spotify_login.lock().await.take(); }
     state.pending_logins.lock().await.remove(&provider);
     // Mark first: in-flight requests must not restore credentials after sign-out.
     crate::service_auth::set_disconnected(provider.as_str(), true).map_err(ApiError::internal)?;
     let cleanup = match provider {
-        TIDAL | SPOTIFY => {
+        SPOTIFY => {
             let _credentials = crate::service_auth::credentials_guard();
-            let files = if provider == TIDAL {
-                state.tidal.clear();
-                vec!["tidal-session.json"]
-            } else {
+            let files = {
                 if let Some(spotify) = state.spotify.write().unwrap_or_else(|e| e.into_inner()).take() {
                     spotify.disconnect();
                 }
@@ -989,7 +900,6 @@ async fn resolve_artwork_quality(
                 Some(&richer) => {
                     let upc = match request.upc.clone().filter(|upc| normalized_upc(upc).is_some()) {
                         Some(upc) => Some(upc),
-                        None if provider == TIDAL => state.tidal.get().ok_or(())?.album_upc(&request.album_id).await.map_err(|_| ())?,
                         None if provider == SPOTIFY => None,
                         None => supported(state.plugins.client(provider).await.map_err(|_| ())?.album_upc(request.album_id.clone()).await)
                             .map_err(|_| ())?.flatten(),
@@ -1305,7 +1215,7 @@ async fn search_request_lock(
 
 async fn search_providers(State(state): State<AppState>) -> Json<serde_json::Value> {
     let mut providers = state.plugins.with("search");
-    providers.extend([TIDAL, SPOTIFY].into_iter().filter(|provider| provider_is_configured(&state, *provider)));
+    providers.extend([SPOTIFY].into_iter().filter(|provider| provider_is_configured(&state, *provider)));
     Json(serde_json::json!({ "providers": providers }))
 }
 
@@ -1342,10 +1252,6 @@ async fn search_catalog(
     }
     let fetch = async {
         match request.provider {
-            TIDAL => tidal_provider(&state)?
-                .search_catalog(query, limit)
-                .await
-                .map_err(ApiError::upstream),
             SPOTIFY => {
                 // Librespot exposes track search. Reuse returned metadata for entity cards
                 // instead of introducing a separate Spotify developer-app requirement.
@@ -1396,7 +1302,7 @@ async fn search_catalog(
                         maximum_sampling_rate_khz: None,
                     })
                     .collect();
-                Ok(CatalogSearchPage {
+                Ok::<_, ApiError>(CatalogSearchPage {
                     tracks,
                     artists,
                     albums,
@@ -1463,10 +1369,6 @@ async fn search_tracks(
     }
     let fetch = async {
         match request.provider {
-            TIDAL => tidal_provider(&state)?
-                .search_tracks(query, limit, request.offset)
-                .await
-                .map_err(ApiError::upstream),
             SPOTIFY => {
                 let mut ids = spotify_provider(&state)
                     .await?
@@ -1483,7 +1385,7 @@ async fn search_tracks(
                         provider_track_id,
                     })
                     .collect::<Vec<_>>();
-                Ok(SearchPage {
+                Ok::<_, ApiError>(SearchPage {
                     tracks: load_search_tracks(&state, &entries).await,
                     next_offset,
                     track_ids: Vec::new(),
@@ -1555,29 +1457,9 @@ async fn track_playback(
     Query(request): Query<TrackPlaybackRequest>,
 ) -> Result<Json<TrackPlaybackMetadata>, ApiError> {
     let duration_seconds = request.duration_seconds.filter(|duration| (1..=86_400).contains(duration));
-    if provider != TIDAL {
-        let client = state.plugins.client(provider).await?;
-        client.playback_source(track_id.clone(), None, duration_seconds).await?;
-        return Ok(Json(client.playback_metadata(track_id).await?));
-    }
-    if let Some(duration_seconds) = duration_seconds
-    {
-        tidal_provider(&state)?
-            .playback_source_with_duration(&track_id, duration_seconds)
-            .await
-            .map_err(ApiError::upstream)?;
-    } else {
-        tidal_provider(&state)?
-            .playback_source(&track_id)
-            .await
-            .map_err(ApiError::upstream)?;
-    }
-    let playback = tidal_provider(&state)?
-        .playback_metadata(&track_id)
-        .await
-        .map_err(ApiError::upstream)?;
-
-    Ok(Json(playback))
+    let client = state.plugins.client(provider).await?;
+    client.playback_source(track_id.clone(), None, duration_seconds).await?;
+    Ok(Json(client.playback_metadata(track_id).await?))
 }
 
 #[derive(Deserialize)]
@@ -1646,9 +1528,6 @@ async fn add_album(
     Json(request): Json<AddAlbumRequest>,
 ) -> Result<Json<LibraryResponse>, ApiError> {
     let link = request.url.trim();
-    if let Some(album_id) = tidal_album_id(link) {
-        return import_album(&state, TIDAL, album_id).await;
-    }
     if let Some(album_id) = spotify_album_id(link) {
         return import_album(&state, SPOTIFY, album_id).await;
     }
@@ -1694,10 +1573,6 @@ async fn cached_artist_metadata(
     };
     let fetch = async {
         match provider {
-            TIDAL => tidal_provider(state)?
-                .artist_profile(artist_id)
-                .await
-                .map_err(ApiError::upstream),
             SPOTIFY => spotify_provider(state)
                 .await?
                 .artist_profile(artist_id)
@@ -1741,7 +1616,6 @@ async fn artist_metadata(
     // A library portrait must not wait for biography or popular-track requests.
     let fetch = async {
         match provider {
-            TIDAL => tidal_provider(&state)?.artist_details(&artist_id).await,
             SPOTIFY => spotify_provider(&state)
                 .await?
                 .artist_details(&artist_id)
@@ -1793,10 +1667,6 @@ async fn artist_albums(
     let limit = request.limit.unwrap_or(30).clamp(1, 50);
     let fetch = async {
         match provider {
-            TIDAL => tidal_provider(&state)?
-                .artist_albums(&artist_id, request.offset, limit)
-                .await
-                .map_err(ApiError::upstream),
             SPOTIFY => spotify_provider(&state)
                 .await?
                 .artist_albums(&artist_id, request.offset, limit)
@@ -1818,11 +1688,6 @@ async fn album_tracks(
     Path((provider, album_id)): Path<(ProviderId, String)>,
 ) -> Result<Json<LibraryResponse>, ApiError> {
     let results: Vec<(String, Result<TrackMetadata, String>)> = match provider {
-        TIDAL => tidal_provider(&state)?
-            .album_tracks(&album_id, ALBUM_LOAD_CONCURRENCY)
-            .await
-            .map_err(ApiError::upstream)?
-            .into_iter().map(|(id, track)| (id, track.map_err(|error| error.to_string()))).collect(),
         SPOTIFY => separate_album_tracks(&state, provider, &album_id).await?,
         _ => match supported(state.plugins.client(provider).await?.album_tracks(album_id.clone(), ALBUM_LOAD_CONCURRENCY).await)? {
             Some(album) => album.tracks.into_iter().map(|track| (String::new(), Ok(track)))
@@ -1859,10 +1724,6 @@ async fn album_entries(
     album_id: &str,
 ) -> Result<Vec<LibraryEntry>, ApiError> {
     let track_ids = match provider {
-        TIDAL => tidal_provider(state)?
-            .album_track_ids(album_id)
-            .await
-            .map_err(ApiError::upstream)?,
         SPOTIFY => spotify_provider(state)
             .await?
             .album_track_ids(album_id)
@@ -2035,14 +1896,6 @@ async fn load_track(state: &AppState, entry: &LibraryEntry) -> ServerResult<Trac
 
 async fn load_provider_track(state: &AppState, entry: &LibraryEntry) -> ServerResult<TrackMetadata> {
     match entry.provider {
-        TIDAL => {
-            state
-                .tidal
-                .get()
-                .ok_or_else(|| io::Error::other("Tidal login is not configured"))?
-                .track_metadata(&entry.provider_track_id)
-                .await
-        }
         SPOTIFY => {
             spotify_provider(state)
                 .await
@@ -2064,7 +1917,7 @@ fn initial_library_entries() -> Vec<LibraryEntry> {
     let configured = configured_tidal_track_ids()
         .into_iter()
         .map(|provider_track_id| LibraryEntry {
-            provider: TIDAL,
+            provider: ProviderId::from_static("tidal"),
             provider_track_id,
         })
         .collect::<Vec<_>>();
@@ -2104,30 +1957,6 @@ fn save_library_entries(entries: &[LibraryEntry]) -> io::Result<()> {
     let temporary_path = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&temporary_path, serde_json::to_vec(entries)?)?;
     fs::rename(temporary_path, path)
-}
-
-fn tidal_album_id(link: &str) -> Option<String> {
-    let link = link.trim();
-    let without_scheme = link
-        .strip_prefix("https://")
-        .or_else(|| link.strip_prefix("http://"))?;
-    let (host, path) = without_scheme.split_once('/')?;
-    let host = host.split(':').next()?.to_ascii_lowercase();
-    if !matches!(
-        host.as_str(),
-        "tidal.com" | "www.tidal.com" | "listen.tidal.com"
-    ) {
-        return None;
-    }
-
-    let clean_path = path.split(['?', '#']).next()?;
-    let segments = clean_path.split('/').collect::<Vec<_>>();
-    segments
-        .windows(2)
-        .find(|segments| segments[0] == "album" && !segments[1].is_empty())
-        .map(|segments| segments[1])
-        .filter(|album_id| album_id.chars().all(|character| character.is_ascii_digit()))
-        .map(str::to_owned)
 }
 
 fn spotify_album_id(link: &str) -> Option<String> {
@@ -2185,27 +2014,6 @@ async fn stream_track(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     match provider {
-        TIDAL => {
-            let source = tidal_provider(&state)?
-                .playback_source(&track_id)
-                .await
-                .map_err(ApiError::upstream)?;
-            match source {
-                PlaybackSource::Direct { url, mime_type } => {
-                    let mut response =
-                        proxy_direct_stream(&state.http_client, &url, &mime_type, &headers)
-                            .await?;
-                    tidal_provider(&state)?
-                        .loudness(&track_id)
-                        .await
-                        .insert_into(response.headers_mut());
-                    Ok(response)
-                }
-                PlaybackSource::Dash { .. } => Err(ApiError::not_found(format!(
-                    "Tidal track {track_id} uses its DASH manifest endpoint"
-                ))),
-            }
-        }
         SPOTIFY => stream_spotify_track(&state, &track_id, &headers).await,
         _ => stream_plugin_track(&state, provider, track_id, &headers).await,
     }
@@ -2306,23 +2114,10 @@ fn requested_byte_range(
 
 /// How a track's segments are laid out. Tracks served as one file have none.
 async fn segments(state: &AppState, provider: ProviderId, track_id: &str) -> Result<Option<(Segments, String)>, ApiError> {
-    if provider != TIDAL {
-        let source = state.plugins.playback_source(provider, track_id, None, None).await?;
-        return Ok(match source.location {
-            Location::Segmented(segments) => Some((segments, source.mime_type)),
-            _ => None,
-        });
-    }
-    let source = tidal_provider(state)?.playback_source(track_id).await.map_err(ApiError::upstream)?;
-    Ok(match source {
-        PlaybackSource::Dash {
-            initialization_url, media_url_template, mime_type, codecs, bandwidth, timescale, segment_duration, start_number,
-            segment_count, track_duration_seconds,
-        } => Some((Segments {
-            initialization_url, media_url_template, codecs, bandwidth, timescale, segment_duration, start_number, segment_count,
-            track_duration_seconds,
-        }, mime_type)),
-        PlaybackSource::Direct { .. } => None,
+    let source = state.plugins.playback_source(provider, track_id, None, None).await?;
+    Ok(match source.location {
+        Location::Segmented(segments) => Some((segments, source.mime_type)),
+        _ => None,
     })
 }
 
@@ -2391,10 +2186,7 @@ async fn hls_manifest(
         .header(CACHE_CONTROL, "no-store")
         .body(Body::from(playlist))
         .map_err(ApiError::internal)?;
-    let loudness = match provider {
-        TIDAL => tidal_provider(&state)?.loudness(&track_id).await,
-        _ => state.plugins.client(provider).await?.loudness(track_id).await.unwrap_or_default(),
-    };
+    let loudness = state.plugins.client(provider).await?.loudness(track_id).await.unwrap_or_default();
     loudness.insert_into(response.headers_mut());
     Ok(response)
 }
@@ -2470,14 +2262,6 @@ async fn dash_segment(
         });
     }
     Ok(response)
-}
-
-fn tidal_provider(state: &AppState) -> Result<TidalProvider, ApiError> {
-    state.tidal.get().ok_or_else(|| {
-        ApiError::service_unavailable(
-            "Tidal is not connected. Sign in from Settings → Services.",
-        )
-    })
 }
 
 fn current_spotify(state: &AppState) -> Option<SpotifyProvider> {
@@ -2611,7 +2395,6 @@ async fn run_spotify_connect(state: AppState, core: Arc<crate::session::Core>, d
 }
 fn provider_is_configured(state: &AppState, provider: ProviderId) -> bool {
     match provider {
-        TIDAL => state.tidal.get().is_some(),
         SPOTIFY => current_spotify(state).is_some(),
         _ => state.plugins.signed_in(provider),
     }
@@ -2623,7 +2406,6 @@ fn not_signed_in(state: &AppState, provider: ProviderId) -> ApiError {
 
 fn provider_name(state: &AppState, provider: ProviderId) -> String {
     match provider {
-        TIDAL => "Tidal".into(),
         SPOTIFY => "Spotify".into(),
         _ => state.plugins.name(provider),
     }
@@ -2869,7 +2651,7 @@ mod tests {
         use super::*;
         let dir = std::env::temp_dir().join(format!("ambra-library-{}", crate::server_config::random_hex(8)));
         let state = discover::tests::state(&dir);
-        let entry = |id: &str| LibraryEntry { provider: crate::TIDAL, provider_track_id: id.into() };
+        let entry = |id: &str| LibraryEntry { provider: ProviderId::from_static("tidal"), provider_track_id: id.into() };
         let initial_cursor = {
             let mut library = state.library.write().await;
             library.entries = vec![entry("a"), entry("b")];
@@ -2964,21 +2746,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn provider_slots_can_disconnect_and_reconnect_without_a_server_restart() {
-        let slot = super::ProviderSlot::new();
-        assert!(slot.get().is_none());
-        slot.set("first session".to_owned());
-        let old_request = slot.get();
-        slot.clear();
-        assert!(slot.get().is_none());
-        slot.set("replacement session".to_owned());
-        assert_eq!(slot.get().as_deref(), Some("replacement session"));
-        assert_eq!(old_request.as_deref(), Some("first session"));
-    }
+
     use super::{
         LibraryEntry, hls_playlist_body, move_entries_to_end, parse_configured_tidal_track_ids,
-        requested_byte_range, spotify_album_id, tidal_album_id,
+        requested_byte_range, spotify_album_id,
     };
     use axum::http::HeaderValue;
 
@@ -3061,24 +2832,6 @@ mod tests {
     }
 
     #[test]
-    fn extracts_tidal_album_id_from_supported_links() {
-        assert_eq!(
-            tidal_album_id("https://tidal.com/browse/album/353416032?u"),
-            Some("353416032".to_owned())
-        );
-        assert_eq!(
-            tidal_album_id("https://listen.tidal.com/album/12345"),
-            Some("12345".to_owned())
-        );
-    }
-
-    #[test]
-    fn rejects_non_tidal_and_non_album_links() {
-        assert_eq!(tidal_album_id("https://example.com/album/12345"), None);
-        assert_eq!(tidal_album_id("https://tidal.com/browse/track/12345"), None);
-    }
-
-    #[test]
     fn extracts_spotify_album_id_from_supported_links() {
         assert_eq!(
             spotify_album_id("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy?si=test"),
@@ -3123,7 +2876,7 @@ mod tests {
     #[test]
     fn moves_existing_track_into_imported_album_order() {
         let tidal = |provider_track_id: &str| LibraryEntry {
-            provider: crate::TIDAL,
+            provider: ambra_provider_api::ProviderId::from_static("tidal"),
             provider_track_id: provider_track_id.to_owned(),
         };
         let qobuz = |provider_track_id: &str| LibraryEntry {

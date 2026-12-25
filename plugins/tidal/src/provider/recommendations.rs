@@ -1,5 +1,5 @@
 use super::*;
-use crate::providers::recommendations::{Mix, Recommendations};
+use ambra_provider_api::recommendations::{Mix, Recommendations};
 use serde_json::Value;
 use std::collections::HashSet;
 use tidlers::{requests::TidalRequest, urls::WEB_API_V2_LOCATION};

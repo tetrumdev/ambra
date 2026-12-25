@@ -7,7 +7,6 @@ use crate::playlists::{
 macro_rules! provider_call {
     ($state:expr, $provider:expr, $method:ident($($argument:expr),*), $plugin:ident($($owned:expr),*)) => {
         match $provider {
-            TIDAL => tidal_provider($state)?.$method($($argument),*).await.map_err(ApiError::upstream),
             SPOTIFY => spotify_provider($state).await?.$method($($argument),*).await.map_err(ApiError::upstream),
             _ => $state.plugins.client($provider).await?.$plugin($($owned),*).await.map_err(ApiError::from),
         }

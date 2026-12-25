@@ -1,5 +1,5 @@
 use super::*;
-use crate::playlists::{PlaylistContents, PlaylistEntry, PlaylistMove, ServicePlaylist};
+use ambra_provider_api::playlists::{PlaylistContents, PlaylistEntry, PlaylistMove, ServicePlaylist};
 use serde_json::Value;
 
 impl TidalProvider {

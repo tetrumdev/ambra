@@ -4,9 +4,7 @@ use crate::credits::{AlbumInfo, TrackCredits};
 
 /// Credits and descriptions come from the richest catalog that has the recording or release.
 fn sources(state: &AppState) -> Vec<ProviderId> {
-    let mut sources = state.plugins.with("credits");
-    sources.extend(state.tidal.get().map(|_| TIDAL));
-    sources
+    state.plugins.with("credits")
 }
 
 #[derive(Deserialize)]
@@ -39,10 +37,7 @@ pub(super) async fn track(
         let Some(id) = counterpart_track(&state, source, &reference).await else {
             continue;
         };
-        let credits = match source {
-            TIDAL => tidal_provider(&state)?.track_credits(&id).await,
-            _ => state.plugins.client(source).await?.track_credits(id).await.map_err(Into::into),
-        };
+        let credits = state.plugins.client(source).await?.track_credits(id).await.map_err(ApiError::from);
         match credits {
             Ok(credits) if !credits.is_empty() => {
                 return Ok(Json(TrackCredits {
@@ -72,10 +67,7 @@ pub(super) async fn album(
         let Some(id) = counterpart_album(&state, source, &reference).await else {
             continue;
         };
-        let info = match source {
-            TIDAL => tidal_provider(&state)?.album_info(&id).await,
-            _ => state.plugins.client(source).await?.album_info(id).await.map_err(Into::into),
-        };
+        let info = state.plugins.client(source).await?.album_info(id).await.map_err(ApiError::from);
         match info {
             Ok(info) if !info.credits.is_empty() || info.description.is_some() => {
                 return Ok(Json(info));
@@ -101,7 +93,7 @@ pub(super) async fn artist_biography(
     State(state): State<AppState>,
     Path((provider, artist_id)): Path<(ProviderId, String)>,
 ) -> Result<Json<Biography>, ApiError> {
-    if provider != TIDAL && !state.plugins.can(provider, "biography") {
+    if !state.plugins.can(provider, "biography") {
         return Ok(Json(Biography {
             biography: None,
             biography_source: None,
@@ -136,9 +128,11 @@ async fn counterpart_album(
     if reference.provider == target {
         return Some(reference.album_id.clone());
     }
-    if target != TIDAL
-        && let Some(upc) = reference.upc.clone()
-        && let Some(id) = state.plugins.client(target).await.ok()?.album_id_by_upc(upc).await.ok().flatten()
+    if let Some(upc) = reference.upc.clone()
+        && let Some(id) = match state.plugins.client(target).await {
+            Ok(client) => client.album_id_by_upc(upc).await.ok().flatten(),
+            Err(_) => None,
+        }
     {
         return Some(id);
     }
