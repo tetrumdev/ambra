@@ -518,6 +518,7 @@ async fn follow_accounts(state: AppState) {
 /// sessions are still being restored.
 fn path_needs_providers(path: &str) -> bool {
     path != "/api/health"
+        && path != "/api/providers"
         && path != "/api/state"
         && path != "/api/lyrics"
         && path != "/api/library/events"
@@ -573,7 +574,11 @@ async fn wait_for_providers(
     request: Request,
     next: Next,
 ) -> Response {
+    // A plugin is waited for by the request that names it, and by no other (`Plugins::client`).
+    let names_a_plugin = request.uri().path().strip_prefix("/api/providers/").and_then(|rest| rest.split('/').next()?.parse().ok())
+        .is_some_and(|provider: ProviderId| provider != TIDAL && provider != SPOTIFY);
     if request.method() != Method::OPTIONS
+        && !names_a_plugin
         && path_needs_providers(request.uri().path())
         && !providers_restored(state.providers_ready.clone(), PROVIDER_RESTORE_WAIT).await
     {
@@ -855,7 +860,17 @@ async fn complete_auth(
         }
         _ => {
             take_login(state.pending_logins.lock().await.entry(provider).or_default(), &caller, &request)?;
-            let account = state.plugins.client(provider).await?.login_complete(request.callback_url).await?;
+            let client = state.plugins.client(provider).await?;
+            // Cleared first: a login the plugin saves just before it crashes must count after a restart.
+            let signed_out = crate::service_auth::disconnected(provider.as_str());
+            crate::service_auth::set_disconnected(provider.as_str(), false).map_err(ApiError::internal)?;
+            let account = match client.login_complete(request.callback_url).await {
+                Err(error) if signed_out && error.code != ErrorCode::Unavailable => {
+                    crate::service_auth::set_disconnected(provider.as_str(), true).map_err(ApiError::internal)?;
+                    return Err(error.into());
+                }
+                account => account?,
+            };
             signed_in(&state, provider, account).await;
         }
     }
@@ -908,11 +923,11 @@ async fn disconnect_auth(
         }
     };
     state.change_streaming_service(|| {}).await;
-    cleanup?;
-    if provider == SPOTIFY { state.soloist.disconnect().await.map_err(ApiError::upstream)?; }
     state.forget_searches(provider).await;
     *state.media_cache.write().await = MediaCache::default();
     state.discover.invalidate().await;
+    cleanup?;
+    if provider == SPOTIFY { state.soloist.disconnect().await.map_err(ApiError::upstream)?; }
     Ok(Json(known_auth_status(&state)))
 }
 
@@ -2198,7 +2213,7 @@ async fn stream_track(
 
 async fn stream_plugin_track(state: &AppState, provider: ProviderId, track_id: String, headers: &HeaderMap) -> Result<Response, ApiError> {
     let client = state.plugins.client(provider).await?;
-    let source = client.playback_source(track_id.clone(), None, None).await?;
+    let source = state.plugins.playback_source(provider, &track_id, None, None).await?;
     let range = headers.get(RANGE).and_then(|range| range.to_str().ok());
     match source.location {
         Location::Url { url } => {
@@ -2292,7 +2307,7 @@ fn requested_byte_range(
 /// How a track's segments are laid out. Tracks served as one file have none.
 async fn segments(state: &AppState, provider: ProviderId, track_id: &str) -> Result<Option<(Segments, String)>, ApiError> {
     if provider != TIDAL {
-        let source = state.plugins.client(provider).await?.playback_source(track_id.to_owned(), None, None).await?;
+        let source = state.plugins.playback_source(provider, track_id, None, None).await?;
         return Ok(match source.location {
             Location::Segmented(segments) => Some((segments, source.mime_type)),
             _ => None,

@@ -44,11 +44,10 @@ enum File {
 
 impl File {
     async fn open(state: &AppState, provider: ProviderId, track_id: &str) -> Result<Self, ApiError> {
-        let client = state.plugins.client(provider).await?;
-        let source = client.playback_source(track_id.to_owned(), None, None).await?;
+        let source = state.plugins.playback_source(provider, track_id, None, None).await?;
         Ok(match source.location {
             Location::Url { url } => Self::Url { url, http: state.download_http_client.clone() },
-            Location::Stream => Self::Plugin { client, track_id: track_id.to_owned() },
+            Location::Stream => Self::Plugin { client: state.plugins.client(provider).await?, track_id: track_id.to_owned() },
             Location::Segmented(_) => return Err(ApiError::not_found(format!("Track {track_id} is served in its own segments"))),
         })
     }

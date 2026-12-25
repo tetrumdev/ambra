@@ -57,7 +57,7 @@ mod pipe {
                     None => Err(io::Error::other("no pipe instance")),
                 };
                 // The next instance must exist before this one is served, or a client finds no pipe.
-                self.next = instance(&self.path, false).ok();
+                self.next = instance(&self.path, false).inspect_err(|error| eprintln!("Could not reopen the pipe: {error}")).ok();
                 match connected {
                     Ok(pipe) => return (pipe, ()),
                     Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
