@@ -16,9 +16,8 @@ pub(crate) mod windows_driver;
 use crate::live_pcm::StreamInfo;
 use axum::{
     Json, Router,
-    body::Body,
-    extract::{Extension, Path as RoutePath, Query, State as RouteState},
-    http::{HeaderMap, StatusCode, header},
+    extract::{Query, State as RouteState},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -535,7 +534,11 @@ impl Manager {
             account_matches,
             requested_quality: preferred_quality,
             capture,
-            capture_format: self.active.lock().unwrap().as_ref()
+            capture_format: self
+                .active
+                .lock()
+                .unwrap()
+                .as_ref()
                 .filter(|stream| !stream.cancel.is_cancelled())
                 .and_then(|stream| stream.capture_format.clone()),
             source_format_verified: false,
@@ -787,7 +790,7 @@ impl Manager {
                 && active
                     .info
                     .as_ref()
-                    .is_some_and(|info| Self::live_source(info) == current_stream)
+                    .is_some_and(|info| info.stream_id == current_stream)
         });
         let wanted = track.filter(|_| current);
         let old = {
@@ -831,7 +834,7 @@ impl Manager {
                     && slot.info.as_ref().is_some_and(|info| {
                         info.track_id == track
                             && info.generation == generation
-                            && Self::live_source(info) == source
+                            && info.stream_id == source
                     })
             }) {
                 return false;
@@ -847,28 +850,42 @@ impl Manager {
         }
         true
     }
-    pub fn live_source(info: &StreamInfo) -> String {
-        format!("/api/playback/live/{}", info.stream_id)
-    }
-    pub fn capture_rate_changed(&self, source: &str) -> bool {
-        self.active.lock().unwrap().as_ref().is_some_and(|stream| {
-            stream.capture_rate_changed
-                && stream.info.as_ref().is_some_and(|info| Self::live_source(info) == source)
-        })
+    pub fn rate_changed_stream(&self) -> Option<String> {
+        self.active
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|active| active.capture_rate_changed)
+            .and_then(|active| active.info.as_ref())
+            .map(|info| info.stream_id.clone())
     }
     fn report_capture_rate(&self, id: &str, sample_rate: u32) {
         let mut active = self.active.lock().unwrap();
         let mut preload = self.preload.lock().unwrap();
         if let Some(stream) = active.iter_mut().chain(preload.iter_mut()).find(|stream| {
-            !stream.cancel.is_cancelled() && stream.info.as_ref().is_some_and(|info| info.stream_id == id)
+            !stream.cancel.is_cancelled()
+                && stream
+                    .info
+                    .as_ref()
+                    .is_some_and(|info| info.stream_id == id)
         }) {
-            stream.capture_format = Some(crate::live_pcm::Format { sample_rate, ..Default::default() });
+            stream.capture_format = Some(crate::live_pcm::Format {
+                sample_rate,
+                ..Default::default()
+            });
         }
     }
     fn state_for_stream(&self, id: &str, state: State, error: Option<Error>) {
-        let rate_changed = error.as_ref().is_some_and(|error| error.code == ErrorCode::CaptureRateChanged);
+        let rate_changed = error
+            .as_ref()
+            .is_some_and(|error| error.code == ErrorCode::CaptureRateChanged);
         let mut active = self.active.lock().unwrap();
-        if let Some(current) = active.as_mut().filter(|stream| stream.info.as_ref().is_some_and(|info| info.stream_id == id)) {
+        if let Some(current) = active.as_mut().filter(|stream| {
+            stream
+                .info
+                .as_ref()
+                .is_some_and(|info| info.stream_id == id)
+        }) {
             current.capture_rate_changed = rate_changed;
             self.set_stream_health(state, error);
         } else if let Some(staged) = self
@@ -899,10 +916,10 @@ impl Manager {
         health.0 = state;
         health.2 = error;
     }
-    async fn open(
+    pub async fn open(
         self: &Arc<Self>,
         id: &str,
-        caller: &crate::access::Caller,
+        client: Option<String>,
         compressed: bool,
     ) -> Result<LiveBody, Error> {
         self.readiness()?;
@@ -927,8 +944,7 @@ impl Manager {
                             .is_some_and(|info| info.stream_id == id)
                 })
                 .ok_or_else(Error::cancelled)?;
-            if caller
-                .client_id
+            if client
                 .as_deref()
                 .is_some_and(|id| stream.endpoint.as_deref() != Some(id))
             {
@@ -1201,7 +1217,7 @@ fn state_for(error: &Error) -> State {
 }
 
 /// Dropping an HTTP body cancels its producer, even during a stalled FIFO read.
-struct LiveBody {
+pub struct LiveBody {
     receiver: mpsc::Receiver<Bytes>,
     cancel: CancellationToken,
     finished: Arc<AtomicBool>,
@@ -1240,18 +1256,14 @@ struct ConfigureQuery {
 
 pub fn router<S: Clone + Send + Sync + 'static>(manager: Arc<Manager>) -> Router<S> {
     let routes = Router::new()
-        .route("/api/spotify/playback/status", get(status))
-        .route("/api/local/spotify/playback", get(settings).post(configure))
-        .route("/api/local/spotify/soloist/pair", post(pair))
-        .route("/api/local/spotify/soloist/reset", post(reset))
-        .route("/api/local/spotify/soloist/sign-out", post(sign_out))
-        .route("/api/local/spotify/soloist/check", post(check))
-        .route(
-            "/api/playback/live/{stream_id}",
-            get(live).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
-        );
+        .route("/shared/spotify/playback/status", get(status))
+        .route("/local/spotify/playback", get(settings).post(configure))
+        .route("/local/spotify/soloist/pair", post(pair))
+        .route("/local/spotify/soloist/reset", post(reset))
+        .route("/local/spotify/soloist/sign-out", post(sign_out))
+        .route("/local/spotify/soloist/check", post(check));
     #[cfg(target_os = "windows")]
-    let routes = routes.route("/api/local/spotify/soloist/driver", post(setup_driver));
+    let routes = routes.route("/local/spotify/soloist/driver", post(setup_driver));
     routes.with_state(manager)
 }
 
@@ -1263,7 +1275,10 @@ async fn setup_driver(
     if status.effective_renderer == Some(PlaybackBackend::Soloist)
         && matches!(status.state, State::Playing | State::Buffering)
     {
-        return Err(Error::new(ErrorCode::Busy, "Pause shared Spotify playback before configuring the server audio driver."));
+        return Err(Error::new(
+            ErrorCode::Busy,
+            "Pause shared Spotify playback before configuring the server audio driver.",
+        ));
     }
     let message = windows_driver::install().await?;
     manager.schedule_refresh();
@@ -1311,41 +1326,4 @@ async fn check(RouteState(manager): RouteState<Arc<Manager>>) -> Json<Status> {
         manager.refresh_installation().await;
     });
     Json(status)
-}
-async fn live(
-    RouteState(manager): RouteState<Arc<Manager>>,
-    Extension(caller): Extension<crate::access::Caller>,
-    RoutePath(id): RoutePath<String>,
-    headers: HeaderMap,
-) -> Result<Response, Error> {
-    if headers.contains_key(header::RANGE) {
-        return Ok((
-            StatusCode::RANGE_NOT_SATISFIABLE,
-            "Live PCM is not byte-seekable; seek through the shared session",
-        )
-            .into_response());
-    }
-    let compressed = headers
-        .get(header::ACCEPT)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            value
-                .split(',')
-                .any(|mime| mime.trim() == crate::live_pcm::FLAC_MIME)
-        });
-    let body = manager.open(&id, &caller, compressed).await?;
-    Ok(Response::builder()
-        .header(
-            header::CONTENT_TYPE,
-            if compressed {
-                crate::live_pcm::FLAC_MIME
-            } else {
-                crate::live_pcm::MIME
-            },
-        )
-        .header(header::VARY, "Accept")
-        .header(header::CACHE_CONTROL, "no-store")
-        .header("X-Content-Type-Options", "nosniff")
-        .body(Body::from_stream(body))
-        .expect("static live response headers"))
 }

@@ -229,14 +229,19 @@ impl SpotifyProvider {
                 token = self.access_token(Some(&token)).await?;
                 continue;
             }
-            if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::UNAUTHORIZED {
+            if status == reqwest::StatusCode::FORBIDDEN
+                || status == reqwest::StatusCode::UNAUTHORIZED
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "Spotify didn't allow the cover change. Reconnect Spotify in Settings → Services so AMBRA can change playlist covers.",
                 )
                 .into());
             }
-            return Err(io::Error::other(format!("Spotify couldn't change the cover (HTTP {status}).")).into());
+            return Err(io::Error::other(format!(
+                "Spotify couldn't change the cover (HTTP {status})."
+            ))
+            .into());
         }
         unreachable!("the loop returns on its second attempt")
     }
@@ -360,7 +365,12 @@ fn spotify_artwork(attributes: &protocol::ListAttributes) -> Vec<String> {
         .picture_size
         .iter()
         .filter(|size| size.url().starts_with("https://"))
-        .min_by_key(|size| SIZES.iter().position(|name| *name == size.target_name()).unwrap_or(SIZES.len()));
+        .min_by_key(|size| {
+            SIZES
+                .iter()
+                .position(|name| *name == size.target_name())
+                .unwrap_or(SIZES.len())
+        });
     if let Some(size) = sized {
         return vec![size.url().to_owned()];
     }

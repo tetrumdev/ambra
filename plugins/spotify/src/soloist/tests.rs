@@ -1,5 +1,4 @@
 use super::*;
-use axum::middleware;
 use serde_json::json;
 
 pub(crate) fn manager(directory: &Path, ready: bool) -> Arc<Manager> {
@@ -35,21 +34,11 @@ pub(crate) fn manager(directory: &Path, ready: bool) -> Arc<Manager> {
     })
 }
 
-pub(crate) async fn hold_playback_operation(manager: &Manager) -> tokio::sync::MutexGuard<'_, ()> {
-    manager.operation.lock().await
-}
-
-pub(crate) async fn configure_enabled(manager: &Manager, enabled: bool) {
-    manager
-        .configure(SettingsChange {
-            lossless_enabled: Some(enabled),
-            ..SettingsChange::default()
-        })
-        .await
-        .unwrap();
-}
-
-pub(crate) async fn fail_installation(manager: &Manager) {
+#[tokio::test]
+async fn a_failed_installation_leaves_high_quality_through_librespot() {
+    let directory = directory();
+    let manager = manager(&directory, false);
+    manager.configure(SettingsChange { lossless_enabled: Some(true), ..SettingsChange::default() }).await.unwrap();
     // Persist a recent failure to exercise real maintenance without contacting Spotify.
     crate::server_config::write_private(
         &manager.paths.install.join("managed.json"),
@@ -66,7 +55,10 @@ pub(crate) async fn fail_installation(manager: &Manager) {
     assert_eq!(status.backend, PlaybackBackend::Librespot);
     assert_eq!(status.preferred_quality, Quality::High);
     assert_eq!(status.error.unwrap().code, ErrorCode::UpdateFailed);
+    assert!(manager.readiness().is_err());
+    let _ = std::fs::remove_dir_all(directory);
 }
+
 pub(super) fn directory() -> PathBuf {
     let directory = std::env::temp_dir().join(format!(
         "ambra-soloist-{}",
@@ -163,7 +155,10 @@ fn preload_profile_copies_pairing_and_removes_its_private_files() {
     std::fs::write(manager.paths.session.join(".device_id"), "fixture-device").unwrap();
     std::fs::write(manager.paths.session.join("ws.port"), "12345").unwrap();
     let (paths, profile) = runtime::preload_profile(&manager.paths).unwrap();
-    assert_eq!(std::fs::read_to_string(paths.session.join(user).join("prefs")).unwrap(), "fixture");
+    assert_eq!(
+        std::fs::read_to_string(paths.session.join(user).join("prefs")).unwrap(),
+        "fixture"
+    );
     assert!(!paths.session.join(".device_id").exists());
     assert!(!paths.session.join("ws.port").exists());
     assert!(std::fs::read_dir(&paths.cache).unwrap().next().is_none());
@@ -414,67 +409,27 @@ fn stale_capture_cleanup_requires_the_session_lease() {
 }
 
 #[tokio::test]
-async fn status_requires_pairing_and_plain_http_cannot_administer_soloist() {
+async fn status_requires_plugin_token_and_hides_soloist_key() {
     let root = directory();
     let manager = manager(&root, false);
     crate::server_config::write_private(&manager.paths.key, b"fixture-personal-api-key").unwrap();
-    let mut config = crate::server_config::ServerConfig::load_default_for_tests();
-    config
-        .paired_clients
-        .push(crate::server_config::PairedClient {
-            id: "output".into(),
-            name: "Output".into(),
-            token_sha256: crate::server_config::token_hash("paired-output-token"),
-            paired_at_ms: 0,
-            public_key: None,
-        });
-    let access = crate::access::AccessPolicy::from_env(crate::network::Network::new(config));
-    let app: Router = router(manager.clone())
-        .layer(middleware::from_fn_with_state(
-            access,
-            crate::access::enforce,
-        ))
-        .layer(middleware::from_fn(
-            |mut request: axum::extract::Request, next: axum::middleware::Next| async move {
-                if request.method() == axum::http::Method::GET
-                    && request.headers().get(header::HOST).is_some_and(|h| h == "192.168.1.2:38147")
-                {
-                    request
-                        .extensions_mut()
-                        .insert(ambra_net::transport::RemotePeer {
-                            public_key: ambra_net::Identity::generate().unwrap().public_key(),
-                            address: "192.0.2.2:1".parse().unwrap(),
-                            session: std::sync::Arc::new(ambra_net::transport::Session::default()),
-                        });
-                }
-                next.run(request).await
-            },
-        ));
+    let app: Router =
+        ambra_provider_api::plugin::host_router(router(manager), (), "plugin-token".into());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let task = tokio::spawn(async move {
-        axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-        )
-        .await
-        .unwrap();
+        axum::serve(listener, app).await.unwrap();
     });
-    let mut headers = axum::http::HeaderMap::new();
-    headers.insert(ambra_net::API_VERSION_HEADER, ambra_net::API_VERSION.parse().unwrap());
-    let client = reqwest::Client::builder().default_headers(headers).build().unwrap();
+    let client = reqwest::Client::new();
     let base = format!("http://{address}");
-    let remote = || {
-        client
-            .get(format!("{base}/api/spotify/playback/status"))
-            .header(header::HOST, "192.168.1.2:38147")
-    };
+    let route = format!("{base}/shared/spotify/playback/status");
     assert_eq!(
-        remote().send().await.unwrap().status(),
+        client.get(&route).send().await.unwrap().status(),
         StatusCode::UNAUTHORIZED
     );
-    let response = remote()
-        .bearer_auth("paired-output-token")
+    let response = client
+        .get(&route)
+        .bearer_auth("plugin-token")
         .send()
         .await
         .unwrap();
@@ -482,46 +437,6 @@ async fn status_requires_pairing_and_plain_http_cannot_administer_soloist() {
     let text = response.text().await.unwrap();
     assert!(!text.contains("fixture-personal-api-key"));
     assert!(!text.contains(root.to_str().unwrap()));
-    for route in [
-        "/api/local/spotify/playback",
-        "/api/local/spotify/playback?waitForInstall=true",
-        "/api/local/spotify/soloist/pair",
-        "/api/local/spotify/soloist/reset",
-        "/api/local/spotify/soloist/check",
-        "/api/local/spotify/soloist/sign-out",
-    ] {
-        assert_eq!(
-            client
-                .post(format!("{base}{route}"))
-                .header(header::HOST, "192.168.1.2:38147")
-                .bearer_auth("paired-output-token")
-                .json(&json!({"apiKey":"attacker-key"}))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::FORBIDDEN
-        );
-    }
-    assert_eq!(
-        client
-            .get(format!("{base}/api/playback/live/unknown"))
-            .header(header::HOST, "192.168.1.2:38147")
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        client
-            .head(format!("{base}/api/playback/live/unknown"))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::METHOD_NOT_ALLOWED
-    );
     task.abort();
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -529,16 +444,18 @@ async fn status_requires_pairing_and_plain_http_cannot_administer_soloist() {
 #[cfg(unix)]
 #[tokio::test]
 async fn setup_can_wait_for_the_managed_build_to_be_inspected() {
-    use axum::{body::Body, http::Request};
+    use axum::{body::Body, http::{Request, header}};
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
     let root = tempfile::tempdir().unwrap();
     let manager = manager(root.path(), false);
-    updater::install_fixture(&manager.paths.install, &fixture()).await.unwrap();
+    updater::install_fixture(&manager.paths.install, &fixture())
+        .await
+        .unwrap();
     let maintenance = manager.maintenance.lock().await;
     let app: Router = router(manager.clone());
-    let request = Request::post("/api/local/spotify/playback?waitForInstall=true")
+    let request = Request::post("/local/spotify/playback?waitForInstall=true")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(r#"{"losslessEnabled":true}"#))
         .unwrap();
@@ -582,7 +499,14 @@ fn automatic_quality_covers_capability_lifecycle() {
     ] {
         assert!(select(state, true, true, true, true), "{state:?}");
     }
-    assert!(!preferred_lossless(false, State::Ready, true, true, true, true));
+    assert!(!preferred_lossless(
+        false,
+        State::Ready,
+        true,
+        true,
+        true,
+        true
+    ));
     // Recovery is current capability, never a stored backend preference.
     assert!(select(State::Ready, true, true, true, true));
 }

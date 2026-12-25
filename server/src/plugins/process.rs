@@ -3,7 +3,7 @@ use super::*;
 use ambra_provider_api::{
     API,
     host::address,
-    plugin::{self, Event, Hello},
+    plugin::{self, Event, Handoff, Hello},
     support::{random_hex, storage},
 };
 use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
@@ -82,6 +82,7 @@ pub(super) async fn start(plugins: Arc<Plugins>, plugin: Arc<Plugin>, retry: boo
             tokio::spawn(retry_login(plugins.clone(), plugin.clone(), client.clone(), launched.ended.clone()));
         }
     }
+    first_snapshots(&plugins, &plugin, &client).await;
     let mut runtime = plugin.runtime();
     runtime.phase = Phase::Running;
     runtime.error = None;
@@ -140,22 +141,46 @@ struct Launched {
 
 async fn launch(plugins: &Arc<Plugins>, plugin: &Arc<Plugin>) -> std::result::Result<Launched, Refusal> {
     let text = |error: std::io::Error| error.to_string();
+    let id = plugin.id();
+    let own = |root: &Path| private_directory(&root.join(id.as_str())).map_err(text);
+    let folders = [own(&plugins.config)?, private_directory(&plugin.folder.join("data")).map_err(text)?, own(&plugins.cache)?];
+    adopt_legacy_files(plugins, plugin, &folders);
+    spawn(plugins, plugin, &folders).await
+}
+
+/// Starts a version that isn't installed yet, away from the provider's real files, and ends it.
+pub(super) async fn probe(plugins: &Arc<Plugins>, manifest: Manifest, directory: &Path, staging: &Path) -> std::result::Result<(), String> {
+    let plugin = Arc::new(plugins.plugin(manifest, Some(directory.to_owned())));
+    let mut folders = Vec::new();
+    for name in ["config", "data", "cache"] {
+        folders.push(private_directory(&staging.join(format!("probe-{name}"))).map_err(|error| error.to_string())?);
+    }
+    let folders: [PathBuf; 3] = folders.try_into().expect("three folders");
+    match spawn(plugins, &plugin, &folders).await {
+        Ok(mut launched) => {
+            drop(launched.stdin.take());
+            if tokio::time::timeout(STOP_WAIT, launched.child.wait()).await.is_err() {
+                let _ = launched.child.kill().await;
+            }
+            Ok(())
+        }
+        Err(Refusal::Incompatible(error) | Refusal::Failed(error)) => Err(error),
+    }
+}
+
+/// `folders`: its own configuration, data and cache.
+async fn spawn(plugins: &Arc<Plugins>, plugin: &Arc<Plugin>, [config, data, cache]: &[PathBuf; 3]) -> std::result::Result<Launched, Refusal> {
+    let id = plugin.id();
     let directory = plugin.directory.as_ref().ok_or_else(|| "isn't installed".to_owned())?;
     if !plugin.manifest.api.compatible(API) {
         return Err(Refusal::Incompatible(incompatible(plugin.manifest.api)));
     }
-    let id = plugin.id();
-    let own = |root: &Path| private_directory(&root.join(id.as_str()));
-    let (config, cache) = (own(&plugins.config).map_err(text)?, own(&plugins.cache).map_err(text)?);
-    let data = private_directory(&plugin.folder.join("data")).map_err(text)?;
-    adopt_legacy_files(plugins, plugin, &config, &data, &cache);
-
     let token = random_hex(32);
     // A new name each time: a crashed predecessor may still hold the old one.
     let launch = random_hex(4);
     let (socket, host_socket) = (address(plugins.sockets.path(), &launch), address(plugins.sockets.path(), &format!("{launch}h")));
     let routes = plugin::host_router(
-        Router::new().route("/v1/host/event", post(event)),
+        host_routes(),
         (plugins.clone(), plugin.clone()),
         token.clone(),
     );
@@ -171,7 +196,7 @@ async fn launch(plugins: &Arc<Plugins>, plugin: &Arc<Plugin>) -> std::result::Re
     let executable = directory.join(format!("{}{}", plugin.manifest.executable, env::consts::EXE_SUFFIX));
     let mut command = Command::new(&executable);
     command.current_dir(directory).env_clear().envs(inherited(id))
-        .env(plugin::SOCKET, &socket).env(plugin::HOST_SOCKET, &host_socket).env(plugin::TOKEN, &token)
+        .env(plugin::SOCKET, &socket).env(plugin::HOST_SOCKET, &host_socket).env(plugin::TOKEN, &token).env(plugin::DEVICE_ID, plugins.device_id(id))
         .env(storage::CONFIG_DIR, config).env(storage::DATA_DIR, data).env(storage::CACHE_DIR, cache)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -210,7 +235,7 @@ impl Drop for AbortOnDrop {
     }
 }
 
-fn incompatible(theirs: ambra_provider_api::ApiVersion) -> String {
+pub(super) fn incompatible(theirs: ambra_provider_api::ApiVersion) -> String {
     let newer = if theirs.major > API.major { "the server" } else { "the plugin" };
     format!("uses plugin protocol {theirs}, and this server uses {API}. Update {newer}")
 }
@@ -228,18 +253,8 @@ fn inherited(id: ProviderId) -> impl Iterator<Item = (std::ffi::OsString, std::f
     })
 }
 
-fn private_directory(path: &Path) -> std::io::Result<PathBuf> {
-    fs::create_dir_all(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(path.to_owned())
-}
-
 /// Moves files a server from before plugins kept beside its own, saved logins among them.
-fn adopt_legacy_files(plugins: &Plugins, plugin: &Plugin, config: &Path, data: &Path, cache: &Path) {
+fn adopt_legacy_files(plugins: &Plugins, plugin: &Plugin, [config, data, cache]: &[PathBuf; 3]) {
     let Some(files) = registry::get(plugin.id()).map(|registered| &registered.legacy_files) else { return };
     for (names, shared, own) in [(&files.config, &plugins.config, config), (&files.data, &plugins.root, data), (&files.cache, &plugins.cache, cache)] {
         let Some(shared) = shared.parent() else { continue };
@@ -256,19 +271,78 @@ fn adopt_legacy_files(plugins: &Plugins, plugin: &Plugin, config: &Path, data: &
     }
 }
 
-async fn event(State((plugins, plugin)): State<(Arc<Plugins>, Arc<Plugin>)>, Json(event): Json<Event>) -> (StatusCode, Json<()>) {
+type HostState = (Arc<Plugins>, Arc<Plugin>);
+
+fn host_routes() -> Router<HostState> {
+    Router::new()
+        .route("/v1/host/event", post(event))
+        .route("/v1/host/connect/handoff", post(connect_handoff))
+        .route("/v1/host/connect/position", post(connect_position))
+        .route("/v1/host/connect/enter", post(connect_enter))
+        .route("/v1/host/connect/leave", post(connect_leave))
+}
+
+/// The main session, for a provider whose devices may take it over.
+fn session((plugins, plugin): &HostState) -> Result<Arc<crate::session::Core>> {
+    if !plugin.manifest.has("connect") {
+        return Err(Error::unsupported("Connect"));
+    }
+    plugins.session.get().and_then(Weak::upgrade).ok_or_else(|| Error::new(ErrorCode::Unavailable, "The server is stopping"))
+}
+
+async fn connect_handoff(State(state): State<HostState>) -> Result<Json<Handoff>> {
+    let (token, current) = session(&state)?.offer_handoff().await;
+    Ok(Json(Handoff { token, current }))
+}
+
+async fn connect_position(State(state): State<HostState>, Json(token): Json<String>) -> Result<Json<Option<u32>>> {
+    Ok(Json(session(&state)?.handoff_position(&token).await))
+}
+
+async fn connect_enter(State(state): State<HostState>, Json(token): Json<String>) -> Result<Json<()>> {
+    session(&state)?.enter_connect(&token).await.map_err(|error| Error::new(ErrorCode::Conflict, error.to_string()))?;
+    Ok(Json(()))
+}
+
+async fn connect_leave(State(state): State<HostState>) -> Result<Json<()>> {
+    session(&state)?.leave_connect().await;
+    Ok(Json(()))
+}
+
+async fn event(State((plugins, plugin)): State<HostState>, Json(event): Json<Event>) -> (StatusCode, Json<()>) {
     match event {
         Event::Account(account) => {
             if plugins.record_account(&plugin, account) {
                 plugins.changed.send_replace(());
             }
         }
-        Event::Connect(_) | Event::Live(_) | Event::Unknown => {}
+        Event::Connect(snapshot) => set_connect(&plugins, &plugin, *snapshot),
+        Event::Live(status) => plugin.runtime().live = status,
+        Event::Unknown => {}
     }
     (StatusCode::OK, Json(()))
 }
 
+fn set_connect(plugins: &Plugins, plugin: &Plugin, snapshot: ConnectSnapshot) {
+    plugin.connect.send_replace((Instant::now(), snapshot));
+    if let Some(session) = plugins.session.get().and_then(Weak::upgrade) {
+        session.connect_changed();
+    }
+}
+
+/// What it says by itself later, asked once now that it runs.
+async fn first_snapshots(plugins: &Plugins, plugin: &Plugin, client: &Client) {
+    if plugin.manifest.has("live") && let Ok(status) = client.live_status().await {
+        plugin.runtime().live = status;
+    }
+    if plugin.manifest.has("connect") && let Ok(snapshot) = client.connect_snapshot().await {
+        set_connect(plugins, plugin, snapshot);
+    }
+}
+
 async fn supervise(plugins: Arc<Plugins>, plugin: Arc<Plugin>, mut launched: Launched, stop: CancellationToken) {
+    let mut on_trial = lock(&plugin.saved).trial;
+    let trial_ends = tokio::time::Instant::now() + install::TRIAL;
     let status = loop {
         tokio::select! {
             () = stop.cancelled() => {
@@ -279,12 +353,30 @@ async fn supervise(plugins: Arc<Plugins>, plugin: Arc<Plugin>, mut launched: Lau
                 break None;
             }
             status = launched.child.wait() => break Some(status),
+            // Long enough without giving up: this version stays.
+            () = tokio::time::sleep_until(trial_ends), if on_trial => {
+                on_trial = false;
+                if let Err(error) = plugin.save(|saved| saved.trial = false) { plugin.log(error); }
+            }
             // Anything a plugin prints after its greeting is a log line.
             Ok(Some(line)) = launched.stdout.next_line() => plugin.log(line),
         }
     };
     launched.ended.cancel();
-    plugin.runtime().client = None;
+    {
+        let mut runtime = plugin.runtime();
+        runtime.client = None;
+        runtime.live = LiveStatus::default();
+        runtime.reported = None;
+    }
+    plugin.rendering.store(false, std::sync::atomic::Ordering::SeqCst);
+    if plugin.manifest.has("connect") {
+        plugin.connect.send_replace((Instant::now(), ConnectSnapshot::default()));
+        // Its devices can no longer be controlled from here, so the server's own queue is back.
+        if let Some(session) = plugins.session.get().and_then(Weak::upgrade) {
+            session.leave_connect().await;
+        }
+    }
     let Some(status) = status else {
         plugin.runtime().phase = Phase::Stopped;
         return;
@@ -295,19 +387,21 @@ async fn supervise(plugins: Arc<Plugins>, plugin: Arc<Plugin>, mut launched: Lau
 }
 
 /// The wait after this many recent crashes; none when it isn't worth starting again.
-pub(super) fn restart_delay(crashes: usize) -> Option<Duration> {
-    (crashes < CRASHES_ALLOWED).then(|| Duration::from_secs(4_u64.saturating_pow(crashes as u32 - 1).min(60)))
+pub(super) fn restart_delay(crashes: usize, limit: usize) -> Option<Duration> {
+    (crashes < limit).then(|| Duration::from_secs(4_u64.saturating_pow(crashes as u32 - 1).min(60)))
 }
 
 /// Starts it again after a growing wait, until it has crashed too often to be worth it.
 fn after_crash(plugins: &Arc<Plugins>, plugin: &Arc<Plugin>, error: &str) {
+    let on_trial = lock(&plugin.saved).trial;
     let (delay, stop) = {
         let mut runtime = plugin.runtime();
         while runtime.crashes.front().is_some_and(|when| when.elapsed() > CRASH_WINDOW) {
             runtime.crashes.pop_front();
         }
         runtime.crashes.push_back(Instant::now());
-        let Some(delay) = restart_delay(runtime.crashes.len()) else {
+        let limit = if on_trial { CRASHES_ON_TRIAL } else { CRASHES_ALLOWED };
+        let Some(delay) = restart_delay(runtime.crashes.len(), limit) else {
             drop(runtime);
             fail(plugins, plugin, Phase::Failed, &format!("keeps failing ({error})"));
             return;
@@ -327,7 +421,7 @@ fn after_crash(plugins: &Arc<Plugins>, plugin: &Arc<Plugin>, error: &str) {
 
 /// Gives up on it. Only now is its account gone: during a short restart the library would
 /// otherwise flash as unavailable. The saved login stays for when it runs again.
-fn fail(plugins: &Plugins, plugin: &Plugin, phase: Phase, error: &str) {
+fn fail(plugins: &Arc<Plugins>, plugin: &Plugin, phase: Phase, error: &str) {
     plugin.log(error.to_owned());
     {
         let mut runtime = plugin.runtime();
@@ -336,6 +430,15 @@ fn fail(plugins: &Plugins, plugin: &Plugin, phase: Phase, error: &str) {
         runtime.account = Account::default();
     }
     plugins.changed.send_replace(());
+    if lock(&plugin.saved).trial {
+        let (plugins, id) = (plugins.clone(), plugin.id());
+        tokio::spawn(async move {
+            match plugins.roll_back(id).await {
+                Ok(version) => eprintln!("[{id}] The update kept failing; back to {version}"),
+                Err(error) => eprintln!("[{id}] The update kept failing, and going back did too: {error}"),
+            }
+        });
+    }
 }
 
 /// Ends the process and keeps it from coming back. A `Plugin` isn't used again after this.

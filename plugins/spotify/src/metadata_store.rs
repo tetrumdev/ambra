@@ -29,7 +29,9 @@ pub struct MetadataStore {
 }
 
 fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs() as i64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 fn prepare(connection: &Connection) -> rusqlite::Result<()> {
@@ -50,7 +52,8 @@ impl MetadataStore {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let opened = Connection::open(path).and_then(|connection| prepare(&connection).map(|()| connection));
+        let opened =
+            Connection::open(path).and_then(|connection| prepare(&connection).map(|()| connection));
         let connection = match opened {
             Ok(connection) => connection,
             Err(error) => {
@@ -63,24 +66,36 @@ impl MetadataStore {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
         }
-        Self { connection: Mutex::new(connection), inserted: Mutex::new(0) }
+        Self {
+            connection: Mutex::new(connection),
+            inserted: Mutex::new(0),
+        }
     }
 
     pub fn in_memory() -> Self {
         let connection = Connection::open_in_memory().expect("SQLite opens an in-memory database");
         prepare(&connection).expect("SQLite creates the songs table");
-        Self { connection: Mutex::new(connection), inserted: Mutex::new(0) }
+        Self {
+            connection: Mutex::new(connection),
+            inserted: Mutex::new(0),
+        }
     }
 
     fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.connection
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn get<T: DeserializeOwned>(&self, id: &str) -> Option<T> {
         let connection = self.connection();
         let (metadata, used): (String, i64) = connection
             .prepare_cached("SELECT metadata, used FROM songs WHERE id = ?1")
-            .and_then(|mut select| select.query_row(params![id], |row| Ok((row.get(0)?, row.get(1)?))).optional())
+            .and_then(|mut select| {
+                select
+                    .query_row(params![id], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .optional()
+            })
             .ok()
             .flatten()?;
         let now = now();
@@ -94,7 +109,9 @@ impl MetadataStore {
     }
 
     pub fn insert<T: Serialize>(&self, id: &str, value: &T) {
-        let Ok(metadata) = serde_json::to_string(value) else { return };
+        let Ok(metadata) = serde_json::to_string(value) else {
+            return;
+        };
         let connection = self.connection();
         let saved = connection
             .prepare_cached("INSERT INTO songs (id, metadata, used) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET metadata = excluded.metadata, used = excluded.used")
@@ -103,7 +120,10 @@ impl MetadataStore {
             eprintln!("Could not keep song details: {error}");
             return;
         }
-        let mut inserted = self.inserted.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut inserted = self
+            .inserted
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *inserted += 1;
         if *inserted % PRUNE_EVERY == 0 {
             // Down to nine tenths of the limit, so this runs rarely rather than on every song after.
@@ -116,7 +136,9 @@ impl MetadataStore {
 
     #[cfg(test)]
     fn len(&self) -> i64 {
-        self.connection().query_row("SELECT COUNT(*) FROM songs", [], |row| row.get(0)).unwrap()
+        self.connection()
+            .query_row("SELECT COUNT(*) FROM songs", [], |row| row.get(0))
+            .unwrap()
     }
 }
 
@@ -126,7 +148,11 @@ mod tests {
     use serde_json::{Value, json};
 
     fn directory() -> std::path::PathBuf {
-        let directory = std::env::temp_dir().join(format!("ambra-metadata-store-{}-{}", std::process::id(), crate::server_config::random_hex(6)));
+        let directory = std::env::temp_dir().join(format!(
+            "ambra-metadata-store-{}-{}",
+            std::process::id(),
+            crate::server_config::random_hex(6)
+        ));
         std::fs::create_dir_all(&directory).unwrap();
         directory
     }
@@ -159,9 +185,13 @@ mod tests {
             let mut connection = store.connection();
             let transaction = connection.transaction().unwrap();
             {
-                let mut insert = transaction.prepare("INSERT INTO songs (id, metadata, used) VALUES (?1, '{}', ?2)").unwrap();
+                let mut insert = transaction
+                    .prepare("INSERT INTO songs (id, metadata, used) VALUES (?1, '{}', ?2)")
+                    .unwrap();
                 for index in 0..MAX_SONGS + 100 {
-                    insert.execute(params![format!("old-{index}"), index]).unwrap();
+                    insert
+                        .execute(params![format!("old-{index}"), index])
+                        .unwrap();
                 }
             }
             transaction.commit().unwrap();
@@ -170,7 +200,14 @@ mod tests {
             store.insert(&format!("new-{index}"), &json!({}));
         }
         assert_eq!(store.len(), MAX_SONGS / 10 * 9);
-        assert!(store.get::<Value>("old-0").is_none(), "the oldest went first");
-        assert!(store.get::<Value>(&format!("new-{}", PRUNE_EVERY - 1)).is_some());
+        assert!(
+            store.get::<Value>("old-0").is_none(),
+            "the oldest went first"
+        );
+        assert!(
+            store
+                .get::<Value>(&format!("new-{}", PRUNE_EVERY - 1))
+                .is_some()
+        );
     }
 }

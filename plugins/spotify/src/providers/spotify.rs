@@ -1,6 +1,6 @@
 mod connect_auth;
-mod recommendations;
 mod playlists;
+mod recommendations;
 
 use std::{
     collections::HashMap,
@@ -30,9 +30,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::loudness::Loudness;
-use crate::models::{
-    AlbumMetadata, ArtistMetadata, PlaybackKind, PlaybackMetadata, TrackMetadata,
-};
+use crate::models::{AlbumMetadata, ArtistMetadata, PlaybackKind, PlaybackMetadata, TrackMetadata};
 
 const SPOTIFY_OGG_HEADER_END: u64 = 0xa7;
 /// Where Spotify's Ogg header stores track gain, track peak, album gain and album peak (f32 LE).
@@ -145,29 +143,44 @@ impl SpotifyQuality {
 }
 
 impl SpotifyProvider {
-    pub fn account_id(&self) -> String { self.session.username().to_owned() }
-    pub fn disconnect(&self) { self.session.shutdown(); }
+    pub fn account_id(&self) -> String {
+        self.session.username().to_owned()
+    }
+    pub fn disconnect(&self) {
+        self.session.shutdown();
+    }
     pub fn same_login(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.search_auth, &other.search_auth)
     }
 
     pub fn connect_session(&self, device_id: String) -> Session {
-        let config = SessionConfig { device_id, ap_port: Some(443), ..SessionConfig::default() };
+        let config = SessionConfig {
+            device_id,
+            ap_port: Some(443),
+            ..SessionConfig::default()
+        };
         Session::with_shared_cache(config, self.session.cache().cloned())
     }
 
     pub async fn seed_connect_token(&self, session: &Session) -> ProviderResult<Credentials> {
         let access_token = self.access_token(None).await?;
         let auth = self.search_auth.lock().await;
-        session.login5().set_auth_token(librespot_token_for_search(&auth));
+        session
+            .login5()
+            .set_auth_token(librespot_token_for_search(&auth));
         Ok(Credentials::with_access_token(access_token))
     }
 
-    pub(crate) fn spotify_web_request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+    pub(crate) fn spotify_web_request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+    ) -> reqwest::RequestBuilder {
         let base = "https://api.spotify.com/v1";
         #[cfg(test)]
         let base = self.connect_web_base.as_deref().unwrap_or(base);
-        self.http_client.request(method, format!("{base}{path}"))
+        self.http_client
+            .request(method, format!("{base}{path}"))
             .timeout(Duration::from_secs(8))
     }
 
@@ -177,34 +190,75 @@ impl SpotifyProvider {
     }
 
     pub fn start_browser_login() -> ProviderResult<(crate::browser_auth::SpotifyLogin, String)> {
-        let port = env::var("AMBRA_SPOTIFY_OAUTH_PORT").ok().and_then(|value| value.parse::<u16>().ok()).filter(|port| *port > 0).unwrap_or(DEFAULT_OAUTH_PORT);
-        Ok(crate::browser_auth::SpotifyLogin::new(SessionConfig::default().client_id, port)?)
+        let port = env::var("AMBRA_SPOTIFY_OAUTH_PORT")
+            .ok()
+            .and_then(|value| value.parse::<u16>().ok())
+            .filter(|port| *port > 0)
+            .unwrap_or(DEFAULT_OAUTH_PORT);
+        Ok(crate::browser_auth::SpotifyLogin::new(
+            SessionConfig::default().client_id,
+            port,
+        )?)
     }
 
-    pub async fn complete_browser_login(login: crate::browser_auth::SpotifyLogin, callback: &str) -> ProviderResult<Self> {
+    pub async fn complete_browser_login(
+        login: crate::browser_auth::SpotifyLogin,
+        callback: &str,
+    ) -> ProviderResult<Self> {
         let fields = login.exchange_fields(callback)?;
-        let response = crate::http_client::builder().timeout(Duration::from_secs(20)).build()?
-            .post(OAUTH_TOKEN_ENDPOINT).form(&fields).send().await?;
-        if !response.status().is_success() { return Err(io::Error::other("Spotify could not complete authorization. Start sign-in again").into()); }
+        let response = crate::http_client::builder()
+            .timeout(Duration::from_secs(20))
+            .build()?
+            .post(OAUTH_TOKEN_ENDPOINT)
+            .form(&fields)
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            return Err(io::Error::other(
+                "Spotify could not complete authorization. Start sign-in again",
+            )
+            .into());
+        }
         let response: SpotifyOAuthResponse = response.json().await?;
-        if response.access_token.is_empty() || response.expires_in == 0 || response.refresh_token.as_ref().is_none_or(|token| token.is_empty()) {
+        if response.access_token.is_empty()
+            || response.expires_in == 0
+            || response
+                .refresh_token
+                .as_ref()
+                .is_none_or(|token| token.is_empty())
+        {
             return Err(io::Error::other("Spotify returned an incomplete sign-in").into());
         }
         let token = OAuthToken {
-            access_token: response.access_token, refresh_token: response.refresh_token.unwrap(),
-            expires_at: Instant::now().checked_add(Duration::from_secs(response.expires_in)).ok_or_else(|| io::Error::other("Invalid Spotify token lifetime"))?,
+            access_token: response.access_token,
+            refresh_token: response.refresh_token.unwrap(),
+            expires_at: Instant::now()
+                .checked_add(Duration::from_secs(response.expires_in))
+                .ok_or_else(|| io::Error::other("Invalid Spotify token lifetime"))?,
             token_type: response.token_type,
-            scopes: response.scope.map(|scopes| scopes.split_whitespace().map(str::to_owned).collect())
+            scopes: response
+                .scope
+                .map(|scopes| scopes.split_whitespace().map(str::to_owned).collect())
                 .unwrap_or_else(|| vec!["streaming".into(), "user-read-private".into()]),
         };
-        let provider = Self::authenticate(false, Some(token)).await?.ok_or_else(|| io::Error::other("Spotify sign-in did not complete"))?;
+        let provider = Self::authenticate(false, Some(token))
+            .await?
+            .ok_or_else(|| io::Error::other("Spotify sign-in did not complete"))?;
         crate::service_auth::set_disconnected("spotify", false)?;
         Ok(provider)
     }
 
-    async fn authenticate(interactive: bool, supplied_token: Option<OAuthToken>) -> ProviderResult<Option<Self>> {
-        if !interactive && supplied_token.is_none() && crate::service_auth::disconnected("spotify") { return Ok(None); }
-        if interactive { crate::service_auth::set_disconnected("spotify", false)?; }
+    async fn authenticate(
+        interactive: bool,
+        supplied_token: Option<OAuthToken>,
+    ) -> ProviderResult<Option<Self>> {
+        if !interactive && supplied_token.is_none() && crate::service_auth::disconnected("spotify")
+        {
+            return Ok(None);
+        }
+        if interactive {
+            crate::service_auth::set_disconnected("spotify", false)?;
+        }
         let credentials_path = spotify_credentials_path();
         let audio_cache_path = spotify_audio_cache_path();
         let oauth_refresh_path = spotify_oauth_refresh_path();
@@ -229,7 +283,10 @@ impl SpotifyProvider {
             .build()?;
         let (credentials, search_auth) = if let Some(token) = supplied_token {
             save_spotify_refresh_token(&oauth_refresh_path, &token.refresh_token)?;
-            (Credentials::with_access_token(token.access_token.clone()), SpotifySearchAuth::Refreshable(token))
+            (
+                Credentials::with_access_token(token.access_token.clone()),
+                SpotifySearchAuth::Refreshable(token),
+            )
         } else if let Some(token) = environment_access_token {
             (
                 Credentials::with_access_token(token.clone()),
@@ -282,7 +339,6 @@ impl SpotifyProvider {
             &crate::storage::cache_path("spotify-metadata.sqlite"),
             "the Spotify song cache",
         );
-        println!("Spotify logged in as {}", session.username());
 
         let connect_web_auth = Arc::new(Mutex::new(connect_auth::Grant::load(&session.username())));
         Ok(Some(Self {
@@ -594,7 +650,14 @@ impl SpotifyProvider {
             .unwrap_or_else(|_| track.album.clone());
         let artists = self.artist_metadata(&track.artists).await;
         let album_artists = self.artist_metadata(&full_album.artists).await;
-        let metadata = describe_track(track_id, &track, &full_album, artists, album_artists, Some(format))?;
+        let metadata = describe_track(
+            track_id,
+            &track,
+            &full_album,
+            artists,
+            album_artists,
+            Some(format),
+        )?;
         self.track_metadata.insert(track_id, &metadata);
         Ok(metadata)
     }
@@ -605,10 +668,15 @@ impl SpotifyProvider {
 
     /// The best file Spotify offers (320 kbps where the account allows it), for a download.
     pub async fn prepare_download(&self, track_id: &str) -> ProviderResult<PreparedSpotifyStream> {
-        self.prepare_stream_at(track_id, SpotifyQuality::Kbps320).await
+        self.prepare_stream_at(track_id, SpotifyQuality::Kbps320)
+            .await
     }
 
-    async fn prepare_stream_at(&self, track_id: &str, quality: SpotifyQuality) -> ProviderResult<PreparedSpotifyStream> {
+    async fn prepare_stream_at(
+        &self,
+        track_id: &str,
+        quality: SpotifyQuality,
+    ) -> ProviderResult<PreparedSpotifyStream> {
         self.access_token(None).await?;
         let track = self.track(track_id).await?;
         let playable_track = self.playable_track(&track).await?;
@@ -748,7 +816,8 @@ impl PreparedSpotifyStream {
             ]))
         };
         let gain = |value: f64| {
-            (value.is_finite() && value.abs() <= 40.0).then_some(value + SPOTIFY_REFERENCE_OFFSET_DB)
+            (value.is_finite() && value.abs() <= 40.0)
+                .then_some(value + SPOTIFY_REFERENCE_OFFSET_DB)
         };
         let peak = |value: f64| (value.is_finite() && value > 0.0 && value <= 4.0).then_some(value);
         Loudness {
@@ -770,7 +839,11 @@ impl PreparedSpotifyStream {
 
     /// `ogg` or `mp3`: the container of the bytes this stream yields.
     pub fn container(&self) -> &'static str {
-        if AudioFiles::is_ogg_vorbis(self.format) { "ogg" } else { "mp3" }
+        if AudioFiles::is_ogg_vorbis(self.format) {
+            "ogg"
+        } else {
+            "mp3"
+        }
     }
 
     pub fn into_byte_stream(mut self, start: u64, end_inclusive: u64) -> AudioByteStream {
@@ -873,7 +946,13 @@ fn spotify_oauth_client(client_id: &str, open_in_browser: bool) -> ProviderResul
     let mut builder = OAuthClientBuilder::new(
         client_id,
         &format!("http://127.0.0.1:{port}/login"),
-        vec!["streaming", "user-read-private", "ugc-image-upload", "playlist-modify-public", "playlist-modify-private"],
+        vec![
+            "streaming",
+            "user-read-private",
+            "ugc-image-upload",
+            "playlist-modify-public",
+            "playlist-modify-private",
+        ],
     )
     .with_custom_message(
         "Spotify authorization received. Return to Ambra to check connection status.",
@@ -1145,7 +1224,9 @@ fn load_spotify_refresh_token(path: &Path) -> Option<String> {
 
 fn save_spotify_refresh_token(path: &Path, refresh_token: &str) -> ProviderResult<()> {
     let _credentials = crate::service_auth::credentials_guard();
-    if crate::service_auth::disconnected("spotify") { return Ok(()); }
+    if crate::service_auth::disconnected("spotify") {
+        return Ok(());
+    }
     if refresh_token.trim().is_empty() {
         return Err(io::Error::other("Spotify did not return an OAuth refresh token").into());
     }
@@ -1420,9 +1501,18 @@ mod tests {
 
     #[test]
     fn automatic_fallback_prefers_high_while_other_lossy_tiers_remain_supported() {
-        assert_eq!(configured_quality().preferred_formats()[0], AudioFileFormat::OGG_VORBIS_160);
-        assert_eq!(SpotifyQuality::Kbps96.preferred_formats()[0], AudioFileFormat::OGG_VORBIS_96);
-        assert_eq!(SpotifyQuality::Kbps320.preferred_formats()[0], AudioFileFormat::OGG_VORBIS_320);
+        assert_eq!(
+            configured_quality().preferred_formats()[0],
+            AudioFileFormat::OGG_VORBIS_160
+        );
+        assert_eq!(
+            SpotifyQuality::Kbps96.preferred_formats()[0],
+            AudioFileFormat::OGG_VORBIS_96
+        );
+        assert_eq!(
+            SpotifyQuality::Kbps320.preferred_formats()[0],
+            AudioFileFormat::OGG_VORBIS_320
+        );
     }
 
     #[test]

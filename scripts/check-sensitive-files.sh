@@ -11,7 +11,8 @@ history_baseline="3b77a3609ede2517b7ea949a94a988fd8b80bb0a"
 blocked_path='(^|/)(\.env(\.[^/]*)?|[^/]*(credential|session|secret)s?\.(json|ya?ml|toml)|[^/]*metadata-cache[^/]*\.json|\.?streaming-library\.json|\.?library-track-ids\.json|desktop-state\.json|server-link\.json|server-endpoints\.json|user-state\.v[^/]*\.json|spotify/(oauth|connect-web)\.json)$|(^|/)(\.?spotify-cache|server-endpoints)/|^docs/(networking|p2p)/results/|\.(har|pcap|pcapng|key|pem|p8|pk8|p12|pfx|jks|keystore|mobileprovision)$'
 secret_content='-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}|sk-(proj-)?[A-Za-z0-9_-]{20,}'
 assigned_secret="(\"?(access_token|refresh_token|user_auth_token|client_secret|password|auth_data)\"?[[:space:]]*[:=][[:space:]]*(\"[A-Za-z0-9_+/.=-]{16,}\"|'[A-Za-z0-9_+/.=-]{16,}'|[A-Za-z0-9_+/.=-]{16,}[[:space:]]*$))"
-cast_test_key="server/src/connect/spotify/testdata/cast/device-key.pk8"
+# Published with the Cast protocol's own tests; it signs nothing real. Where it was, is, and will be.
+cast_test_key='^(server/|plugins/spotify/)?src/connect/spotify/testdata/cast/device-key\.pk8$'
 cast_test_key_blob="1cd4437660d096ebe7c9ade3bdbb3bd63b668b48"
 failed=0
 
@@ -41,7 +42,7 @@ check_path() {
   if [[ "$path" =~ $blocked_path || ( "$path" == bench/fixtures/* && ( "$source" == "index" || "$source" == "working-tree" ) ) ]]; then
     # This key belongs to the synthetic Cast test CA. Pin its blob so a
     # different key at the same path is still blocked.
-    if [[ "$path" != "$cast_test_key" || "$(git hash-object --no-filters "$temporary_file")" != "$cast_test_key_blob" ]]; then
+    if [[ ! "$path" =~ $cast_test_key || "$(git hash-object --no-filters "$temporary_file")" != "$cast_test_key_blob" ]]; then
       echo "sensitive-file guard: blocked path $path ($context)" >&2
       failed=1
     fi

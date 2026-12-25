@@ -5,64 +5,29 @@ pub(super) async fn list(
     State(state): State<AppState>,
     Path(provider): Path<ProviderId>,
 ) -> Result<Json<Recommendations>, ApiError> {
-    let result = match provider {
-        SPOTIFY => spotify_provider(&state).await?.recommendations().await,
-        _ => plugin(&state, provider).await?.recommendations().await.map_err(Into::into),
-    };
-    result.map(Json).map_err(|error| upstream(&state, provider, error))
+    plugin(&state, provider).await?.recommendations().await.map(Json).map_err(|error| upstream(&state, provider, error))
 }
 
 pub(super) async fn tracks(
     State(state): State<AppState>,
     Path((provider, id)): Path<(ProviderId, String)>,
 ) -> Result<Json<Vec<TrackMetadata>>, ApiError> {
-    let result = match provider {
-        SPOTIFY => {
-            let spotify = spotify_provider(&state).await?;
-            require_mix(spotify.recommendations().await, provider, &id, &state)?;
-            spotify.recommendation_tracks(&id).await
-        }
-        _ => {
-            let client = plugin(&state, provider).await?;
-            require_mix(client.recommendations().await.map_err(Into::into), provider, &id, &state)?;
-            client.recommendation_tracks(id, state.user_state.recent_track_ids(provider).await).await.map_err(Into::into)
-        }
-    };
-    result.map(Json).map_err(|error| upstream(&state, provider, error))
+    let client = plugin(&state, provider).await?;
+    let current = client.recommendations().await.map_err(|error| upstream(&state, provider, error))?;
+    if !current.mixes.iter().any(|mix| mix.id == id) {
+        return Err(ApiError::not_found("This recommendation is no longer available.".into()));
+    }
+    client.recommendation_tracks(id, state.user_state.recent_track_ids(provider).await).await.map(Json)
+        .map_err(|error| upstream(&state, provider, error))
 }
 
 pub(super) async fn artwork(
     State(state): State<AppState>,
     Path((provider, id)): Path<(ProviderId, String)>,
 ) -> Result<Json<MixArtwork>, ApiError> {
-    let result = match provider {
-        SPOTIFY if id == SpotifyProvider::DAYLIST => {
-            spotify_provider(&state).await?.daylist_artwork().await
-        }
-        SPOTIFY => {
-            return Err(ApiError::not_found("This mix has no fallback artwork.".into()));
-        }
-        _ => {
-            let artwork = plugin(&state, provider).await?.recommendation_artwork(id, state.user_state.recent_track_ids(provider).await).await;
-            supported(artwork)?.ok_or_else(|| ApiError::not_found("This mix has no fallback artwork.".into())).map(Ok)?
-        }
-    };
-    result.map(Json).map_err(|error| upstream(&state, provider, error))
-}
-
-fn require_mix(
-    result: ServerResult<Recommendations>,
-    provider: ProviderId,
-    id: &str,
-    state: &AppState,
-) -> Result<(), ApiError> {
-    let recommendations = result.map_err(|error| upstream(&state, provider, error))?;
-    if recommendations.mixes.iter().any(|mix| mix.id == id) {
-        return Ok(());
-    }
-    Err(ApiError::not_found(
-        "This recommendation is no longer available.".into(),
-    ))
+    let artwork = plugin(&state, provider).await?.recommendation_artwork(id, state.user_state.recent_track_ids(provider).await).await;
+    supported(artwork).map_err(|error| upstream(&state, provider, error))?.map(Json)
+        .ok_or_else(|| ApiError::not_found("This mix has no fallback artwork.".into()))
 }
 
 async fn plugin(state: &AppState, provider: ProviderId) -> Result<Client, ApiError> {

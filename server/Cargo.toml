@@ -8,22 +8,11 @@ name = "ambra"
 path = "src/main.rs"
 
 [dependencies]
-aes = "0.8"
-anyhow = "1"
-ctr = "0.9"
-hmac = "0.12"
-pbkdf2 = "0.12"
 rand = "0.9"
 ring = "0.17"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-sha1 = "0.10"
-webpki = { package = "rustls-webpki", version = "0.103", features = ["ring"] }
-thiserror = "2"
-zeroize = "1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ambra-provider-api = { path = "../crates/ambra-provider-api" }
 ambra-shared = { path = "../crates/ambra-shared", features = ["palette"] }
-ambra-connect-discovery = { path = "../crates/ambra-connect-discovery" }
 ambra-net = { path = "../crates/ambra-net" }
 ambra-vault = { path = "../crates/ambra-vault" }
 ambra-lyric-sync = { path = "../crates/ambra-lyric-sync" }
@@ -35,14 +24,6 @@ futures-util = "0.3.33"
 getrandom = "0.3"
 httpdate = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-librespot-audio = "0.8.0"
-librespot-core = "0.8.0"
-librespot-metadata = "0.8.0"
-librespot-oauth = "0.8.0"
-librespot-protocol = "0.8.0"
-oxideav-core = "0.1"
-oxideav-flac = "0.0.11"
-protobuf = "3.7"
 quick-xml = "0.41.0"
 realfft = "3.5"
 rpassword = "7"
@@ -55,7 +36,6 @@ symphonia = { version = "0.6", default-features = false, features = ["aac", "adp
 tempfile = "3"
 tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-stream = "0.1"
-tokio-tungstenite = "0.28"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 tract-onnx = "0.23"
 # Lets one chunk of vocal separation be split across threads (src/vocal_timing.rs).
@@ -70,26 +50,11 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 uuid = "1.29.0"
 
 [target.'cfg(windows)'.dependencies]
-windows-core = "0.62"
-windows = { version = "0.62", features = [
-    "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia",
-    "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant",
-    "Win32_System_Threading", "Win32_Foundation", "Win32_System_WinRT",
-    "Win32_System_SystemInformation", "Wdk_System_SystemServices",
-    "Win32_Devices_FunctionDiscovery", "Win32_UI_Shell_PropertiesSystem",
-    "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security",
-] }
+windows = { version = "0.62", features = ["Win32_Media"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_System_SystemInformation"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-
-[build-dependencies]
-# librespot 0.8's build helper is not compatible with vergen 9.1.
-vergen = "=9.0.6"
-
-[patch.crates-io]
-librespot-core = { path = "vendor/librespot-core" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

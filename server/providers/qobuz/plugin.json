@@ -8,7 +8,7 @@
   "description": "Stream Qobuz in up to 24-bit/192 kHz.",
   "homepage": "https://github.com/tetrumdev/ambra-qobuz",
   "license": "GPL-3.0-only",
-  "capabilities": ["search", "catalog", "playback", "lossless", "downloads", "playlists", "playlistEdit", "recommendations", "radio", "credits", "biography", "artworkUpgrade"],
+  "capabilities": ["search", "catalog", "playback", "lossless", "downloads", "playlists", "playlistEdit", "recommendations", "radio", "credits", "biography", "artworkUpgrade", "flacStreams"],
   "display": { "icon": "icon.svg", "accent": "#ffffff", "lossless": true, "order": 10, "mixesTitle": "Your mixes", "albumsTitle": "Release Watch" },
   "login": {
     "pages": ["www.qobuz.com/signin/oauth"],

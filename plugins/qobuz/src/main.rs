@@ -17,9 +17,9 @@ use std::sync::{Arc, RwLock};
 use tokio::sync::Mutex;
 
 pub const ID: ProviderId = ProviderId::from_static("qobuz");
-const CAPABILITIES: [&str; 11] = [
+const CAPABILITIES: [&str; 12] = [
     "search", "catalog", "playback", "downloads", "playlists", "playlistEdit", "recommendations", "radio", "credits", "biography",
-    "artworkUpgrade",
+    "artworkUpgrade", "flacStreams",
 ];
 
 #[derive(Default)]

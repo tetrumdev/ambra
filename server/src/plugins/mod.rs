@@ -1,16 +1,18 @@
 //! Runs music provider plugins: finds the installed ones, starts each when it's first needed,
 //! restarts it after a crash, and keeps what the rest of the server asks about it.
 //! The protocol itself is the `ambra-provider-api` crate.
+pub mod install;
+pub mod live;
 mod process;
 pub mod registry;
 
-use ambra_provider_api::{Error, ErrorCode, ProviderId, Result, host::Client, manifest::Manifest, methods::{Account, Location, PlaybackSource, Quality}};
+use ambra_provider_api::{Error, ErrorCode, ProviderId, Result, host::Client, manifest::Manifest, live::LiveStatus, methods::{Account, ConnectSnapshot, Location, PlaybackSource, Quality}};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, VecDeque},
     env, fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex as SyncMutex, MutexGuard, RwLock},
+    sync::{Arc, Mutex as SyncMutex, MutexGuard, OnceLock, RwLock, Weak, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 use tokio::sync::{Mutex, watch};
@@ -20,6 +22,8 @@ use tokio_util::sync::CancellationToken;
 const START_WAIT: Duration = Duration::from_secs(20);
 const CRASH_WINDOW: Duration = Duration::from_secs(600);
 const CRASHES_ALLOWED: usize = 5;
+/// After an update there is an earlier version to go back to, so it takes fewer.
+const CRASHES_ON_TRIAL: usize = 3;
 const LOG_LINES: usize = 100;
 /// Folders with an unpacked plugin each, for developing one. Separated like `PATH`.
 const DEVELOPMENT_PATH: &str = "AMBRA_PLUGIN_PATH";
@@ -49,6 +53,12 @@ pub struct Saved {
     pub disabled: bool,
     /// None until the plugin has said so once: a saved login from before it was a plugin counts.
     pub signed_in: Option<bool>,
+    /// The current version was just updated to and may still be taken back (`install::TRIAL`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trial: bool,
+    /// Where a provider that isn't in the server's registry comes from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<install::Source>,
 }
 
 struct Runtime {
@@ -58,6 +68,9 @@ struct Runtime {
     account: Account,
     crashes: VecDeque<Instant>,
     log: VecDeque<String>,
+    live: LiveStatus,
+    /// How an output plays this provider now, as last told to it (`live::Live::report`).
+    reported: Option<bool>,
     stop: CancellationToken,
     supervisor: Option<tokio::task::JoinHandle<()>>,
 }
@@ -69,6 +82,10 @@ pub struct Plugin {
     folder: PathBuf,
     saved: SyncMutex<Saved>,
     runtime: SyncMutex<Runtime>,
+    /// Whether it may have a live stream to stop.
+    rendering: AtomicBool,
+    /// What its own devices play, and when it said so.
+    connect: watch::Sender<(Instant, ConnectSnapshot)>,
     /// Held while starting, so concurrent requests share one start.
     starting: Mutex<()>,
 }
@@ -125,6 +142,14 @@ pub struct Plugins {
     /// Private to this user; removed with the server.
     sockets: tempfile::TempDir,
     changed: watch::Sender<()>,
+    /// The main session, which a provider's own devices can take over.
+    session: OnceLock<Weak<crate::session::Core>>,
+    /// The server's public identity, from which each provider's `DEVICE_ID` is derived.
+    identity: OnceLock<[u8; 32]>,
+    /// Installs under way, and how far their downloads are, from 0 to 1.
+    installing: SyncMutex<BTreeMap<ProviderId, f64>>,
+    /// Newer versions found.
+    available: SyncMutex<BTreeMap<ProviderId, String>>,
     /// One at a time, so two can't each leave a process running.
     reloading: Mutex<()>,
 }
@@ -145,6 +170,10 @@ impl Plugins {
             // Short: a Unix socket's whole path has to fit in about 100 bytes.
             sockets: tempfile::Builder::new().prefix("ambra").tempdir()?,
             changed: watch::Sender::new(()),
+            session: OnceLock::new(),
+            identity: OnceLock::new(),
+            installing: SyncMutex::default(),
+            available: SyncMutex::default(),
             reloading: Mutex::new(()),
         };
         let mut known: BTreeMap<_, _> = registry::all().iter().filter_map(|registered| registered.manifest())
@@ -201,15 +230,36 @@ impl Plugins {
                 account: Account::default(),
                 crashes: VecDeque::new(),
                 log: VecDeque::new(),
+                live: LiveStatus::default(),
+                reported: None,
                 stop: CancellationToken::new(),
                 supervisor: None,
             }),
+            rendering: AtomicBool::new(false),
+            connect: watch::Sender::new((Instant::now(), ConnectSnapshot::default())),
             starting: Mutex::new(()),
         }
     }
 
+    /// Set once, before any provider starts.
+    pub fn attach(&self, session: &Arc<crate::session::Core>, identity: [u8; 32]) {
+        let _ = self.session.set(Arc::downgrade(session));
+        let _ = self.identity.set(identity);
+    }
+
+    /// The same on every start, and no way back to the server's public key.
+    fn device_id(&self, id: ProviderId) -> String {
+        use sha2::{Digest, Sha256};
+        let hash = Sha256::new().chain_update(format!("ambra/{id}-connect/v1")).chain_update(self.identity.get().copied().unwrap_or_default()).finalize();
+        format!("{hash:x}")[..40].to_owned()
+    }
+
     fn get(&self, id: ProviderId) -> Option<Arc<Plugin>> {
         self.known.read().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&id).cloned()
+    }
+
+    pub fn knows(&self, id: ProviderId) -> bool {
+        self.get(id).is_some()
     }
 
     /// Every known provider, in the order the apps show them.
@@ -375,9 +425,16 @@ impl Plugins {
                 object.insert("error".into(), serde_json::json!(runtime.error));
                 object.insert("account".into(), serde_json::json!(runtime.account));
                 object.insert("previousVersion".into(), serde_json::json!(lock(&plugin.saved).previous));
+                object.insert("availableVersion".into(), serde_json::json!(lock(&self.available).get(&plugin.id())));
+                object.insert("installing".into(), serde_json::json!(lock(&self.installing).get(&plugin.id())));
             }
             value
         }).collect()
+    }
+
+    /// The provider's last log lines.
+    pub fn log(&self, id: ProviderId) -> Vec<String> {
+        self.get(id).map(|plugin| plugin.runtime().log.iter().cloned().collect()).unwrap_or_default()
     }
 
     pub fn icon(&self, id: ProviderId) -> Option<Vec<u8>> {
@@ -419,6 +476,16 @@ impl Plugins {
     }
 }
 
+fn private_directory(path: &Path) -> std::io::Result<PathBuf> {
+    fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(path.to_owned())
+}
+
 fn uninstalled(id: ProviderId, folder: &Path) -> Option<Manifest> {
     registry::get(id).and_then(registry::Registered::manifest).or_else(|| read_manifest(folder).ok())
 }
@@ -428,4 +495,4 @@ pub fn read_manifest(directory: &Path) -> std::result::Result<Manifest, String> 
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

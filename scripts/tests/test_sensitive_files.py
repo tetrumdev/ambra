@@ -45,8 +45,12 @@ class SensitiveFilesTest(unittest.TestCase):
         self.check_file(pathlib.Path("mobile/signing.p12"), b"\x00\xff", 1)
 
     def test_only_existing_cast_fixture_key_allowed(self):
-        path = pathlib.Path("server/src/connect/spotify/testdata/cast/device-key.pk8")
-        self.check_file(path, (ROOT / path).read_bytes(), 0)
+        fixture = pathlib.Path("src/connect/spotify/testdata/cast/device-key.pk8")
+        path = pathlib.Path("plugins/spotify") / fixture
+        # The Spotify plugin has a repository of its own, so the key may be nowhere in this one.
+        if (ROOT / path).exists():
+            self.check_file(path, (ROOT / path).read_bytes(), 0)
+            self.check_file(pathlib.Path("elsewhere") / fixture, (ROOT / path).read_bytes(), 1)
         self.check_file(path, b"\x00\xff", 1)
 
     def test_recorded_catalog_file_blocked(self):

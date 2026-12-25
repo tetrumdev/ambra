@@ -2,11 +2,6 @@ use super::*;
 use crate::artwork_quality::same_release_upc;
 use crate::credits::{AlbumInfo, TrackCredits};
 
-/// Credits and descriptions come from the richest catalog that has the recording or release.
-fn sources(state: &AppState) -> Vec<ProviderId> {
-    state.plugins.with("credits")
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TrackReference {
@@ -33,12 +28,12 @@ pub(super) async fn track(
     Json(reference): Json<TrackReference>,
 ) -> Result<Json<TrackCredits>, ApiError> {
     let mut failed = false;
-    for source in sources(&state) {
+    for source in state.plugins.with("credits") {
         let Some(id) = counterpart_track(&state, source, &reference).await else {
             continue;
         };
-        let credits = state.plugins.client(source).await?.track_credits(id).await.map_err(ApiError::from);
-        match credits {
+        // One provider being down must not hide what another knows.
+        match async { state.plugins.client(source).await?.track_credits(id).await }.await {
             Ok(credits) if !credits.is_empty() => {
                 return Ok(Json(TrackCredits {
                     source: Some(source),
@@ -63,12 +58,11 @@ pub(super) async fn album(
     Json(reference): Json<AlbumReference>,
 ) -> Result<Json<AlbumInfo>, ApiError> {
     let mut failed = false;
-    for source in sources(&state) {
+    for source in state.plugins.with("credits") {
         let Some(id) = counterpart_album(&state, source, &reference).await else {
             continue;
         };
-        let info = state.plugins.client(source).await?.album_info(id).await.map_err(ApiError::from);
-        match info {
+        match async { state.plugins.client(source).await?.album_info(id).await }.await {
             Ok(info) if !info.credits.is_empty() || info.description.is_some() => {
                 return Ok(Json(info));
             }
@@ -129,10 +123,7 @@ async fn counterpart_album(
         return Some(reference.album_id.clone());
     }
     if let Some(upc) = reference.upc.clone()
-        && let Some(id) = match state.plugins.client(target).await {
-            Ok(client) => client.album_id_by_upc(upc).await.ok().flatten(),
-            Err(_) => None,
-        }
+        && let Some(id) = state.plugins.client(target).await.ok()?.album_id_by_upc(upc).await.ok().flatten()
     {
         return Some(id);
     }

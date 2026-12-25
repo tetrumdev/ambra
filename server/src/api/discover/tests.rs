@@ -1,8 +1,6 @@
 use super::*;
 use crate::models::{ArtistMetadata, PlaybackKind, PlaybackMetadata};
 
-const TIDAL: ProviderId = ProviderId::from_static("tidal");
-
 fn artist() -> Artist {
     Artist {
         id: 1,
@@ -15,7 +13,7 @@ fn artist() -> Artist {
 fn track(id: &str, name: &str, artist_id: &str) -> TrackMetadata {
     TrackMetadata {
         id: format!("tidal:{id}"),
-        provider: TIDAL,
+        provider: crate::TIDAL,
         provider_track_id: id.into(),
         title: "Song".into(),
         version: None,
@@ -47,7 +45,7 @@ fn catalog_matching_requires_exact_identity_and_rejects_name_collisions() {
     assert_eq!(
         matching_tracks(
             &artist(),
-            TIDAL,
+            crate::TIDAL,
             vec![track("1", "Artist", "a"), track("2", "Different", "b")]
         )
         .len(),
@@ -56,7 +54,7 @@ fn catalog_matching_requires_exact_identity_and_rejects_name_collisions() {
     assert!(
         matching_tracks(
             &artist(),
-            TIDAL,
+            crate::TIDAL,
             vec![track("1", "Artist", "a"), track("2", "Artist", "b")]
         )
         .is_empty()
@@ -66,7 +64,7 @@ fn catalog_matching_requires_exact_identity_and_rejects_name_collisions() {
     assert_eq!(
         matching_tracks(
             &known,
-            TIDAL,
+            crate::TIDAL,
             vec![track("1", "Renamed", "a"), track("2", "Artist", "b")]
         )
         .len(),
@@ -76,7 +74,7 @@ fn catalog_matching_requires_exact_identity_and_rejects_name_collisions() {
     assert_eq!(
         matching_tracks(
             &known,
-            TIDAL,
+            crate::TIDAL,
             vec![track("1", "Artist", "a")]
         )
         .len(),
@@ -88,7 +86,7 @@ fn catalog_matching_requires_exact_identity_and_rejects_name_collisions() {
                 unambiguous_name: false,
                 ..artist()
             },
-            TIDAL,
+            crate::TIDAL,
             vec![track("1", "Artist", "a")]
         )
         .is_empty()
@@ -99,14 +97,14 @@ fn catalog_matching_requires_exact_identity_and_rejects_name_collisions() {
 fn unavailable_metadata_and_wrong_provider_are_filtered() {
     let mut unavailable = track("1", "Artist", "a");
     unavailable.playback.url.clear();
-    assert!(matching_tracks(&artist(), TIDAL, vec![unavailable]).is_empty());
+    assert!(matching_tracks(&artist(), crate::TIDAL, vec![unavailable]).is_empty());
     let mut unavailable = track("2", "Artist", "a");
     unavailable.duration_seconds = 0;
-    assert!(matching_tracks(&artist(), TIDAL, vec![unavailable]).is_empty());
+    assert!(matching_tracks(&artist(), crate::TIDAL, vec![unavailable]).is_empty());
     assert!(
         matching_tracks(
             &artist(),
-            SPOTIFY,
+            crate::SPOTIFY,
             vec![track("1", "Artist", "a")]
         )
         .is_empty()
@@ -147,21 +145,21 @@ async fn disconnect_invalidates_success_negative_and_error_caches() {
             response: DiscoverResponse::empty("ready"),
         });
         cache.matches.insert(
-            (1, TIDAL),
+            (1, crate::TIDAL),
             MatchedTracks {
                 when: Instant::now(),
                 tracks: vec![track("1", "Artist", "a")],
             },
         );
         cache.matches.insert(
-            (2, TIDAL),
+            (2, crate::TIDAL),
             MatchedTracks {
                 when: Instant::now(),
                 tracks: vec![],
             },
         );
         cache.backoff.insert(
-            TIDAL,
+            crate::TIDAL,
             Backoff {
                 failures: 1,
                 until: Some(Instant::now() + ERROR_TTL),
@@ -192,7 +190,7 @@ async fn successful_and_negative_matches_cache_without_spending_lookup_budget() 
         let tracks = resolve_with(
             &discover,
             &candidate(1),
-            TIDAL,
+            crate::TIDAL,
             &budget,
             0,
             || async {
@@ -211,7 +209,7 @@ async fn successful_and_negative_matches_cache_without_spending_lookup_budget() 
         let tracks = resolve_with(
             &discover,
             &candidate(2),
-            TIDAL,
+            crate::TIDAL,
             &budget,
             0,
             || async {
@@ -235,7 +233,7 @@ async fn provider_outages_back_off_keep_stale_matches_and_respect_hard_budget() 
     let discover = Discover::default();
     let budget = AtomicUsize::new(0);
     discover.cache.lock().await.matches.insert(
-        (1, TIDAL),
+        (1, crate::TIDAL),
         MatchedTracks {
             when: Instant::now() - MATCH_TTL - Duration::from_secs(1),
             tracks: vec![track("1", "Artist", "a")],
@@ -244,7 +242,7 @@ async fn provider_outages_back_off_keep_stale_matches_and_respect_hard_budget() 
     let tracks = resolve_with(
         &discover,
         &candidate(1),
-        TIDAL,
+        crate::TIDAL,
         &budget,
         0,
         || async { Err(ApiError::upstream("HTTP 429")) },
@@ -256,7 +254,7 @@ async fn provider_outages_back_off_keep_stale_matches_and_respect_hard_budget() 
         resolve_with(
             &discover,
             &candidate(2),
-            TIDAL,
+            crate::TIDAL,
             &budget,
             0,
             || async { panic!("backoff must prevent lookup") }
@@ -265,7 +263,7 @@ async fn provider_outages_back_off_keep_stale_matches_and_respect_hard_budget() 
         .is_err()
     );
     assert!(
-        discover.cache.lock().await.backoff[&TIDAL]
+        discover.cache.lock().await.backoff[&crate::TIDAL]
             .until
             .unwrap()
             > Instant::now() + Duration::from_secs(299)
@@ -291,7 +289,7 @@ async fn old_sessions_cannot_commit_provider_results_after_disconnect() {
     let result = resolve_with(
         &discover,
         &candidate(1),
-        TIDAL,
+        crate::TIDAL,
         &budget,
         0,
         || async {
@@ -312,13 +310,8 @@ pub(in crate::api) fn state(directory: &std::path::Path) -> AppState {
     let plugins = crate::plugins::Plugins::at(directory.join("plugins"), directory.join("config/plugins"), directory.join("cache/plugins"), Vec::new()).unwrap();
     AppState {
         plugins: plugins.clone(),
-        spotify: Arc::new(SyncRwLock::new(None)),
         login_locks: Arc::default(),
-        spotify_login: Arc::new(Mutex::new(())),
-        spotify_connect: Arc::default(),
-        soloist: crate::soloist::tests::manager(directory, false),
         pending_logins: Arc::default(),
-        pending_spotify_login: Arc::new(Mutex::new(None)),
         http_client: client.clone(),
         download_http_client: downloads::http_client().unwrap(),
         library: Arc::default(),

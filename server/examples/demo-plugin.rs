@@ -141,9 +141,26 @@ impl Provider for Demo {
             }),
         })
     }
+
+    /// Extra routes: `/api/demo/hello` for every app, `/api/local/demo/settings` for the server's computer.
+    fn routes(&self) -> axum::Router {
+        use axum::{extract::RawQuery, http::HeaderMap, routing::{get, post}};
+        axum::Router::new()
+            .route("/shared/demo/hello", get(|RawQuery(query): RawQuery, headers: HeaderMap| async move {
+                axum::Json(serde_json::json!({ "query": query, "authorization": headers.contains_key("cookie") }))
+            }))
+            .route("/local/demo/settings", post(|body: String| async move { (axum::http::StatusCode::ACCEPTED, body) }))
+    }
 }
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
+    // Stands in for a release that starts, and then turns out to be broken in use.
+    if std::path::Path::new("broken-in-use").exists() && storage::data_path("x").parent().is_some_and(|data| data.ends_with("demo/data")) {
+        tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            std::process::abort();
+        });
+    }
     ambra_provider_api::plugin::run(ID, env!("CARGO_PKG_VERSION"), Arc::new(Demo)).await
 }

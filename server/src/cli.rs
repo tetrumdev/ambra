@@ -37,16 +37,20 @@ USAGE:
     ambra approve <code>                         Let the device showing <code> use the server
     ambra deny <code>                            Refuse a device's request
     ambra revoke <device>                        Unpair a device by name or ID
-    ambra login spotify|tidal|qobuz              Sign in on the server machine
-    ambra login complete tidal|qobuz              Enter the callback URL securely
-    ambra logout spotify|tidal|qobuz             Remove a server provider account
+    ambra providers list                         Music providers, installed or not
+    ambra providers info <provider>              Everything known about one, with its last log lines
+    ambra providers install <provider>           Install one from its publisher's latest release
+    ambra providers install <source> --key <key> Install one this server doesn't know
+    ambra providers update <provider>|--all      Install a newer version
+    ambra providers rollback <provider>          Go back to the version before the last update
+    ambra providers enable|disable <provider>    Turn one on or off, keeping its login
+    ambra providers restart <provider>           Start one afresh
+    ambra providers uninstall <provider>         Remove one with its login; your library stays
+    ambra login <provider>                       Sign in on the server machine
+    ambra login complete <provider>              Enter the callback URL securely
+    ambra logout <provider>                      Remove a server provider account
     ambra services status                        Provider connection status
-    ambra spotify connect authorize <client-id>  Authorize a Spotify Developer app for Connect
-    ambra spotify status                         Sanitized playback backend status
-    ambra spotify soloist setup                  Set up lossless Spotify and start pairing
-    ambra spotify soloist reset|check|sign-out
-    ambra spotify soloist driver setup           Optional Windows server audio driver
-    ambra spotify soloist disable                Disable optional lossless support
+    ambra <provider> help                        A music provider's own commands
     ambra help                                   This message
 
 The server shares itself with the local network by default (`ambra set bind lan`).
@@ -162,18 +166,8 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
                 payload
             ))
         }
-        ["login", "spotify"] => login_spotify().await,
-        ["login", provider @ ("tidal" | "qobuz")] => {
-            let reply = local("POST", &format!("/api/auth/{provider}/start"), None).await?;
-            if let Some(url) = reply["loginUrl"].as_str() {
-                Ok(format!(
-                    "Open {url}\nAfter signing in, run `ambra login complete {provider}` and paste the callback URL."
-                ))
-            } else {
-                Ok(format!("{} is already connected.", service_name(provider)))
-            }
-        }
-        ["login", "complete", provider @ ("tidal" | "qobuz")] => {
+        ["login", "complete", provider] => {
+            let name = provider_name(provider).await?;
             let callback = rpassword::prompt_password("Callback URL (hidden): ")
                 .map_err(|_| "Could not read the callback URL securely")?;
             local(
@@ -182,50 +176,48 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
                 Some(json!({ "callbackUrl": callback })),
             )
             .await?;
-            Ok(format!("{} connected on the server.", service_name(provider)))
+            Ok(format!("{name} connected on the server."))
         }
-        ["logout", provider @ ("spotify" | "tidal" | "qobuz")] => {
+        ["login", provider] => {
+            let name = provider_name(provider).await?;
+            println!("Signing in to {name}. If a page opens in the server's browser, finish there.");
+            let reply = local("POST", &format!("/api/auth/{provider}/start"), None).await?;
+            Ok(match reply["loginUrl"].as_str() {
+                Some(url) => format!("Open {url}\nAfter signing in, run `ambra login complete {provider}` and paste the callback URL."),
+                None => format!("{name} is connected."),
+            })
+        }
+        ["logout", provider] => {
+            let name = provider_name(provider).await?;
             local("POST", &format!("/api/auth/{provider}/disconnect"), None).await?;
-            Ok(format!("Signed out of {} on the server.", service_name(provider)))
+            Ok(format!("Signed out of {name} on the server."))
         }
-        ["services", "status"] => {
-            let status = local("GET", "/api/auth/status", None).await?;
-            Ok(["spotify", "tidal", "qobuz"]
-                .map(|provider| format!(
-                    "{:<9}{}",
-                    service_name(provider),
-                    if status[provider] == true { "connected" } else { "not connected" }
-                ))
-                .join("\n"))
+        ["services", "status"] => Ok(providers().await?.iter().map(|provider| format!(
+            "{:<12}{}",
+            provider["name"].as_str().unwrap_or_default(),
+            if provider["account"]["signedIn"] == true { "connected" } else { "not connected" }
+        )).collect::<Vec<_>>().join("\n")),
+        ["providers"] | ["providers", "list"] => Ok(providers().await?.iter().map(|provider| {
+            let version = if provider["state"] == "notInstalled" { "" } else { provider["version"].as_str().unwrap_or_default() };
+            let update = provider["availableVersion"].as_str().map(|version| format!("  update to {version} available")).unwrap_or_default();
+            format!("{:<14}{:<10}{}{update}", provider["id"].as_str().unwrap_or_default(), version, state_label(provider))
+        }).collect::<Vec<_>>().join("\n")),
+        ["providers", "info", id] => {
+            let mut provider = known_provider(id).await?;
+            provider["log"] = local("GET", &format!("/api/local/providers/{id}/log"), None).await?;
+            pretty(provider)
         }
-        ["spotify", "connect", "authorize", client_id] => {
-            println!("Complete Spotify Web API authorization in the server's browser.");
-            local("POST", "/api/local/spotify/connect/authorize", Some(json!({ "clientId": client_id }))).await?;
-            Ok("Spotify Web API access is connected.".into())
+        ["providers", "install", source, "--key", key] => install_provider(json!({ "source": source, "publicKey": key })).await,
+        ["providers", "install", id] => install_provider(json!({ "id": id })).await,
+        ["providers", "update", "--all"] => {
+            let mut lines = Vec::new();
+            for provider in providers().await?.iter().filter(|provider| provider["state"] != "notInstalled") {
+                let id = provider["id"].as_str().unwrap_or_default();
+                lines.push(manage_provider(id, "update").await.unwrap_or_else(|error| format!("{id}: {error}")));
+            }
+            Ok(if lines.is_empty() { "No providers are installed.".into() } else { lines.join("\n") })
         }
-        ["spotify", "status"] => pretty(local("GET", "/api/spotify/playback/status", None).await?),
-        ["spotify", "soloist", "setup"] => setup_soloist().await,
-        ["spotify", "soloist", "driver", "setup"] => setup_windows_driver().await,
-        ["spotify", "soloist", "disable"] => pretty(
-            local(
-                "POST",
-                "/api/local/spotify/playback",
-                Some(json!({"losslessEnabled": false, "downloadConsent": false})),
-            )
-            .await?,
-        ),
-        [
-            "spotify",
-            "soloist",
-            action @ ("reset" | "check" | "sign-out"),
-        ] => pretty(
-            local(
-                "POST",
-                &format!("/api/local/spotify/soloist/{action}"),
-                None,
-            )
-            .await?,
-        ),
+        ["providers", action @ ("update" | "rollback" | "enable" | "disable" | "restart" | "uninstall"), id] => manage_provider(id, action).await,
         ["stop"] => match local("POST", "/api/local/stop", None).await {
             Ok(_) => Ok("Ambra server is stopping.".into()),
             Err(error) if error == NOT_RUNNING => Err("The Ambra server isn't running on this machine.".into()),
@@ -285,6 +277,13 @@ pub async fn run(arguments: Vec<String>) -> Result<String, String> {
                 reply["revoked"].as_str().unwrap_or("the device")
             ))
         }
+        [provider, rest @ ..] if provider.parse().ok().and_then(crate::plugins::install::executable).is_some() => {
+            let executable = provider.parse().ok().and_then(crate::plugins::install::executable).ok_or("The provider isn't installed")?;
+            // It asks its own questions and prints its own answers.
+            let status = tokio::process::Command::new(executable).arg("cli").args(rest)
+                .env("AMBRA_SERVER_URL", local_url("")).status().await.map_err(|error| error.to_string())?;
+            std::process::exit(status.code().unwrap_or(1));
+        }
         _ => Err(format!("Unknown command `{}`.\n\n{}", arguments.join(" "), help_for(&words))),
     }
 }
@@ -296,13 +295,56 @@ fn help_for(words: &[&str]) -> String {
     if lines.is_empty() { HELP.into() } else { format!("USAGE:\n{}", lines.join("\n")) }
 }
 
-fn service_name(provider: &str) -> &str {
-    match provider {
-        "spotify" => "Spotify",
-        "tidal" => "TIDAL",
-        "qobuz" => "Qobuz",
-        other => other,
+async fn providers() -> Result<Vec<Value>, String> {
+    let mut answer = local("GET", "/api/providers", None).await?;
+    match answer["providers"].take() {
+        Value::Array(providers) => Ok(providers),
+        _ => Err("This server is from before provider plugins. Update it with `ambra update`.".into()),
     }
+}
+
+async fn known_provider(id: &str) -> Result<Value, String> {
+    let providers = providers().await?;
+    let ids = providers.iter().filter_map(|provider| provider["id"].as_str()).collect::<Vec<_>>().join(", ");
+    providers.iter().find(|provider| provider["id"] == id).cloned().ok_or_else(|| format!("There is no provider '{id}'. This server knows: {ids}"))
+}
+
+async fn provider_name(id: &str) -> Result<String, String> {
+    Ok(known_provider(id).await?["name"].as_str().unwrap_or(id).to_owned())
+}
+
+fn state_label(provider: &Value) -> String {
+    let label = match provider["state"].as_str().unwrap_or_default() {
+        "notInstalled" => "not installed",
+        "disabled" => "off",
+        "backingOff" => "restarting after a crash",
+        "failed" => "failing",
+        "incompatible" => "incompatible",
+        _ if provider["account"]["signedIn"] == true => "signed in",
+        _ => "signed out",
+    };
+    provider["error"].as_str().map_or_else(|| label.to_owned(), |error| format!("{label}: {error}"))
+}
+
+async fn install_provider(request: Value) -> Result<String, String> {
+    println!("Downloading and checking the provider.");
+    let installed = local("POST", "/api/local/providers/install", Some(request)).await?;
+    let id = installed["id"].as_str().unwrap_or_default();
+    Ok(format!("Installed {} {}. Sign in with `ambra login {id}`.", provider_name(id).await?, installed["version"].as_str().unwrap_or_default()))
+}
+
+async fn manage_provider(id: &str, action: &str) -> Result<String, String> {
+    let name = provider_name(id).await?;
+    let answer = local("POST", &format!("/api/local/providers/{id}/{action}"), None).await?;
+    let version = answer["version"].as_str().unwrap_or_default();
+    Ok(match action {
+        "update" => format!("{name} is at {version}, the latest version."),
+        "rollback" => format!("{name} is back at {version}."),
+        "enable" => format!("{name} is on."),
+        "disable" => format!("{name} is off. Its login and your library are kept."),
+        "restart" => format!("{name} was restarted."),
+        _ => format!("Removed {name} and its login. Your library, playlists and history are kept."),
+    })
 }
 
 fn pretty(value: Value) -> Result<String, String> {
@@ -322,137 +364,10 @@ async fn vocal_timing(enabled: Option<bool>) -> Result<String, String> {
     }
 }
 
-async fn login_spotify() -> Result<String, String> {
-    println!("Signing in through librespot. Complete browser login on the server machine.");
-    local("POST", "/api/auth/spotify/start", None).await?;
-    Ok("Spotify connected. High quality is automatic. Optional lossless setup: ambra spotify soloist setup".into())
-}
-
-async fn setup_soloist() -> Result<String, String> {
-    if local("GET", "/api/auth/status", None).await?["spotify"] != true {
-        return Err("Run `ambra login spotify` before setting up Soloist.".into());
-    }
-    let status = local("GET", "/api/spotify/playback/status", None).await?;
-    let consent_required = status["downloadConsent"] != true;
-    if consent_required {
-        println!(
-            "Soloist lossless support downloads and updates Spotify's executable directly on this server. Never redistribute the executable."
-        );
-        println!(
-            "Review Spotify's conditions at https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates"
-        );
-        if !consent("Allow Ambra to download Soloist and install automatic updates? [y/N] ")? {
-            return Ok("Soloist setup cancelled. High quality playback is available.".into());
-        }
-    }
-    println!("Generate a personal Soloist API key at https://developer.spotify.com/dashboard/soloist");
-    let saved_key = status["apiKeyPresent"] == true;
-    let prompt = if saved_key {
-        "Personal Soloist API key (hidden, press Enter to use the saved key): "
-    } else {
-        "Personal Soloist API key (hidden): "
-    };
-    let key = rpassword::prompt_password(prompt).map_err(|_| "Could not read the key securely")?;
-    if !saved_key && key.trim().is_empty() {
-        return Err("A personal Soloist API key is required. Run `ambra spotify soloist setup` again to enter it.".into());
-    }
-    let mut change = json!({"losslessEnabled": true});
-    if consent_required {
-        change["downloadConsent"] = true.into();
-    }
-    if !key.trim().is_empty() {
-        change["apiKey"] = key.into();
-    }
-    println!("Preparing Soloist. Installation can take a few minutes.");
-    let status = local("POST", SOLOIST_SETUP_PATH, Some(change)).await?;
-    if status["downloadConsent"] != true || status["losslessEnabled"] != true {
-        return Err("Soloist was disabled during setup. Run `ambra spotify soloist setup` to retry.".into());
-    }
-    if status["build"].is_null() || status["state"] == "expired" {
-        let reason = status["error"]["message"]
-            .as_str()
-            .unwrap_or("Soloist installation did not finish.");
-        return Err(format!("{reason} Run `ambra spotify soloist setup` to retry."));
-    }
-
-    #[cfg(target_os = "windows")]
-    if !crate::soloist::windows_driver::configured() {
-        match setup_windows_driver().await {
-            Ok(message) => println!("{message}"),
-            Err(error) => println!(
-                "Optional Windows capture setup did not complete: {error}. Spotify continues at High."
-            ),
-        }
-    }
-    if status["paired"] == true && status["accountMatches"] == true {
-        return Ok("Soloist is already paired with the Spotify account connected to Ambra. Run `ambra spotify status` to check playback readiness.".into());
-    }
-    local("POST", "/api/local/spotify/soloist/pair", None).await?;
-    Ok("To complete setup, open Spotify on the same network with the account you connected to Ambra. Open the device picker and select Ambra Soloist Pairing within five minutes. Run `ambra spotify status` to check the result.".into())
-}
-
-fn consent(prompt: &str) -> Result<bool, String> {
-    use std::io::{IsTerminal, Write};
-    if !std::io::stdin().is_terminal() {
-        return Err(
-            "Run this setup command in a terminal on the server machine to grant consent".into(),
-        );
-    }
-    print!("{prompt}");
-    std::io::stdout().flush().map_err(|e| e.to_string())?;
-    let mut answer = String::new();
-    std::io::stdin()
-        .read_line(&mut answer)
-        .map_err(|e| e.to_string())?;
-    Ok(matches!(
-        answer.trim().to_ascii_lowercase().as_str(),
-        "y" | "yes"
-    ))
-}
-
-#[cfg(target_os = "windows")]
-async fn setup_windows_driver() -> Result<String, String> {
-    let status = local("GET", "/api/spotify/playback/status", None).await?;
-    if status["effectiveRenderer"] == "soloist"
-        && matches!(status["state"].as_str(), Some("playing" | "buffering"))
-    {
-        return Err(
-            "Pause shared Spotify playback before configuring the server audio driver".into(),
-        );
-    }
-    println!(
-        "Optional Windows lossless capture uses the signed VB-CABLE driver on Ambra Server only. No client installs or hosts it."
-    );
-    println!(
-        "Vendor downloads and license: {}",
-        crate::soloist::windows_driver::DOWNLOADS
-    );
-    println!(
-        "This dedicates the CABLE Input/Output endpoints to this server: 44,100 Hz stereo and no Listen monitoring. Existing cable settings may change; physical audio defaults are unchanged. Windows requests administrator approval for driver installation; a reboot is required."
-    );
-    if !consent(
-        "Download/install the optional driver if missing and configure this server's virtual cable? [y/N] ",
-    )? {
-        return Ok("No driver setup consent granted. Spotify continues at High unless an existing lossless route is ready.".into());
-    }
-    let message = crate::soloist::windows_driver::install()
-        .await
-        .map_err(|error| error.message)?;
-    local("POST", "/api/local/spotify/soloist/check", None).await?;
-    Ok(message)
-}
-
-#[cfg(not(target_os = "windows"))]
-async fn setup_windows_driver() -> Result<String, String> {
-    Err("The optional audio driver is needed only on a Windows Ambra Server".into())
-}
-
 fn local_url(path: &str) -> String {
     let address = crate::server_process::local_address();
     format!("http://{address}{path}")
 }
-
-const SOLOIST_SETUP_PATH: &str = "/api/local/spotify/playback?waitForInstall=true";
 
 /// A local-only API call; `Err` says whether the server is running at all.
 pub(crate) async fn local(method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
@@ -460,8 +375,9 @@ pub(crate) async fn local(method: &str, path: &str, body: Option<Value>) -> Resu
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(match path {
-            "/api/auth/spotify/start" | "/api/local/spotify/connect/authorize" => 180,
-            SOLOIST_SETUP_PATH => 360,
+            // Signing in on this computer waits for a person.
+            _ if path.starts_with("/api/auth/") && path.ends_with("/start") => 180,
+            _ if path.starts_with("/api/local/providers/") => 900,
             _ => 45,
         }))
         .build()
@@ -476,9 +392,7 @@ pub(crate) async fn local(method: &str, path: &str, body: Option<Value>) -> Resu
         _ => client.get(local_url(path)),
     };
     let response = request.send().await.map_err(|error| {
-        if error.is_timeout() && path == SOLOIST_SETUP_PATH {
-            "Timed out waiting for Soloist. Run `ambra spotify status` to check installation, then run setup again.".into()
-        } else if error.is_connect() || error.is_timeout() {
+        if error.is_connect() || error.is_timeout() {
             NOT_RUNNING.to_owned()
         } else {
             error.to_string()

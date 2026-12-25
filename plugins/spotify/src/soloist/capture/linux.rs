@@ -222,7 +222,10 @@ impl Capture {
             ));
         }
         if sample_rate != self.sample_rate {
-            return Err(Error::new(ErrorCode::CaptureRateChanged, "PulseAudio changed the Soloist capture rate"));
+            return Err(Error::new(
+                ErrorCode::CaptureRateChanged,
+                "PulseAudio changed the Soloist capture rate",
+            ));
         }
         let output = self
             .control(&["--format=json", "list", "sink-inputs"])
@@ -311,7 +314,11 @@ struct Sink {
 }
 fn stereo_rate(specification: &str) -> Option<u32> {
     let (_, stereo) = specification.split_once(" 2ch ")?;
-    stereo.strip_suffix("Hz")?.parse().ok().filter(|rate| crate::live_pcm::supports_sample_rate(*rate))
+    stereo
+        .strip_suffix("Hz")?
+        .parse()
+        .ok()
+        .filter(|rate| crate::live_pcm::supports_sample_rate(*rate))
 }
 
 fn validate_sink(output: &[u8]) -> Result<(u32, u32), Error> {
@@ -331,7 +338,10 @@ fn validate_sink(output: &[u8]) -> Result<(u32, u32), Error> {
     {
         return Ok((sink.index, rate));
     }
-    Err(Error::new(ErrorCode::SinkStartupFailed, "Capture requires one private S32LE stereo sink at unity gain"))
+    Err(Error::new(
+        ErrorCode::SinkStartupFailed,
+        "Capture requires one private S32LE stereo sink at unity gain",
+    ))
 }
 #[derive(Deserialize)]
 struct Input {
@@ -341,7 +351,12 @@ struct Input {
     properties: std::collections::HashMap<String, String>,
     volume: std::collections::HashMap<String, Volume>,
 }
-fn validate_route(output: &[u8], pid: u32, sink_index: u32, sample_rate: u32) -> Result<bool, Error> {
+fn validate_route(
+    output: &[u8],
+    pid: u32,
+    sink_index: u32,
+    sample_rate: u32,
+) -> Result<bool, Error> {
     let inputs: Vec<Input> = serde_json::from_slice(output).map_err(|_| {
         Error::new(
             ErrorCode::CaptureUnavailable,
@@ -383,7 +398,8 @@ mod tests {
                     .replace("65536", "70000")
                     .into_bytes(),
                 123,
-                0, 44_100,
+                0,
+                44_100,
             )
             .is_err()
         );

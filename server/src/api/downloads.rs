@@ -21,6 +21,7 @@ use std::{
     },
 };
 use tokio::sync::{Notify, mpsc};
+use tokio_stream::wrappers::ReceiverStream;
 
 /// Apps long-poll for about 25 seconds, so one that hasn't asked for this long is closed.
 const CLIENT_OFFLINE_AFTER: Duration = Duration::from_secs(40);
@@ -779,10 +780,7 @@ async fn produce(
     duration_seconds: Option<u64>,
 ) -> Result<Produced, String> {
     let id = &track.provider_track_id;
-    let source = match track.provider {
-        SPOTIFY => return produce_spotify(state, store, id, stem).await,
-        provider => state.plugins.playback_source(provider, id, Some(tier(quality)), duration_seconds).await.map_err(text)?,
-    };
+    let mut source = state.plugins.playback_source(track.provider, id, Some(tier(quality)), duration_seconds).await.map_err(text)?;
     let (file, container, size) = match source.location {
         Location::Url { url } => {
             let container = container_for_mime(&source.mime_type, "flac");
@@ -795,6 +793,9 @@ async fn produce(
             let client = state.plugins.client(track.provider).await.map_err(text)?;
             let audio = client.audio(id, Some(tier(quality)), None).await.map_err(text)?;
             let length = audio.content_length();
+            if let Some(label) = audio.headers().get(ambra_provider_api::plugin::QUALITY_HEADER).and_then(|value| value.to_str().ok()) {
+                source.quality = urlencoding::decode(label).map(std::borrow::Cow::into_owned).unwrap_or_default();
+            }
             let container = audio.headers().get(ambra_provider_api::plugin::CONTAINER_HEADER).and_then(|value| value.to_str().ok())
                 // It names the file, so only a plain extension will do.
                 .filter(|container| !container.is_empty() && container.bytes().all(|byte| byte.is_ascii_alphanumeric()))
@@ -875,32 +876,6 @@ async fn produce_segments(state: &AppState, store: &Store, segments: &Segments, 
     }
     let size = store.finish(pending).map_err(text)?;
     Ok((file, "m4a".to_owned(), size))
-}
-
-async fn produce_spotify(state: &AppState, store: &Store, id: &str, stem: &str) -> Result<Produced, String> {
-    let prepared = spotify_provider(state).await.map_err(|error| error.message)?.prepare_download(id).await.map_err(text)?;
-    let length = prepared.content_length();
-    let container = prepared.container().to_owned();
-    let quality_label = prepared.quality_label().to_owned();
-    let file = format!("{stem}.{container}");
-    let mut pending = store.begin(&file).map_err(text)?;
-    let mut receiver = prepared.into_byte_stream(0, length.saturating_sub(1));
-    while let Some(chunk) = receiver.recv().await {
-        pending.writer().write_all(&chunk.map_err(text)?).map_err(text)?;
-    }
-    if pending.writer().len() != length {
-        return Err("Spotify ended the download early".into());
-    }
-    let size = store.finish(pending).map_err(text)?;
-    Ok(Produced {
-        file,
-        mime_type: mime_for_container(&container).into(),
-        container,
-        quality_label,
-        sample_rate_khz: None,
-        bit_depth: None,
-        size,
-    })
 }
 
 #[cfg(test)]
