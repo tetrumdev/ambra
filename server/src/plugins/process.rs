@@ -20,10 +20,10 @@ const STOP_WAIT: Duration = Duration::from_secs(6);
 /// Waits between attempts to restore a saved login that failed.
 const LOGIN_RETRY_DELAYS: [u64; 5] = [5, 15, 30, 60, 120];
 /// What a plugin inherits; everything else in the server's environment stays out of it.
-const INHERITED: [&str; 26] = [
+const INHERITED: [&str; 27] = [
     "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ", "TMPDIR", "TEMP", "TMP", "RUST_LOG", "RUST_BACKTRACE",
     "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "SYSTEMDRIVE", "PROGRAMFILES", "PROGRAMDATA", "WINDIR", "COMSPEC",
-    "SSL_CERT_FILE", "SSL_CERT_DIR", "DISPLAY", "PULSE_SERVER", "WAYLAND_DISPLAY",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "DISPLAY", "XAUTHORITY", "PULSE_SERVER", "WAYLAND_DISPLAY",
 ];
 const INHERITED_PREFIXES: [&str; 2] = ["XDG_", "DBUS_"];
 const PROXIES: [&str; 4] = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"];
@@ -145,18 +145,21 @@ async fn launch(plugins: &Arc<Plugins>, plugin: &Arc<Plugin>) -> std::result::Re
     let own = |root: &Path| private_directory(&root.join(id.as_str())).map_err(text);
     let folders = [own(&plugins.config)?, private_directory(&plugin.folder.join("data")).map_err(text)?, own(&plugins.cache)?];
     adopt_legacy_files(plugins, plugin, &folders);
-    spawn(plugins, plugin, &folders).await
+    spawn(plugins, plugin, &folders, host_routes()).await
 }
 
 /// Starts a version that isn't installed yet, away from the provider's real files, and ends it.
 pub(super) async fn probe(plugins: &Arc<Plugins>, manifest: Manifest, directory: &Path, staging: &Path) -> std::result::Result<(), String> {
-    let plugin = Arc::new(plugins.plugin(manifest, Some(directory.to_owned())));
+    let mut plugin = plugins.plugin(manifest, Some(directory.to_owned()));
+    // Nothing it says may reach the session or the installed version's state.
+    plugin.folder = staging.to_owned();
+    let plugin = Arc::new(plugin);
     let mut folders = Vec::new();
     for name in ["config", "data", "cache"] {
         folders.push(private_directory(&staging.join(format!("probe-{name}"))).map_err(|error| error.to_string())?);
     }
     let folders: [PathBuf; 3] = folders.try_into().expect("three folders");
-    match spawn(plugins, &plugin, &folders).await {
+    match spawn(plugins, &plugin, &folders, Router::new()).await {
         Ok(mut launched) => {
             drop(launched.stdin.take());
             if tokio::time::timeout(STOP_WAIT, launched.child.wait()).await.is_err() {
@@ -169,7 +172,7 @@ pub(super) async fn probe(plugins: &Arc<Plugins>, manifest: Manifest, directory:
 }
 
 /// `folders`: its own configuration, data and cache.
-async fn spawn(plugins: &Arc<Plugins>, plugin: &Arc<Plugin>, [config, data, cache]: &[PathBuf; 3]) -> std::result::Result<Launched, Refusal> {
+async fn spawn(plugins: &Arc<Plugins>, plugin: &Arc<Plugin>, [config, data, cache]: &[PathBuf; 3], routes: Router<HostState>) -> std::result::Result<Launched, Refusal> {
     let id = plugin.id();
     let directory = plugin.directory.as_ref().ok_or_else(|| "isn't installed".to_owned())?;
     if !plugin.manifest.api.compatible(API) {
@@ -180,7 +183,7 @@ async fn spawn(plugins: &Arc<Plugins>, plugin: &Arc<Plugin>, [config, data, cach
     let launch = random_hex(4);
     let (socket, host_socket) = (address(plugins.sockets.path(), &launch), address(plugins.sockets.path(), &format!("{launch}h")));
     let routes = plugin::host_router(
-        host_routes(),
+        routes,
         (plugins.clone(), plugin.clone()),
         token.clone(),
     );
@@ -366,6 +369,8 @@ async fn supervise(plugins: Arc<Plugins>, plugin: Arc<Plugin>, mut launched: Lau
     {
         let mut runtime = plugin.runtime();
         runtime.client = None;
+        // Said together: a request in between would start a second process.
+        runtime.phase = if status.is_some() { Phase::BackingOff } else { Phase::Stopped };
         runtime.live = LiveStatus::default();
         runtime.reported = None;
     }
@@ -377,10 +382,7 @@ async fn supervise(plugins: Arc<Plugins>, plugin: Arc<Plugin>, mut launched: Lau
             session.leave_connect().await;
         }
     }
-    let Some(status) = status else {
-        plugin.runtime().phase = Phase::Stopped;
-        return;
-    };
+    let Some(status) = status else { return };
     let status = status.map_or_else(|error| error.to_string(), |status| status.to_string());
     plugin.log(format!("Stopped unexpectedly: {status}"));
     after_crash(&plugins, &plugin, "stopped unexpectedly");

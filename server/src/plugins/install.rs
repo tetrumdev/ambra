@@ -16,6 +16,7 @@ const ARCHIVE_LIMIT: u64 = 256 * 1024 * 1024;
 const UNPACKED_LIMIT: u64 = 512 * 1024 * 1024;
 /// How long a new version is watched. Failing for good in that time brings the old one back.
 pub(super) const TRIAL: Duration = Duration::from_secs(180);
+const STAGING: &str = "staging-";
 const RETRY_DELAYS: [u64; 5] = [15, 60, 300, 900, 3600];
 
 /// `release.json`, signed as a whole by `release.json.sig`.
@@ -138,8 +139,12 @@ impl Origin {
     }
 }
 
-fn numbers(version: &str) -> Vec<u64> {
-    version.split(['.', '-', '+']).map(|part| part.parse().unwrap_or(0)).collect()
+/// For comparing: `1.10.0` is after `1.9.3`, and `1.0.0` after its own `1.0.0-rc.1`.
+fn order(version: &str) -> (Vec<u64>, bool, Vec<u64>) {
+    let numbers = |text: &str| text.split(['.', '-']).map(|part| part.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0)).collect();
+    let version = version.split('+').next().unwrap_or(version);
+    let (released, before) = version.split_once('-').unwrap_or((version, ""));
+    (numbers(released), before.is_empty(), numbers(before))
 }
 
 /// Unpacks plain files at the archive's top, and refuses anything else.
@@ -235,12 +240,22 @@ impl Plugins {
         }
         let _installing = self.begin(id)?;
         let folder = self.root.join(id.as_str());
+        // What an install that was cut off left behind.
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with(STAGING) {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
         let saved = read_saved(&folder);
+        // Another publisher's program would get this one's login.
+        if saved.current.is_some() && saved.source.as_ref().is_some_and(|installed| installed.public_key != source.public_key) {
+            return Err(format!("'{id}' is installed from another publisher. Uninstall it first"));
+        }
         if let Some(current) = &saved.current {
             if *current == release.version && read_manifest(&folder.join("versions").join(current)).is_ok() {
                 return Ok((id, release.version));
             }
-            if numbers(&release.version) < numbers(current) {
+            if order(&release.version) < order(current) {
                 return Err(format!("{} {current} is newer than the latest release, {}", self.name(id), release.version));
             }
         }
@@ -249,7 +264,7 @@ impl Plugins {
         }
         let asset = release.targets.get(TARGET).ok_or_else(|| format!("{} has no release for this computer ({TARGET})", self.name(id)))?;
         private_directory(&folder).map_err(text)?;
-        let staging = tempfile::Builder::new().prefix("staging-").tempdir_in(&folder).map_err(text)?;
+        let staging = tempfile::Builder::new().prefix(STAGING).tempdir_in(&folder).map_err(text)?;
         let unpacked = self.fetch(id, &origin, &release, asset, staging.path()).await?;
 
         let versions = folder.join("versions");
@@ -260,15 +275,14 @@ impl Plugins {
         }
         remove_folder(&place)?;
         fs::rename(&unpacked, &place).map_err(text)?;
-        let previous = saved.current.clone().filter(|current| *current != release.version);
-        let next = Saved {
-            current: Some(release.version.clone()),
-            trial: previous.is_some(),
-            previous: previous.or(saved.previous.clone()),
-            source: if registry::get(id).is_some() { None } else { Some(source) },
-            ..saved
-        };
-        self.switch(id, &folder, next).await?;
+        let (version, source) = (release.version.clone(), registry::get(id).is_none().then_some(source));
+        self.switch(id, &folder, move |saved| {
+            if let Some(replaced) = saved.current.replace(version.clone()).filter(|replaced| *replaced != version) {
+                saved.previous = Some(replaced);
+                saved.trial = true;
+            }
+            saved.source = source;
+        }).await?;
         Ok((id, release.version))
     }
 
@@ -305,9 +319,9 @@ impl Plugins {
         Ok(unpacked)
     }
 
-    /// Makes `next` the one in use, and clears away versions neither it nor a rollback needs.
-    async fn switch(self: &Arc<Self>, id: ProviderId, folder: &Path, next: Saved) -> Outcome<()> {
-        write_saved(folder, &next)?;
+    /// Makes another version the one in use, and clears away versions neither it nor a rollback needs.
+    async fn switch(self: &Arc<Self>, id: ProviderId, folder: &Path, change: impl FnOnce(&mut Saved)) -> Outcome<()> {
+        let next = change_saved(folder, change)?;
         let current = next.current.clone().unwrap_or_default();
         let place = folder.join("versions").join(&current);
         if let Ok(manifest) = read_manifest(&place) {
@@ -334,8 +348,11 @@ impl Plugins {
         let saved = read_saved(&folder);
         let previous = saved.previous.clone().filter(|version| read_manifest(&folder.join("versions").join(version)).is_ok())
             .ok_or_else(|| format!("There is no earlier version of {} to go back to", self.name(id)))?;
-        let next = Saved { current: Some(previous.clone()), previous: saved.current.clone(), trial: false, ..saved };
-        self.switch(id, &folder, next).await?;
+        let chosen = previous.clone();
+        self.switch(id, &folder, move |saved| {
+            saved.previous = saved.current.replace(chosen);
+            saved.trial = false;
+        }).await?;
         Ok(previous)
     }
 
@@ -366,7 +383,7 @@ impl Plugins {
     async fn newer(&self, plugin: &Plugin) -> Outcome<Option<String>> {
         let source = self.source(plugin.id())?;
         let release = Origin::of(&source.location)?.release(&source.public_key).await?;
-        Ok((numbers(&release.version) > numbers(&plugin.manifest.version)).then_some(release.version))
+        Ok((order(&release.version) > order(&plugin.manifest.version)).then_some(release.version))
     }
 
     pub async fn look_for_updates(self: &Arc<Self>) {
@@ -404,27 +421,30 @@ impl Plugins {
     /// Keeps providers in order while the server runs: brings back those an upgrade left without
     /// their plugin, and looks for updates once a day.
     pub async fn maintain(self: Arc<Self>) {
-        if self.automatic() {
-            for attempt in 0.. {
-                let left = self.left_behind();
-                if left.is_empty() {
-                    break;
-                }
-                for id in left {
-                    match self.install(Some(id), None).await {
-                        Ok((_, version)) => eprintln!("Installed the {id} plugin {version} for the login this server already had"),
-                        Err(error) => eprintln!("Could not install the {id} plugin yet: {error}"),
-                    }
-                }
-                if self.left_behind().is_empty() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_secs(RETRY_DELAYS[attempt.min(RETRY_DELAYS.len() - 1)])).await;
+        // Beside each other: one provider that can't be fetched must not keep the rest from updating.
+        tokio::join!(self.bring_back(), async {
+            loop {
+                self.look_for_updates().await;
+                tokio::time::sleep(Duration::from_secs(24 * 3600)).await;
             }
+        });
+    }
+
+    async fn bring_back(self: &Arc<Self>) {
+        if !self.automatic() {
+            return;
         }
-        loop {
-            self.look_for_updates().await;
-            tokio::time::sleep(Duration::from_secs(24 * 3600)).await;
+        for attempt in 0.. {
+            for id in self.left_behind() {
+                match self.install(Some(id), None).await {
+                    Ok((_, version)) => eprintln!("Installed the {id} plugin {version} for the login this server already had"),
+                    Err(error) => eprintln!("Could not install the {id} plugin yet: {error}"),
+                }
+            }
+            if self.left_behind().is_empty() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(RETRY_DELAYS[attempt.min(RETRY_DELAYS.len() - 1)])).await;
         }
     }
 
@@ -500,6 +520,8 @@ mod tests {
         for bad in ["http://example.com/release.json", "../evil/repo", "a/b/c", "nothing", "file:///etc", "../.."] {
             assert!(Origin::of(bad).is_err(), "{bad}");
         }
-        assert!(numbers("1.10.0") > numbers("1.9.3"));
+        for (newer, older) in [("1.10.0", "1.9.3"), ("1.0.0", "1.0.0-rc.1"), ("1.0.0-rc.10", "1.0.0-rc.2"), ("1.0.1-beta", "1.0.0")] {
+            assert!(order(newer) > order(older), "{newer} {older}");
+        }
     }
 }

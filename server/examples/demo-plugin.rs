@@ -106,6 +106,13 @@ impl Provider for Demo {
         Ok(SearchPage { tracks: vec![track("stream-1000")], track_ids: vec!["stream-2000".into()], next_offset: None })
     }
 
+    async fn shutdown(&self) {
+        // Stands in for a provider with much to put away.
+        if std::path::Path::new("slow-to-stop").exists() {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+    }
+
     async fn playback_source(&self, track_id: String, _quality: Option<Quality>, _duration_seconds: Option<u64>) -> Result<PlaybackSource> {
         signed_in()?;
         length(&track_id)?;

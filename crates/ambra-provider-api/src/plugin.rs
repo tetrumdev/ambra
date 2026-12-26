@@ -1,7 +1,7 @@
 //! The plugin's side: serve a [`Provider`] to the server that started this process.
 use crate::{
     API, ApiVersion, Error, ErrorCode, Provider, ProviderId, Result,
-    connect::{Command, SessionPlayback, Status},
+    connect::{SessionPlayback, Status},
     live::LiveStatus,
     loudness::LOUDNESS_HEADER,
     methods::{Account, ConnectSnapshot, Quality, dispatch},
@@ -234,9 +234,4 @@ impl ConnectSnapshot {
     pub fn new(status: Status, session: SessionPlayback) -> Self {
         Self { status, session }
     }
-}
-
-/// Whether `command` needs a device to be playing already.
-pub fn needs_linked_session(command: &Command) -> bool {
-    !matches!(command, Command::Transfer { .. } | Command::Disconnect)
 }

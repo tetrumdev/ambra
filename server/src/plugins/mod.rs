@@ -75,6 +75,12 @@ struct Runtime {
     supervisor: Option<tokio::task::JoinHandle<()>>,
 }
 
+impl Runtime {
+    fn restarting_soon(&self) -> bool {
+        self.phase == Phase::BackingOff && self.crashes.len() <= 2
+    }
+}
+
 pub struct Plugin {
     pub manifest: Manifest,
     /// Where its files are; none once uninstalled.
@@ -113,20 +119,24 @@ impl Plugin {
         runtime.log.push_back(line);
     }
     fn save(&self, change: impl FnOnce(&mut Saved)) -> std::result::Result<(), String> {
-        let mut saved = lock(&self.saved);
-        let mut next = saved.clone();
-        change(&mut next);
-        if *saved != next {
-            write_saved(&self.folder, &next)?;
-            *saved = next;
-        }
+        *lock(&self.saved) = change_saved(&self.folder, change)?;
         Ok(())
     }
 }
 
-pub fn write_saved(folder: &Path, saved: &Saved) -> std::result::Result<(), String> {
-    let json = serde_json::to_vec(saved).map_err(|error| error.to_string())?;
-    ambra_provider_api::support::write_private(&folder.join("state.json"), &json)
+/// Changes only what `change` does. An install, the running plugin and the listener all write
+/// here, so each starts from what is on disk, not from what it read before.
+pub fn change_saved(folder: &Path, change: impl FnOnce(&mut Saved)) -> std::result::Result<Saved, String> {
+    static WRITING: SyncMutex<()> = SyncMutex::new(());
+    let _writing = lock(&WRITING);
+    let before = read_saved(folder);
+    let mut saved = before.clone();
+    change(&mut saved);
+    if saved != before {
+        let json = serde_json::to_vec(&saved).map_err(|error| error.to_string())?;
+        ambra_provider_api::support::write_private(&folder.join("state.json"), &json)?;
+    }
+    Ok(saved)
 }
 
 pub fn read_saved(folder: &Path) -> Saved {
@@ -306,6 +316,11 @@ impl Plugins {
         if let Some(client) = plugin.runtime().client.clone() {
             return Ok(client);
         }
+        // It is back within seconds of a first crash, and a song starting now can wait that long.
+        let asked = Instant::now();
+        while asked.elapsed() < START_WAIT && plugin.runtime().restarting_soon() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         // Its own task: a request that gives up must not leave the plugin half started.
         let start = tokio::spawn(process::start(self.clone(), plugin.clone(), false));
         match tokio::time::timeout(START_WAIT, start).await {
@@ -334,6 +349,14 @@ impl Plugins {
         plugin.directory.as_ref().is_some_and(|directory| !directory.starts_with(&self.root))
     }
 
+    /// Waits until the provider's saved login has been tried, if it has one.
+    pub async fn restored(self: &Arc<Self>, id: ProviderId) {
+        let expected = self.get(id).is_some_and(|plugin| plugin.directory.is_some() && lock(&plugin.saved).signed_in != Some(false));
+        if expected {
+            let _ = self.client(id).await;
+        }
+    }
+
     /// Starts the providers with a saved login. Returns once each is signed in or has failed.
     pub async fn start_signed_in(self: &Arc<Self>) {
         let starts = self.all().into_iter().filter(|plugin| {
@@ -353,6 +376,10 @@ impl Plugins {
     }
 
     fn record_account(&self, plugin: &Plugin, account: Account) -> bool {
+        // On its way out, it only knows that it is closing.
+        if plugin.runtime().stop.is_cancelled() {
+            return false;
+        }
         if let Err(error) = plugin.save(|saved| saved.signed_in = Some(account.signed_in)) {
             eprintln!("{error}");
         }
