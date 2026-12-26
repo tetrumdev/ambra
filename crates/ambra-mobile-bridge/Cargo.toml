@@ -7,8 +7,8 @@ license = "GPL-3.0-only"
 name = "ambra_mobile"
 crate-type = ["staticlib", "cdylib", "rlib"]
 [dependencies]
-ambra-net = { path = "../ambra-net" }
-ambra-vault = { path = "../ambra-vault" }
+ambra-net = { git = "https://github.com/tetrumdev/ambra-server", rev = "fb3cf56e62a93bd2414b4d706f23a72aea2afcbd" }
+ambra-vault = { git = "https://github.com/tetrumdev/ambra-server", rev = "fb3cf56e62a93bd2414b4d706f23a72aea2afcbd" }
 axum = "0.8.9"
 bytes = "1"
 futures-util = "0.3"

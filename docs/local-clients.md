@@ -118,7 +118,7 @@ ambra spotify status
 
 Callback URLs and Soloist API keys use hidden terminal input. Soloist setup requests consent
 for automatic server-managed downloads and updates. Quality selection is automatic; see
-[Spotify setup and platform limits](spotify-soloist.md). Clients display sanitized status.
+[Spotify setup and platform limits](https://github.com/tetrumdev/ambra-spotify/blob/main/docs/spotify-soloist.md). Clients display sanitized status.
 Paired desktop clients can also sign in through Settings → Services. The app opens an isolated
 provider browser window and captures its exact callback URL automatically, without pasting codes
 or registering a global `ambra://` handler. Passwords stay in the provider page; the selected
@@ -140,18 +140,15 @@ desktop distribution does not contain it.
 bun run --cwd desktop test
 bun run --cwd desktop build
 cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib
-cargo test --manifest-path server/Cargo.toml
-cargo test --manifest-path crates/ambra-net/Cargo.toml
-cargo build --manifest-path server/Cargo.toml
-cargo build --manifest-path crates/ambra-net/Cargo.toml --example pairing_probe
-python3 scripts/test-native-network.py
+cargo test --manifest-path crates/ambra-mobile-bridge/Cargo.toml
 bun run --cwd mobile test
 (cd mobile && bunx tsc --noEmit && bun run lint)
 bun run tauri build --debug --bundles app
 python3 scripts/check-client-package.py desktop/src-tauri/target/debug/bundle/macos/AMBRA.app
 ```
 
-The network script uses isolated server configuration, data, and caches. An optional first
+The server's own tests, and the network script `scripts/test-native-network.py`, are in
+[ambra-server](https://github.com/tetrumdev/ambra-server). That script uses isolated server configuration, data, and caches. An optional first
 argument selects a probe built in another Cargo target directory. Tests cover native encrypted
 pairing, independent LAN discovery, CLI settings, authorization, audio transfer, and revocation.
 Existing network tests cover reconnection and transport order. Package verification inspects
@@ -184,7 +181,7 @@ still require appropriate networks and peers; localhost tests cannot prove Inter
 - Mobile local functionality: `mobile/App.tsx`, `src/LocalLibraryScreen.tsx`, `localLibrary.ts`,
   and `localFiles.ts`. `expo-document-picker` and the already transitive `expo-file-system`
   are explicit dependencies. Existing native networking and shared player implementations remain.
-- Independent server administration: `server/src/cli.rs` and `access.rs`.
+- Independent server administration: `server/src/cli.rs` and `access.rs` in ambra-server.
 - Distribution and proof: Tauri configuration, `run-signed.sh`, release workflow,
   `scripts/check-client-package.py`, `test-native-network.py`, the Rust pairing probe,
   and desktop/mobile regression tests. `scripts/build-server-sidecar.ts` is removed.

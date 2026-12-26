@@ -24,11 +24,11 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dirs = "7"
-ambra-connect-discovery = { path = "../../crates/ambra-connect-discovery" }
-ambra-net = { path = "../../crates/ambra-net" }
-ambra-shared = { path = "../../crates/ambra-shared", features = ["palette"] }
-ambra-vault = { path = "../../crates/ambra-vault" }
-ambra-lyric-sync = { path = "../../crates/ambra-lyric-sync" }
+ambra-connect-discovery = { git = "https://github.com/tetrumdev/ambra-server", rev = "fb3cf56e62a93bd2414b4d706f23a72aea2afcbd" }
+ambra-net = { git = "https://github.com/tetrumdev/ambra-server", rev = "fb3cf56e62a93bd2414b4d706f23a72aea2afcbd" }
+ambra-shared = { git = "https://github.com/tetrumdev/ambra-server", rev = "fb3cf56e62a93bd2414b4d706f23a72aea2afcbd", features = ["palette"] }
+ambra-vault = { git = "https://github.com/tetrumdev/ambra-server", rev = "fb3cf56e62a93bd2414b4d706f23a72aea2afcbd" }
+ambra-lyric-sync = { git = "https://github.com/tetrumdev/ambra-server", rev = "fb3cf56e62a93bd2414b4d706f23a72aea2afcbd" }
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }

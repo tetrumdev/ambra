@@ -119,6 +119,7 @@ dependencies = [
 [[package]]
 name = "ambra-connect-discovery"
 version = "0.5.1"
+source = "git+https://github.com/tetrumdev/ambra-server?rev=fb3cf56e62a93bd2414b4d706f23a72aea2afcbd#fb3cf56e62a93bd2414b4d706f23a72aea2afcbd"
 dependencies = [
  "futures-util",
  "if-addrs 0.15.0",
@@ -134,6 +135,7 @@ dependencies = [
 [[package]]
 name = "ambra-lyric-sync"
 version = "0.1.0"
+source = "git+https://github.com/tetrumdev/ambra-server?rev=fb3cf56e62a93bd2414b4d706f23a72aea2afcbd#fb3cf56e62a93bd2414b4d706f23a72aea2afcbd"
 dependencies = [
  "serde",
 ]
@@ -141,6 +143,7 @@ dependencies = [
 [[package]]
 name = "ambra-net"
 version = "0.3.0"
+source = "git+https://github.com/tetrumdev/ambra-server?rev=fb3cf56e62a93bd2414b4d706f23a72aea2afcbd#fb3cf56e62a93bd2414b4d706f23a72aea2afcbd"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -178,6 +181,7 @@ dependencies = [
 [[package]]
 name = "ambra-shared"
 version = "0.1.0"
+source = "git+https://github.com/tetrumdev/ambra-server?rev=fb3cf56e62a93bd2414b4d706f23a72aea2afcbd#fb3cf56e62a93bd2414b4d706f23a72aea2afcbd"
 dependencies = [
  "image",
  "serde",
@@ -187,6 +191,7 @@ dependencies = [
 [[package]]
 name = "ambra-vault"
 version = "0.3.0"
+source = "git+https://github.com/tetrumdev/ambra-server?rev=fb3cf56e62a93bd2414b4d706f23a72aea2afcbd#fb3cf56e62a93bd2414b4d706f23a72aea2afcbd"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.3.4",
@@ -3015,6 +3020,7 @@ dependencies = [
 [[package]]
 name = "libudx"
 version = "1.7.3"
+source = "git+https://github.com/tetrumdev/ambra-server?rev=fb3cf56e62a93bd2414b4d706f23a72aea2afcbd#fb3cf56e62a93bd2414b4d706f23a72aea2afcbd"
 dependencies = [
  "thiserror 2.0.21",
  "tokio",
@@ -3897,6 +3903,7 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 [[package]]
 name = "peeroxide"
 version = "1.7.3"
+source = "git+https://github.com/tetrumdev/ambra-server?rev=fb3cf56e62a93bd2414b4d706f23a72aea2afcbd#fb3cf56e62a93bd2414b4d706f23a72aea2afcbd"
 dependencies = [
  "libudx",
  "peeroxide-dht",
@@ -3909,6 +3916,7 @@ dependencies = [
 [[package]]
 name = "peeroxide-dht"
 version = "1.7.3"
+source = "git+https://github.com/tetrumdev/ambra-server?rev=fb3cf56e62a93bd2414b4d706f23a72aea2afcbd#fb3cf56e62a93bd2414b4d706f23a72aea2afcbd"
 dependencies = [
  "blake2",
  "chacha20 0.9.1",

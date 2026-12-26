@@ -10,10 +10,11 @@ test("desktop and mobile build hooks never build, package, or launch server rend
     "desktop/package.json", "desktop/src-tauri/Cargo.toml", "desktop/src-tauri/build.rs",
     "desktop/src-tauri/tauri.conf.json", "desktop/src-tauri/tauri.updater.conf.json",
     "mobile/package.json", "mobile/scripts/build-network.sh", "mobile/scripts/build-sidestore.sh",
-    "crates/ambra-mobile-bridge/Cargo.toml", "crates/ambra-net/Cargo.toml",
+    "crates/ambra-mobile-bridge/Cargo.toml",
   ];
   for (const file of files) {
-    expect(read(file), file).not.toMatch(/ambra[-_]server|soloist|librespot|externalBin|(?:\.\.\/)+server(?:\/|\b)|build-server|start-server|sidecar\s*\(/i);
+    // The shared crates are pinned from the server's repository; that address alone is fine.
+    expect(read(file).replaceAll("github.com/tetrumdev/ambra-server", ""), file).not.toMatch(/ambra[-_]server|soloist|librespot|externalBin|(?:\.\.\/)+server(?:\/|\b)|build-server|start-server|sidecar\s*\(/i);
   }
 });
 

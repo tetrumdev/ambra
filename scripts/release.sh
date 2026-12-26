@@ -20,16 +20,14 @@ if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
 fi
 
 sed -i '' -E "s/^(  \"version\": )\"[^\"]+\"/\1\"$version\"/" desktop/package.json desktop/src-tauri/tauri.conf.json
-sed -i '' -E "1,/^version = / s/^version = \"[^\"]+\"/version = \"$version\"/" desktop/src-tauri/Cargo.toml server/Cargo.toml
+sed -i '' -E "1,/^version = / s/^version = \"[^\"]+\"/version = \"$version\"/" desktop/src-tauri/Cargo.toml
 
 (cd desktop/src-tauri && cargo update -p AMBRA --offline --quiet)
-(cd server && cargo update -p ambra-server --offline --quiet)
 
 ./scripts/check-sensitive-files.sh
 
 git add desktop/package.json desktop/src-tauri/tauri.conf.json \
-  desktop/src-tauri/Cargo.toml desktop/src-tauri/Cargo.lock \
-  server/Cargo.toml server/Cargo.lock
+  desktop/src-tauri/Cargo.toml desktop/src-tauri/Cargo.lock
 git commit -m "release: v$version"
 git tag "v$version"
 

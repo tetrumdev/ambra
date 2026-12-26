@@ -40,7 +40,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.4'
-          cache-dependency-path: crates/ambra-net/tailcat/go.sum
+          cache: false
       - name: Reject sensitive files
         shell: bash
         run: ./scripts/check-sensitive-files.sh
@@ -80,66 +80,20 @@ jobs:
         shell: bash
         run: python scripts/check-client-package.py desktop/src-tauri/target/${{ matrix.target }}/release/bundle
 
-  # Beside the desktop build rather than after it: the two share nothing, and each takes about 20 minutes.
+  # AMBRA 0.6 and the desktop app look for the server here, so each release carries the server it was
+  # made with, exactly as ambra-server published it.
   server:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest
-            target: aarch64-apple-darwin
-          - platform: macos-latest
-            target: x86_64-apple-darwin
-          - platform: windows-latest
-            target: x86_64-pc-windows-msvc
-            suffix: .exe
-
-    runs-on: ${{ matrix.platform }}
-
-    steps:
-      - uses: actions/checkout@v4
-      - uses: maxim-lobanov/setup-xcode@v1
-        if: runner.os == 'macOS'
-        with:
-          xcode-version: latest-stable
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.4'
-          cache-dependency-path: crates/ambra-net/tailcat/go.sum
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: server
-          key: ${{ matrix.target }}
-          cache-on-failure: true
-      - name: Build independent server
-        shell: bash
-        run: |
-          cargo build --manifest-path server/Cargo.toml --locked --release --target ${{ matrix.target }}
-          cp "server/target/${{ matrix.target }}/release/ambra${{ matrix.suffix }}" "ambra-server-${{ matrix.target }}${{ matrix.suffix }}"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ambra-server-${{ matrix.target }}
-          path: ambra-server-${{ matrix.target }}${{ matrix.suffix }}
-          if-no-files-found: error
-
-  # The desktop build creates the draft release, so the servers join it once both are done.
-  upload-server:
-    needs: [build, server]
+    needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: ambra-server-*
-          path: servers
-          merge-multiple: true
-      - name: Upload independent servers
+      - uses: actions/checkout@v4
+      - name: Copy the server from its own release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.build.outputs.releaseId }}
         run: |
-          for asset in servers/*; do
+          gh release download "v$(cat desktop/server-version)" --repo tetrumdev/ambra-server --pattern 'ambra-server-*' --pattern SHA256SUMS --dir servers
+          (cd servers && sha256sum --check --strict SHA256SUMS)
+          for asset in servers/ambra-server-*; do
             gh api --method POST "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$(basename "$asset")" --header "Content-Type: application/octet-stream" --input "$asset"
           done
