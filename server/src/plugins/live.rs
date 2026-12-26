@@ -20,23 +20,23 @@ pub struct Live {
 }
 
 impl Plugins {
-    /// shortcut: the first running provider with a live renderer or a Connect service is the only
-    /// one used, enough while one provider has either; key sessions by provider when a second does.
-    fn first(&self, capability: &str) -> Option<(Arc<Plugin>, Client)> {
-        self.all().into_iter().find_map(|plugin| {
-            let client = plugin.runtime().client.clone().filter(|_| plugin.manifest.has(capability))?;
-            Some((plugin, client))
-        })
+    /// Every running provider that can render live.
+    pub fn lives(&self) -> Vec<Live> {
+        self.all().into_iter().filter_map(|plugin| {
+            let client = plugin.runtime().client.clone().filter(|_| plugin.manifest.has("live"))?;
+            Some(Live { provider: plugin.id(), name: plugin.manifest.name.clone(), plugin, client })
+        }).collect()
     }
 
-    pub fn live(&self) -> Option<Live> {
-        let (plugin, client) = self.first("live")?;
-        Some(Live { provider: plugin.id(), name: plugin.manifest.name.clone(), plugin, client })
+    /// The renderer that reserved this stream.
+    pub fn live_stream(&self, stream_id: &str) -> Option<Live> {
+        self.lives().into_iter().find(|live| lock(&live.plugin.streams).iter().any(|id| id == stream_id))
     }
 
-    pub fn connect(&self) -> Option<Connect> {
-        let (plugin, client) = self.first("connect")?;
-        Some(Connect { provider: plugin.id(), plugin, client })
+    pub fn connect(&self, provider: ProviderId) -> Option<Connect> {
+        let plugin = self.get(provider)?;
+        let client = plugin.runtime().client.clone().filter(|_| plugin.manifest.has("connect"))?;
+        Some(Connect { provider, plugin, client })
     }
 }
 
@@ -56,12 +56,21 @@ impl Live {
     pub async fn reserve(&self, request: LiveReserve) -> Result<StreamInfo> {
         // Set first: a reservation whose answer is lost must still be stopped.
         self.plugin.rendering.store(true, Ordering::SeqCst);
-        self.client.live_reserve(request).await
+        self.client.live_reserve(request).await.inspect(|info| self.remember(info))
+    }
+
+    /// The stream's address doesn't say whose it is: apps from before plugins check its form.
+    fn remember(&self, info: &StreamInfo) {
+        let mut streams = lock(&self.plugin.streams);
+        streams.retain(|id| *id != info.stream_id);
+        streams.push_back(info.stream_id.clone());
+        // The playing one, the next, and a few an output may still ask for after a queue edit.
+        if streams.len() > 8 { streams.pop_front(); }
     }
 
     pub async fn preload(&self, current: &str, track: Option<(String, f64)>, generation: u64, endpoint: &str) -> Option<StreamInfo> {
         let request = LivePreload { current_stream_id: Self::stream_id(current), track, generation, endpoint: endpoint.to_owned() };
-        self.client.live_preload(request).await.ok().flatten()
+        self.client.live_preload(request).await.ok().flatten().inspect(|info| self.remember(info))
     }
 
     pub async fn promote(&self, source: &str, track_id: &str, generation: u64, endpoint: &str) -> bool {

@@ -303,12 +303,12 @@ async fn connect_position(State(state): State<HostState>, Json(token): Json<Stri
 }
 
 async fn connect_enter(State(state): State<HostState>, Json(token): Json<String>) -> Result<Json<()>> {
-    session(&state)?.enter_connect(&token).await.map_err(|error| Error::new(ErrorCode::Conflict, error.to_string()))?;
+    session(&state)?.enter_connect(state.1.id(), &token).await.map_err(|error| Error::new(ErrorCode::Conflict, error.to_string()))?;
     Ok(Json(()))
 }
 
 async fn connect_leave(State(state): State<HostState>) -> Result<Json<()>> {
-    session(&state)?.leave_connect().await;
+    session(&state)?.leave_connect(state.1.id()).await;
     Ok(Json(()))
 }
 
@@ -379,7 +379,7 @@ async fn supervise(plugins: Arc<Plugins>, plugin: Arc<Plugin>, mut launched: Lau
         plugin.connect.send_replace((Instant::now(), ConnectSnapshot::default()));
         // Its devices can no longer be controlled from here, so the server's own queue is back.
         if let Some(session) = plugins.session.get().and_then(Weak::upgrade) {
-            session.leave_connect().await;
+            session.leave_connect(plugin.id()).await;
         }
     }
     let Some(status) = status else { return };
