@@ -9,7 +9,7 @@
   "homepage": "https://github.com/tetrumdev/ambra-tidal",
   "license": "GPL-3.0-only",
   "capabilities": ["search", "catalog", "playback", "lossless", "downloads", "playlists", "playlistEdit", "recommendations", "credits", "biography"],
-  "display": { "icon": "icon.svg", "accent": "#ffffff", "lossless": true, "order": 20 },
+  "display": { "icon": "icon.svg", "lossless": true, "order": 20 },
   "login": {
     "pages": ["login.tidal.com/authorize"],
     "redirects": ["https://tidal.com/android/login/auth"],

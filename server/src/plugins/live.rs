@@ -90,7 +90,8 @@ impl Live {
     /// Awaited, so it can never cancel the stream reserved after it.
     pub async fn interrupt(&self) {
         if self.plugin.rendering.load(Ordering::SeqCst) {
-            let _ = self.client.live_interrupt().await;
+            // A plugin that hangs must not hold up a pause.
+            let _ = tokio::time::timeout(Duration::from_secs(2), self.client.live_interrupt()).await;
         }
     }
 

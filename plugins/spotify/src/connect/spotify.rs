@@ -351,11 +351,11 @@ impl Connect {
         }
         let discovery = self.discover_lan(device_id);
         tokio::pin!(discovery);
-        let web = self.poll_web(provider, device_id, host);
+        let web = self.poll_web(provider, device_id);
         tokio::pin!(web);
         let cluster_refresh = self.poll_cluster(&session, device_id);
         tokio::pin!(cluster_refresh);
-        let sync_queue = self.resolve_queue_metadata(provider, host);
+        let sync_queue = self.resolve_queue_metadata(provider);
         let mut changes = self.changes.subscribe();
         let initial = self.snapshot();
         let mut sent = (Instant::now(), initial.clone());
@@ -520,7 +520,7 @@ impl Connect {
         }
     }
 
-    async fn poll_web(&self, provider: &SpotifyProvider, own: &str, _host: &Host) {
+    async fn poll_web(&self, provider: &SpotifyProvider, own: &str) {
         let mut device_due = Instant::now();
         let mut playback_due = device_due;
         let mut queue_due = device_due;
@@ -657,7 +657,7 @@ impl Connect {
         }
     }
 
-    async fn resolve_queue_metadata(&self, provider: &SpotifyProvider, _host: &Host) {
+    async fn resolve_queue_metadata(&self, provider: &SpotifyProvider) {
         let mut changes = self.changes.subscribe();
         while changes.changed().await.is_ok() {
             if !self.linked() {

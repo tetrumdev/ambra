@@ -200,7 +200,6 @@ pub(super) fn start(state: AppState) {
     let Some(mut receiver) = lock(&state.downloads.server_receiver).take() else { return };
     tokio::spawn(async move {
         while let Some(job) = receiver.recv().await {
-            providers_restored(state.providers_ready.clone(), PROVIDER_RESTORE_WAIT).await;
             for track in &job.tracks {
                 state.downloads.update_job(job.id, |status| status.current = Some(track.id()));
                 match save_on_server(&state, track, job.quality).await {
@@ -503,7 +502,6 @@ async fn source(
             (entry.file, info, false)
         }
         None => {
-            providers_restored(state.providers_ready.clone(), PROVIDER_RESTORE_WAIT).await;
             let mut suffix = [0_u8; 6];
             getrandom::fill(&mut suffix).map_err(|error| ApiError::internal(error.to_string()))?;
             let suffix = suffix.iter().map(|byte| format!("{byte:02x}")).collect::<String>();

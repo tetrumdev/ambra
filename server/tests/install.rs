@@ -186,3 +186,39 @@ async fn an_update_that_breaks_in_use_is_taken_back() {
     }
     panic!("still at {}", server.provider("demo").await);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_listener_does_during_an_update_counts() {
+    let directory = tempfile::tempdir().unwrap();
+    let (publisher, folder) = (Publisher::new(), directory.path().join("release"));
+    publisher.release(&folder, "1.0.0", &["slow-to-stop"], |_| {});
+    let server = server(directory.path()).await;
+    // Left by an install that was cut off.
+    std::fs::create_dir_all(installed(directory.path()).join("staging-old")).unwrap();
+    server.post("/api/local/providers/install", json!({ "source": folder, "publicKey": publisher.key() })).await;
+    assert!(!installed(directory.path()).join("staging-old").exists());
+    server.sign_in().await;
+
+    // The pointer has moved and the old version is still putting things away: turn it off now.
+    publisher.release(&folder, "1.1.0", &[], |_| {});
+    let current = || std::fs::read(installed(directory.path()).join("state.json")).ok()
+        .and_then(|state| serde_json::from_slice::<Value>(&state).ok()).unwrap_or_default()["current"].clone();
+    let (update, disabled) = tokio::join!(server.post("/api/local/providers/demo/update", json!({})), async {
+        while current() != "1.1.0" {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        server.post("/api/local/providers/demo/disable", json!({})).await
+    });
+    assert_eq!((update.0, disabled.0), (StatusCode::OK, StatusCode::OK), "{update:?} {disabled:?}");
+    let provider = server.provider("demo").await;
+    assert_eq!((&provider["version"], &provider["state"]), (&json!("1.1.0"), &json!("disabled")));
+    server.post("/api/local/providers/demo/enable", json!({})).await;
+    assert_eq!(server.provider("demo").await["account"]["signedIn"], true, "and its login is kept");
+
+    // Somebody else's plugin of the same name doesn't get this one's login.
+    let stranger = Publisher::new();
+    stranger.release(&directory.path().join("stranger"), "9.0.0", &[], |_| {});
+    let (status, answer) = server.post("/api/local/providers/install", json!({ "source": directory.path().join("stranger"), "publicKey": stranger.key() })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(answer["error"].as_str().unwrap().contains("another publisher"), "{answer}");
+}

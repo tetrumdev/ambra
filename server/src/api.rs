@@ -459,7 +459,12 @@ async fn follow_accounts(state: AppState) {
 /// Routes that need no provider state answer immediately, even while saved
 /// sessions are still being restored.
 fn path_needs_providers(path: &str) -> bool {
-    path != "/api/health"
+    // These name the one provider they need, and wait for it alone.
+    let one_provider = path.starts_with("/api/search/") && path != "/api/search/providers"
+        || path.starts_with("/api/auth/") && path != "/api/auth/status"
+        || path.starts_with("/api/downloads");
+    !one_provider
+        && path != "/api/health"
         && path != "/api/providers"
         && path != "/api/state"
         && path != "/api/lyrics"
@@ -475,8 +480,6 @@ fn path_needs_providers(path: &str) -> bool {
         && !path.starts_with("/api/session")
         && !path.starts_with("/api/playback/live/")
         && !path.starts_with("/api/music/local/")
-        // Downloaded copies play without their service; only fetching a new one needs it.
-        && (!path.starts_with("/api/downloads") || path.starts_with("/api/downloads/source/"))
         && !path.starts_with(crate::remote::PATH)
 }
 
@@ -643,25 +646,23 @@ async fn start_auth(
     Extension(caller): Extension<crate::access::Caller>,
 ) -> Result<Json<AuthStartResponse>, ApiError> {
     let _login = state.login_lock(provider).await;
-    {
-            state.plugins.ensure_installed(provider).await?;
-            let client = state.plugins.client(provider).await?;
-            // Only a caller on the server's computer can use a page opened there.
-            let start = client.login_start(query.browser || caller.client_id.is_some()).await?;
-            match start.url {
-                Some(url) if !start.connected => {
-                    let staged = stage_login(state.pending_logins.lock().await.entry(provider).or_default(), (), url, &caller);
-                    if staged.is_err() {
-                        let _ = client.login_cancel().await;
-                    }
-                    staged
-                }
-                _ => {
-                    signed_in(&state, provider, client.account(false).await?).await;
-                    Ok(Json(AuthStartResponse::connected()))
-                }
+    state.plugins.ensure_installed(provider).await?;
+    let client = state.plugins.client(provider).await?;
+    // Only a caller on the server's computer can use a page opened there.
+    let start = client.login_start(query.browser || caller.client_id.is_some()).await?;
+    match start.url {
+        Some(url) if !start.connected => {
+            let staged = stage_login(state.pending_logins.lock().await.entry(provider).or_default(), (), url, &caller);
+            if staged.is_err() {
+                let _ = client.login_cancel().await;
             }
+            staged
         }
+        _ => {
+            signed_in(&state, provider, client.account(false).await?).await;
+            Ok(Json(AuthStartResponse::connected()))
+        }
+    }
 }
 
 async fn signed_in(state: &AppState, provider: ProviderId, account: ambra_provider_api::methods::Account) {
@@ -683,31 +684,26 @@ async fn complete_auth(
     if request.callback_url.trim().is_empty() {
         return Err(ApiError::bad_request("Paste the full callback URL"));
     }
-    {
-            take_login(state.pending_logins.lock().await.entry(provider).or_default(), &caller, &request)?;
-            let client = state.plugins.client(provider).await?;
-            // Cleared first: a login the plugin saves just before it crashes must count after a restart.
-            let signed_out = crate::service_auth::disconnected(provider.as_str());
-            crate::service_auth::set_disconnected(provider.as_str(), false).map_err(ApiError::internal)?;
-            let account = match client.login_complete(request.callback_url).await {
-                Err(error) if signed_out && error.code != ErrorCode::Unavailable => {
-                    crate::service_auth::set_disconnected(provider.as_str(), true).map_err(ApiError::internal)?;
-                    return Err(error.into());
-                }
-                account => account?,
-            };
-            signed_in(&state, provider, account).await;
+    take_login(state.pending_logins.lock().await.entry(provider).or_default(), &caller, &request)?;
+    let client = state.plugins.client(provider).await?;
+    // Cleared first: a login the plugin saves just before it crashes must count after a restart.
+    let signed_out = crate::service_auth::disconnected(provider.as_str());
+    crate::service_auth::set_disconnected(provider.as_str(), false).map_err(ApiError::internal)?;
+    let account = match client.login_complete(request.callback_url).await {
+        Err(error) if signed_out && error.code != ErrorCode::Unavailable => {
+            crate::service_auth::set_disconnected(provider.as_str(), true).map_err(ApiError::internal)?;
+            return Err(error.into());
         }
-    state.discover.invalidate().await;
+        account => account?,
+    };
+    signed_in(&state, provider, account).await;
     Ok(Json(AuthStartResponse::connected()))
 }
 
 async fn cancel_auth(State(state): State<AppState>, Path(provider): Path<ProviderId>, Extension(caller): Extension<crate::access::Caller>, Json(request): Json<CancelAuthRequest>) -> Result<StatusCode, ApiError> {
     let _login = state.login_lock(provider).await;
-    {
-            cancel_login(state.pending_logins.lock().await.entry(provider).or_default(), &caller, &request.attempt_id)?;
-            state.plugins.client(provider).await?.login_cancel().await?;
-        }
+    cancel_login(state.pending_logins.lock().await.entry(provider).or_default(), &caller, &request.attempt_id)?;
+    state.plugins.client(provider).await?.login_cancel().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1119,6 +1115,7 @@ async fn search_catalog(
             "Search query cannot exceed 200 characters",
         ));
     }
+    state.plugins.restored(request.provider).await;
     if !provider_is_configured(&state, request.provider) {
         return Err(not_signed_in(&state, request.provider));
     }
@@ -1189,6 +1186,7 @@ async fn search_tracks(
             "Search query cannot exceed 200 characters",
         ));
     }
+    state.plugins.restored(request.provider).await;
     if !provider_is_configured(&state, request.provider) {
         return Err(not_signed_in(&state, request.provider));
     }

@@ -47,7 +47,6 @@ tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "net", "pro
 tokio-stream = "0.1"
 tokio-tungstenite = "0.28"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
-urlencoding = "2"
 flate2 = "1.1.10"
 tar = "0.4"
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }

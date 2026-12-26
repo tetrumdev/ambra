@@ -9,7 +9,7 @@
   "homepage": "https://github.com/tetrumdev/ambra-spotify",
   "license": "GPL-3.0-only",
   "capabilities": ["search", "catalog", "playback", "downloads", "playlists", "playlistEdit", "playlistCover", "recommendations", "connect", "live"],
-  "display": { "icon": "icon.svg", "accent": "#1ed760", "lossless": false, "order": 30 },
+  "display": { "icon": "icon.svg", "lossless": false, "order": 30 },
   "login": {
     "pages": ["accounts.spotify.com/authorize"],
     "redirects": ["http://127.0.0.1:*/login"],

@@ -121,7 +121,6 @@ dependencies = [
  "tokio-tungstenite",
  "tokio-util",
  "tower",
- "urlencoding",
  "uuid",
  "vergen",
  "windows 0.62.2",

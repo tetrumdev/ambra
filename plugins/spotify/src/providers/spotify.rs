@@ -241,11 +241,19 @@ impl SpotifyProvider {
                 .map(|scopes| scopes.split_whitespace().map(str::to_owned).collect())
                 .unwrap_or_else(|| vec!["streaming".into(), "user-read-private".into()]),
         };
-        let provider = Self::authenticate(false, Some(token))
-            .await?
-            .ok_or_else(|| io::Error::other("Spotify sign-in did not complete"))?;
+        // Cleared first, or the refresh token wouldn't be saved: a sign-out keeps late ones off the disk.
+        let was_signed_out = crate::service_auth::disconnected("spotify");
         crate::service_auth::set_disconnected("spotify", false)?;
-        Ok(provider)
+        let provider = match Self::authenticate(false, Some(token)).await {
+            Ok(Some(provider)) => return Ok(provider),
+            Ok(None) => io::Error::other("Spotify sign-in did not complete").into(),
+            Err(error) => error,
+        };
+        if was_signed_out {
+            crate::service_auth::set_disconnected("spotify", true)?;
+            crate::service_auth::remove(spotify_oauth_refresh_path())?;
+        }
+        Err(provider)
     }
 
     async fn authenticate(

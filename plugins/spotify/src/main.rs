@@ -71,6 +71,7 @@ struct Spotify {
     connect_task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
     soloist: Arc<soloist::Manager>,
     host: Option<Host>,
+    telling_live: Arc<Mutex<()>>,
 }
 
 impl Spotify {
@@ -83,6 +84,7 @@ impl Spotify {
             connect_task: Arc::new(Mutex::new(None)),
             soloist: soloist::Manager::new(),
             host: Host::from_env().ok(),
+            telling_live: Arc::default(),
         })
     }
     fn current(&self) -> Option<SpotifyProvider> {
@@ -135,6 +137,8 @@ impl Spotify {
     }
     async fn changed_live(&self) {
         if let Some(host) = &self.host {
+            // In order, so the server never ends up with older news than it had.
+            let _telling = self.telling_live.lock().await;
             let _ = host.send(Event::Live(self.live_now())).await;
         }
     }
@@ -165,6 +169,10 @@ impl Spotify {
             {
                 self.connect.signed_out();
                 self.connect.leave(&host).await;
+                // Spotify took the login back. With no session at all there is no news: it may still be restoring.
+                if self.current().is_some() {
+                    self.changed_account().await;
+                }
                 let _ = host
                     .send(Event::Connect(Box::new(self.connect.snapshot())))
                     .await;
@@ -206,7 +214,7 @@ impl Spotify {
         self.connect.signed_out();
         self.connect.leave(&host).await;
     }
-    async fn live_loop(self: Arc<Self>, host: Host) {
+    async fn live_loop(self: Arc<Self>) {
         let mut previous = Value::Null;
         let mut capture_available = None;
         while !self.connect.shutdown.is_cancelled() {
@@ -220,7 +228,7 @@ impl Spotify {
                 && current != previous
             {
                 previous = current;
-                let _ = host.send(Event::Live(status)).await;
+                self.changed_live().await;
             }
             tokio::select! { _ = self.connect.shutdown.cancelled() => break, _ = tokio::time::sleep(Duration::from_secs(1)) => {} }
         }
@@ -242,7 +250,7 @@ impl Provider for Spotify {
                 tokio::time::timeout(Duration::from_secs(5), provider.check_connection())
                     .await
                     .unwrap_or_else(|_| provider.is_connected());
-            if !connected {
+            if !connected && !provider.needs_reconnect() {
                 return Ok(Account::default());
             }
         }
@@ -776,7 +784,7 @@ async fn main() -> std::io::Result<()> {
             let task = tokio::spawn(plugin.clone().connect_loop(host.clone(), device_id));
             *plugin.connect_task.lock().await = Some(task);
         }
-        tokio::spawn(plugin.clone().live_loop(host));
+        tokio::spawn(plugin.clone().live_loop());
     }
     ambra_provider_api::plugin::run(SPOTIFY, env!("CARGO_PKG_VERSION"), plugin).await
 }

@@ -38,8 +38,6 @@ pub struct Manifest {
 pub struct Display {
     /// An SVG file beside the manifest.
     pub icon: String,
-    /// `#rrggbb`
-    pub accent: String,
     pub lossless: bool,
     /// Where it sorts by default; lower comes first.
     pub order: u32,

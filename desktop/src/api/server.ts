@@ -212,9 +212,8 @@ export function refreshServerProviders(): Promise<void> {
   return refreshProviders(path => fetch(`${serverBaseUrl}${path}`, { signal, cache: "no-store" })).catch(() => {});
 }
 
-/** `live` asks the services whether their sessions still work: slower, so only for Settings. */
-export async function serviceAuthStatus(live = false): Promise<ServiceAuthStatus> {
-  const response = await fetch(`${serverBaseUrl}/api/auth/status${live ? "?live=true" : ""}`, { signal: AbortSignal.timeout(10_000) });
+export async function serviceAuthStatus(): Promise<ServiceAuthStatus> {
+  const response = await fetch(`${serverBaseUrl}/api/auth/status`, { signal: AbortSignal.timeout(10_000) });
   if (!response.ok) throw new Error(await responseError(response));
   return response.json() as Promise<ServiceAuthStatus>;
 }
