@@ -43,6 +43,7 @@ dependencies = [
 [[package]]
 name = "ambra-net"
 version = "0.3.0"
+source = "git+https://github.com/tetrumdev/ambra-server?rev=802fd373cfd9c0daf4e5c750a8084fcb5361551b#802fd373cfd9c0daf4e5c750a8084fcb5361551b"
 dependencies = [
  "axum",
  "base64",
@@ -80,6 +81,7 @@ dependencies = [
 [[package]]
 name = "ambra-vault"
 version = "0.3.0"
+source = "git+https://github.com/tetrumdev/ambra-server?rev=802fd373cfd9c0daf4e5c750a8084fcb5361551b#802fd373cfd9c0daf4e5c750a8084fcb5361551b"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.3.4",
@@ -1263,6 +1265,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "libudx"
 version = "1.7.3"
+source = "git+https://github.com/tetrumdev/ambra-server?rev=802fd373cfd9c0daf4e5c750a8084fcb5361551b#802fd373cfd9c0daf4e5c750a8084fcb5361551b"
 dependencies = [
  "thiserror 2.0.21",
  "tokio",
@@ -1559,6 +1562,7 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 [[package]]
 name = "peeroxide"
 version = "1.7.3"
+source = "git+https://github.com/tetrumdev/ambra-server?rev=802fd373cfd9c0daf4e5c750a8084fcb5361551b#802fd373cfd9c0daf4e5c750a8084fcb5361551b"
 dependencies = [
  "libudx",
  "peeroxide-dht",
@@ -1571,6 +1575,7 @@ dependencies = [
 [[package]]
 name = "peeroxide-dht"
 version = "1.7.3"
+source = "git+https://github.com/tetrumdev/ambra-server?rev=802fd373cfd9c0daf4e5c750a8084fcb5361551b#802fd373cfd9c0daf4e5c750a8084fcb5361551b"
 dependencies = [
  "blake2",
  "chacha20 0.9.1",

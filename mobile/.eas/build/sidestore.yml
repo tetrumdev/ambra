@@ -10,7 +10,7 @@ build:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           fi
           . "$HOME/.cargo/env"
-          # The bundled Tailcat library is built with Go, at the version CI uses (crates/ambra-net/tailcat/go.mod).
+          # The bundled Tailcat library is built with Go, at the version CI uses (crates/ambra-net/tailcat/go.mod in ambra-server).
           if ! go version 2>/dev/null | grep -q "go1.27.4"; then
             case "$(uname -m)" in arm64) go_arch=arm64 ;; *) go_arch=amd64 ;; esac
             mkdir -p "$HOME/.go-sdk"

@@ -21,8 +21,10 @@ See them in full size later in the MD [here](#screenshots)
 2. [Preview](#preview)
 3. [To-Do](#to-do)
 4. [Techstack](#tech-stack)
-5. [Additional Info](#additional-info)
-6. [Screenshots](#screenshots)
+5. [Repositories](#repositories)
+6. [Development](#development)
+7. [Additional Info](#additional-info)
+8. [Screenshots](#screenshots)
 
 ## To-Do
 
@@ -91,6 +93,40 @@ Rust and TypeScript
 ### Tools
 
 Tauri, Vite, React, and Bun
+
+## Repositories
+
+AMBRA is made of five repositories. This one holds the desktop and mobile apps, the website, and their documentation.
+
+| Repository | |
+| --- | --- |
+| [ambra](https://github.com/tetrumdev/ambra) | Desktop and mobile apps |
+| [ambra-server](https://github.com/tetrumdev/ambra-server) | The server: local music, library, playback sessions, networking, and the provider plugin system |
+| [ambra-qobuz](https://github.com/tetrumdev/ambra-qobuz) | Qobuz provider |
+| [ambra-tidal](https://github.com/tetrumdev/ambra-tidal) | TIDAL provider |
+| [ambra-spotify](https://github.com/tetrumdev/ambra-spotify) | Spotify provider, with Spotify Connect and Soloist |
+
+The apps hold no streaming service code. They learn from the server which providers it has, so a new provider needs no new app.
+
+## Development
+
+```sh
+bun run dev       # the desktop app
+bun run mobile    # the phone app
+```
+
+Rust and Go 1.27 are needed too. The networking crates the apps share with the server come from ambra-server at a fixed commit.
+
+To work on the server or a provider as well, set up all five repositories side by side. The script clones what is missing and makes each one build against its neighbours:
+
+```sh
+scripts/workspace.sh ~/ambra-workspace
+~/ambra-workspace/build-plugins.sh    # builds the providers, and prints how to run the server with them
+```
+
+Building against neighbours changes the shared crates' lines in each `Cargo.lock`; leave those out of commits. After a change to `ambra-provider-api` or another shared crate lands in ambra-server, update the `rev` in the repositories that use it.
+
+`scripts/release.sh` tags a release of the apps. `desktop/server-version` names the ambra-server release it ships beside.
 
 ## Additional Info
 
