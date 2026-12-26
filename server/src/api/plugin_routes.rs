@@ -59,7 +59,7 @@ pub(super) async fn live(
     }
     let compressed = headers.get(ACCEPT).and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.split(',').any(|mime| mime.trim() == live_pcm::FLAC_MIME));
-    let live = state.plugins.live().ok_or_else(|| ApiError::not_found("This live stream has ended".into()))?;
+    let live = state.plugins.live_stream(&stream_id).ok_or_else(|| ApiError::not_found("This live stream has ended".into()))?;
     let stream = live.open(&stream_id, caller.client_id.as_deref(), compressed).await?;
     Response::builder()
         .header(CONTENT_TYPE, if compressed { live_pcm::FLAC_MIME } else { live_pcm::MIME })

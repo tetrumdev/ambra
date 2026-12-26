@@ -5,7 +5,17 @@ use std::sync::atomic::Ordering;
 /// Plugins with `provider` running, in this process but behind a real socket.
 pub(crate) async fn running<P: ambra_provider_api::Provider>(id: ProviderId, provider: Arc<P>, directory: &Path) -> Arc<Plugins> {
     let plugins = Plugins::at(directory.join("plugins"), directory.join("config/plugins"), directory.join("cache/plugins"), Vec::new()).unwrap();
-    let address = ambra_provider_api::host::address(plugins.sockets.path(), "test");
+    also_running(&plugins, id, provider).await;
+    plugins
+}
+
+/// Starts another one, which renders live whatever the real provider does.
+pub(crate) async fn also_running<P: ambra_provider_api::Provider>(plugins: &Arc<Plugins>, id: ProviderId, provider: Arc<P>) {
+    let mut manifest = plugins.get(id).unwrap().manifest.clone();
+    if !manifest.has("live") { manifest.capabilities.push("live".into()); }
+    let plugin = Arc::new(plugins.plugin(manifest, None));
+    plugins.known.write().unwrap().insert(id, plugin.clone());
+    let address = ambra_provider_api::host::address(plugins.sockets.path(), id.as_str());
     let app = plugin::router(provider, "token".into());
     tokio::spawn({
         let address = address.clone();
@@ -15,14 +25,11 @@ pub(crate) async fn running<P: ambra_provider_api::Provider>(id: ProviderId, pro
     while client.account(false).await.is_err_and(|error| error.code == ErrorCode::Unavailable) {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    let plugin = plugins.get(id).unwrap();
     let live = client.live_status().await.unwrap_or_default();
     let mut runtime = plugin.runtime();
     runtime.live = live;
     runtime.client = Some(client);
     runtime.phase = Phase::Running;
-    drop(runtime);
-    plugins
 }
 
 /// A live renderer that reserves streams the way a real one does, without rendering anything.
@@ -44,6 +51,10 @@ impl FakeRenderer {
     pub(crate) async fn enable(&self, core: &crate::session::Core, enabled: bool) {
         self.enabled.store(enabled, Ordering::SeqCst);
         core.plugins().get(crate::SPOTIFY).unwrap().runtime().live = self.status();
+    }
+
+    pub(crate) fn active(&self) -> Option<String> {
+        lock(&self.active).as_ref().map(|(info, _)| info.stream_id.clone())
     }
 
     fn status(&self) -> LiveStatus {

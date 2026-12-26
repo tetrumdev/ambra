@@ -90,6 +90,8 @@ pub struct Plugin {
     runtime: SyncMutex<Runtime>,
     /// Whether it may have a live stream to stop.
     rendering: AtomicBool,
+    /// Its latest live streams, which an output may ask for.
+    streams: SyncMutex<VecDeque<String>>,
     /// What its own devices play, and when it said so.
     connect: watch::Sender<(Instant, ConnectSnapshot)>,
     /// Held while starting, so concurrent requests share one start.
@@ -246,6 +248,7 @@ impl Plugins {
                 supervisor: None,
             }),
             rendering: AtomicBool::new(false),
+            streams: SyncMutex::default(),
             connect: watch::Sender::new((Instant::now(), ConnectSnapshot::default())),
             starting: Mutex::new(()),
         }

@@ -80,8 +80,9 @@ struct Loaded {
 
 #[derive(Default)]
 struct Transport {
-    /// While a provider's own device plays for the session, whether to resume the saved song after.
-    connect_resume: Option<bool>,
+    /// While a provider's own device plays for the session: whose, and whether to resume the saved
+    /// song after.
+    connected: Option<(ProviderId, bool)>,
     /// The last moment offered to another device.
     handoff: Option<Arc<Handoff>>,
     playing: bool,
@@ -594,13 +595,14 @@ impl Core {
         self.plugins.as_ref().expect("a session with plugins")
     }
 
+    /// The provider whose device plays for this session.
     fn connect(&self) -> Option<Connect> {
-        if self.id != MAIN_SESSION { return None; }
-        self.plugins.as_ref()?.connect()
+        let (provider, _) = self.transport().connected?;
+        self.plugins.as_ref()?.connect(provider)
     }
 
     pub(crate) fn connect_linked(&self) -> bool {
-        self.transport().connect_resume.is_some()
+        self.transport().connected.is_some()
     }
 
     pub(crate) fn connect_changed(&self) {
@@ -636,9 +638,14 @@ impl Core {
             .then(|| (self.transport().position_now() * 1000.0) as u32)
     }
 
-    pub(crate) async fn enter_connect(&self, token: &str) -> std::io::Result<()> {
+    pub(crate) async fn enter_connect(&self, provider: ProviderId, token: &str) -> std::io::Result<()> {
         let _operation = self.operation.lock().await;
-        if self.connect_linked() { self.changed(); return Ok(()); }
+        let connected = self.transport().connected;
+        if let Some((owner, _)) = connected {
+            if owner != provider { return Err(std::io::Error::other("Another service's device is playing. Disconnect it first.")); }
+            self.changed();
+            return Ok(());
+        }
         let unchanged = match self.handoff(token) {
             Some(handoff) => self.handoff_unchanged(&handoff).await,
             None => false,
@@ -647,7 +654,7 @@ impl Core {
             return Err(std::io::Error::other("Ambra playback changed. Choose the device again."));
         }
         let mut transport = self.transport();
-        transport.connect_resume = Some(transport.playing);
+        transport.connected = Some((provider, transport.playing));
         transport.pause_for_connect();
         transport.pending_seek = None;
         transport.error = None;
@@ -657,10 +664,11 @@ impl Core {
         Ok(())
     }
 
-    pub(crate) async fn leave_connect(&self) {
+    /// Does nothing unless it is this provider's device that plays.
+    pub(crate) async fn leave_connect(&self, provider: ProviderId) {
         let _operation = self.operation.lock().await;
         let mut transport = self.transport();
-        if let Some(resume) = transport.connect_resume.take() {
+        if let Some((_, resume)) = transport.connected.take_if(|(owner, _)| *owner == provider) {
             transport.playing = resume;
             transport.buffering = resume;
             transport.generation += 1;
@@ -674,44 +682,36 @@ impl Core {
 
     fn connect_error(&self, error: Option<String>) {
         let mut transport = self.transport();
-        if transport.connect_resume.is_some() {
+        if transport.connected.is_some() {
             transport.error = error;
             drop(transport);
             self.changed();
         }
     }
 
-    /// The live renderer, while this session may use it. It renders one stream at a time:
-    /// `claim` takes it for a session about to play through it, pausing the session that had it.
-    /// Unclaimed, any session may use it; claimed by another, none but that one.
-    fn live(&self, claim: bool) -> Option<Live> {
-        let live = self.plugins.as_ref()?.live()?;
-        let sessions = self.sessions.upgrade()?;
-        let previous = {
-            let mut owner = sessions.live_owner.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            match owner.as_deref() {
-                Some(id) if id == self.id => return Some(live),
-                Some(_) if !claim => return None,
-                None if !claim => return Some(live),
-                _ => owner.replace(self.id.clone()),
-            }
-        };
-        if let Some(previous) = previous.and_then(|id| sessions.core(&id)) { previous.yield_live(&live.name); }
-        Some(live)
+    /// The live renderers this session may use: those no other session has claimed.
+    fn lives(&self) -> Vec<Live> {
+        let (Some(plugins), Some(sessions)) = (&self.plugins, self.sessions.upgrade()) else { return Vec::new() };
+        let owners = sessions.live_owners();
+        plugins.lives().into_iter().filter(|live| owners.get(&live.provider).is_none_or(|id| *id == self.id)).collect()
     }
 
-    /// Lets another session take the live renderer without pausing this one.
-    fn release_live(&self) {
+    fn live(&self, provider: ProviderId) -> Option<Live> {
+        self.lives().into_iter().find(|live| live.provider == provider)
+    }
+
+    /// Takes a renderer for this session, about to play through it. It renders one stream at a
+    /// time, so the session that had it pauses.
+    fn claim_live(&self, live: &Live) {
         let Some(sessions) = self.sessions.upgrade() else { return };
-        let mut owner = sessions.live_owner.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if owner.as_deref() == Some(self.id.as_str()) { *owner = None; }
+        let previous = sessions.live_owners().insert(live.provider, self.id.clone()).filter(|id| *id != self.id);
+        if let Some(previous) = previous.and_then(|id: String| sessions.core(&id)) { previous.yield_live(&live.name); }
     }
 
-    /// Whether another session holds the live renderer.
-    fn live_elsewhere(&self) -> bool {
-        self.plugins.is_some() && self.sessions.upgrade().is_some_and(|sessions| {
-            sessions.live_owner.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_deref().is_some_and(|id| id != self.id)
-        })
+    /// Lets other sessions take the live renderers, but for `keep`, without pausing this one.
+    fn release_live(&self, keep: Option<ProviderId>) {
+        let Some(sessions) = self.sessions.upgrade() else { return };
+        sessions.live_owners().retain(|provider, id| Some(*provider) == keep || *id != self.id);
     }
 
     /// Another session started the live renderer, which plays one stream at a time: this one pauses.
@@ -1115,8 +1115,8 @@ async fn view(core: &Core, known_queue: Option<u64>, detail: QueueDetail) -> Ses
         .and_then(|sessions| sessions.list().iter().find(|(info, _)| info.id == core.id).map(|(info, _)| info.settings_profile()))
         .unwrap_or_else(|| core.id.clone());
     let saved = core.queue().await;
+    let connected = core.connect();
     let transport = core.transport();
-    let connected = transport.connect_resume.and_then(|_| core.connect());
     let connect_provider = connected.as_ref().map(|connect| connect.provider);
     let remote = connected.map(|connect| connect.session());
     let queue = remote.as_ref().map_or(saved, |remote| remote.queue.clone());
@@ -1293,7 +1293,7 @@ async fn set_queue(InSession(core): InSession, Json(change): Json<QueueChange>) 
         return error(StatusCode::BAD_REQUEST, "Unsupported queue");
     }
     let operation = core.operation.lock().await;
-    if let Some(connect) = core.connect().filter(|_| core.connect_linked()) {
+    if let Some(connect) = core.connect() {
         drop(operation);
         return match connect.change_queue(change.base, change.queue, change.play_track_id).await {
             Ok(true) => {
@@ -1421,9 +1421,11 @@ async fn command(InSession(core): InSession, Query(query): Query<ReadQuery>, Jso
     let retry_live = matches!(&command, Command::Play | Command::Toggle | Command::Seek { .. }) && core.transport().error.is_some();
     let interrupts_live = retry_live || matches!(&command, Command::Pause | Command::Stop | Command::Seek { .. } | Command::Next | Command::Previous { .. } | Command::PlayTrack { .. } | Command::Output { .. } | Command::Outputs { .. })
         || matches!(&command, Command::Toggle) && core.transport().playing;
-    if interrupts_live && let Some(live) = core.live(false) { live.interrupt().await; }
+    if interrupts_live {
+        for live in core.lives() { live.interrupt().await; }
+    }
     let mut guard = core.operation.lock().await;
-    if let Some(connect) = core.connect().filter(|_| core.connect_linked()) {
+    if let Some(connect) = core.connect() {
         let remote = connect_command(&command, &connect.session());
         drop(guard);
         match remote {
@@ -1451,9 +1453,11 @@ async fn command(InSession(core): InSession, Query(query): Query<ReadQuery>, Jso
     if !matches!(&command, Command::RepeatTrack { .. }) {
         core.transport().failed_live_load = None;
     }
-    if retry_live && let Some(live) = core.live(false) {
-        if operation.wait(live.retry()).await.is_err() {
-            return Json(view(&core, query.queue, QueueDetail::of(query.patches)).await).into_response();
+    if retry_live {
+        for live in core.lives() {
+            if operation.wait(live.retry()).await.is_err() {
+                return Json(view(&core, query.queue, QueueDetail::of(query.patches)).await).into_response();
+            }
         }
     }
     let result: Result<(), String> = match command {
@@ -1700,7 +1704,7 @@ async fn drive(core: Shared) {
         // no wakeups, rather than four a second each.
         let idle = {
             let transport = core.transport();
-            transport.output.is_none() && transport.connect_resume.is_none()
+            transport.output.is_none() && transport.connected.is_none()
         };
         tokio::select! {
             _ = core.wake.notified() => {}
@@ -1782,8 +1786,8 @@ async fn step(core: &Core) -> Result<(), String> {
     }
     macro_rules! stop_live {
         () => {
-            if let Some(live) = core.live(false) { provider!(live.stop()); provider!(live.report(None)); }
-            core.release_live();
+            for live in core.lives() { provider!(live.stop()); provider!(live.report(None)); }
+            core.release_live(None);
         };
     }
     if core.connect_linked() {
@@ -1889,11 +1893,17 @@ async fn step(core: &Core) -> Result<(), String> {
     let mut source = canonical_source.clone();
     let mut live = false;
     let mut live_position = None;
-    let renderer = core.plugins.as_ref().and_then(|plugins| plugins.live()).map(|live| live.provider);
-    let renders = |track: &Value| renderer.is_some_and(|provider| track["provider"] == provider.as_str());
-    let rendered = renders(&track);
+    let renderer = live_renderer(core, &track);
+    let rendered = renderer.is_some();
+    let owner = renderer.as_ref().map(|live| live.provider);
     let playing = core.transport().playing;
-    if rendered && !playing && core.live_elsewhere() {
+    // The renderer, unless another session has taken it.
+    let mine = || owner.and_then(|provider| core.live(provider));
+    // One that rendered an earlier song has nothing more to render.
+    for other in core.lives().into_iter().filter(|live| Some(live.provider) != owner) { provider!(other.stop()); }
+    core.release_live(owner);
+    if let Some(renderer) = &renderer && playing { core.claim_live(renderer); }
+    if rendered && !playing && mine().is_none() {
         // It is playing in another session: leave it be until this one plays again.
         if core.transport().loaded.take().is_some() {
             let _ = remote!(core.endpoints.call(&endpoint, "pause_native_audio", json!({})));
@@ -1903,7 +1913,7 @@ async fn step(core: &Core) -> Result<(), String> {
         transport.buffering = false;
         return Ok(());
     }
-    if let Some(manager) = core.live(rendered && playing) {
+    if let Some(manager) = &renderer {
         let (generation, playing, position, seek, pinned, restarted, failed) = {
             let transport = core.transport();
             let same = transport.loaded.as_ref().filter(|loaded| loaded.track_source == canonical_source && loaded.generation == transport.generation);
@@ -1918,7 +1928,7 @@ async fn step(core: &Core) -> Result<(), String> {
         // A failed live stream retries through the existing session at its saved position.
         // The live stream goes to one output; a synced group plays the ordinary one.
         let renderer = manager.status();
-        live = !synced && rendered && !failed && pinned.unwrap_or_else(|| status["livePcmV1"] == true && renderer.ready);
+        live = !synced && !failed && pinned.unwrap_or_else(|| status["livePcmV1"] == true && renderer.ready);
         if live && !playing {
             let was_loaded = core.transport().loaded.take().is_some();
             if was_loaded { let _ = remote!(core.endpoints.call(&endpoint, "pause_native_audio", json!({}))); }
@@ -1930,7 +1940,7 @@ async fn step(core: &Core) -> Result<(), String> {
             return Ok(());
         }
         if live {
-            let next_live = upcoming.filter(|track| !repeat_track && renders(track))
+            let next_live = upcoming.filter(|next| !repeat_track && next["provider"] == track["provider"])
                 .and_then(|track| track["providerTrackId"].as_str().map(|id| (id, track)));
             let (next_report, queued_live) = {
                 let transport = core.transport();
@@ -2022,9 +2032,10 @@ async fn step(core: &Core) -> Result<(), String> {
             }
         }
         if !live { provider!(manager.stop()); }
-        if !rendered { core.release_live(); }
-        // Optional lossless resolves its renderer at the next-track boundary.
-        if !live && renderer.enabled && upcoming.is_some_and(renders) { next = None; }
+    }
+    // Optional lossless resolves its renderer at the next-track boundary.
+    if !live && upcoming.and_then(|next| live_renderer(core, next)).is_some_and(|next| next.status().enabled && core.live(next.provider).is_some()) {
+        next = None;
     }
 
     let (wanted, needs_device, position, autoplay, needs_load) = {
@@ -2059,7 +2070,7 @@ async fn step(core: &Core) -> Result<(), String> {
             .call(&endpoint, "load_native_audio", json!({ "source": source, "nextSource": next, "positionSeconds": position, "autoplay": autoplay, "control": known(), "sync": sync_args(hold) }))) {
             if live {
                 let mut rate_changed = false;
-                if let Some(manager) = core.live(false) {
+                if let Some(manager) = mine() {
                     rate_changed = provider!(manager.rate_changed(&wanted.source));
                     provider!(manager.stop());
                 }
@@ -2077,7 +2088,7 @@ async fn step(core: &Core) -> Result<(), String> {
         if core.endpoints.status(&endpoint).await.is_none_or(|(_, _, _, instance)| instance != endpoint_instance) {
             return Ok(());
         }
-        if let Some(manager) = core.live(false) { provider!(manager.report(rendered.then_some(live))); }
+        for manager in core.lives() { provider!(manager.report((Some(manager.provider) == owner).then_some(live))); }
         {
             let mut transport = core.transport();
             transport.loaded = Some(wanted);
@@ -2197,11 +2208,11 @@ async fn step(core: &Core) -> Result<(), String> {
     }
 
     if rendered {
-        if let Some(manager) = core.live(false) { provider!(manager.report(Some(live))); }
+        if let Some(manager) = mine() { provider!(manager.report(Some(live))); }
         if live && status["error"].is_string() {
             // Stop and retry the same generation. No queue advance and no new history entry.
             let mut rate_changed = false;
-            if let Some(manager) = core.live(false) {
+            if let Some(manager) = mine() {
                 rate_changed = provider!(manager.rate_changed(&source));
                 provider!(manager.stop());
             }
@@ -2264,8 +2275,13 @@ async fn step(core: &Core) -> Result<(), String> {
     Ok(())
 }
 
+/// The running renderer of a track's own provider, whichever session has it.
+fn live_renderer(core: &Core, track: &Value) -> Option<Live> {
+    core.plugins.as_ref()?.lives().into_iter().find(|live| track["provider"] == live.provider.as_str())
+}
+
 fn output_audio_quality(core: &Core, track: &Value, live: bool, mut quality: Value) -> Value {
-    if let Some(renderer) = core.plugins.as_ref().and_then(|plugins| plugins.live()).filter(|renderer| track["provider"] == renderer.provider.as_str()) {
+    if let Some(renderer) = live_renderer(core, track) {
         let status = renderer.status();
         let labels = if live { status.live_quality } else { status.ordinary_quality };
         if let Value::Object(labels) = labels {
@@ -2642,8 +2658,8 @@ pub struct Sessions {
     state: Arc<UserState>,
     endpoints: Arc<Endpoints>,
     plugins: Option<Arc<Plugins>>,
-    /// The session using the live renderer, if one has claimed it (`Core::live`).
-    live_owner: SyncMutex<Option<String>>,
+    /// The session using each live renderer, where one has claimed it (`Core::claim_live`).
+    live_owners: SyncMutex<BTreeMap<ProviderId, String>>,
     sessions: SyncMutex<Vec<(SessionInfo, Shared)>>,
     path: std::path::PathBuf,
     /// Outputs not yet heard from since then may still be on their way back after a restart.
@@ -2676,7 +2692,7 @@ impl Sessions {
         }
         let sessions = Arc::new(Self {
             state, endpoints, plugins,
-            live_owner: SyncMutex::new(None),
+            live_owners: SyncMutex::default(),
             sessions: SyncMutex::new(Vec::new()),
             path,
             opened_at: Instant::now(),
@@ -2694,6 +2710,10 @@ impl Sessions {
             }
         }));
         sessions
+    }
+
+    fn live_owners(&self) -> std::sync::MutexGuard<'_, BTreeMap<ProviderId, String>> {
+        self.live_owners.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The session a provider's own devices can take over.
@@ -2824,14 +2844,13 @@ async fn delete_session(State(sessions): State<Arc<Sessions>>, axum::extract::Pa
     core.commands.send_modify(|revision| *revision += 1);
     core.changed();
     let _operation = core.operation.lock().await;
-    let owned_live = {
-        let mut owner = sessions.live_owner.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if owner.as_deref() == Some(id.as_str()) { owner.take().is_some() } else { false }
-    };
-    if owned_live && let Some(live) = sessions.plugins.as_ref().and_then(|plugins| plugins.live()) {
+    let mut owned = core.lives();
+    owned.retain(|live| sessions.live_owners().contains_key(&live.provider));
+    for live in owned {
         live.stop().await;
         live.report(None).await;
     }
+    core.release_live(None);
     let loaded: Vec<String> = {
         let transport = core.transport();
         transport.loaded.iter().map(|loaded| loaded.endpoint_id.clone())
@@ -3076,9 +3095,9 @@ mod driver_tests {
         let before = harness.queue().await;
         let (token, current) = core.offer_handoff().await;
         assert_eq!(current.unwrap()["globalId"], "a");
-        assert!(core.enter_connect("an older moment").await.is_err());
+        assert!(core.enter_connect(crate::SPOTIFY, "an older moment").await.is_err());
 
-        core.enter_connect(&token).await.unwrap();
+        core.enter_connect(crate::SPOTIFY, &token).await.unwrap();
         harness.wait_for_command("pause_native_audio").await;
         let remote = view(core, None, QueueDetail::Whole).await;
         assert!(remote.spotify_connect.is_some());
@@ -3088,7 +3107,12 @@ mod driver_tests {
 
         let paused_at = core.transport().position;
         assert!(paused_at >= 42.0);
-        core.leave_connect().await;
+        // Another provider can neither take the session from this one nor end it.
+        assert!(core.enter_connect(crate::TIDAL, &token).await.is_err());
+        core.leave_connect(crate::TIDAL).await;
+        assert_eq!(view(core, None, QueueDetail::Whole).await.connect_provider, Some(crate::SPOTIFY));
+
+        core.leave_connect(crate::SPOTIFY).await;
         let restored = view(core, None, QueueDetail::Whole).await;
         assert!(restored.spotify_connect.is_none());
         assert!(restored.playing);
@@ -4027,6 +4051,34 @@ mod driver_tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         panic!("no fresh live source");
+    }
+
+    #[tokio::test]
+    async fn a_live_stream_stays_with_the_provider_that_reserved_it() {
+        let (h, spotify) = Harness::start_backend(true).await;
+        let mut other = track("b");
+        other["provider"] = json!("tidal"); other["providerTrackId"] = json!("2");
+        other["audio"] = json!("http://127.0.0.1:38147/api/providers/tidal/tracks/2/stream");
+        h.post("/api/session/command", json!({ "action": "output", "output": { "endpointId": "desk", "deviceId": "spk", "endpointName": "Desk", "deviceName": "Speakers" } })).await;
+        h.post("/api/session/queue", json!({ "base": 0, "playTrackId": "a", "queue": { "version": 1, "history": [], "current": item("a"), "upcoming": [item("b")],
+            "tracks": [spotify_track("a", "0123456789abcdefghijkl"), other] } })).await;
+        let first = latest_live(&h, None).await;
+        let id = first.rsplit('/').next().unwrap().to_owned();
+
+        // TIDAL is shown before Spotify, so it is also asked first.
+        let tidal = Arc::new(FakeRenderer::default());
+        crate::plugins::tests::also_running(h.core.plugins.as_ref().unwrap(), crate::TIDAL, tidal.clone()).await;
+        h.report(json!({ "currentSource": first, "currentTime": 25.0, "duration": 200.0, "isPlaying": true, "buffering": false })).await;
+        eventually!("first song counted", h.history().await.is_some());
+        assert_eq!(h.core.plugins().live_stream(&id).unwrap().provider, crate::SPOTIFY);
+        assert_eq!((spotify.active(), tidal.active()), (Some(id), None));
+
+        h.post("/api/session/command", json!({ "action": "next" })).await;
+        let second = latest_live(&h, Some(&first)).await;
+        let id = second.rsplit('/').next().unwrap().to_owned();
+        assert_eq!(h.core.plugins().live_stream(&id).unwrap().provider, crate::TIDAL);
+        assert_eq!((spotify.active(), tidal.active()), (None, Some(id)));
+        assert_eq!(h.core.lives().len(), 2, "both are free to use, none held by another session");
     }
 
     #[tokio::test]
