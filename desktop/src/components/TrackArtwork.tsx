@@ -11,7 +11,7 @@ import { useArtworkArrival } from "./ArtworkImage";
 type TrackArtworkProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> & {
   track: Track;
   preferProviderThumbnail?: boolean;
-  /** While a new track's artwork loads, the last one stays rather than a white placeholder. */
+  /** While a new track's artwork loads, the last one stays rather than a placeholder. */
   holdPrevious?: boolean;
 };
 
@@ -62,12 +62,13 @@ export function TrackArtwork({ track, preferProviderThumbnail = false, holdPrevi
 
       if (cancelled) return;
       const artwork = await highestQualityArtwork(track);
-      if (!artwork?.url || cancelled) return;
+      if (cancelled) return;
       try {
+        if (!artwork?.url) throw new Error("Artwork unavailable");
         await preloadArtwork(artwork.url);
         if (!cancelled) setResolved({ key, src: artwork.url });
       } catch {
-        // The white placeholder remains visible.
+        if (!cancelled) setResolved({ key, src: whiteArtwork });
       }
     })();
 
@@ -75,6 +76,7 @@ export function TrackArtwork({ track, preferProviderThumbnail = false, holdPrevi
   }, [candidates, key, nearby, thumbnail, track, preferProviderThumbnail, imageProps.fetchPriority]);
 
   return <img ref={imageRef} loading="lazy" decoding="async" {...imageProps} src={src}
+    data-missing={(resolved?.key === key && src === whiteArtwork) || undefined}
     onLoad={onLoad}
     onError={(event) => {
       onError?.(event);

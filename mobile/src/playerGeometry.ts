@@ -104,13 +104,8 @@ export function playerFrame(layout: PlayerLayout, expansion: number, pausedScale
   };
 }
 
-/** Fit a screen-sized layer to the card using transforms about the layer's centre. */
-export function playerBackdrop(layout: PlayerLayout, frame: ReturnType<typeof playerFrame>) {
+/** How much of the swirl shows on the card as it opens. */
+export function swirlOpacity(expansion: number) {
   "worklet";
-  return {
-    opacity: smooth((frame.expansion - 0.32) / 0.64),
-    translateY: frame.top + (frame.height - layout.height) / 2,
-    scaleX: frame.width / layout.width,
-    scaleY: frame.height / layout.height,
-  };
+  return smooth((expansion - 0.32) / 0.64);
 }

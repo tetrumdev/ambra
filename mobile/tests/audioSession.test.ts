@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 
 test("a change iOS never answers doesn't hold up the songs after it", async () => {
   let calls = 0;
-  mock.module("expo-audio", () => ({ setAudioModeAsync: () => { calls++; return new Promise(() => {}); } }));
+  mock.module("expo-audio", () => ({ setAudioModeAsync: () => { calls++; return new Promise(() => {}); }, setIsAudioActiveAsync: async () => {} }));
   const { configureAudioSession } = await import("../src/audioSession");
   const started = Date.now();
   await configureAudioSession(false);

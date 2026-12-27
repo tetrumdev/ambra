@@ -81,6 +81,8 @@ export function useServicePlaylists(
   const requests = useRef(new Map<string, { controller: AbortController; promise: Promise<void> }>());
   const mutations = useRef(new Set<string>());
   const additions = useRef(new Map<string, Track[]>());
+  /** Each playlist's last additions, done once they are all sent and the playlist is reloaded. */
+  const sending = useRef(new Map<string, Promise<void>>());
   const [pending, setPending] = useState(new Map<string, Track[]>());
   const alive = useRef(true);
   const [hydrated, setHydrated] = useState(false);
@@ -369,7 +371,7 @@ export function useServicePlaylists(
     setError(null);
     const active = () => additions.current.get(id) === queue && cacheServer.current === serverKey;
     // Serialize writes per playlist. A burst needs just one contents read after it drains.
-    void (async () => {
+    sending.current.set(id, (async () => {
       let index = 0;
       do {
         while (index < queue.length) {
@@ -393,8 +395,16 @@ export function useServicePlaylists(
       mutations.current.delete(id);
       publish();
       setBusy(new Set(mutations.current));
-    })();
+    })());
     return true;
+  }
+
+  /** Takes songs just added back out, once they have arrived there. */
+  async function undoAdd(id: string, trackIds: string[]) {
+    await sending.current.get(id);
+    const there = currentContents.current[id]?.tracks;
+    if (!there?.some(track => trackIds.includes(track.globalId))) return false;
+    return change(id, { action: "remove", trackIds });
   }
 
   async function change(id: string, request: { action: "remove" | "reorder"; trackIds: string[] }): Promise<boolean> {
@@ -498,5 +508,5 @@ export function useServicePlaylists(
     }
   }
 
-  return { setCover, groups: shownGroups, playlists, tracks, statsTracks, contents, loading, busy, errors, error, refresh, load, rename: (id: string, name: string) => edit(id, name), deletePlaylist: (id: string) => edit(id), addTracks, addTrack: (id: string, track: Track) => addTracks(id, [track]), removeTracks: (id: string, trackIds: string[]) => change(id, { action: "remove", trackIds }), reorderTracks: (id: string, trackIds: string[]) => change(id, { action: "reorder", trackIds }) };
+  return { setCover, groups: shownGroups, playlists, tracks, statsTracks, contents, loading, busy, errors, error, refresh, load, rename: (id: string, name: string) => edit(id, name), deletePlaylist: (id: string) => edit(id), addTracks, addTrack: (id: string, track: Track) => addTracks(id, [track]), undoAdd, removeTracks: (id: string, trackIds: string[]) => change(id, { action: "remove", trackIds }), reorderTracks: (id: string, trackIds: string[]) => change(id, { action: "reorder", trackIds }) };
 }

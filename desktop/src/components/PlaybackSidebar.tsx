@@ -1,4 +1,4 @@
-import { memo, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { ListeningEntry } from "../hooks/useListeningHistory";
 import { useRangeSelection } from "../hooks/useRangeSelection";
 import { isTrackAvailable, unavailableReason, useServiceAvailability } from "../hooks/useServiceAvailability";
@@ -7,9 +7,7 @@ import { useVirtualWindow } from "../hooks/useVirtualWindow";
 import type { QueueEntry, QueueHistoryEntry, QueueId, Track } from "../types/music";
 import { albumForTrack, type BrowseEntity } from "../utils/browse";
 import { formatTotalDuration } from "../utils/totalDuration";
-import { creditsAction,
-  isEntityLink, isKeyboardMenuClick, SongContextMenu, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
-  pauseTrackAction, trackPlaybackActions, } from "../utils/trackMenu";
+import { creditsAction, hasDirectSongAction, playSongOnDoubleClick, songMenuPosition, trackPlaybackActions, type MenuPosition } from "../utils/trackMenu";
 import { ArtistLinks } from "./ArtistLinks";
 import { SidebarResize } from "./SidebarResize";
 import { DropdownChevron } from "../design-system/DropdownChevron";
@@ -19,7 +17,6 @@ import { revealListItem } from "../utils/revealListItem";
 import { PageFilterBar, type PageFilterBarProps } from "./PageFilterBar";
 import { TrackArtwork } from "./TrackArtwork";
 import { TrackCollectionMenu, type PlaylistMenuOptions, type TrackCollectionAction } from "./TrackCollectionMenu";
-import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { useQueueMotion } from "./Queue";
 import "./LibraryView.css";
@@ -116,10 +113,14 @@ const ROW_HEIGHT = 64;
 const VIRTUALIZE_AFTER_ROWS = 120;
 
 type SidebarEntry = { id: string; track: Track; queueId?: QueueId; historyId?: string; current?: boolean };
-type SidebarMenu =
-  | { kind: "playback" | "collection" | "combined"; id: string; anchor: HTMLElement; x: number; y: number; flipY: number; keyboard: boolean; extendSelection?: boolean; alignEnd?: boolean }
-  | { kind: "selection"; anchor: HTMLButtonElement; x: number; y: number; flipY: number; alignEnd: true };
-type RowAction = "play" | "start" | "playback" | "collection" | "combined" | "select";
+type SidebarMenu = { at: MenuPosition } & (
+  | { kind: "song"; id: string }
+  /** The song menu for every selected song at once. */
+  | { kind: "selection" }
+  /** The selection bar's Add to Playlist. */
+  | { kind: "picker" }
+);
+type RowAction = "select" | "toggle" | "menu" | "play" | "start";
 type EntryAction = (action: RowAction, event: MouseEvent<HTMLElement>, entry: SidebarEntry) => void;
 
 function SidebarTracks({
@@ -127,12 +128,10 @@ function SidebarTracks({
   onJumpTo, onReplayHistory, onRemove, onRemoveHistory, onReorder,
   recent, recentError, onRecentAction, onOpenEntity, playlistOptions, savedTrackIds, addToLibrary, filter,
 }: SidebarTracksProps) {
-  const combinedMenu = useContext(SongContextMenu);
   const connected = useServiceAvailability();
   const scroller = useRef<HTMLDivElement>(null);
   const nowPlayingRef = useRef<HTMLElement>(null);
   const [menu, setMenu] = useState<SidebarMenu | null>(null);
-  useEffect(() => setMenu(null), [combinedMenu]);
   // Played songs start folded into one line above now playing, so the queue opens on what's playing.
   const [historyOpen, setHistoryOpen] = useState(false);
 
@@ -180,18 +179,16 @@ function SidebarTracks({
   const selectionOrder = useMemo(() => selectableIds.join("|"), [selectableIds]);
   useEffect(() => { selection.clear(); }, [selectionOrder, selection.clear]);
 
-  const menuId = menu && "id" in menu ? menu.id : undefined;
+  const menuId = menu?.kind === "song" ? menu.id : undefined;
   const menuEntry = menuId === undefined ? undefined : allEntries.find(entry => entry.id === menuId);
   const menuAvailable = menuEntry !== undefined && isTrackAvailable(menuEntry.track, connected);
   const menuRemovable = menuEntry?.queueId !== undefined || menuEntry?.historyId !== undefined;
-  const menuCanOpen = menuAvailable || ((menu?.kind === "collection" || menu?.kind === "combined") && menuRemovable);
+  const menuCanOpen = menuAvailable || menuRemovable;
   useEffect(() => { if (menuId && !menuCanOpen) setMenu(null); }, [menuId, menuCanOpen]);
   const selected = selection.isSelecting ? allEntries.filter(entry => selection.selectedIds.has(entry.id)) : [];
+  const removableSelected = selected.filter(entry => entry.queueId !== undefined || entry.historyId !== undefined);
 
-  function closeMenu() {
-    setMenu(null);
-    if (menu?.anchor.isConnected) menu.anchor.focus({ preventScroll: true });
-  }
+  const closeMenu = () => setMenu(null);
 
   function reorder(orderedIds: string[]) {
     if (orderedIds.every((id, index) => id === upcomingIds[index])) return;
@@ -199,7 +196,10 @@ function SidebarTracks({
     const ordered = orderedIds.map(id => queueIds.get(id));
     if (ordered.every(id => id !== undefined)) onReorder(ordered);
   }
-  const moveToFront = (entry: SidebarEntry) => reorder([entry.id, ...upcomingIds.filter(id => id !== entry.id)]);
+  function moveToFront(entries: SidebarEntry[]) {
+    const ids = entries.map(({ id }) => id);
+    reorder([...ids, ...upcomingIds.filter(id => !ids.includes(id))]);
+  }
 
   const { draggedTrackId, suppressClick, onPointerDown } = useTrackReorder(
     upcomingIds, reorderUpcoming, () => setMenu(null), scroller,
@@ -223,35 +223,31 @@ function SidebarTracks({
     else onRecentAction("standalone", entry.track);
   }
 
-  function recentAction(action: "standalone" | "next" | "queue") {
-    if (!menuEntry) return;
-    closeMenu();
-    onRecentAction(action, menuEntry.track);
-  }
-
-  function queueActions(entry: SidebarEntry): TrackCollectionAction[] {
+  function playbackActions(entry: SidebarEntry): TrackCollectionAction[] {
+    if (entry.current) return [isPlaying
+      ? { label: "Pause", icon: "/pause.svg", onSelect: onTogglePlayback }
+      : { label: "Play", icon: "/play.svg", onSelect: onTogglePlayback }];
     if (entry.queueId !== undefined) return [
-      { label: "Play from Here", icon: "/skip.svg", onSelect: () => playEntry(entry) },
-      { label: "Move to Front", icon: "/play-next.svg", whenUnavailable: true, disabled: upcoming[0] === entry, onSelect: () => moveToFront(entry) },
-      { id: "remove", label: "Remove from Queue", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => removeEntries([entry]) },
+      { label: "Play", icon: "/play.svg", onSelect: () => playEntry(entry) },
+      { label: "Move to Front", icon: "/play-next.svg", whenUnavailable: true, disabled: upcoming[0] === entry, onSelect: () => moveToFront([entry]) },
+      { label: "Remove from Queue", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => removeEntries([entry]) },
     ];
     if (entry.historyId !== undefined) return [
-      { label: "Play Again", icon: "/skip.svg", onSelect: () => playEntry(entry) },
-      { id: "remove", label: "Remove from History", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => removeEntries([entry]) },
+      { label: "Play Again", icon: "/play.svg", onSelect: () => playEntry(entry) },
+      { label: "Remove from History", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => removeEntries([entry]) },
     ];
-    return [];
-  }
-
-  function combinedPlaybackActions(entry: SidebarEntry) {
-    if (entry.current) return isPlaying ? [pauseTrackAction(onTogglePlayback)] : [];
-    if (entry.queueId !== undefined || entry.historyId !== undefined) return queueActions(entry);
-    return trackPlaybackActions(entry.track.globalId, {
-      playStandalone: () => onRecentAction("standalone", entry.track),
+    return trackPlaybackActions({
+      playOnly: () => onRecentAction("standalone", entry.track),
       playNext: () => onRecentAction("next", entry.track),
       addToQueue: () => onRecentAction("queue", entry.track),
     });
   }
 
+  /** The song playing isn't part of the queue's selection, so it only clears it. */
+  function selectEntry(entry: SidebarEntry, modifiers?: MouseEvent) {
+    if (selectableIds.includes(entry.id)) selection.select(entry.id, modifiers);
+    else selection.clear();
+  }
 
   // Stable, so the playback clock and menus re-render only the rows they change.
   const actions = useRef<EntryAction>(() => {});
@@ -259,45 +255,28 @@ function SidebarTracks({
     const available = isTrackAvailable(entry.track, connected);
     // A click that ended a drag never opens or plays anything.
     if (!entry.current && suppressClick.current && event.detail !== 0) return;
-    if (action === "combined" || (action === "collection" && combinedMenu)) {
-      if (!available && entry.queueId === undefined && entry.historyId === undefined) return;
-      const keyboard = isKeyboardMenuClick(event);
-      setMenu({ kind: "combined", id: entry.id, anchor: event.currentTarget, keyboard, ...songMenuPosition(event), extendSelection: event.shiftKey });
-      return;
-    }
-    if (action === "select" || (!combinedMenu && selection.isSelecting && !entry.current && action !== "collection")) {
-      const index = selectableIds.indexOf(entry.id);
-      if (index < 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setMenu(null);
-      selection.toggle(index, event.shiftKey);
-      return;
-    }
-    if (selection.isSelecting && action === "collection" && !entry.current) {
-      actions.current("select", event, entry);
-      return;
-    }
-    event.stopPropagation();
-    if (action === "play" || action === "start") {
-      if (action === "start" && entry.current && isPlaying) return;
-      if (available || entry.current) {
+    const removable = entry.queueId !== undefined || entry.historyId !== undefined;
+    if (!available && !entry.current && !(action === "menu" && removable)) return;
+    switch (action) {
+      case "select": if (!hasDirectSongAction(event.target)) selectEntry(entry, event); break;
+      case "toggle": selection.toggle(entry.id); break;
+      case "menu": {
+        const at = songMenuPosition(event);
+        if (selection.isSelecting && selection.selectedIds.has(entry.id)) {
+          setMenu({ kind: "selection", at });
+          break;
+        }
+        selectEntry(entry);
+        setMenu({ kind: "song", id: entry.id, at });
+        break;
+      }
+      case "start":
+      case "play":
+        if (action === "start" && entry.current && isPlaying) break;
         setMenu(null);
         playEntry(entry);
-      }
-      return;
+        break;
     }
-    if (action === "playback" && (!available || entry.current)) return;
-    if (action === "collection" && !available && entry.queueId === undefined && entry.historyId === undefined) return;
-    const anchor = event.currentTarget;
-    const rect = anchor.getBoundingClientRect();
-    const keyboard = isKeyboardMenuClick(event);
-    setMenu(action === "collection"
-      ? { kind: action, id: entry.id, anchor, x: rect.right - 4, y: rect.bottom + 4, flipY: rect.top - 4, keyboard, alignEnd: true }
-      : { kind: action, id: entry.id, anchor, x: keyboard ? rect.left : event.clientX,
-        // Just below the pointer, so it doesn't open already hovering the first action.
-        y: keyboard ? rect.bottom : event.clientY + 2,
-        flipY: keyboard ? rect.top : event.clientY, keyboard });
   };
   const onAction = useCallback<EntryAction>((action, event, entry) => actions.current(action, event, entry), []);
 
@@ -332,50 +311,39 @@ function SidebarTracks({
   useEffect(() => { if (!history.length) setHistoryOpen(false); }, [history.length]);
 
   const rowProps = {
-    selecting: selection.isSelecting, selectedIds: selection.selectedIds, menuId, menuKind: menu?.kind,
-    combinedMenu, onAction, onOpenEntity, draggedId: draggedTrackId, revealedId, revealKey,
+    selecting: selection.isSelecting, selectedIds: selection.selectedIds, menuId,
+    onAction, onOpenEntity, draggedId: draggedTrackId, revealedId, revealKey,
   };
   const upcomingDuration = upcoming.reduce((total, entry) => total + entry.track.durationSeconds, 0);
-  const menuEntrySelected = menuEntry !== undefined && selection.selectedIds.has(menuEntry.id);
 
   return (
     <>
-      {menu?.kind === "playback" && menuEntry && menuAvailable && (menuEntry.queueId !== undefined || menuEntry.historyId !== undefined
-        ? <TrackCollectionMenu trackId={menuEntry.track.globalId} xPos={menu.x} yPos={menu.y} flipY={menu.flipY} alignEnd={menu.alignEnd} onClose={closeMenu}
-            downloads={false} actions={queueActions(menuEntry).filter(action => action.id !== "remove")} />
-        : <TrackPlaybackMenu trackId={menuEntry.track.globalId} xPos={menu.x} yPos={menu.y} onClose={() => setMenu(null)}
-            openedWithKeyboard={menu.keyboard} playStandalone={() => recentAction("standalone")}
-            playNext={() => recentAction("next")} addToQueue={() => recentAction("queue")} />)}
-      {(menu?.kind === "collection" || menu?.kind === "combined") && menuEntry && menuCanOpen && <TrackCollectionMenu trackId={menuEntry.track.globalId} track={menuEntry.track}
-        xPos={menu.x} yPos={menu.y} flipY={menu.flipY} alignEnd={menu.alignEnd} onClose={closeMenu}
+      {menu?.kind === "song" && menuEntry && menuCanOpen && <TrackCollectionMenu trackId={menuEntry.track.globalId} track={menuEntry.track}
+        {...menu.at} onClose={closeMenu}
         playlistOptions={menuAvailable ? playlistOptions : undefined}
-        actions={menuAvailable ? [
-          ...(menu.kind === "combined" ? combinedPlaybackActions(menuEntry) : queueActions(menuEntry).filter(action => action.id === "remove")),
+        actions={[
+          ...playbackActions(menuEntry),
           ...(menuEntry.track.provider !== "local" && !savedTrackIds.has(menuEntry.track.globalId)
             ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => addToLibrary(menuEntry.track) }] : []),
-          ...(menu.kind === "collection" ? [
-            { label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuEntry.track), revealTrack: { trackId: menuEntry.track.globalId } }) },
-            ...creditsAction(menuEntry.track),
-          ] : []),
-          ...(menuEntry.current || menu.kind !== "combined" ? [] : [{
-            label: menuEntrySelected ? "Deselect Song" : "Select Song",
-            icon: menuEntrySelected ? "/select.svg" : "/no-select.svg",
-            onSelect: () => selection.toggle(selectableIds.indexOf(menuEntry.id), Boolean(menu.extendSelection)),
-          }]),
-        ] : queueActions(menuEntry).filter(action => action.whenUnavailable)}
+          { label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuEntry.track), revealTrack: { trackId: menuEntry.track.globalId } }) },
+          ...creditsAction(menuEntry.track),
+        ]}
       />}
-      {menu?.kind === "selection" && selected.length > 0 && <TrackCollectionMenu trackId="" actions={[]}
+      {(menu?.kind === "selection" || menu?.kind === "picker") && selected.length > 0 && <TrackCollectionMenu key={menu.kind} trackId=""
         tracks={[...new Map(selected.map(({ track }) => [track.globalId, track])).values()]}
-        startWithPlaylistPicker playlistOptions={playlistOptions} xPos={menu.x} yPos={menu.y} flipY={menu.flipY} alignEnd={menu.alignEnd} onClose={closeMenu} />}
+        startWithPlaylistPicker={menu.kind === "picker"} playlistOptions={playlistOptions}
+        {...menu.at} onClose={closeMenu}
+        actions={[
+          ...(selected.every(entry => entry.queueId !== undefined)
+            ? [{ label: "Move to Front", icon: "/play-next.svg", onSelect: () => moveToFront(selected) }] : []),
+          ...(removableSelected.length ? [{ label: "Remove", icon: "/delete.svg", group: "remove" as const, onSelect: () => removeEntries(removableSelected) }] : []),
+          { label: "Deselect All", icon: "/no-select.svg", onSelect: selection.clear },
+        ]} />}
 
       {selection.isSelecting && <div className="selectionActionMenu playbackSidebarSelection uiMenu" role="group" aria-label="Selected songs">
-        <button type="button" className="selectionRemoveAction" disabled={!selected.some(entry => entry.queueId !== undefined || entry.historyId !== undefined)}
-          onClick={() => removeEntries(selected)}>Remove</button>
-        <button type="button" disabled={!selected.length} onClick={event => {
-          const anchor = event.currentTarget;
-          const rect = anchor.getBoundingClientRect();
-          setMenu({ kind: "selection", anchor, x: rect.right - 4, y: rect.bottom + 4, flipY: rect.top - 4, alignEnd: true });
-        }}>Add to Playlist</button>
+        <button type="button" className="selectionRemoveAction" disabled={!removableSelected.length}
+          onClick={() => removeEntries(removableSelected)}>Remove</button>
+        <button type="button" onClick={event => setMenu({ kind: "picker", at: songMenuPosition(event) })}>Add to Playlist</button>
         <button type="button" onClick={selection.clear}>Cancel</button>
       </div>}
 
@@ -429,10 +397,8 @@ function SidebarTracks({
 
 type RowsProps = {
   selecting: boolean;
-  combinedMenu: boolean;
   selectedIds: ReadonlySet<string>;
   menuId?: string;
-  menuKind?: SidebarMenu["kind"];
   onAction: EntryAction;
   onOpenEntity: (entity: BrowseEntity) => void;
   draggedId: string | null;
@@ -476,7 +442,7 @@ function SidebarRows({ id, label, entries, selectedIds, menuId, draggedId, revea
 
 /** A song row with the same parts, classes and gestures as every other song list (TrackList.tsx). */
 const SidebarRow = memo(function SidebarRow({
-  entry, index, selecting: selectionActive, selected, menuOpen, menuKind, combinedMenu, isPlaying = false, onAction, onOpenEntity,
+  entry, index, selecting: selectionActive, selected, menuOpen, isPlaying = false, onAction, onOpenEntity,
   onPointerDown, dragging, revealed = false,
 }: Omit<RowsProps, "selectedIds" | "menuId" | "draggedId" | "revealedId" | "revealKey"> & {
   revealed?: boolean;
@@ -491,7 +457,6 @@ const SidebarRow = memo(function SidebarRow({
   const { track } = entry;
   const available = isTrackAvailable(track, connected);
   const selecting = selectionActive && available && !entry.current;
-  const collectionOpen = menuOpen && (menuKind === "collection" || menuKind === "combined");
   const pausing = entry.current && isPlaying;
   return (
     <div className="libraryItem playbackSidebarRow" role="listitem" data-track-id={entry.id} data-virtual-item=""
@@ -502,13 +467,9 @@ const SidebarRow = memo(function SidebarRow({
       data-revealed={revealed ? "true" : undefined} data-menu-open={menuOpen ? "true" : undefined} data-reorderable={onPointerDown && available ? "true" : undefined}
       data-dragging={dragging ? "true" : undefined}
       onPointerDown={onPointerDown && available ? event => onPointerDown(event, index) : undefined}
-      onClickCapture={combinedMenu ? suppressSongClick : entry.current ? undefined : event => {
-        if (selecting || ((event.shiftKey || event.metaKey || event.ctrlKey) && available && !isEntityLink(event.target))) onAction("select", event, entry);
-      }}
-      onClick={combinedMenu ? undefined : event => onAction("playback", event, entry)}
-      onContextMenu={combinedMenu ? event => onAction("combined", event, entry)
-        : entry.current ? undefined : event => onAction("select", event, entry)}
-      onDoubleClick={combinedMenu ? event => playSongOnDoubleClick(event, () => onAction("start", event, entry)) : undefined}
+      onClick={event => onAction("select", event, entry)}
+      onContextMenu={event => onAction("menu", event, entry)}
+      onDoubleClick={event => playSongOnDoubleClick(event, () => onAction("start", event, entry))}
       onDragStart={event => event.preventDefault()} draggable={false}>
       <div className="trackLeading" inert={!available && !entry.current}>
         {/* Up next counts down the queue as a playlist counts its songs, until the row is hovered. */}
@@ -519,24 +480,22 @@ const SidebarRow = memo(function SidebarRow({
           {entry.queueId !== undefined && <span className="trackNumber" aria-hidden="true">{index + 1}</span>}
           <img src={pausing ? "/pause.svg" : "/play.svg"} alt="" aria-hidden="true" />
         </button>
-        {/* Only the play button plays; the cover opens the song's playback options, like its title. */}
-        <button type="button" className="coverImgContainer" data-playback-menu-trigger data-drag-handle
-          disabled={!available && !entry.current} aria-label={`Playback options for ${track.name}`}>
+        <div className="coverImgContainer">
           <TrackArtwork track={track} alt="" className="coverImg" draggable={false} />
-        </button>
+        </div>
       </div>
-      <span className="trackName playbackSidebarTrackText" data-playback-menu-trigger inert={!available}>
+      <span className="trackName playbackSidebarTrackText" inert={!available}>
         <span className="trackTitleText" data-tooltip={track.name} data-tooltip-overflow="">{track.name}</span>
         <small className="playbackSidebarArtists"><ArtistLinks track={track} onOpenEntity={onOpenEntity} /></small>
       </span>
       <button type="button" className="trackCollectionMenuTrigger"
         disabled={!available && entry.queueId === undefined && entry.historyId === undefined}
-        aria-label={`${selecting && !combinedMenu ? selected ? "Deselect" : "Select" : "Actions for"} ${track.name}`}
-        aria-pressed={selecting && !combinedMenu ? selected : undefined}
-        aria-haspopup={selecting && !combinedMenu ? undefined : "menu"}
-        aria-expanded={selecting && !combinedMenu ? undefined : collectionOpen}
-        data-collection-menu-trigger data-collection-menu-open={collectionOpen && !selecting ? "true" : undefined}
-        onClick={event => onAction("collection", event, entry)}>
+        aria-label={`${selecting ? selected ? "Deselect" : "Select" : "Actions for"} ${track.name}`}
+        aria-pressed={selecting ? selected : undefined}
+        aria-haspopup={selecting ? undefined : "menu"}
+        aria-expanded={selecting ? undefined : menuOpen}
+        data-collection-menu-trigger data-collection-menu-open={menuOpen && !selecting ? "true" : undefined}
+        onClick={event => onAction(selecting ? "toggle" : "menu", event, entry)}>
         <img src={selecting ? selected ? "/select.svg" : "/no-select.svg" : "/menu.svg"}
           alt="" className={selecting ? "selectionIndicator" : undefined} />
       </button>

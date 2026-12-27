@@ -3,7 +3,7 @@ import { expect, mock, test } from "bun:test";
 const handedOver: unknown[] = [];
 mock.module("expo-audio", () => ({ createAudioPlayer: () => { throw new Error("uses the phone's player"); } }));
 mock.module("../src/audioSession", () => ({ configureAudioSession: async () => {} }));
-mock.module("../modules/ambra-activity/src", () => ({ setSystemVolume: undefined, systemVolume: undefined }));
+mock.module("../modules/ambra-activity/src", () => ({ subscribeDownloadExpiry: () => () => {}, endDownloadActivity: undefined, setSystemVolume: undefined, systemVolume: undefined }));
 mock.module("../src/downloads", () => ({ downloadsSnapshot: () => ({ phone: new Map() }), phoneDownloadUrl: () => null, phonePlayableDownload: (url: string) => url }));
 mock.module("../src/phoneEndpoint", () => ({ phoneEndpointInfo: () => ({ id: "phone", name: "Phone" }), phoneEngine: () => null, watchPhoneEngine: () => () => {} }));
 mock.module("../src/client", () => ({

@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useState } from "react";
+import { audioDir, join } from "@tauri-apps/api/path";
+import { useEffect, useState } from "react";
 import { SettingRow } from "./SettingsControls";
 
 type Props = {
@@ -7,13 +8,17 @@ type Props = {
 };
 
 export function LocalSettings({ onRescanLocalMusic }: Props) {
-  const [busy, setBusy] = useState<"local" | null>(null);
+  const [busy, setBusy] = useState<"folder" | "scan" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const available = isTauri();
+  const [folder, setFolder] = useState("Music/Ambra");
+  useEffect(() => {
+    if (available) void audioDir().then(music => join(music, "Ambra")).then(setFolder).catch(() => {});
+  }, [available]);
 
   async function openImportFolder() {
-    setBusy("local");
+    setBusy("folder");
     setError(null);
     setMessage(null);
     try {
@@ -27,7 +32,7 @@ export function LocalSettings({ onRescanLocalMusic }: Props) {
   }
 
   async function rescan() {
-    setBusy("local");
+    setBusy("scan");
     setError(null);
     setMessage(null);
     try {
@@ -45,18 +50,17 @@ export function LocalSettings({ onRescanLocalMusic }: Props) {
       <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Local</h1></header>
       <div className="settingsGroup">
         <h2 className="uiSectionLabel">Local music</h2>
-        <SettingRow label="Music folder" help="Files in Music/Ambra stay on this device and play without a server.">
-          <button type="button" className="uiButton" onClick={() => void openImportFolder()} disabled={!available || busy === "local"}>
+        <SettingRow label="Music folder" hint={folder} help="Files in Music/Ambra stay on this device and play without a server.">
+          <button type="button" className="uiButton" onClick={() => void openImportFolder()} disabled={!available || busy !== null}>
             Open folder
           </button>
         </SettingRow>
-        <SettingRow label="Scan music" help="Indexes new or changed files in the music folder.">
-          <button type="button" className="uiButton" onClick={() => void rescan()} disabled={!available || busy === "local"}>
-            {busy === "local" ? "Working…" : "Scan now"}
+        <SettingRow label="Scan music" hint={<span role="status">{busy === "scan" ? "Scanning…" : message ?? "Scanned each time Ambra opens"}</span>} help="Indexes new or changed files in the music folder.">
+          <button type="button" className="uiButton" onClick={() => void rescan()} disabled={!available || busy !== null}>
+            {busy === "scan" ? "Scanning…" : "Scan now"}
           </button>
         </SettingRow>
         {!available && <p className="settingsMuted">Local imports are available in the desktop app.</p>}
-        {message && <p className="settingsMuted" role="status">{message}</p>}
         {error && <p className="settingsError" role="alert">{error}</p>}
       </div>
     </>

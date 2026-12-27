@@ -135,7 +135,8 @@ export class SearchSession {
       order,
       isSearching: sources.some(source => source.pending),
       hasMore: sources.some(source => source.nextOffset !== null && !source.error),
-      error: this.sources.size === 0 ? "No music services are connected." : errors.length ? `Some services could not be searched: ${errors.join(", ")}. Please try again.` : null,
+      error: this.sources.size === 0 ? "No music services are connected." : !errors.length ? null
+        : this.options.combined ? `Some services could not be searched: ${errors.join(", ")}. Please try again.` : `${errors[0]} could not be searched. Please try again.`,
       canRetry: errors.length > 0,
     };
   }
@@ -193,7 +194,8 @@ export class SearchSession {
       this.shown = next.results.slice(0, SHOWN).map(track => track.globalId);
       this.shownLead = next.order[0];
     }
-    this.options.onUpdate(this.initialResultsReleased ? next : { ...next, results: [], candidates: [], artists: [], albums: [] });
+    // Results held back are still being searched for: never report them as an empty answer.
+    this.options.onUpdate(this.initialResultsReleased ? next : { ...next, isSearching: true, results: [], candidates: [], artists: [], albums: [] });
   }
 
   /**

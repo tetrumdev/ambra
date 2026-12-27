@@ -6,8 +6,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
-import { TrackPlaybackMenu } from "../src/components/TrackPlaybackMenu";
-import { isKeyboardMenuClick } from "../src/utils/trackMenu";
+import { TrackCollectionMenu } from "../src/components/TrackCollectionMenu";
+import { updateServiceAvailability } from "../src/hooks/useServiceAvailability";
+import { isKeyboardMenuClick, trackPlaybackActions } from "../src/utils/trackMenu";
 
 const dom = new Window({ url: "http://localhost/" });
 const originalFetch = globalThis.fetch;
@@ -16,7 +17,7 @@ let host: HTMLDivElement;
 let trigger: HTMLButtonElement;
 beforeAll(() => {
   Object.assign(globalThis, {
-    window: dom, document: dom.document, navigator: dom.navigator, HTMLElement: dom.HTMLElement,
+    window: dom, document: dom.document, navigator: dom.navigator, HTMLElement: dom.HTMLElement, ResizeObserver: dom.ResizeObserver,
     getComputedStyle: dom.getComputedStyle.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
   });
   globalThis.fetch = (() => Promise.resolve(Response.json({ tidal: false, qobuz: false, spotify: false }))) as typeof fetch;
@@ -31,16 +32,16 @@ afterAll(() => { globalThis.fetch = originalFetch; dom.happyDOM.abort(); });
 async function mount(keyboard = false, onClose = () => {}) {
   trigger = document.createElement("button"); document.body.append(trigger); trigger.focus();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  await act(async () => root!.render(<TrackPlaybackMenu
-    xPos={100} yPos={100} trackId="local:menu-test" openedWithKeyboard={keyboard}
-    onClose={onClose} playStandalone={() => {}} playTrack={() => {}} playNext={() => {}} addToQueue={() => {}}
+  await act(async () => root!.render(<TrackCollectionMenu
+    xPos={100} yPos={100} trackId="local:menu-test" returnFocusTo={keyboard ? trigger : undefined} onClose={onClose}
+    actions={trackPlaybackActions({ play: () => {}, playOnly: () => {}, playNext: () => {}, addToQueue: () => {} })}
   />));
 }
 const menu = () => host.querySelector<HTMLDivElement>('[role="menu"]')!;
-const item = (id: string) => host.querySelector<HTMLButtonElement>(`#${id}`)!;
+const item = (label: string) => [...host.querySelectorAll<HTMLButtonElement>(".menuItem")].find(button => button.textContent === label)!;
 async function key(value: string) {
   await act(async () => {
-    document.activeElement!.dispatchEvent(new dom.KeyboardEvent("keydown", { key: value, bubbles: true }));
+    document.activeElement!.dispatchEvent(new dom.KeyboardEvent("keydown", { key: value, code: value, bubbles: true }));
   });
 }
 
@@ -50,31 +51,31 @@ test("pointer clicks and pointer context menus do not become keyboard opens", ()
   expect(isKeyboardMenuClick({ type: "click", detail: 0 })).toBe(true);
 });
 
-test("a pointer open focuses the menu without selecting Standalone Play", async () => {
+test("a pointer open focuses the menu without selecting Play", async () => {
   await mount();
   expect(document.activeElement).toBe(menu());
-  expect(menu().dataset.navigation).toBe("pointer");
-  expect(document.activeElement).not.toBe(item("standalonePlay"));
+  expect(menu().dataset.navigation).toBeUndefined();
+  expect(document.activeElement).not.toBe(item("Play"));
   await key("ArrowDown");
-  expect(document.activeElement).toBe(item("standalonePlay"));
+  expect(document.activeElement).toBe(item("Play"));
   expect(menu().dataset.navigation).toBe("keyboard");
 });
 
 test("ArrowUp from an unselected pointer menu starts at the last action", async () => {
   await mount();
   await key("ArrowUp");
-  expect(document.activeElement).toBe(item("addToQueue"));
+  expect(document.activeElement).toBe(item("Add to Queue"));
   await key("ArrowDown");
-  expect(document.activeElement).toBe(item("standalonePlay"));
+  expect(document.activeElement).toBe(item("Play"));
 });
 
 test("keyboard opens retain navigation and restore focus on close", async () => {
   let closed = false;
   await mount(true, () => { closed = true; });
-  expect(document.activeElement).toBe(item("standalonePlay"));
+  expect(document.activeElement).toBe(item("Play"));
   expect(menu().dataset.navigation).toBe("keyboard");
-  await key("End"); expect(document.activeElement).toBe(item("addToQueue"));
-  await key("Home"); expect(document.activeElement).toBe(item("standalonePlay"));
+  await key("End"); expect(document.activeElement).toBe(item("Add to Queue"));
+  await key("Home"); expect(document.activeElement).toBe(item("Play"));
   await key("Escape"); expect(closed).toBe(true);
   await act(async () => root!.unmount()); root = undefined;
   expect(document.activeElement).toBe(trigger);
@@ -82,12 +83,29 @@ test("keyboard opens retain navigation and restore focus on close", async () => 
 
 test("pointer movement takes over keyboard focus and arrow keys can take it back", async () => {
   await mount(true);
-  await act(async () => { item("playNext").dispatchEvent(new dom.PointerEvent("pointermove", { bubbles: true })); });
-  expect(document.activeElement).toBe(item("playNext"));
-  expect(menu().dataset.navigation).toBe("pointer");
+  await act(async () => { item("Play Next").dispatchEvent(new dom.PointerEvent("pointermove", { bubbles: true })); });
+  expect(document.activeElement).toBe(item("Play Next"));
+  expect(menu().dataset.navigation).toBeUndefined();
   await key("ArrowDown");
-  expect(document.activeElement).toBe(item("addToQueue"));
+  expect(document.activeElement).toBe(item("Add to Queue"));
   expect(menu().dataset.navigation).toBe("keyboard");
+});
+
+test("a menu for no single song keeps its actions once the accounts are known", async () => {
+  updateServiceAvailability({ tidal: true, qobuz: true, spotify: true });
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root!.render(<TrackCollectionMenu xPos={0} yPos={0} trackId="" onClose={() => {}}
+    actions={[{ label: "Edit Playlist", icon: "/edit.svg" }, { label: "Delete Playlist", icon: "/delete.svg", group: "remove" }]} />));
+  expect([...host.querySelectorAll(".menuItem")].map(entry => entry.textContent)).toEqual(["Edit Playlist", "Delete Playlist"]);
+});
+
+test("a playing song offers Pause in Play's place, and a list-less song plays alone", () => {
+  const noop = () => {};
+  const labels = (actions: Partial<Parameters<typeof trackPlaybackActions>[0]>) =>
+    trackPlaybackActions({ playOnly: noop, playNext: noop, addToQueue: noop, ...actions }).map(action => action.label);
+  expect(labels({ play: noop })).toEqual(["Play", "Play Only This Song", "Play Next", "Add to Queue"]);
+  expect(labels({ play: noop, pause: noop })).toEqual(["Pause", "Play Only This Song", "Play Next", "Add to Queue"]);
+  expect(labels({})).toEqual(["Play", "Play Next", "Add to Queue"]);
 });
 
 // Optional real-browser regression: point AMBRA_TEST_PLAYWRIGHT at an installed
@@ -103,16 +121,16 @@ test.skipIf(!process.env.AMBRA_TEST_PLAYWRIGHT)("Chromium never leaves a second 
 import { createElement } from ${modulePath("node_modules/react/index.js")};
 import { createRoot } from ${modulePath("node_modules/react-dom/client.js")};
 import { flushSync } from ${modulePath("node_modules/react-dom/index.js")};
-import { TrackPlaybackMenu } from ${modulePath("src/components/TrackPlaybackMenu.tsx")};
-import { isKeyboardMenuClick } from ${modulePath("src/utils/trackMenu.ts")};
+import { TrackCollectionMenu } from ${modulePath("src/components/TrackCollectionMenu.tsx")};
+import { isKeyboardMenuClick, trackPlaybackActions } from ${modulePath("src/utils/trackMenu.ts")};
 window.fetch = async () => Response.json({tidal:false,qobuz:false,spotify:false});
 const root = createRoot(document.getElementById('root'));
 const close = () => flushSync(() => root.render(null));
 for (const id of ['pointerTrigger', 'keyboardTrigger']) {
   document.getElementById(id).addEventListener('click', event => {
-    flushSync(() => root.render(createElement(TrackPlaybackMenu, {
-      xPos:180,yPos:120,trackId:'local:test',openedWithKeyboard:isKeyboardMenuClick(event),
-      onClose:close,playStandalone:close,playTrack:close,playNext:close,addToQueue:close,
+    flushSync(() => root.render(createElement(TrackCollectionMenu, {
+      xPos:180,yPos:120,trackId:'local:test',returnFocusTo:isKeyboardMenuClick(event) ? event.currentTarget : undefined,
+      onClose:close,actions:trackPlaybackActions({play:close,playOnly:close,playNext:close,addToQueue:close}),
     })));
   });
 }
@@ -155,47 +173,48 @@ try {
       return color;
     });
     assert.notEqual(highlighted, base);
-    const color = id => page.locator('#root #' + id).evaluate(element => getComputedStyle(element).backgroundColor);
+    const item = label => page.locator('#root').getByRole('menuitem', { name: label, exact: true });
+    const color = label => item(label).evaluate(element => getComputedStyle(element).backgroundColor);
     // A field keeps :focus-visible even after pointer use. Opening from a
     // non-focusable playlist row must not transfer that heuristic to an action.
     await page.locator("#field").fill("previous focus");
     await page.locator("#pointerTrigger").click();
-    await page.waitForSelector('#root #trackPlaybackMenu[data-navigation="pointer"]');
-    assert.equal(await color("standalonePlay"), base);
-    await page.locator("#root #playNext").hover();
-    assert.equal(await color("standalonePlay"), base);
-    assert.equal(await color("playNext"), highlighted);
-    await page.locator("#root #addToQueue").hover();
-    assert.equal(await color("playNext"), base);
-    assert.equal(await color("addToQueue"), highlighted);
+    await page.waitForSelector('#root #trackCollectionMenu');
+    assert.equal(await color("Play"), base);
+    await item("Play Next").hover();
+    assert.equal(await color("Play"), base);
+    assert.equal(await color("Play Next"), highlighted);
+    await item("Add to Queue").hover();
+    assert.equal(await color("Play Next"), base);
+    assert.equal(await color("Add to Queue"), highlighted);
     // The cursor remains over Add to Queue while keyboard focus moves away.
     await page.keyboard.press("ArrowUp");
-    assert.equal(await color("playNext"), highlighted);
-    assert.equal(await color("addToQueue"), base);
+    assert.equal(await color("Play Next"), highlighted);
+    assert.equal(await color("Add to Queue"), base);
     await page.keyboard.press("Escape");
     await page.locator("#keyboardTrigger").focus();
     await page.keyboard.press("Enter");
-    await page.waitForSelector('#root #trackPlaybackMenu[data-navigation="keyboard"]');
-    assert.equal(await color("standalonePlay"), highlighted);
-    await page.locator("#root #playNext").hover();
-    assert.equal(await color("standalonePlay"), base);
-    assert.equal(await color("playNext"), highlighted);
+    await page.waitForSelector('#root #trackCollectionMenu');
+    assert.equal(await color("Play"), highlighted);
+    await item("Play Next").hover();
+    assert.equal(await color("Play"), base);
+    assert.equal(await color("Play Next"), highlighted);
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#keyboardTrigger").evaluate(element => element === document.activeElement), true);
     await page.locator("#keyboardTrigger").click();
-    await page.locator("#root #trackPlaybackMenu").waitFor();
+    await page.locator("#root #trackCollectionMenu").waitFor();
     await page.keyboard.press("End");
-    assert.equal(await color("addToQueue"), highlighted);
+    assert.equal(await color("Add to Queue"), highlighted);
     await page.setViewportSize({ width: 240, height: 110 });
     await page.waitForFunction(() => {
-      const panel = document.querySelector("#root #trackPlaybackMenu");
+      const panel = document.querySelector("#root #trackCollectionMenu");
       const box = panel.getBoundingClientRect();
       const item = document.activeElement.getBoundingClientRect();
       return panel.scrollHeight > panel.clientHeight && box.left >= 0 && box.right <= innerWidth
         && box.top >= 0 && box.bottom <= innerHeight && item.bottom <= box.bottom && item.top >= box.top;
     });
     await page.keyboard.press("Home");
-    assert.equal(await color("standalonePlay"), highlighted);
+    assert.equal(await color("Play"), highlighted);
     assert.deepEqual(errors, []);
     console.log('Pointer and keyboard menu styles passed');
 } finally { await browser.close(); }

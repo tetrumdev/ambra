@@ -36,6 +36,8 @@ export const motion = {
   enter: { duration: 260, easing: enterEase },
   /** Short spatial transitions for panels and items changing places. */
   panel: { duration: 200, easing: enterEase },
+  /** Rows of a list making room, closing up, or trading places. */
+  glide: { duration: 340, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
   /** Quick pointer and focus feedback. */
   hover: { duration: 120, easing: "cubic-bezier(0.2, 0, 0, 1)" },
   /** Chevrons, dialogs, and other short control transitions. */

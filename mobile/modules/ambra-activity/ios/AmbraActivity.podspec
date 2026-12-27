@@ -12,6 +12,6 @@ Pod::Spec.new do |s|
   s.dependency 'ExpoModulesCore'
   s.dependency 'ExpoAudio'
   s.source_files = '**/*.swift'
-  s.frameworks = 'ActivityKit', 'MediaPlayer', 'AVFoundation'
+  s.frameworks = 'ActivityKit', 'BackgroundTasks', 'MediaPlayer', 'AVFoundation'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
 end

@@ -9,7 +9,7 @@ mock.module("expo-secure-store", () => ({
 mock.module("expo-constants", () => ({ default: { deviceName: "Test phone" } }));
 mock.module("react-native", () => ({ AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" } }));
 let downloads: unknown[] = [];
-mock.module("../modules/ambra-activity/src", () => ({ showDownloadActivity: async () => {}, finishDownloadActivity: async () => {} }));
+mock.module("../modules/ambra-activity/src", () => ({ subscribeDownloadExpiry: () => () => {}, endDownloadActivity: undefined, showDownloadActivity: async () => {}, finishDownloadActivity: async () => {} }));
 mock.module("expo-file-system/legacy", () => ({ documentDirectory: null }));
 mock.module("../modules/ambra-network/src", () => ({
   nativeNetworkAvailable: true,

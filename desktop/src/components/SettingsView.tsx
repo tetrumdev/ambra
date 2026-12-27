@@ -102,7 +102,7 @@ function usePlayingOn() {
 
 type SettingsPreferences = Pick<AppPreferences["ui"],
   "theme" | "showAudioQuality" | "playbackBarStyle" | "librarySidebarStyle" | "reduceMotion" | "simplifiedAnimations" | "animateSwirl" | "lyricMotion" | "maxAnimationFps"
-  | "autoSyncLyrics" | "lyricsOffsetMs" | "servicePlaylistVisibility" | "libraryStatsPlaylists" | "shortcuts" | "songContextMenu"
+  | "autoSyncLyrics" | "lyricsOffsetMs" | "servicePlaylistVisibility" | "libraryStatsPlaylists" | "shortcuts"
 >;
 
 type SettingsViewProps = {
@@ -125,7 +125,7 @@ export function SettingsView({
 }: SettingsViewProps) {
   const {
     theme, showAudioQuality, playbackBarStyle, librarySidebarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps,
-    autoSyncLyrics, lyricsOffsetMs, servicePlaylistVisibility, libraryStatsPlaylists, shortcuts, songContextMenu,
+    autoSyncLyrics, lyricsOffsetMs, servicePlaylistVisibility, libraryStatsPlaylists, shortcuts,
   } = preferences;
   const animationLevel = reduceMotion ? 0 : simplifiedAnimations ? 1 : 2;
   const audio = useAudioSettings()!;
@@ -212,12 +212,6 @@ export function SettingsView({
               onChange={visible => onServicePlaylistVisibilityChange(provider, visible)} />
           </SettingRow>;
         })}
-      </div>
-      <div className="settingsGroup">
-        <h2 className="uiSectionLabel">Song controls</h2>
-        <SettingRow label="Combined song menu" help="Right-click a song to open its menu. Double-click the song or click its play button once to play it.">
-          <Toggle label="Combined song menu" checked={songContextMenu} onChange={songContextMenu => onPreferencesChange({ songContextMenu })} />
-        </SettingRow>
       </div>
       <div className="settingsGroup">
         <h2 className="uiSectionLabel">Player</h2>

@@ -6,12 +6,13 @@ import type { ListeningEntry } from "../../desktop/src/utils/listeningStats";
 import { remoteTrack } from "../../desktop/src/utils/remoteTrack";
 import { mergeVisibleTrackOrder } from "../../desktop/src/utils/trackCollectionOrder";
 import { applyServerLibraryDelta } from "../../desktop/src/utils/trackReconcile";
-import { phoneMediaUrl, rebased, request, serverAddress } from "./client";
+import { phoneMediaUrl, rebased, request, serverAddress, serverUrl } from "./client";
 import { normalizePackages } from "./queueModel";
 import { editState, readState, stateValue } from "./sharedState";
 import { providerCan } from "../../desktop/src/utils/providers";
 import { refreshServerProviders } from "./providers";
 import type { Service } from "./servicePreferences";
+import { entranceOver } from "./shell/arrivalOrder";
 
 /**
  * The library as desktop shows it (`desktop/src/hooks/useMusicLibrary.ts`, `usePlaylists.ts`):
@@ -56,6 +57,8 @@ function publish(change: Partial<LibrarySnapshot>) {
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 export const librarySnapshot = () => snapshot;
 export const useLibrary = () => useSyncExternalStore(subscribe, librarySnapshot);
+/** The library has been asked for and has answered, or can't. */
+export const useLibraryAnswered = () => useSyncExternalStore(subscribe, () => snapshot.loadedAt > 0 || snapshot.error !== null);
 
 export const playableTrack = (track: RemoteTrack) => remoteTrack(track, phoneMediaUrl);
 
@@ -158,6 +161,7 @@ export function refreshLibrary(): Promise<void> {
       await Promise.all(Object.keys(connected ?? {}).filter(service => connected![service] && providerCan(service, "playlists")).map(async service => {
         const fetched = await request<ServicePlaylist[]>(`/api/providers/${service}/playlists`, { timeoutMs: 60_000 }).catch(() => null);
         if (!fetched) return;
+        await entranceOver();
         const editable = providerCan(service, "playlistEdit");
         const list = ordered(fetched.map(playlist => editable ? playlist : { ...playlist, editable }), playlistOrder[service], playlist => `service:${service}:${playlist.id}`);
         publish({ servicePlaylists: { ...snapshot.servicePlaylists, [service]: list } });
@@ -456,10 +460,12 @@ export async function catalogSearch(query: string, provider: Service, signal?: A
   return { tracks: page.tracks.map(playableTrack), artists: page.artists ?? [], albums: page.albums ?? [] };
 }
 
-export type Discover = { tracks: Track[]; reasons: Record<string, string>; status: string };
+export type MixSource = import("../../desktop/src/api/server").MixSource;
+export type Discover = import("../../desktop/src/api/server").DiscoverResponse;
+/** Ambra's own mixes, which the server makes from what is listened to most. */
 export async function discover(signal?: AbortSignal): Promise<Discover> {
-  const value = await request<{ tracks: (RemoteTrack | Track)[]; reasons: Record<string, string>; status: string }>("/api/recommendations/discover?limit=12", { signal, timeoutMs: 15_000 });
-  return { ...value, tracks: value.tracks.map(track => "globalId" in track ? track : playableTrack(track)) };
+  const value = await request<Discover>("/api/recommendations/mixes", { signal, timeoutMs: 15_000 });
+  return { ...value, mixes: value.mixes.map(mix => ({ ...mix, albumImageUrls: mix.albumImageUrls.map(serverUrl) })) };
 }
 
 export type RecommendationMix = import("../../desktop/src/api/server").RecommendationMix;
@@ -471,7 +477,12 @@ export function providerRecommendations(provider: Service, signal?: AbortSignal)
 export function recommendationArtwork(provider: Service, id: string, signal?: AbortSignal) {
   return request<{ imageUrl: string | null; albumImageUrls?: string[] }>(`/api/providers/${provider}/recommendations/${encodeURIComponent(id)}/artwork`, { signal, timeoutMs: 55_000 });
 }
-export async function recommendationMix(provider: Service, id: string, signal?: AbortSignal): Promise<Track[]> {
+export async function recommendationMix(provider: MixSource, id: string, signal?: AbortSignal): Promise<Track[]> {
+  if (provider === "ambra") {
+    // Songs from listening history are already the app's own tracks; new ones come from a catalog.
+    const mixed = await request<(RemoteTrack | Track)[]>(`/api/recommendations/mixes/${encodeURIComponent(id)}`, { signal, timeoutMs: 55_000 });
+    return mixed.map(track => "globalId" in track ? JSON.parse(rebased(JSON.stringify(track))) as Track : playableTrack(track));
+  }
   const tracks = await request<RemoteTrack[]>(`/api/providers/${provider}/recommendations/${encodeURIComponent(id)}`, { signal, timeoutMs: 55_000 });
   return tracks.filter(track => track.provider === provider).map(playableTrack);
 }

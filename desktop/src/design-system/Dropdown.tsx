@@ -6,7 +6,13 @@ import { DropdownChevron } from "./DropdownChevron";
 import { moveMenuFocus } from "./menuNavigation";
 import "./controls.css";
 
-export type DropdownOption<Value extends string> = { value: Value; label: string; icon?: string };
+export type DropdownOption<Value extends string> = {
+  value: Value;
+  label: string;
+  icon?: string;
+  /** The name on the closed control, where the full one is too long for it. */
+  shortLabel?: string;
+};
 
 type DropdownProps<Value extends string> = {
   label: string;
@@ -15,7 +21,6 @@ type DropdownProps<Value extends string> = {
   onChange: (value: Value) => void;
   disabled?: boolean;
   className?: string;
-  iconOnly?: boolean;
 };
 
 function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement) {
@@ -65,7 +70,7 @@ function DropdownMenu({ menu, trigger, id, label, instant, children }: {
   );
 }
 
-export function Dropdown<Value extends string>({ label, value, options, onChange, disabled = false, className, iconOnly }: DropdownProps<Value>) {
+export function Dropdown<Value extends string>({ label, value, options, onChange, disabled = false, className }: DropdownProps<Value>) {
   const id = useId();
   const control = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -82,14 +87,8 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
   useEscapeToClose(expanded, close);
 
   useLayoutEffect(() => {
-    if (!iconOnly && expanded && trigger.current && menu.current) positionMenu(trigger.current, menu.current);
+    if (expanded && trigger.current && menu.current) positionMenu(trigger.current, menu.current);
   });
-
-  // An icon-only menu unfolds in place from its trigger, to the height of its options.
-  const rail = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (rail.current && menu.current) rail.current.style.height = `${expanded ? menu.current.offsetHeight : 0}px`;
-  }, [expanded, options.length]);
 
   useLayoutEffect(() => {
     if (!expanded || !menu.current) return;
@@ -115,18 +114,16 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
     };
   }, [expanded]);
 
-  // An icon-only trigger already shows the chosen option, so its menu offers only the others.
-  const items = options.filter(option => !iconOnly || option.value !== value).map(option => (
+  const items = options.map(option => (
     <button key={option.value} type="button" className="uiMenuOption" role="menuitemradio"
-      aria-label={iconOnly ? option.label : undefined} data-tooltip={iconOnly ? option.label : undefined}
       aria-checked={value === option.value} tabIndex={-1} onClick={() => {
         close();
         if (value !== option.value) onChange(option.value);
       }}>
-      {iconOnly ? <img className="dropdownIcon" src={option.icon} alt="" /> : <>
-        {option.icon ? <img className="dropdownMark" src={option.icon} alt="" /> : <span className="uiMenuCheck" aria-hidden="true" />}
-        <span className="dropdownOptionLabel">{option.label}</span>
-      </>}
+      {option.icon && <img className="dropdownMark" src={option.icon} alt="" />}
+      {!option.icon && <span className="uiMenuCheck" aria-hidden="true" />}
+      <span className="dropdownOptionLabel">{option.label}</span>
+      {option.icon && <span className="uiMenuCheck" aria-hidden="true" />}
     </button>
   ));
 
@@ -151,7 +148,7 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
       }}>
       <button ref={trigger} type="button" className="uiField dropdownTrigger" disabled={disabled}
         aria-label={`${label}: ${selectedLabel}`} aria-haspopup="menu" aria-expanded={expanded}
-        aria-controls={expanded ? id : undefined} data-tooltip={iconOnly ? selectedLabel : undefined}
+        aria-controls={expanded ? id : undefined}
         onMouseDown={event => {
           if (expanded && event.button === 0) event.preventDefault();
         }}
@@ -162,21 +159,11 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
             setOpen(true);
           }
         }}>
-        {iconOnly && selected?.icon ? <img className="dropdownIcon" src={selected.icon} alt="" />
-          : <>
-            {selected?.icon && <img className="dropdownMark" src={selected.icon} alt="" />}
-            <span className="dropdownValue">{selectedLabel}</span>
-            <DropdownChevron />
-          </>}
+        {selected?.icon && <img className="dropdownMark" src={selected.icon} alt="" />}
+        <span className="dropdownValue">{selected?.shortLabel ?? selectedLabel}</span>
+        <DropdownChevron />
       </button>
-      {iconOnly ? (
-        <div ref={rail} className="dropdownRail" inert={!expanded} data-open={expanded || undefined}
-          data-instant={instant.current || undefined}>
-          <div ref={menu} id={id} role="menu" aria-label={label} className="dropdownMenu">
-            {items}
-          </div>
-        </div>
-      ) : expanded && (
+      {expanded && (
         <DropdownMenu menu={menu} trigger={trigger} id={id} label={label} instant={instant.current}>
           {items}
         </DropdownMenu>

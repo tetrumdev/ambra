@@ -1,10 +1,10 @@
 import { isProviderId, providerCan } from "../../desktop/src/utils/providers";
 import Constants from "expo-constants";
 import * as FileSystem from "expo-file-system/legacy";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import { useSyncExternalStore } from "react";
 import type { Track } from "../../desktop/src/types/music";
-import { finishDownloadActivity, showDownloadActivity } from "../modules/ambra-activity/src";
+import { endDownloadActivity, finishDownloadActivity, showDownloadActivity, subscribeDownloadExpiry } from "../modules/ambra-activity/src";
 import { networkCall, nativeNetworkAvailable } from "../modules/ambra-network/src";
 import { remoteTrack } from "../../desktop/src/utils/remoteTrack";
 import { Unpaired, clientId, request } from "./client";
@@ -62,6 +62,8 @@ type Downloads = {
   jobs: DownloadJob[];
   /** What this phone is downloading right now. */
   active: ActiveDownload | null;
+  /** Held where it is, until `resumeDownloads`. */
+  paused: boolean;
   /** Playlists, albums and mixes downloaded here, so Downloads lists each as one, as Qobuz does. */
   collections: DownloadedCollection[];
 };
@@ -75,7 +77,7 @@ export type ActiveDownload = { done: number; total: number; current: string | nu
 /** A playlist, album or mix sent to this phone, its songs in order. */
 export type DownloadedCollection = { id: string; kind: "playlist" | "album" | "mix"; title: string; trackIds: string[] };
 
-let state: Downloads = { phone: new Map(), server: new Set(), serverFlac: new Set(), jobs: [], active: null, collections: [] };
+let state: Downloads = { phone: new Map(), server: new Set(), serverFlac: new Set(), jobs: [], active: null, paused: false, collections: [] };
 const listeners = new Set<() => void>();
 function publish(change: Partial<Downloads>) {
   state = { ...state, ...change };
@@ -187,7 +189,38 @@ export async function requestDownloads(tracks: Pick<Track, "globalId" | "provide
   return jobs;
 }
 
-type ClientJob = { id: number; tracks: { provider: string; providerTrackId: string }[]; quality: DownloadQuality };
+type ClientJob = { id: number; tracks: { provider: string; providerTrackId: string }[]; quality: DownloadQuality; /** Stopped here: none of its songs still to come are fetched. */ dropped?: boolean };
+
+/** What was sent to this phone, the one under way first. */
+const queue: ClientJob[] = [];
+/** The song downloading now, let go of by a pause or a stop. */
+let song: AbortController | null = null;
+/** Lets a paused run go on. */
+let wake = () => {};
+/** iOS ran out of background time: the run goes on by itself once the app is back in front. */
+let heldInBackground = false;
+
+/** Holds this phone's downloads; the song under way starts over when they go on. */
+export function pauseDownloads() {
+  if (!state.active || state.paused) return;
+  publish({ paused: true });
+  song?.abort();
+  void endDownloadActivity();
+}
+export function resumeDownloads() {
+  heldInBackground = false;
+  if (!state.paused) return;
+  publish({ paused: false });
+  wake();
+}
+/** Stops everything still to come to this phone. What's saved stays. */
+export function stopDownloads() {
+  for (const job of queue) job.dropped = true;
+  song?.abort();
+  heldInBackground = false;
+  publish({ paused: false });
+  wake();
+}
 
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
   const timer = setTimeout(resolve, ms);
@@ -196,17 +229,19 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
 
 const QUALITY_RANK: Record<DownloadQuality, number> = { lossy: 0, cd: 1, hiRes: 2, max: 3 };
 
-/** Downloads one song in the native bridge and waits until it's saved or has failed. */
+/** Downloads one song in the native bridge and waits until it's saved or has failed; false when let go of first. */
 async function downloadOne(track: ClientJob["tracks"][number], quality: DownloadQuality, signal: AbortSignal, onProgress: (fraction: number) => void) {
   const { id } = await networkCall<{ id: string }>("offline_download", { provider: track.provider, providerTrackId: track.providerTrackId, quality });
   while (!signal.aborted) {
     await pause(500, signal);
     const job = (await networkCall<Record<string, { state: string; error: string | null; received?: number; expected?: number | null }>>("offline_jobs"))[id];
-    if (!job || job.state === "done") return;
+    if (!job || job.state === "done") return true;
     if (job.state === "failed") throw new Error(job.error ?? "The download failed");
     // An older bridge reports no bytes: the song then simply fills when it's saved.
     if (job.expected) onProgress(Math.min(1, (job.received ?? 0) / job.expected));
   }
+  await networkCall("offline_cancel", { id }).catch(() => {});
+  return false;
 }
 
 /**
@@ -215,46 +250,61 @@ async function downloadOne(track: ClientJob["tracks"][number], quality: Download
  */
 export function followPhoneDownloads(): () => void {
   const abort = new AbortController();
-  const queue: ClientJob[] = [];
   let working = false;
+  abort.signal.addEventListener("abort", () => { stopDownloads(); }, { once: true });
+  const expiry = subscribeDownloadExpiry(({ resumes }) => { if (!state.active || state.paused) return; pauseDownloads(); heldInBackground = resumes; });
+  const front = AppState.addEventListener("change", next => { if (next === "active" && heldInBackground) resumeDownloads(); });
   void refreshPhoneDownloads();
   void refreshServerDownloads();
 
   const work = async (id: string) => {
     if (working) return;
     working = true;
-    let shown = 0;
+    /** Songs dealt with by the run's earlier jobs, and by the whole run once it's over. */
+    let before = 0, ran = 0;
     try {
       while (queue.length && !abort.signal.aborted) {
-        const job = queue.shift()!;
+        const job = queue[0];
         let done = 0, failed = 0, error: string | null = null;
         const ids = job.tracks.map(track => `${track.provider}:${track.providerTrackId}`);
-        const upcoming = (current: string) => [...ids.slice(ids.indexOf(current) + 1), ...queue.flatMap(next => next.tracks.map(track => `${track.provider}:${track.providerTrackId}`))];
+        const later = () => queue.slice(1).flatMap(next => next.tracks.map(track => `${track.provider}:${track.providerTrackId}`));
+        // The Dynamic Island follows the whole run; it ends once nothing is left to download.
+        const showActivity = (progress: number) => { ran = before + job.tracks.length; void showDownloadActivity(before + done + failed, ran + later().length, progress); };
         const report = (current: string | null, finished: boolean) => {
-          publish({ active: finished || !current ? null : { done: done + failed, total: job.tracks.length, current, progress: 0, upcoming: upcoming(current) } });
-          // The Dynamic Island follows it; it ends once nothing is left to download.
-          if (!finished) { shown = job.tracks.length; void showDownloadActivity(done + failed, job.tracks.length, null); }
+          publish({ active: finished || !current ? null : { done: done + failed, total: job.tracks.length, current, progress: 0, upcoming: [...ids.slice(ids.indexOf(current) + 1), ...later()] } });
+          if (!finished) showActivity(0);
           void request(`/api/downloads/clients/${id}/progress`, {
             method: "POST", body: JSON.stringify({ jobId: job.id, done, failed, current, error, finished }), timeoutMs: 10_000,
           }).catch(() => {});
         };
-        for (const track of job.tracks) {
-          if (abort.signal.aborted) return;
-          const id = `${track.provider}:${track.providerTrackId}`;
+        for (let at = 0; at < job.tracks.length && !job.dropped;) {
+          if (state.paused) { await new Promise<void>(resolve => { wake = resolve; }); continue; }
+          const track = job.tracks[at];
+          const id = ids[at];
           // Already here at this quality or better (a playlist sent again): never downloaded twice.
           const saved = state.phone.get(id);
-          if (saved && QUALITY_RANK[saved.requestedQuality] >= QUALITY_RANK[job.quality]) { done++; continue; }
+          if (saved && QUALITY_RANK[saved.requestedQuality] >= QUALITY_RANK[job.quality]) { done++; at++; continue; }
           report(id, false);
-          const progress = (fraction: number) => { if (state.active?.current === id) publish({ active: { ...state.active, progress: fraction } }); };
-          try { await downloadOne(track, job.quality, abort.signal, progress); done++; }
-          catch (reason) { failed++; error = reason instanceof Error ? reason.message : String(reason); }
+          const progress = (fraction: number) => {
+            if (state.paused || state.active?.current !== id) return;
+            publish({ active: { ...state.active, progress: fraction } });
+            showActivity(fraction);
+          };
+          song = new AbortController();
+          try { if (await downloadOne(track, job.quality, song.signal, progress)) { done++; at++; } }
+          catch (reason) { failed++; at++; error = reason instanceof Error ? reason.message : String(reason); }
+          song = null;
           await refreshPhoneDownloads();
         }
+        before += job.tracks.length;
+        const at = queue.indexOf(job);
+        if (at >= 0) queue.splice(at, 1);
+        if (job.dropped) ran = 0;
         report(null, true);
       }
     } finally {
       working = false;
-      if (shown) void finishDownloadActivity(shown);
+      if (ran) void finishDownloadActivity(ran); else void endDownloadActivity();
     }
   };
 
@@ -278,7 +328,7 @@ export function followPhoneDownloads(): () => void {
       }
     }
   })();
-  return () => abort.abort();
+  return () => { abort.abort(); expiry(); front.remove(); };
 }
 
 /** Opens this phone's downloads at startup, before any server connection. */

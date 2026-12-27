@@ -670,10 +670,10 @@ button.lyricLine:hover {
     transition: none;
 }
 
-/* Between songs, the old lyrics drift away while the new ones rise. */
+/* Between songs, the old lyrics drift away before the new ones rise: never two songs to read at once. */
 #lyricsPage[data-leaving="true"] {
     transition:
-        opacity 450ms ease,
+        opacity 200ms ease,
         visibility 0s linear var(--player-view-duration);
 }
 /* Under the next song's lyrics nothing reaches the old ones, and they are gone within the second.
@@ -682,14 +682,14 @@ button.lyricLine:hover {
 #lyricsPage[data-leaving="true"][data-covered="true"] {
     visibility: visible;
     pointer-events: auto;
-    transition: opacity 450ms ease;
+    transition: opacity 200ms ease;
 }
 #lyricsPage[data-leaving="true"] .lyricsStage {
     transform: translateY(-5%);
     transition: transform var(--player-view-duration) var(--player-view-ease);
 }
 #lyricsPage[data-arriving="true"] .lyricsStage {
-    animation: lyricsArrive var(--player-view-duration) var(--player-view-ease) 120ms both;
+    animation: lyricsArrive var(--player-view-duration) var(--player-view-ease) 200ms both;
 }
 @keyframes lyricsArrive {
     from {

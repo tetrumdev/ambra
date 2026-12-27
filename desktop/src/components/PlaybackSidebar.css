@@ -18,6 +18,18 @@
     text-align: left;
 }
 
+/* Beside the library there's no room left for its songs here: the queue covers the page's edge instead. */
+@media screen and (width <= 1049px) {
+    .playbackSidebar {
+        z-index: 11;
+        box-shadow: -16px 0 40px rgb(0 0 0 / 0.45);
+    }
+
+    .appViewport[data-playback-sidebar] .appScreen {
+        right: var(--scrollbar-column-width);
+    }
+}
+
 .playbackSidebarHeader {
     display: flex;
     flex: none;

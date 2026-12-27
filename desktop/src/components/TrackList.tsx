@@ -1,23 +1,20 @@
 import { useTrackColumns } from "../hooks/useTrackColumns";
 import { albumForTrack, artistForTrack, type BrowseEntity, type TrackReveal } from "../utils/browse";
 import { isTrackAvailable, unavailableReason, useServiceAvailability } from "../hooks/useServiceAvailability";
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { coreView, subscribeCore, warmCoreTrack } from "../api/core";
 import { ProviderIcon } from "./ProviderIcon";
 import type { GlobalTrackId, Track } from "../types/music";
 import { useRangeSelection } from "../hooks/useRangeSelection";
+import { useListMotion } from "../hooks/useListMotion";
 import { useOptimisticOrder, useTrackReorder, type ReorderRules } from "../hooks/useTrackReorder";
 import { movePackaged, packageDrop, packageIndex } from "../utils/playlistPackages";
-import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
-import { creditsAction,
-  SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition, suppressSongClick,
-  pauseTrackAction, trackPlaybackActions, } from "../utils/trackMenu";
-import { isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
+import { creditsAction, hasDirectSongAction, playSongOnDoubleClick, songMenuPosition, trackPlaybackActions, type MenuPosition } from "../utils/trackMenu";
+import { downloadLabel, isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
 import { TrackArtwork } from "./TrackArtwork";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { ArtistLinks } from "./ArtistLinks";
-import { TrackTitleLink } from "./TrackTitleLink";
 import { trackArtistNames } from "../utils/trackArtists";
 import { PerfProfiler } from "./PerfProfiler";
 import { TrackColumnHeader } from "./TrackColumnHeader";
@@ -30,41 +27,29 @@ import { revealListItem } from "../utils/revealListItem";
 import { useNavActions } from "../utils/keyboardNav";
 import { type TrackSort } from "../utils/trackCollectionOrder";
 
-type OpenMenu =
-  | {
-      kind: "playback";
-      openedWithKeyboard: boolean;
-      trackId: GlobalTrackId;
-      x: number;
-      y: number;
-    }
-  | {
-      kind: "collection" | "combined";
-      trackId: GlobalTrackId;
-      x: number;
-      y: number;
-      flipY: number;
-      returnFocusTo?: HTMLElement;
-      extendSelection?: boolean;
-      alignEnd?: boolean;
-    }
+type OpenMenu = { at: MenuPosition } & (
+  | { kind: "song"; trackId: GlobalTrackId }
   /** The song menu for every selected song at once. */
-  | { kind: "selection"; x: number; y: number; flipY: number };
+  | { kind: "selection" }
+);
 
 export type TrackListProps = {
   tracks: Track[];
   revealTrack?: TrackReveal;
   onOpenEntity?: (entity: BrowseEntity) => void;
-  /** Song titles reveal their track, and album names open the album page. */
-  linkTrackTitles?: boolean;
+  /** Album names open the album as it is, rather than showing the song on it. */
+  plainAlbumLinks?: boolean;
   savedTrackIds?: ReadonlySet<string>;
   showTrackNumbers?: boolean;
   showArtwork?: boolean;
   showRank?: boolean;
   playTrack: (trackId: GlobalTrackId) => void;
+  /** Plays just these songs, in this order. */
+  playTracks: (tracks: Track[]) => void;
   playStandalone: (trackId: GlobalTrackId) => void;
-  addToQueue: (trackId: GlobalTrackId) => void;
-  playNext: (trackId: GlobalTrackId) => void;
+  /** Both take the songs in the order they should play. */
+  addToQueue: (trackIds: GlobalTrackId[]) => void;
+  playNext: (trackIds: GlobalTrackId[]) => void;
   removeTracks?: (trackIds: GlobalTrackId[]) => void;
   /** Puts another copy of a song in its place, offered through Versions. */
   replaceTrack?: (trackId: GlobalTrackId, copy: Track) => void;
@@ -101,9 +86,10 @@ const trackId = (track: Track) => track.globalId;
 export function TrackList({
   tracks: givenTracks,
   revealTrack,
-  linkTrackTitles = false,
+  plainAlbumLinks = false,
   onOpenEntity, savedTrackIds, showTrackNumbers = false, showRank = false, showArtwork = true,
   playTrack,
+  playTracks,
   playStandalone,
   addToQueue,
   playNext,
@@ -122,9 +108,8 @@ export function TrackList({
 }: TrackListProps) {
   // A drop shows at once, and the next drag starts from it, while the edit is still being saved.
   const [allTracks, reorderAllTracks] = useOptimisticOrder(givenTracks, trackId, reorderGivenTracks);
-  const combinedMenu = useContext(SongContextMenu);
   const connected = useServiceAvailability();
-  const { hidden: hiddenColumns } = useTrackColumns();
+  const { hidden: hiddenColumns, excluded: excludedColumns } = useTrackColumns();
   const { shown: tracks, filtering, reveal } = usePageFilteredTracks(allTracks, revealTrack);
   const nowPlaying = useNowPlaying();
   // A filtered list hides songs, so reordering it can't say where they belong.
@@ -135,7 +120,7 @@ export function TrackList({
     [allTracks, filtering],
   );
   const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
-  const menuTrack = openMenu && openMenu.kind !== "selection" ? tracks.find(track => track.globalId === openMenu.trackId) : undefined;
+  const menuTrack = openMenu?.kind === "song" ? tracks.find(track => track.globalId === openMenu.trackId) : undefined;
   const showDiscNumbers = useMemo(() => tracks.some(track => (track.discNumber ?? 1) > 1), [tracks]);
   const entityActions = useRef(onOpenEntity);
   entityActions.current = onOpenEntity;
@@ -147,7 +132,6 @@ export function TrackList({
   const selectableIds = useMemo(() => tracks.filter(track => isTrackAvailable(track, connected)).map(track => track.globalId), [tracks, connected]);
   const selection = useRangeSelection(selectableIds);
   useEffect(() => { selection.clear(); setOpenMenu(null); }, [connected]);
-  useEffect(() => setOpenMenu(null), [combinedMenu]);
   // Only the packaged songs this list shows; a song missing from it can't hold a package open.
   const shownPackages = useMemo(() => {
     const shown = new Set(trackIds);
@@ -187,6 +171,8 @@ export function TrackList({
   const movingWithin = draggedTrackId !== null && !draggedPackage ? packed.get(draggedTrackId) : undefined;
 
   const columnHeaderRef = useRef<HTMLDivElement>(null);
+  useListMotion(() => columnHeaderRef.current?.parentElement, trackIds,
+    filtering ? null : JSON.stringify(sort), draggedTrackId);
   const draggedIndex = useMemo(
     () => (draggedTrackId === null ? null : trackIds.indexOf(draggedTrackId)),
     [draggedTrackId, trackIds],
@@ -226,39 +212,28 @@ export function TrackList({
     const track = tracks.find(candidate => candidate.globalId === item.dataset.trackId);
     if (!track) return null;
     if (!isTrackAvailable(track, connected)) return `“${track.name}” isn't available. ${unavailableReason(track, connected)}`;
+    if (action === "select") { selection.select(track.globalId); return ""; }
     if (action === "play") { playTrack(track.globalId); return ""; }
-    if (action === "queue") { addToQueue(track.globalId); return `Added “${track.name}” to the queue`; }
-    playNext(track.globalId);
-    return `“${track.name}” plays next`;
+    // With several songs selected, the queue shortcuts act on them all, as their menu does.
+    if (selection.isSelecting && selection.selectedIds.has(track.globalId)) {
+      if (action === "queue") queueSelection(); else playSelectionNext();
+      return "";
+    }
+    // Both say what they did themselves.
+    if (action === "queue") addToQueue([track.globalId]); else playNext([track.globalId]);
+    return "";
   });
 
-  function selectTrack(event: React.MouseEvent, index: number) {
-    event.preventDefault();
-    event.stopPropagation();
-    setOpenMenu(null);
-    selection.toggle(selectableIds.indexOf(tracks[index].globalId), event.shiftKey);
-  }
-
-  function handleTrackClick(event: React.MouseEvent, index: number) {
-    if (selection.isSelecting) selectTrack(event, index);
-  }
-
-  function handleTrackContextMenu(event: React.MouseEvent, index: number) {
-    if (!removeTracks) return;
-    if (selection.isSelecting) { showSelectionMenu(event, index); return; }
-    selectTrack(event, index);
-  }
-
-  /** While selecting, a song's menu is every selected song's: right-clicking one outside the selection adds it first. */
-  function showSelectionMenu(event: React.MouseEvent, index: number) {
-    event.preventDefault();
-    event.stopPropagation();
-    const id = tracks[index]?.globalId;
-    if (id && !selection.selectedIds.has(id)) selection.toggle(selectableIds.indexOf(id), false);
-    setOpenMenu({ kind: "selection", ...songMenuPosition(event as React.MouseEvent<HTMLDivElement>) });
-  }
   const selectedTracks = tracks.filter(track => selection.selectedIds.has(track.globalId));
   const selectedIds = selectedTracks.map(track => track.globalId);
+  function playSelectionNext() {
+    playNext(selectedIds);
+    selection.clear();
+  }
+  function queueSelection() {
+    addToQueue(selectedIds);
+    selection.clear();
+  }
 
   const selectionPackaged = [...selection.selectedIds].some(id => packed.has(id));
   function bindSelection() {
@@ -279,59 +254,15 @@ export function TrackList({
     setOpenMenu(null);
   }
 
-  function showPlaybackMenu(event: React.MouseEvent, trackId: GlobalTrackId) {
-    const target = event.target as HTMLElement;
-    const clickedRow = target === event.currentTarget;
-    const clickedTrigger = target.closest("[data-playback-menu-trigger]");
-
-    if (!clickedRow && !clickedTrigger) return;
-
-    setOpenMenu({
-      kind: "playback",
-      openedWithKeyboard: isKeyboardMenuClick(event),
-      trackId,
-      x: event.clientX,
-      y: event.clientY,
-    });
-  }
-
-  function showCollectionMenu(
-    event: React.MouseEvent<HTMLDivElement>,
-    trackId: GlobalTrackId,
-  ) {
-    if (combinedMenu) {
-      showCombinedMenu(event, trackId);
+  /** A selected song's menu is every selected song's; any other song's selects it alone first. */
+  function showMenu(event: React.MouseEvent<HTMLDivElement>, trackId: GlobalTrackId) {
+    const at = songMenuPosition(event);
+    if (selection.isSelecting && selection.selectedIds.has(trackId)) {
+      setOpenMenu({ kind: "selection", at });
       return;
     }
-    event.stopPropagation();
-    if (!removeTracks && !addToLibrary && !playlistOptions) {
-      setOpenMenu({
-        kind: "playback",
-        openedWithKeyboard: isKeyboardMenuClick(event),
-        trackId,
-        x: event.clientX,
-        y: event.clientY,
-      });
-      return;
-    }
-
-    const triggerRect = event.currentTarget.getBoundingClientRect();
-    const gap = 4;
-
-    setOpenMenu({
-      kind: "collection",
-      trackId,
-      // As far in from the trigger's edge as it sits below it, clear of the column border.
-      x: triggerRect.right - gap,
-      alignEnd: true,
-      y: triggerRect.bottom + gap,
-      flipY: triggerRect.top - gap,
-    });
-  }
-
-  function showCombinedMenu(event: React.MouseEvent<HTMLDivElement>, trackId: GlobalTrackId) {
-    if (selection.isSelecting) { showSelectionMenu(event, tracks.findIndex(track => track.globalId === trackId)); return; }
-    setOpenMenu({ kind: "combined", trackId, ...songMenuPosition(event), extendSelection: event.shiftKey });
+    if (selectableIds.includes(trackId)) selection.select(trackId); else selection.clear();
+    setOpenMenu({ kind: "song", trackId, at });
   }
 
   // Stable event entry point lets playback clock updates skip every unchanged row.
@@ -340,19 +271,12 @@ export function TrackList({
     const track = tracks[index];
     if (!track) return;
     const available = isTrackAvailable(track, connected);
-    if (!available && (!removeTracks || (action !== "collection" && action !== "combined"))) return;
-    if (
-      suppressClick.current &&
-      ["select", "playback", "collection", "combined", "play", "start"].includes(action)
-    ) {
-      return;
-    }
+    if (!available && (!removeTracks || action !== "menu")) return;
+    if (suppressClick.current && action !== "warm" && action !== "cancelWarm") return;
     switch (action) {
-      case "select": handleTrackClick(event, index); break;
-      case "playback": showPlaybackMenu(event, track.globalId); break;
-      case "context": handleTrackContextMenu(event, index); break;
-      case "collection": showCollectionMenu(event, track.globalId); break;
-      case "combined": showCombinedMenu(event, track.globalId); break;
+      case "select": if (!hasDirectSongAction(event.target)) selection.select(track.globalId, event); break;
+      case "toggle": event.stopPropagation(); selection.toggle(track.globalId); break;
+      case "menu": showMenu(event, track.globalId); break;
       case "play":
       case "start":
         if (track.globalId !== nowPlaying.trackId) playTrack(track.globalId);
@@ -374,67 +298,45 @@ export function TrackList({
   return (
     <PerfProfiler id="track-list">
     <>
-      {openMenu?.kind === "playback" && (
-        <TrackPlaybackMenu
-          onClose={() => setOpenMenu(null)}
-          xPos={openMenu.x}
-          yPos={openMenu.y}
-          trackId={openMenu.trackId}
-          openedWithKeyboard={openMenu.openedWithKeyboard}
-          playTrack={playTrack}
-          playStandalone={playStandalone}
-          addToQueue={addToQueue}
-          playNext={playNext}
-        />
-      )}
       {openMenu?.kind === "selection" && selectedTracks.length > 0 && (
         <TrackCollectionMenu
           trackId=""
           tracks={selectedTracks}
-          songSelection
           playlistOptions={playlistOptions}
           downloads={false}
           onClose={() => setOpenMenu(null)}
-          xPos={openMenu.x}
-          yPos={openMenu.y}
-          flipY={openMenu.flipY}
+          {...openMenu.at}
           actions={[
-            // Played next in reverse, so they come up in the order they're listed.
-            { label: "Play Next", icon: "/play-next.svg", onSelect: () => { for (const id of [...selectedIds].reverse()) playNext(id); selection.clear(); } },
-            { label: "Add to Queue", icon: "/add-to-queue.svg", onSelect: () => { for (const id of selectedIds) addToQueue(id); selection.clear(); } },
+            { label: "Play", icon: "/play.svg", onSelect: () => { playTracks(selectedTracks); selection.clear(); } },
+            { label: "Play Next", icon: "/play-next.svg", onSelect: playSelectionNext },
+            { label: "Add to Queue", icon: "/add-to-queue.svg", onSelect: queueSelection },
             ...(removeTracks ? [{ label: removalLabel, icon: "/delete.svg", group: "remove" as const, onSelect: removeSelection }] : []),
             ...(addToLibrary && selectedIds.some(id => !savedTrackIds?.has(id)) ? [{
               label: "Add to Library", icon: "/add.svg", onSelect: () => { for (const id of selectedIds) if (!savedTrackIds?.has(id)) addToLibrary(id); selection.clear(); },
             }] : []),
             ...(bindTracks && selectedIds.length >= 2 ? [{ label: "Bind", icon: "/bind.svg", onSelect: bindSelection }] : []),
             ...(unbindTracks && selectionPackaged ? [{ label: "Unbind", icon: "/unbind.svg", onSelect: unbindSelection }] : []),
-            ...(selectedIds.some(isDownloadable) ? [{ label: "Download", icon: "/download.svg", group: "download" as const, onSelect: () => openDownloadDialog(selectedIds, `${selectedIds.length} songs`) }] : []),
+            ...(selectedIds.some(isDownloadable) ? [{ label: downloadLabel(selectedIds), icon: "/download.svg", group: "download" as const, onSelect: () => openDownloadDialog(selectedIds, `${selectedIds.length} songs`) }] : []),
             { label: "Deselect All", icon: "/no-select.svg", onSelect: selection.clear },
           ]}
         />
       )}
-      {openMenu && openMenu.kind !== "playback" && openMenu.kind !== "selection" && (
+      {openMenu?.kind === "song" && (
         <TrackCollectionMenu
           trackId={openMenu.trackId}
           playlistOptions={playlistOptions}
           onClose={() => setOpenMenu(null)}
-          xPos={openMenu.x}
-          yPos={openMenu.y}
-          flipY={openMenu.flipY}
-          alignEnd={openMenu.alignEnd}
-          returnFocusTo={openMenu.returnFocusTo}
+          {...openMenu.at}
           track={menuTrack}
           replaceTrack={replaceTrack && menuTrack ? copy => replaceTrack(menuTrack.globalId, copy) : undefined}
           actions={[
-            ...(openMenu.kind === "combined" && menuTrack && isTrackAvailable(menuTrack, connected) ? [
-              ...(menuTrack.globalId === nowPlaying.trackId && nowPlaying.isPlaying ? [pauseTrackAction(nowPlaying.togglePlayback)] : []),
-              ...trackPlaybackActions(menuTrack.globalId, { playTrack, playStandalone, addToQueue, playNext }),
-              ...(removeTracks ? [{
-                label: selection.selectedIds.has(menuTrack.globalId) ? "Deselect Song" : "Select Song",
-                icon: selection.selectedIds.has(menuTrack.globalId) ? "/select.svg" : "/no-select.svg",
-                onSelect: () => selection.toggle(selectableIds.indexOf(menuTrack.globalId), Boolean(openMenu.extendSelection)),
-              }] : []),
-            ] : []),
+            ...(menuTrack && isTrackAvailable(menuTrack, connected) ? trackPlaybackActions({
+              pause: menuTrack.globalId === nowPlaying.trackId && nowPlaying.isPlaying ? nowPlaying.togglePlayback : undefined,
+              play: () => playTrack(menuTrack.globalId),
+              playOnly: () => playStandalone(menuTrack.globalId),
+              playNext: () => playNext([menuTrack.globalId]),
+              addToQueue: () => addToQueue([menuTrack.globalId]),
+            }) : []),
             ...(removeTracks ? [{
               label: removalLabel,
               icon: "/delete.svg", group: "remove" as const,
@@ -446,14 +348,14 @@ export function TrackList({
               icon: "/add.svg",
               onSelect: () => addToLibrary(openMenu.trackId),
             }] : []),
-            // With its column hidden, the menu is the way to a song's artist or album.
+            // With its column hidden, the menu is the way to a song's artist.
             ...(onOpenEntity && menuTrack && isTrackAvailable(menuTrack, connected) && hiddenColumns.includes("artist") ? [{
               label: "Go to Artist", icon: "/artist.svg", onSelect: () => onOpenEntity({ kind: "artist", artist: artistForTrack(menuTrack) }),
             }] : []),
-            ...(onOpenEntity && menuTrack && isTrackAvailable(menuTrack, connected) && hiddenColumns.includes("album") ? [{
+            ...(onOpenEntity && menuTrack && isTrackAvailable(menuTrack, connected) && !excludedColumns?.includes("album") ? [{
               label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuTrack), revealTrack: { trackId: menuTrack.globalId } }),
             }] : []),
-            ...(openMenu.kind === "collection" ? creditsAction(menuTrack ?? null) : []),
+            ...creditsAction(menuTrack ?? null),
           ]}
         />
       )}
@@ -468,12 +370,10 @@ export function TrackList({
           <TrackRow key={track.globalId} track={track} index={index} position={positions?.get(track.globalId) ?? index}
             available={isTrackAvailable(track, connected)} unavailable={unavailableReason(track, connected)} removable={Boolean(removeTracks)}
             onOpenEntity={onOpenEntity && isTrackAvailable(track, connected) ? openEntity : undefined} saved={savedTrackIds?.has(track.globalId)} showTrackNumbers={showTrackNumbers} showRank={showRank} showDiscNumbers={showDiscNumbers} showArtwork={showArtwork}
-            linkTrackTitles={linkTrackTitles}
+            plainAlbumLinks={plainAlbumLinks}
             selected={selection.selectedIds.has(track.globalId)}
             selecting={selection.isSelecting && isTrackAvailable(track, connected)}
-            combinedMenu={combinedMenu}
-            menuOpen={openMenu?.kind !== "selection" && openMenu?.trackId === track.globalId}
-            collectionMenuOpen={openMenu?.kind !== "selection" && openMenu?.trackId === track.globalId && openMenu.kind !== "playback"}
+            menuOpen={openMenu?.kind === "song" && openMenu.trackId === track.globalId}
             showProviderIcon={showProviderIcon}
             reorderable={Boolean(reorderTracks) && isTrackAvailable(track, connected)}
             dragging={draggedTrackId === track.globalId || Boolean(draggedPackage?.includes(track.globalId))}
@@ -505,8 +405,8 @@ function bindTiming(step: number) {
   } as React.CSSProperties;
 }
 
-type RowAction = "select" | "playback" | "context" | "collection" | "combined" | "play" | "start" | "warm" | "cancelWarm";
-const TrackRow = memo(function TrackRow({ track, index, position, available, unavailable, removable, onOpenEntity, linkTrackTitles, saved, showTrackNumbers, showRank, showDiscNumbers, showArtwork, selected, selecting, combinedMenu, menuOpen, collectionMenuOpen, showProviderIcon, reorderable, dragging, packagePosition, packageCarried, bindStep, withinDrag, revealed, nowPlaying, onAction, onPointerDown }: {
+type RowAction = "select" | "toggle" | "menu" | "play" | "start" | "warm" | "cancelWarm";
+const TrackRow = memo(function TrackRow({ track, index, position, available, unavailable, removable, onOpenEntity, plainAlbumLinks, saved, showTrackNumbers, showRank, showDiscNumbers, showArtwork, selected, selecting, menuOpen, showProviderIcon, reorderable, dragging, packagePosition, packageCarried, bindStep, withinDrag, revealed, nowPlaying, onAction, onPointerDown }: {
   track: Track;
   available: boolean;
   /** Why it isn't available. */
@@ -516,7 +416,7 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, una
   /** Where the song sits in the whole, unfiltered list. */
   position: number;
   onOpenEntity?: (entity: BrowseEntity) => void;
-  linkTrackTitles: boolean;
+  plainAlbumLinks: boolean;
   saved?: boolean;
   showTrackNumbers: boolean;
   showRank: boolean;
@@ -524,9 +424,7 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, una
   showArtwork: boolean;
   selected: boolean;
   selecting: boolean;
-  combinedMenu: boolean;
   menuOpen: boolean;
-  collectionMenuOpen: boolean;
   showProviderIcon: boolean;
   reorderable: boolean;
   dragging: boolean;
@@ -565,10 +463,9 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, una
       data-track-id={track.globalId}
       data-virtual-item=""
       draggable={false}
-      onClickCapture={combinedMenu ? suppressSongClick : event => onAction("select", event, index)}
-      onClick={combinedMenu ? undefined : event => onAction("playback", event, index)}
-      onContextMenu={event => onAction(combinedMenu ? "combined" : "context", event, index)}
-      onDoubleClick={combinedMenu ? event => playSongOnDoubleClick(event, () => onAction("start", event, index)) : undefined}
+      onClick={event => onAction("select", event, index)}
+      onContextMenu={event => onAction("menu", event, index)}
+      onDoubleClick={event => playSongOnDoubleClick(event, () => onAction("start", event, index))}
       onPointerDown={available ? (event) => onPointerDown(event, index) : undefined}
       onDragStart={(event) => event.preventDefault()}
     >
@@ -583,21 +480,16 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, una
           <img className="trackPlayIcon" src={nowPlaying === "playing" ? "/pause.svg" : "/play.svg"} alt="" aria-hidden="true" />
         </button>
         {showArtwork && (
-          // Only the play button plays; the cover opens the song's playback options.
-          <button type="button" className="coverImgContainer" data-playback-menu-trigger data-drag-handle
-            disabled={!available} aria-label={`Playback options for ${track.name}`}>
+          <div className="coverImgContainer">
             <TrackArtwork track={track} alt="" className="coverImg" draggable={false} />
-          </button>
+          </div>
         )}
       </div>
       <span
         className={`trackName trackDescriptor${showProviderIcon ? " trackNameWithProvider" : ""}`}
-        data-playback-menu-trigger
       >
         <span className="trackTitleText trackTitleWithDetails">
-          {onOpenEntity && linkTrackTitles && !selecting
-            ? <TrackTitleLink track={track} onOpenEntity={onOpenEntity} />
-            : <span className="trackTitleText" data-tooltip={track.name} data-tooltip-overflow="">{track.name}</span>}
+          <span className="trackTitleText" data-tooltip={track.name} data-tooltip-overflow="">{track.name}</span>
           {saved && (
             <svg className="savedTrackBadge" viewBox="0 0 16 16" role="img" aria-label="In your library">
               <title>In your library</title>
@@ -614,29 +506,23 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, una
       <span className="albumName trackDescriptor">
         {onOpenEntity ? <button type="button" className="entityLink" onClick={event => {
           event.stopPropagation();
-          const album = albumForTrack(track);
-          onOpenEntity(linkTrackTitles ? { kind: "album", album } : { kind: "album", album, revealTrack: { trackId: track.globalId } });
+          onOpenEntity({ kind: "album", album: albumForTrack(track), ...(!plainAlbumLinks && { revealTrack: { trackId: track.globalId } }) });
         }}>{track.album}</button> : track.album}
       </span>
       <TrackExtraCells track={track} />
-      <span
-        className="trackDuration trackDescriptor"
-        data-playback-menu-trigger
-      >
-        {formatTime(track.durationSeconds)}
-      </span>
+      <span className="trackDuration trackDescriptor">{formatTime(track.durationSeconds)}</span>
       {packagePosition && <span className="trackBinding" role="img"
         aria-label={packagePosition === "first" ? "First bound song" : packagePosition === "last" ? "Last bound song" : "Bound song"} />}
       <button
         type="button"
         className="trackCollectionMenuTrigger"
         disabled={!available && !removable}
-        aria-label={`${selecting && !combinedMenu ? selected ? "Deselect" : "Select" : "Actions for"} ${track.name}`}
-        aria-haspopup={selecting && !combinedMenu ? undefined : "menu"}
-        aria-expanded={selecting && !combinedMenu ? undefined : collectionMenuOpen}
-        onClick={(event) => onAction("collection", event, index)}
+        aria-label={`${selecting ? selected ? "Deselect" : "Select" : "Actions for"} ${track.name}`}
+        aria-haspopup={selecting ? undefined : "menu"}
+        aria-expanded={selecting ? undefined : menuOpen}
+        onClick={(event) => onAction(selecting ? "toggle" : "menu", event, index)}
         data-collection-menu-trigger
-        data-collection-menu-open={collectionMenuOpen ? "true" : undefined}
+        data-collection-menu-open={menuOpen ? "true" : undefined}
       >
         <img
           src={

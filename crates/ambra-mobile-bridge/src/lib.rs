@@ -120,6 +120,10 @@ async fn call(directory: &str, operation: &str, args: Value) -> ambra_net::Resul
             offline::open(directory).await?.remove(&ids)?;
             Ok(Value::Null)
         }
+        "offline_cancel" => {
+            offline::open(directory).await?.cancel(args["id"].as_str().ok_or("Missing download ID")?).await?;
+            Ok(Value::Null)
+        }
         "offline_download" => {
             let quality = args["quality"]
                 .as_str()

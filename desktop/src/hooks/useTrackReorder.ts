@@ -38,8 +38,9 @@ const RIPPLE_ROWS = 6;
 
 /**
  * The dropped row rebounds on landing, with a smaller, later dip in neighboring rows.
+ * It lands LAND_MS after `after` (ms from now).
  */
-function ripple(row: HTMLElement) {
+function ripple(row: HTMLElement, after = 0) {
   if (
     !expressiveMotion() ||
     matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -68,7 +69,7 @@ function ripple(row: HTMLElement) {
     const rebound = 220 + distance * 15;
     const settle = 260 + distance * 25;
     const total = sink + rebound + settle;
-    const timing = { duration: total, delay: LAND_MS + distance * 45 - sink };
+    const timing = { duration: total, delay: after + LAND_MS + distance * 45 - sink };
     const keyframes = (at: (by: number) => string) => [
       {
         transform: at(0),
@@ -95,7 +96,19 @@ function ripple(row: HTMLElement) {
       timing,
     );
   });
-  waveBindings(rows, row);
+  waveBindings(rows, row, after);
+}
+
+/** How long the rows below take to start making room before a new one comes down among them. */
+const DROP_IN_DELAY_MS = 80;
+
+/** A row that arrives without a drag comes down into its slot as a carried one does; `rippling`, its neighbours feel it. */
+export function dropIn(row: HTMLElement, rippling: boolean) {
+  row.animate(
+    [{ opacity: 0, translate: "0 -10px" }, { opacity: 1, translate: "0 0" }],
+    { duration: LAND_MS, delay: DROP_IN_DELAY_MS, easing: "cubic-bezier(0.33, 1, 0.68, 1)", fill: "backwards" },
+  );
+  if (rippling) ripple(row, DROP_IN_DELAY_MS);
 }
 
 /** Stops a binding's running wave, so a new drop's wave takes over from it. */
@@ -105,7 +118,7 @@ const bindingWaves = new WeakMap<HTMLElement, () => void>();
  * A drop sends a sideways wave down any bound songs' line, out from where it landed at the rows'
  * own pace. Every row draws its piece from the same wave, so the pieces still meet as one line.
  */
-function waveBindings(rows: HTMLElement[], origin: HTMLElement) {
+function waveBindings(rows: HTMLElement[], origin: HTMLElement, after: number) {
   const rowHeight = origin.offsetHeight || 1;
   const center = origin.offsetTop + rowHeight / 2;
   // The rows' ripple steps one row out every 45ms.
@@ -143,7 +156,7 @@ function waveBindings(rows: HTMLElement[], origin: HTMLElement) {
   if (!pieces.length) return;
   const reach = Math.max(...pieces.map(piece => Math.abs(piece.top) + piece.height));
   const end = LAND_MS + reach / speed + damping * 5;
-  const start = performance.now();
+  const start = performance.now() + after;
   // Across at `y` (from where the drop landed) `elapsed` ms in: a damped swing, setting off later further out.
   const across = (y: number, elapsed: number) => {
     const since = elapsed - LAND_MS - Math.abs(y) / speed;
@@ -180,7 +193,7 @@ function waveBindings(rows: HTMLElement[], origin: HTMLElement) {
     frame = requestAnimationFrame(draw);
   };
   for (const piece of pieces) bindingWaves.set(piece.binding, stop);
-  draw(start);
+  draw(performance.now());
 }
 
 /** How the other rows part to make room for the carried one, and close up again. */
@@ -188,7 +201,7 @@ const shiftTransition = () =>
   reducedMotion() || lowGraphics()
     ? "none"
     : expressiveMotion()
-      ? "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)"
+      ? `transform 220ms ${motion.glide.easing}`
       : `transform ${motion.panel.duration}ms ${motion.panel.easing}`;
 /** How long an edit is shown before its list confirms it; past this the list's own order shows again. */
 const OPTIMISTIC_MS = 10000;
@@ -504,7 +517,7 @@ export function useTrackReorder(
       const target = event.target as HTMLElement;
       if (
         target.closest(
-          "[data-collection-menu-trigger], button:not([data-playback-menu-trigger], [data-drag-handle]), input, select",
+          "[data-collection-menu-trigger], button:not([data-drag-handle]), input, select",
         )
       )
         return;

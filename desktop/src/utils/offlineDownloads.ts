@@ -121,6 +121,11 @@ export function isDownloadedOnServer(id: GlobalTrackId) {
 }
 
 /** Only songs from a streaming service can be downloaded; device files already are local. */
+/** Names the download action: songs already here can still go to another device or the server. */
+export function downloadLabel(ids: GlobalTrackId[]) {
+  return ids.every(id => offlineSource(id)) ? "Download to Another Device" : "Download";
+}
+
 export function isDownloadable(id: GlobalTrackId) {
   return providerCan(id.split(":", 1)[0], "downloads");
 }

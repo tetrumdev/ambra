@@ -1,65 +1,67 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { matchesShortcut } from "../utils/shortcuts";
 
-type SelectionState<Id> = {
-  selectedIds: Set<Id>;
-  anchorIndex: number;
-};
+type SelectionState = { ids: ReadonlySet<string>; anchor: string };
+type SelectModifiers = { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean };
 
-export function useRangeSelection<Id>(ids: readonly Id[]) {
-  const [state, setState] = useState<SelectionState<Id> | null>(null);
+const none: ReadonlySet<string> = new Set();
+/** The lists' own pages: a click on their empty space clears the selection. */
+const LIST_PAGES = ".libraryView, .searchView, .queueView, .playbackSidebarPanel";
+const CONTROLS = "button, a, input, label, summary, .uiMenu";
 
-  const toggle = useCallback(
-    (index: number, extendRange: boolean) => {
-      const id = ids[index];
-      if (id === undefined) return;
+/** Selecting songs as a file list does: a click takes one, Ctrl or Command adds or drops one, Shift takes a range. */
+export function useRangeSelection(ids: readonly string[]) {
+  const [state, setState] = useState<SelectionState | null>(null);
+  const present = useMemo(() => new Set(ids), [ids]);
+  // Songs removed or filtered out of the list leave the selection with it.
+  const selectedIds = useMemo(() => state ? new Set([...state.ids].filter(id => present.has(id))) : none, [state, present]);
 
-      setState((current) => {
-        if (current === null) {
-          return { selectedIds: new Set([id]), anchorIndex: index };
-        }
+  const toggle = useCallback((id: string) => setState(current => {
+    const next = new Set(current?.ids);
+    if (!next.delete(id)) next.add(id);
+    return next.size ? { ids: next, anchor: id } : null;
+  }), []);
 
-        const selectedIds = new Set(current.selectedIds);
-        if (extendRange) {
-          const start = Math.min(current.anchorIndex, index);
-          const end = Math.max(current.anchorIndex, index);
-          for (let rangeIndex = start; rangeIndex <= end; rangeIndex += 1) {
-            const rangeId = ids[rangeIndex];
-            if (rangeId !== undefined) selectedIds.add(rangeId);
-          }
-        } else if (selectedIds.has(id)) {
-          selectedIds.delete(id);
-        } else {
-          selectedIds.add(id);
-        }
-
-        return { selectedIds, anchorIndex: index };
+  const select = useCallback((id: string, modifiers?: SelectModifiers) => {
+    if (modifiers?.shiftKey) {
+      setState(current => {
+        const to = ids.indexOf(id);
+        const from = current ? ids.indexOf(current.anchor) : -1;
+        // The anchor stays put, so the next Shift-click can shrink the range as well as grow it.
+        return current && from >= 0 && to >= 0
+          ? { ids: new Set(ids.slice(Math.min(from, to), Math.max(from, to) + 1)), anchor: current.anchor }
+          : { ids: new Set([id]), anchor: id };
       });
-    },
-    [ids],
-  );
+    } else if (modifiers?.ctrlKey || modifiers?.metaKey) toggle(id);
+    else setState({ ids: new Set([id]), anchor: id });
+  }, [ids, toggle]);
 
   const clear = useCallback(() => setState(null), []);
-  const selectedIds = useMemo(() => state?.selectedIds ?? new Set<Id>(), [state]);
-  const selecting = state !== null;
+  const active = selectedIds.size > 0;
+  /** Several songs selected: rows show checkboxes, and menus act on them all. */
+  const isSelecting = selectedIds.size > 1;
 
   useEffect(() => {
-    if (!selecting) return;
+    if (!active) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!matchesShortcut(event, "clearSelection")) return;
-      // Escape ends selecting and nothing else, so it doesn't also close the screen (such as the queue).
-      event.preventDefault();
+      // An open menu takes Escape first.
+      if (!matchesShortcut(event, "clearSelection") || document.getElementById("trackMenuBackdrop")) return;
+      // Escape drops a selection of several and nothing else, so it doesn't also close the screen (such as the queue).
+      if (isSelecting) event.preventDefault();
       clear();
     };
-
+    const handleClick = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      const row = target?.closest<HTMLElement>("[data-track-id]");
+      if (row ? !present.has(row.dataset.trackId!) : target?.closest(LIST_PAGES) && !target.closest(CONTROLS)) clear();
+    };
     window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [selecting, clear]);
+    document.addEventListener("click", handleClick);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+      document.removeEventListener("click", handleClick);
+    };
+  }, [active, isSelecting, present, clear]);
 
-  return {
-    isSelecting: state !== null,
-    selectedIds,
-    toggle,
-    clear,
-  };
+  return { isSelecting, selectedIds, select, toggle, clear };
 }

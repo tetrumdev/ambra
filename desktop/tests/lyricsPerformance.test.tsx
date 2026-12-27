@@ -83,7 +83,7 @@ function clockAt(seconds: number) {
   let time = seconds;
   const listeners = new Set<() => void>();
   const clock: PlaybackClock = {
-    get: () => time, getSmooth: () => time, setRunning: () => {},
+    get: () => time, getSmooth: () => time, setRunning: () => {}, running: () => true,
     set: next => { time = next; for (const listener of listeners) listener(); },
     subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };

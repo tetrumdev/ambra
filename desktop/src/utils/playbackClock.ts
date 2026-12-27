@@ -8,6 +8,8 @@ export type PlaybackClock = {
   /** Frame-resolution time; discrete get() remains stable for React subscribers. */
   getSmooth: () => number;
   setRunning: (running: boolean) => void;
+  /** Whether the position is advancing: false while paused, and while a playing song still loads. */
+  running: () => boolean;
   set: (time: number) => void;
   subscribe: (listener: () => void) => () => void;
 };
@@ -45,6 +47,7 @@ export function createPlaybackClock(): PlaybackClock {
   return {
     get: () => time,
     getSmooth: () => smoothAt(performance.now()),
+    running: () => running,
     setRunning: (next) => {
       if (running === next) return;
       const now = performance.now();

@@ -1,6 +1,7 @@
 import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import "./TrackMenus.css";
 import { ProviderIcon } from "./ProviderIcon";
+import { musicProviderName } from "../utils/musicProviderName";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Playlist, Track } from "../types/music";
 import { DropdownChevron } from "../design-system/DropdownChevron";
@@ -9,7 +10,7 @@ import { TrackMenuBackdrop } from "./TrackMenuBackdrop";
 import { showTrackVersions } from "../utils/trackVersions";
 import { sizeTrackMenu } from "../utils/trackMenu";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
-import { isDownloadable, isDownloadedOnServer, offlineSource, openDownloadDialog, removeLocalDownloads, removeServerDownloads } from "../utils/offlineDownloads";
+import { downloadLabel, isDownloadable, isDownloadedOnServer, offlineSource, openDownloadDialog, removeLocalDownloads, removeServerDownloads } from "../utils/offlineDownloads";
 import { serverOnline } from "../api/serverConnection";
 import type { PlaylistGroup } from "../utils/preferences";
 
@@ -44,8 +45,6 @@ type TrackCollectionMenuProps = {
   yPos: number;
   actions: TrackCollectionAction[];
   trackId: string;
-  /** A selection's context menu can be replaced by right-clicking another song. */
-  songSelection?: boolean;
   playlistOptions?: PlaylistMenuOptions;
   /** "above" opens upward from yPos, for menus anchored near the bottom of the window. */
   placement?: "below" | "above";
@@ -55,10 +54,11 @@ type TrackCollectionMenuProps = {
   tracks?: Track[] | null;
   /** The trigger already says Add to Playlist, so open its picker directly. */
   startWithPlaylistPicker?: boolean;
+  /** Set when the keyboard opened the menu: focus starts on its first action and returns here. */
   returnFocusTo?: HTMLElement;
   /** xPos is the menu's right edge, for a menu lined up under the trigger that opened it. */
   alignEnd?: boolean;
-  /** False for a playback-only menu whose song's other menu already offers downloads. */
+  /** False where the menu brings its own download action. */
   downloads?: boolean;
   /** The menu's song, which offers its Versions. */
   track?: Track;
@@ -66,10 +66,11 @@ type TrackCollectionMenuProps = {
   replaceTrack?: (copy: Track) => void;
 };
 
-export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, songSelection, playlistOptions, placement = "below", flipY, tracks, startWithPlaylistPicker = false, returnFocusTo, downloads = true, alignEnd = false, track, replaceTrack }: TrackCollectionMenuProps) {
+export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, playlistOptions, placement = "below", flipY, tracks, startWithPlaylistPicker = false, returnFocusTo, downloads = true, alignEnd = false, track, replaceTrack }: TrackCollectionMenuProps) {
   const collection = tracks !== undefined;
   const connected = useServiceAvailability();
-  const available = collection || isTrackAvailable(trackId, connected);
+  // A menu for no single song (a playlist's, a page's) has no song that could be missing.
+  const available = !trackId || isTrackAvailable(trackId, connected);
   if (!available) { actions = actions.filter(action => action.whenUnavailable); playlistOptions = undefined; }
   // Offered for a missing song where it can be replaced: another service's copy is how it comes back.
   if (track && track.provider !== "local" && (available || replaceTrack)) {
@@ -80,9 +81,10 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, son
   }
   // Every song's edit menu offers a download; collection menus (no song) bring their own.
   if (downloads && available && trackId && isDownloadable(trackId)) {
-    actions = [...actions, { label: "Download", icon: "/download.svg", group: "download" as const, onSelect: () => openDownloadDialog([trackId], "this song") }];
+    actions = [...actions, { label: downloadLabel([trackId]), icon: "/download.svg", group: "download" as const, onSelect: () => openDownloadDialog([trackId], "this song") }];
   }
-  if (downloads && trackId && offlineSource(trackId)) {
+  // The Downloaded page's own removal is this same action.
+  if (downloads && trackId && offlineSource(trackId) && !actions.some(action => action.label === "Remove Download")) {
     actions = [...actions, { label: "Remove Download", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => void removeLocalDownloads([trackId]) }];
   }
   if (downloads && trackId && isDownloadedOnServer(trackId) && serverOnline) {
@@ -160,8 +162,10 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, son
     const target = typeof back === "string" ? [...element.querySelectorAll<HTMLElement>("[data-submenu]")].find(item => item.dataset.submenu === back) ?? null
       : back ? pickerTrigger.current
       : choosingPlaylist ? element.querySelector<HTMLElement>(".playlistMenuGroup summary, input")
-      : submenuLabel ? element.querySelector<HTMLElement>(".menuSubList .menuItem") : null;
+      : submenuLabel ? element.querySelector<HTMLElement>(".menuSubList .menuItem")
+      : returnFocusTo ? element.querySelector<HTMLElement>(".menuItem:not(:disabled)") : null;
     returning.current = false;
+    if (returnFocusTo) element.dataset.navigation = "keyboard";
     (target ?? element).focus({ preventScroll: !target });
   }, [choosingPlaylist, submenuLabel]);
   useEffect(() => () => {
@@ -187,9 +191,14 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, son
   }
   const width = choosingPlaylist ? 300 : "max-content";
   return (
-    <TrackMenuBackdrop song={Boolean(trackId || songSelection)} onClose={onClose}>
-      <div ref={panel} id="trackCollectionMenu" className="uiMenu uiMenuPopup" tabIndex={-1}
+    <TrackMenuBackdrop onClose={onClose}>
+      <div ref={panel} id="trackCollectionMenu" className="uiMenu uiMenuPopup" tabIndex={-1} data-instant={returnFocusTo ? "" : undefined}
         role={choosingPlaylist ? "dialog" : "menu"} aria-label={choosingPlaylist ? "Add to Playlist" : "Actions"}
+        onPointerMove={event => {
+          // Only one action is lit at a time: the pointer takes over from the arrow keys, and they take it back.
+          delete event.currentTarget.dataset.navigation;
+          if (!choosingPlaylist) (event.target as Element).closest<HTMLElement>(".menuItem")?.focus({ preventScroll: true });
+        }}
         onKeyDown={event => {
           if (event.key === "Tab" && !choosingPlaylist) {
             event.preventDefault();
@@ -202,7 +211,7 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, son
             event.preventDefault();
             event.stopPropagation();
             (event.target as HTMLElement).click();
-          } else moveMenuFocus(event);
+          } else if (moveMenuFocus(event)) event.currentTarget.dataset.navigation = "keyboard";
         }} style={{
         left: position.left, top: position.top, transformOrigin: `${Math.max(0, xPos - position.left)}px ${position.above ? "bottom" : "top"}`,
         width,
@@ -216,7 +225,7 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, son
               if (!playlists.length) return null;
               return <details className="playlistMenuGroup playlistDropdown" key={provider ?? "ambra"}
                 open={playlistOptions.groups[provider ?? "ambra"] !== false} onToggle={event => playlistOptions.onToggleGroup(provider ?? "ambra", event.currentTarget.open)}>
-                <summary><DropdownChevron /><ProviderIcon provider={provider ?? "local"} label={provider ? undefined : "AMBRA"} /></summary>
+                <summary><DropdownChevron /><ProviderIcon provider={provider ?? "local"} label="" />{provider ? musicProviderName(provider) : "AMBRA"}</summary>
                 {playlists.map(playlist => {
               const added = collection
                 ? Boolean(tracks?.length) && tracks!.every(track => playlist.trackIds.includes(track.globalId))

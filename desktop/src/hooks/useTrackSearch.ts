@@ -99,8 +99,14 @@ export function startTrackSearch(query: string, provider: SearchProvider, sessio
 
 export function useTrackSearch(query: string, provider: SearchProvider) {
   const connection = serverConnectionSignal();
-  const [display, setDisplay] = useState({ snapshot: empty, query, provider, connection });
-  const snapshot = display.provider === provider && display.connection === connection ? display.snapshot : empty;
+  const [display, setDisplay] = useState({ snapshot: empty, query: "", provider, connection });
+  const wanted = query.trim();
+  const sameSource = display.provider === provider && display.connection === connection;
+  const held = sameSource ? display.snapshot : empty;
+  // The search starts in an effect, after this render has painted: until it answers, a new query
+  // or service is pending, never an empty result.
+  const pending = Boolean(wanted) && !(sameSource && display.query === wanted);
+  const snapshot = pending ? { ...held, isSearching: true, error: null, canRetry: false } : held;
   const [knownTracks, setKnownTracks] = useState<Track[]>([]);
   const sessionRef = useRef<SearchSession | null>(null);
   const lastEdit = useRef<{ query: string; provider: SearchProvider; at: number } | null>(null);
@@ -160,5 +166,7 @@ export function useTrackSearch(query: string, provider: SearchProvider) {
     else setAttempt(value => value + 1);
   }, []);
 
-  return { ...snapshot, query: hasResults(snapshot) ? display.query : query, knownTracks, resolveTrack, loadMore, retry };
+  /** The earlier query these results are for, while the current one has none yet. */
+  const staleQuery = pending && hasResults(held) ? display.query : null;
+  return { ...snapshot, query: wanted, staleQuery, knownTracks, resolveTrack, loadMore, retry };
 }

@@ -1,25 +1,19 @@
-import { useContext, useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { SongContextMenu } from "../utils/trackMenu";
 import { useEscapeToClose } from "../hooks/useEscapeToClose";
 
-export function TrackMenuBackdrop({ children, song, onClose }: {
+export function TrackMenuBackdrop({ children, onClose }: {
   children: ReactNode;
-  song: boolean;
   onClose: () => void;
 }) {
-  const combinedMenu = useContext(SongContextMenu);
-  const allowRightClick = song && combinedMenu;
   const backdrop = useRef<HTMLDivElement>(null);
   useEscapeToClose(true, onClose);
 
   useEffect(() => {
-    if (!allowRightClick) return;
-
     function handleOutside(event: MouseEvent) {
       if (!backdrop.current || event.composedPath().includes(backdrop.current)) return;
       if (event.type === "contextmenu") {
-        // Unmount the old menu before the clicked song opens a fresh one.
+        // Unmount the old menu before whatever was clicked opens a fresh one.
         backdrop.current.dataset.menuReplacing = "";
         flushSync(onClose);
         return;
@@ -38,8 +32,7 @@ export function TrackMenuBackdrop({ children, song, onClose }: {
       document.removeEventListener("click", handleOutside, true);
       document.removeEventListener("contextmenu", handleOutside, true);
     };
-  }, [allowRightClick, onClose]);
+  }, [onClose]);
 
-  return <div ref={backdrop} id="trackMenuBackdrop" data-song-context-menu={allowRightClick || undefined}
-    onClick={onClose}>{children}</div>;
+  return <div ref={backdrop} id="trackMenuBackdrop" onClick={onClose}>{children}</div>;
 }

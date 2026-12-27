@@ -78,12 +78,57 @@
     color: var(--ink);
 }
 
+/* Results of the earlier query, kept until the new one answers: dimmed and out of reach. */
+.searchContent {
+    transition: opacity var(--motion-feedback);
+}
+
+.searchContent[data-stale] {
+    opacity: 0.35;
+}
+
+.searchSkeleton {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+    gap: var(--space-6) var(--space-8);
+    margin: var(--space-8) var(--workspace-gutter);
+}
+
+.searchSkeleton > div {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    align-content: center;
+    gap: 10px var(--space-4);
+}
+
+.searchSkeleton span {
+    height: 12px;
+    border-radius: var(--radius-xs);
+    background: var(--surface-hover);
+}
+
+.searchSkeleton span:first-child {
+    grid-row: span 2;
+    height: 72px;
+    border-radius: var(--radius-sm);
+}
+
+.searchSkeleton span:nth-child(2) {
+    align-self: end;
+    width: 70%;
+}
+
+.searchSkeleton span:last-child {
+    width: 45%;
+}
+
 .searchEmptyState {
     margin: var(--space-8) var(--workspace-gutter);
 }
 
 #searchResults {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-6);
 }
 
@@ -149,6 +194,7 @@
 .searchResultInfo,
 .searchEntityInfo {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 3px;
     min-width: 0;
 }
@@ -170,27 +216,25 @@
 }
 
 .searchResultInfo .searchResultName {
+    box-sizing: border-box;
+    max-width: 100%;
     padding-right: 30px;
     justify-self: start;
 }
 
-/* The title isn't a link: it opens the song's playback options, as clicking anywhere on the
-   result does, so the whole result underlines it, except over the links and buttons inside. */
-.searchResultTitle {
-    padding: 0;
-    border: 0;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    background: transparent;
-    max-width: 100%;
+/* Song results light up as a card, a little past their own edges, when selected. */
+.searchResult {
+    border-radius: var(--radius-md);
 }
 
-.searchResult:hover:not(:has(.entityLink:hover, .trackPlayButton:hover, .searchResultMenuButton:hover)) .searchResultTitle,
-.searchResult[data-menu-open] .searchResultTitle,
-.searchResultTitle:focus-visible {
-    text-decoration: underline;
-    text-underline-offset: 2px;
+.searchResult:is(:hover, [data-menu-open]) {
+    background-color: var(--surface-hover);
+    box-shadow: 0 0 0 6px var(--surface-hover);
+}
+
+.searchResult[data-selected="true"] {
+    background-color: var(--surface-selection);
+    box-shadow: 0 0 0 6px var(--surface-selection);
 }
 
 /* The top result's play button sits on its cover, so the cover lines up with the details under it.

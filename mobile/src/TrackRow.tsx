@@ -13,7 +13,7 @@ import { Touchable, type Frame, type RowLeave } from "./Touchable";
 import { rowCarried } from "./shell/touches";
 
 export const ROW_HEIGHT = 64;
-/** Desktop's --accent-warm, the binding connector's colour. */
+/** The binding connector's colour. */
 const BINDING = colors.accent;
 /** A row's place that its list keeps current (`current` for touches, `shared` for its style), so the row isn't redrawn when only that changes. */
 export type LivePlace = {
@@ -123,7 +123,7 @@ export const TrackRow = memo(function TrackRow({ track, index, active, playing, 
   index: RowIndex;
   active: boolean;
   playing: boolean;
-  /** Bound songs read as one block, joined by desktop's warm connector (.trackBinding). */
+  /** Bound songs read as one block, joined by desktop's connector (.trackBinding). */
   bound?: Bound;
   /** Which binding the song is in, so the whole binding steps back together. */
   bind?: string;

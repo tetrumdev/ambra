@@ -90,15 +90,12 @@ function AlbumView({
     cached?.tracks,
   );
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!entire || catalogTracks || album.provider === "local") {
-      setLoading(false);
       return;
     }
     const controller = new AbortController();
-    setLoading(true);
     setError(null);
     void loadAlbumTracks(album, controller.signal)
       .then((tracks) => {
@@ -107,9 +104,6 @@ function AlbumView({
       })
       .catch((reason) => {
         if (!controller.signal.aborted) setError(String(reason));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
   }, [album.id, album.provider, entire, catalogTracks, attempt]);
@@ -123,6 +117,9 @@ function AlbumView({
     [revealTrack, album.provider, props.entity, props.catalogTracks, saved],
   );
   const tracks = album.provider === "local" ? localTracks : entire ? (catalogTracks ?? []) : saved;
+  // Known from the first render, so a tracklist still on its way never reads as an empty album.
+  const settled = album.provider === "local" || !entire || catalogTracks !== undefined;
+  const loading = !settled && !error;
   const quality = useMemo(() => albumAudioQuality(catalogTracks ?? saved), [catalogTracks, saved]);
   // Only an album by several artists has an artist column; on others it would repeat one name.
   const multiArtist = useMemo(() => new Set(tracks.map(trackArtistNames)).size > 1, [tracks]);
@@ -149,7 +146,6 @@ function AlbumView({
       title={album.title}
       tracks={tracks}
       revealTrack={revealTrack}
-      linkTrackTitles
       playlistOptions={props.playlistOptions}
       headerArtwork={
         <AlbumArtwork
@@ -247,20 +243,27 @@ function AlbumView({
         />
       }
       playTrack={(id) => props.onAction("play", tracks, id)}
+      playTracks={(selected) => props.onAction("play", selected)}
       playStandalone={(id) => props.onAction("standalone", tracks, id)}
-      addToQueue={(id) =>
+      addToQueue={(ids) =>
         props.onAction(
           "queue",
-          tracks.filter((track) => track.globalId === id),
+          tracks.filter((track) => ids.includes(track.globalId)),
         )
       }
-      playNext={(id) => props.onAction("next", tracks, id)}
+      playNext={(ids) =>
+        props.onAction(
+          "nextAll",
+          tracks.filter((track) => ids.includes(track.globalId)),
+        )
+      }
       shuffleCollection={() => props.onAction("shuffle", tracks)}
       addToLibrary={(id) => {
         const track = tracks.find((track) => track.globalId === id);
         if (track) props.onAddTrack(track);
       }}
       onOpenEntity={props.onOpenEntity}
+      summary={settled ? undefined : null}
       summaryDetail={quality}
       showTrackNumbers
       showArtwork={false}

@@ -17,17 +17,24 @@ export type AlbumMenuProps = {
   yPos: number;
   flipY?: number;
   onClose: () => void;
+  /** Offers Play and Shuffle, for a card's menu; an album's own page has its buttons beside it. */
+  playable?: boolean;
+  returnFocusTo?: HTMLElement;
   /** Opens the album's Versions; absent where it has none to find. */
   onVersions?: () => void;
 };
 
 /** An album's library menu: the same actions a song's has, for every song on it. */
-export function AlbumMenu({ title, tracks, savedTrackIds, onAction, onAddTracks, playlistOptions, xPos, yPos, flipY, alignEnd, onClose, onVersions }: AlbumMenuProps) {
+export function AlbumMenu({ title, tracks, savedTrackIds, onAction, onAddTracks, playlistOptions, xPos, yPos, flipY, alignEnd, onClose, playable, returnFocusTo, onVersions }: AlbumMenuProps) {
   const songs = tracks ?? [];
   const unsaved = songs.filter(track => !savedTrackIds.has(track.globalId) && track.provider !== "local");
   const downloads = songs.map(track => track.globalId).filter(isDownloadable);
   const loading = tracks === null;
   const actions: TrackCollectionAction[] = [
+    ...(playable ? [
+      { label: "Play", icon: "/play.svg", disabled: !songs.length, onSelect: () => onAction("play", songs) },
+      { label: "Shuffle", icon: "/shuffle.svg", disabled: !songs.length, onSelect: () => onAction("shuffle", songs) },
+    ] : []),
     { label: "Add to Queue", icon: "/add-to-queue.svg", disabled: !songs.length, onSelect: () => onAction("queue", songs) },
     { label: "Play Next", icon: "/play-next.svg", disabled: !songs.length, onSelect: () => onAction("nextAll", songs) },
     {
@@ -49,6 +56,7 @@ export function AlbumMenu({ title, tracks, savedTrackIds, onAction, onAddTracks,
       alignEnd={alignEnd}
       yPos={yPos}
       flipY={flipY}
+      returnFocusTo={returnFocusTo}
       onClose={onClose}
       actions={actions}
     />,

@@ -19,6 +19,7 @@ import type { StreamingProvider } from "../api/server";
 import { matchesShortcut } from "../utils/shortcuts";
 import { moveSidebar } from "../utils/keyboardNav";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { useListMotion } from "../hooks/useListMotion";
 import { useOptimisticOrder, useTrackReorder } from "../hooks/useTrackReorder";
 import { whiteArtwork } from "../utils/artworkPlaceholder";
 
@@ -36,6 +37,7 @@ type PlaylistRowsProps = {
   artworkTracks?: ReadonlyMap<string, Track>;
   firstRow?: ReactNode;
   children?: ReactNode;
+  filtering: boolean;
 };
 
 const playlistId = (playlist: Playlist) => playlist.id;
@@ -66,11 +68,13 @@ function SidebarPlaylistCover({ playlist, tracks }: { playlist: Playlist; tracks
 }
 
 /** Playlist links and actions, with drag reordering for groups that support it. */
-function PlaylistRows({ label, playlists: givenPlaylists, activePlaylistId, onSelectPlaylist, onReorder, scrollRef, actions, artworkTracks, firstRow, children }: PlaylistRowsProps) {
+function PlaylistRows({ label, playlists: givenPlaylists, activePlaylistId, onSelectPlaylist, onReorder, scrollRef, actions, artworkTracks, firstRow, children, filtering }: PlaylistRowsProps) {
   const [playlists, reorder] = useOptimisticOrder(givenPlaylists, playlistId, onReorder);
   const ids = useMemo(() => playlists.map(playlist => playlist.id), [playlists]);
   const { draggedTrackId, suppressClick, onPointerDown } = useTrackReorder(ids, reorder, noop, scrollRef);
-  return <nav className={artworkTracks ? "sidebarArtworkRows" : "sidebarLibrarySections sidebarPlaylistItems"} aria-label={label}>
+  const list = useRef<HTMLElement>(null);
+  useListMotion(() => list.current, ids, filtering ? null : "", draggedTrackId);
+  return <nav ref={list} className={artworkTracks ? "sidebarArtworkRows" : "sidebarLibrarySections sidebarPlaylistItems"} aria-label={label}>
     {firstRow}
     {playlists.map((playlist, index) => (
       <div key={playlist.id} className="sidebarPlaylistRow" data-track-id={playlist.id}
@@ -266,7 +270,7 @@ export function Sidebar({
           {visibleArtworkPlaylists ? <>
             <hr className="sidebarDivider" />
             <h2 className="sidebarHeading uiSectionLabel">Your Library</h2>
-            <PlaylistRows label="Your Library" playlists={visibleArtworkPlaylists} activePlaylistId={activePlaylistId}
+            <PlaylistRows filtering={Boolean(query)} label="Your Library" playlists={visibleArtworkPlaylists} activePlaylistId={activePlaylistId}
               onSelectPlaylist={onSelectPlaylist} scrollRef={scrollRef} actions={playlistActions} artworkTracks={artworkTracks}
               firstRow={matches("Downloaded") && <div className="sidebarPlaylistRow" data-current={activeLibrarySection === "downloaded" || undefined}>
                 <button type="button" className="sidebarBtn sidebarLibraryButton sidebarPlaylistName sidebarArtworkButton"
@@ -317,7 +321,7 @@ export function Sidebar({
               {ambraPlaylists.length > 0 && <details className="sidebarPlaylistGroup playlistDropdown" open={query ? true : playlistGroups.ambra !== false}
                 onToggle={event => { if (!query) onTogglePlaylistGroup("ambra", event.currentTarget.open); }}>
                 <summary onClick={slideDetails}><DropdownChevron /><ProviderIcon provider="local" label="AMBRA" /> ({playlists.length})</summary>
-                <PlaylistRows label="AMBRA playlists" playlists={ambraPlaylists} activePlaylistId={activePlaylistId} onSelectPlaylist={onSelectPlaylist}
+                <PlaylistRows filtering={Boolean(query)} label="AMBRA playlists" playlists={ambraPlaylists} activePlaylistId={activePlaylistId} onSelectPlaylist={onSelectPlaylist}
                   onReorder={query ? undefined : ids => onReorderPlaylists("ambra", ids)} scrollRef={scrollRef}
                   actions={playlistActions} />
               </details>}
@@ -330,7 +334,7 @@ export function Sidebar({
                 return <details className="sidebarPlaylistGroup playlistDropdown" key={provider} data-unavailable={problem ? "true" : undefined} data-tooltip={problem} open={query ? true : playlistGroups[provider] !== false}
                   onToggle={event => { if (!query) onTogglePlaylistGroup(provider, event.currentTarget.open); }}>
                   <summary onClick={slideDetails}><DropdownChevron /><ProviderIcon provider={provider} /> ({group.playlists.length})</summary>
-                  <PlaylistRows label={`${musicProviderName(provider)} playlists`} playlists={shown} activePlaylistId={activePlaylistId} onSelectPlaylist={onSelectPlaylist}
+                  <PlaylistRows filtering={Boolean(query)} label={`${musicProviderName(provider)} playlists`} playlists={shown} activePlaylistId={activePlaylistId} onSelectPlaylist={onSelectPlaylist}
                     onReorder={query ? undefined : ids => onReorderPlaylists(provider, ids)} scrollRef={scrollRef}
                     actions={playlistActions}>
                     {(problem ?? group.error) && <p className="sidebarSyncMessage uiMessage" role={problem ? "status" : "alert"}>{problem ?? group.error}</p>}

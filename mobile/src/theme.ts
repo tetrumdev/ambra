@@ -23,8 +23,9 @@ export const colors = {
   secondary: "#b3b3b3",
   muted: "#9a999a",
   faint: "#7a7a7a",
-  accent: "#e6d3b1",
-  accentInk: "#241b0e",
+  /** What stands out: plain ink for now, with no colour of its own (desktop's is amber). */
+  accent: "#ebebeb",
+  accentInk: "#000000",
   menu: "rgba(12, 12, 12, 0.9)",
   scrim: "rgba(0, 0, 0, 0.75)",
   destructive: "#5e1a1a",

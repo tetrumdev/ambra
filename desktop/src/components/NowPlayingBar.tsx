@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import type { BrowseEntity } from "../utils/browse";
 import type { AudioDeckController } from "../hooks/useAudioPlayer";
 import type { AudioQuality, Track } from "../types/music";
@@ -110,6 +110,18 @@ type NowPlayingBarProps = {
   direction?: () => number;
 };
 
+/** Playing was asked for but no sound has come yet, for long enough to be worth saying. */
+function useBuffering(clock: PlaybackClock, playing: boolean) {
+  const waiting = !useSyncExternalStore(clock.subscribe, clock.running) && playing;
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!waiting) { setShown(false); return; }
+    const timer = setTimeout(() => setShown(true), 400);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  return waiting && shown;
+}
+
 export function NowPlayingBar({
   variant,
   minimal = false,
@@ -152,6 +164,8 @@ export function NowPlayingBar({
   const error = connectOptions.error ?? playbackError;
   const qualityLight = !minimal && track && showAudioQuality ? <QualityLight track={track} audioQuality={audioQuality} /> : null;
   const credit = minimal && track ? [track.artist, track.album].filter(Boolean).join(" · ") : null;
+
+  const buffering = useBuffering(clock, isPlaying && !isEmpty && !error);
 
   // A new song's details ease in from the side the player moved towards, the way the big
   // cover does. Only what actually changed moves: the next song on the same album slides in
@@ -215,6 +229,7 @@ export function NowPlayingBar({
         <PlayerControls
           desktop
           isPlaying={isPlaying}
+          buffering={buffering}
           previousActivation={expressiveMotion() ? previousActivation : undefined}
           nextActivation={expressiveMotion() ? nextActivation : undefined}
           onPrevious={onPrevious}

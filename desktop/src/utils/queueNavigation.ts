@@ -76,6 +76,30 @@ export function removeQueueEntries(
   };
 }
 
+const sameItem = (a: QueueItem, b: QueueItem) => a.track.globalId === b.track.globalId
+  && a.source.kind === b.source.kind && a.source.id === b.source.id && a.source.entryId === b.source.entryId;
+
+/** Takes songs just queued back out, from the end they were added at. Any already playing or played stay. */
+export function withdrawQueued(state: QueueState, added: readonly QueueItem[], next: boolean): QueueState {
+  const upcoming = [...state.upcoming];
+  for (const item of added) {
+    const same = (entry: QueueItem) => sameItem(entry, item);
+    const index = next ? upcoming.findIndex(same) : upcoming.map(same).lastIndexOf(true);
+    if (index >= 0) upcoming.splice(index, 1);
+  }
+  return upcoming.length === state.upcoming.length ? state : { ...state, upcoming };
+}
+
+/** A removed entry, and how many came after it: unlike its position, that holds as the queue plays on. */
+export type RemovedEntry = { item: QueueItem; after: number };
+
+/** Puts removed entries, in queue order, back where they were; `current` also makes the first the current one again. */
+export function restoreRemoved(state: QueueState, removed: readonly RemovedEntry[], current: boolean): QueueState {
+  const upcoming = [...(current && state.current ? [state.current] : []), ...state.upcoming];
+  for (const { item, after } of [...removed].reverse()) upcoming.splice(Math.max(0, upcoming.length - after), 0, item);
+  return current ? { ...state, current: upcoming[0] ?? null, upcoming: upcoming.slice(1) } : { ...state, upcoming };
+}
+
 export function advanceQueue(
   state: QueueState,
   archive: (item: QueueItem) => QueueHistoryEntry,

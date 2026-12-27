@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode, type RefObject } from "react";
 import { Canvas } from "@shopify/react-native-skia";
 import { StyleSheet, View, type FlatList, type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { GestureDetector, GestureStateManager, usePanGesture, type PanGesture } from "react-native-gesture-handler";
@@ -120,8 +120,6 @@ export type Carry = {
 };
 
 export type Reorder = {
-  /** Which row is lifted, or null. */
-  dragging: number | null;
   controller: RefObject<Controller>;
   from: SharedValue<number>;
   to: SharedValue<number>;
@@ -136,7 +134,6 @@ export type Reorder = {
   listProps: {
     onScroll(event: NativeSyntheticEvent<NativeScrollEvent>): void;
     scrollEventThrottle: number;
-    scrollEnabled: boolean;
   };
   /** For the View that holds the list, so the lifted row can float over it. */
   containerProps: { ref: RefObject<ComponentRef<typeof View> | null>; onLayout(event: LayoutChangeEvent): void; collapsable: false };
@@ -267,19 +264,17 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const following = useRef(false);
   /** A drop waiting for the list's data to reorder. */
   const dropped = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [dragging, setDragging] = useState<number | null>(null);
-  /** The row whose lifted card is drawn ahead, unseen, while it's held; `ready` once that's on screen. */
-  const [armed, setArmed] = useState<number | null>(null);
-  const ready = useRef<number | null>(null);
-  useLayoutEffect(() => { ready.current = armed; }, [armed]);
-  /**
-   * What the card shows, drawn when it takes a row: kept as the list reorders under a drop, which
-   * would otherwise show the song now at the old row for the frames until the card follows it, and
-   * kept once it's down (`at` −1), so it never changes while it might still be on screen.
-   */
-  const shownAt = dragging ?? armed;
-  const [card, setCard] = useState<{ at: number; node: ReactNode }>({ at: -1, node: null });
-  if (shownAt !== null && card.at !== shownAt) setCard({ at: shownAt, node: renderLifted(shownAt) });
+  // Refs, never state: a hold must not redraw the list's whole screen while its highlight and lift are moving.
+  /** The row that is lifted, until its card has set down again, or −1. */
+  const lifted = useRef(-1);
+  /** The row the card was last asked to show, and the one it has drawn (−1 once it's down). */
+  const asked = useRef(-1);
+  const drawn = useRef(-1);
+  const show = useRef<((card: Card) => void) | null>(null);
+  const cardDrawn = useCallback((at: number) => {
+    drawn.current = at;
+    if (at >= 0 && lifted.current === at && !flying.current) stepOut(at);
+  }, [stepOut]);
   const container = useRef<ComponentRef<typeof View> | null>(null);
   const frame = useRef({ top: 0, height: 0 });
   const scroll = useRef(0);
@@ -290,8 +285,8 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const scrollArmed = useRef(false);
   const heldAt = useRef(0);
-  const latest = useRef({ count, onMove, rowOffset, span, pickable, within, resolve, chrome });
-  useEffect(() => { latest.current = { count, onMove, rowOffset, span, pickable, within, resolve, chrome }; });
+  const latest = useRef({ list, count, onMove, renderLifted, rowOffset, span, pickable, within, resolve, chrome });
+  useEffect(() => { latest.current = { list, count, onMove, renderLifted, rowOffset, span, pickable, within, resolve, chrome }; });
   const pickedRows = () => picked.current.map(pick => pick.index);
   /** Where the carried row's own slot is, counted with the picked-up rows' slots closed. */
   const carriedAt = (start: number) => start - picked.current.filter(pick => pick.index < start).length;
@@ -320,6 +315,8 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     list.current?.scrollToOffset({ offset: next, animated: false });
     place();
   }, [list, place]);
+  /** The list stays put under a lifted row. Set on the view itself, so the list isn't redrawn for it. */
+  const allowScroll = useCallback((scrollEnabled: boolean) => { latest.current.list.current?.setNativeProps({ scrollEnabled }); }, []);
   const stopScrolling = useCallback(() => {
     if (timer.current) clearInterval(timer.current);
     timer.current = null;
@@ -401,10 +398,9 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     putBack();
     to.set(-1);
     touch.current.index = -1;
-    setDragging(null);
-    setArmed(null);
-    setCard(shown => ({ ...shown, at: -1 }));
-  }, [lift, liftedY, catchUp, stopScrolling, to, landing, settling, carding, solid, letGo, unfoldRows, stacked, withinRows, putBack]);
+    lifted.current = asked.current = drawn.current = -1;
+    allowScroll(true);
+  }, [lift, liftedY, catchUp, stopScrolling, to, landing, settling, carding, solid, letGo, unfoldRows, stacked, withinRows, putBack, allowScroll]);
   // Once the menu's copy floats where the lifted row is, the row is the menu's to put back: two
   // frames on, as the copy's first frame can come up empty, and the card has stood in until then.
   useAnimatedReaction(() => handedTo.get() > 0 && floatingToken.get() === handedTo.get(), (taken, before) => {
@@ -416,7 +412,6 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
       scheduleOnRN(finish);
     }));
   });
-  useLayoutEffect(() => { if (dragging !== null && !flying.current) stepOut(dragging); }, [dragging, stepOut]);
   // The rows come back to rest in the same commit as the reordered data, so nothing jumps; a card
   // still flying keeps its new row hidden until it lands there.
   useLayoutEffect(() => {
@@ -456,14 +451,18 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
       rowLeft.set(left);
       rowWidth.set(width);
     };
+    const draw = (index: number) => {
+      asked.current = index;
+      drawn.current = -1;
+      show.current?.({ at: index, node: latest.current.renderLifted(index) });
+    };
     controller.current = {
       prepare(index, width, view) {
+        if (lifted.current >= 0) return;
         // Lay out the hidden copy during the highlight. A zero-width card can't replace the row on the first frame.
-        if (dragging === null) {
-          layoutCard(width, view);
-          liftedY.set(rowsTop.current + latest.current.rowOffset(index) - scroll.current);
-        }
-        setArmed(index);
+        layoutCard(width, view);
+        liftedY.set(rowsTop.current + latest.current.rowOffset(index) - scroll.current);
+        draw(index);
       },
       begin(index, absoluteY, rowTop, row, view, continued = false) {
         // A drop still landing is done at once: a new hold starts from the list as it now is.
@@ -511,9 +510,12 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
         solid.set(1);
         squish(give, -1);
         carding.set(++cards.current);
+        lifted.current = index;
         // Its card is already drawn: the row steps out now, not a render later (a busy moment made that a visible wait).
-        if (ready.current === index) stepOut(index);
-        setDragging(index);
+        // Otherwise it does once the card is (`cardDrawn`).
+        if (drawn.current === index) stepOut(index);
+        else if (asked.current !== index) draw(index);
+        allowScroll(false);
         if (continued) haptic.drag();
         // Near an edge the list scrolls under the finger, and the row under it follows; only once
         // the row has been moved (no menu will open), so a row held still by the edge stays put.
@@ -626,7 +628,8 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
       },
     };
   });
-  useEffect(() => () => { stopScrolling(); if (dropped.current) clearTimeout(dropped.current); }, [stopScrolling]);
+  // A group can go while its page stays (see `PlaylistGroup`), which must scroll again.
+  useEffect(() => () => { stopScrolling(); if (dropped.current) clearTimeout(dropped.current); if (lifted.current >= 0) allowScroll(true); }, [stopScrolling, allowScroll]);
   useEffect(() => addCarrier(() => controller.current.carrying()), []);
 
   // A second finger anywhere on the list scrolls it under the carried row. One gesture on the list's
@@ -691,9 +694,13 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
       // Rounded: a tiny `l` prints as 1.2e-7, which isn't a valid color and crashes the native side.
       backgroundColor: `rgba(18, 18, 18, ${Math.round(1000 * Math.max(l, solid.get())) / 1000})`,
       borderRadius: radius.md * Math.max(l, solid.get()),
-      left: rowLeft.get() + INSET * l,
-      width: rowWidth.get() - 2 * INSET * l,
     };
+  });
+  // Apart from the rest: a style sends all it holds whenever any of it changes, and with these in it
+  // every frame of the card's wobble and travel laid the page out again.
+  const sidesStyle = useAnimatedStyle(() => {
+    const l = Math.min(1, Math.max(0, lift.get()));
+    return { left: rowLeft.get() + INSET * l, width: rowWidth.get() - 2 * INSET * l };
   });
   // The shadow lives on the outer view; this one clips the row to the lifted card's corners.
   const cardStyle = useAnimatedStyle(() => {
@@ -703,14 +710,10 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
   const washStyle = useAnimatedStyle(() => ({ opacity: Math.max(solid.get(), Math.min(1, Math.max(0, lift.get()))) }));
   // A carried binding's songs stack up behind its card (desktop's stacked ghost), and settle with it.
   const stackStyle = useAnimatedStyle(() => ({ opacity: stacked.get() * progress(lift.get()) }));
-  // One element for as long as the card shows the same song, so taking a row or setting it down (a
-  // render) never redraws the card's views: redrawn, the card vanished for a frame or two as it lifted.
-  const overlay = useMemo(() => card.node !== null ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, visibility]}>
-    <Animated.View style={[styles.lifted, liftedStyle]}>
-      <Animated.View style={[styles.stack, stackStyle]} />
-      <Animated.View style={[styles.card, cardStyle]}><RowLift.Provider value={lift}>{card.node}</RowLift.Provider><Animated.View style={[StyleSheet.absoluteFill, styles.wash, washStyle]} /></Animated.View>
-    </Animated.View>
-  </Animated.View> : null, [card.node, lift, visibility, liftedStyle, stackStyle, cardStyle, washStyle]);
+  // One element for the list's life, so the list's own renders never redraw the card's views: redrawn,
+  // the card vanished for a frame or two as it lifted.
+  const overlay = useMemo(() => <LiftedCard show={show} onDrawn={cardDrawn} lift={lift} visibility={visibility} sides={sidesStyle} body={liftedStyle} stack={stackStyle} face={cardStyle} wash={washStyle} />,
+    [cardDrawn, lift, visibility, sidesStyle, liftedStyle, stackStyle, cardStyle, washStyle]);
   const listProps = useMemo(() => ({
     onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -719,10 +722,8 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
       scrollEnd.current = Math.max(0, contentSize.height - layoutMeasurement.height);
     },
     scrollEventThrottle: 16,
-    scrollEnabled: dragging === null,
-  }), [dragging]);
+  }), []);
   return {
-    dragging,
     controller,
     from,
     to,
@@ -740,6 +741,33 @@ export function useReorder({ list, data, count, onMove, renderLifted, scrolls = 
     overlay,
   };
 }
+
+type Card = { at: number; node: ReactNode };
+type ViewStyles = ComponentProps<typeof Animated.View>["style"];
+/**
+ * The lifted row's card. It holds the row it shows itself, so drawing one mid-hold redraws only the
+ * card, not the list's screen. What it shows is kept as the list reorders under a drop, and once it's
+ * down, so it never changes while it might still be on screen.
+ */
+const LiftedCard = memo(function LiftedCard({ show, onDrawn, lift, visibility, sides, body, stack, face, wash }: {
+  /** Filled in here: draws a row's card. */
+  show: RefObject<((card: Card) => void) | null>;
+  /** The card for the row at `at` is on screen. */
+  onDrawn(at: number): void;
+  lift: SharedValue<number>;
+  visibility: ViewStyles; sides: ViewStyles; body: ViewStyles; stack: ViewStyles; face: ViewStyles; wash: ViewStyles;
+}) {
+  const [card, setCard] = useState<Card>({ at: -1, node: null });
+  useImperativeHandle(show, () => setCard, []);
+  useLayoutEffect(() => { onDrawn(card.at); }, [card, onDrawn]);
+  if (card.node === null) return null;
+  return <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, visibility]}>
+    <Animated.View style={[styles.lifted, sides, body]}>
+      <Animated.View style={[styles.stack, stack]} />
+      <Animated.View style={[styles.card, face]}><RowLift.Provider value={lift}>{card.node}</RowLift.Provider><Animated.View style={[StyleSheet.absoluteFill, styles.wash, wash]} /></Animated.View>
+    </Animated.View>
+  </Animated.View>;
+});
 
 /**
  * A held row lifts before the menu opens. Moving during that interval starts a drag.

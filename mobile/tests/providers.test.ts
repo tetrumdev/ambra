@@ -20,7 +20,7 @@ mock.module("expo-file-system/legacy", () => ({
 mock.module("expo-document-picker", () => ({}));
 mock.module("expo-sharing", () => ({}));
 mock.module("expo-web-browser", () => ({ openBrowserAsync: async (url: string) => { opened.push(url); }, dismissBrowser() {}, WebBrowserPresentationStyle: {} }));
-mock.module("../modules/ambra-activity/src", () => ({ showDownloadActivity: async () => {}, finishDownloadActivity: async () => {} }));
+mock.module("../modules/ambra-activity/src", () => ({ subscribeDownloadExpiry: () => () => {}, endDownloadActivity: undefined, showDownloadActivity: async () => {}, finishDownloadActivity: async () => {} }));
 let downloads: unknown[] = [];
 mock.module("../modules/ambra-network/src", () => ({
   nativeNetworkAvailable: true,

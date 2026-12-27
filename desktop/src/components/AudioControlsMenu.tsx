@@ -31,6 +31,8 @@ export function AudioControlsMenu({
   const panel = useRef<HTMLDivElement>(null);
   useFadeOutOnUnmount(panel);
   useEscapeToClose(true, onClose);
+  // Measured before the first paint, so nothing has to hide meanwhile: visibility fades here, and a panel still
+  // fading in cannot take focus.
   const [layout, setLayout] = useState<{
     position: { left: number; bottom: number; maxHeight: number };
     backdropClip: string;
@@ -84,7 +86,8 @@ export function AudioControlsMenu({
     if (!positioned) return;
     // With nothing to operate, the panel itself takes focus so Escape still closes it.
     const surface = panel.current;
-    const selected = surface?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]:not(:disabled, [inert] *)');
+    const selected = surface?.querySelector<HTMLElement>('.audioPanelSelector [aria-checked="true"]')
+      ?? surface?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]:not(:disabled, [inert] *)');
     const firstControl = surface?.querySelector<HTMLElement>(":is(button, input):not(:disabled, [inert] *)");
     (selected ?? firstControl ?? surface)?.focus();
   }, [positioned]);
@@ -111,7 +114,6 @@ export function AudioControlsMenu({
         style={{
           ...layout?.position,
           transformOrigin: align === "center" ? "center bottom" : "right bottom",
-          visibility: layout ? "visible" : "hidden",
         }}
         onClick={(event) => event.stopPropagation()}
       >

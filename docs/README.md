@@ -9,7 +9,7 @@
 ## Music and discovery
 
 - [Lyrics](https://github.com/tetrumdev/ambra-server/blob/main/docs/lyrics.md) explains provider selection, timing, and fallback behavior.
-- [Discover recommendations](https://github.com/tetrumdev/ambra-server/blob/main/docs/recommendations.md) covers the local recommendation database, ranking, packaging, and data licenses.
+- [Mixes](https://github.com/tetrumdev/ambra-server/blob/main/docs/recommendations.md) covers the local recommendation database, ranking, packaging, and data licenses.
 - [Spotify playback](https://github.com/tetrumdev/ambra-spotify/blob/main/docs/spotify-soloist.md) covers optional server integration, consent, and supported outputs.
 - [Qobuz integration](https://github.com/tetrumdev/ambra-qobuz/blob/main/docs/qobuz-qbz-upgrade.md) records the bundled QBZ version and provider behavior.
 

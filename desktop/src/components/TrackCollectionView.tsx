@@ -46,6 +46,8 @@ function collapseTargets(element: HTMLElement) {
 function setCollapse(element: HTMLElement, property: string, value: string) {
   for (const target of collapseTargets(element)) target.style.setProperty(property, value);
 }
+/** How far the list scrolls while its header collapses. */
+const COLLAPSE_DISTANCE = 280;
 /** The smallest a long title shrinks to fit before it is cut off after all. */
 const MIN_TITLE_FIT = 0.55;
 
@@ -169,10 +171,9 @@ export function TrackCollectionView({
 
     // The header keeps its expanded footprint in the layout and only its visible
     // box shrinks, so collapsing never moves the content being scrolled.
-    const collapseDistance = 280;
     // Locked to the scroll, not eased behind it: the column headings and the rows under the
     // header follow the scroll exactly, and a lagging header drifts apart from them on a quick flick.
-    const rawProgress = Math.min(1, Math.max(0, element.scrollTop / collapseDistance));
+    const rawProgress = Math.min(1, Math.max(0, element.scrollTop / COLLAPSE_DISTANCE));
     const { titleProgress, actionsProgress, detailsProgress, artworkSize, titleScale, titleShift } = headerCollapse(rawProgress);
     const actionsShift =
       geometry.titleHeight * (1 - titleScale) + 8 * titleProgress + 6 * detailsProgress;
@@ -181,7 +182,10 @@ export function TrackCollectionView({
       - geometry.titleHeight * (1 - titleScale)
       - 12 * titleProgress
       - (geometry.extraHeight + geometry.actionsHeight + geometry.detailsHeight + 14) * detailsProgress;
-    const currentHeight = Math.max(44, artworkSize, bodyHeight);
+    // Whole screen pixels, so the column headings (a layer of their own) stay sharp at rest.
+    const pixels = window.devicePixelRatio || 1;
+    const currentHeight = geometry.expandedHeight -
+      Math.round((geometry.expandedHeight - Math.max(44, artworkSize, bodyHeight)) * pixels) / pixels;
 
     setCollapse(element, "--playlist-artwork-scale", String(artworkSize / 145));
     setCollapse(element, "--playlist-title-scale", String(titleScale));
@@ -241,6 +245,16 @@ export function TrackCollectionView({
     rowsArrived.current = true;
     staggerRows(element, ".libraryItem");
   }, [isEmpty]);
+
+  // A new sort starts at its first songs, with the header still collapsed if it was.
+  const sort = trackListProps.sort;
+  const shownSort = useRef(sort);
+  useLayoutEffect(() => {
+    if (shownSort.current === sort) return;
+    shownSort.current = sort;
+    const element = scrollElementRef.current;
+    if (element) element.scrollTop = Math.min(element.scrollTop, COLLAPSE_DISTANCE);
+  }, [sort]);
 
   const setScrollElement = useCallback((element: HTMLDivElement | null) => {
     scrollElementRef.current = element;

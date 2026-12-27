@@ -1,3 +1,4 @@
+import { useCardMenu } from "./CardMenu";
 import type { CatalogAlbum } from "../api/server";
 import { entityProvider, type BrowseEntity } from "../utils/browse";
 import { memo, useMemo, useRef, useState, type ReactNode } from "react";
@@ -20,6 +21,9 @@ import {
   type TrackCollectionViewProps,
 } from "./TrackCollectionView";
 import { ArtworkImage } from "./ArtworkImage";
+import { Dropdown } from "../design-system/Dropdown";
+import { usePageFilter, useReportPageMatches } from "../hooks/usePageFilter";
+import { textMatches } from "../utils/trackFilter";
 import { PerfProfiler } from "./PerfProfiler";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
@@ -40,7 +44,17 @@ type LibraryViewProps = Omit<
   listeningEntries: readonly ListeningEntry[];
   onSongAction: OnAction;
   songMenu: SongMenuOptions;
+  /** Opens the page's filter bar, as its shortcut does. */
+  onFilter: () => void;
 };
+
+type GridSort = "name" | "artist" | "newest" | "tracks";
+const gridSorts = {
+  artists: [{ value: "name", label: "Name" }, { value: "tracks", label: "Most tracks" }],
+  albums: [{ value: "name", label: "Title" }, { value: "artist", label: "Artist" }, { value: "newest", label: "Newest" }, { value: "tracks", label: "Most tracks" }],
+} satisfies Record<string, { value: GridSort; label: string }[]>;
+/** The order picked for each grid, kept while the app is open. */
+const chosenSorts: Record<keyof typeof gridSorts, GridSort> = { artists: "name", albums: "name" };
 
 const VIRTUALIZE_AFTER_ENTITIES = 80;
 
@@ -116,16 +130,19 @@ const AlbumCard = memo(function AlbumCard({ album, index, count, onOpenEntity }:
   index: number;
   count: number;
 }) {
+  const openCardMenu = useCardMenu();
+  const entity = { kind: "album", album: { id: album.id, provider: entityProvider(album.id), title: album.name, artist: album.artist, imageUrl: album.cover, releaseDate: album.releaseYear } } as const;
   return (
     <article
       className="libraryEntityCard"
       key={album.id}
       role="listitem"
+      onContextMenu={event => openCardMenu(event, entity)}
       aria-posinset={index + 1}
       aria-setsize={count}
       data-virtual-item=""
     >
-      <button type="button" className="libraryEntityButton" onClick={() => onOpenEntity?.({ kind: "album", album: { id: album.id, provider: entityProvider(album.id), title: album.name, artist: album.artist, imageUrl: album.cover, releaseDate: album.releaseYear } })}>
+      <button type="button" className="libraryEntityButton" onClick={() => onOpenEntity?.(entity)}>
       <ArtworkImage
         className="libraryAlbumCover"
         src={album.cover}
@@ -169,12 +186,15 @@ function AlbumSection({ albums, onOpenEntity }: { albums: LibraryAlbum[]; onOpen
 }
 
 /** The library's own menu, beside Play and Shuffle. */
-function LibraryActions({ tracks, className = "libraryMoreBtn" }: { tracks: Track[]; className?: string }) {
+function LibraryActions({ tracks, onFilter, className = "libraryMoreBtn" }: { tracks: Track[]; onFilter?: () => void; className?: string }) {
   const [menu, setMenu] = useState<{ x: number; y: number; flipY: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const ids = tracks.map(track => track.globalId);
   return (
     <>
+      {onFilter && <button type="button" className={`${className} libraryFilterBtn`} aria-label="Filter songs" data-tooltip="Filter" onClick={onFilter}>
+        <img src="/search.svg" alt="" aria-hidden="true" />
+      </button>}
       <button
         ref={trigger}
         type="button"
@@ -216,6 +236,7 @@ export const LibraryView = memo(function LibraryView({
   listeningEntries,
   onSongAction,
   songMenu,
+  onFilter,
   ...props
 }: LibraryViewProps) {
   const statsTracks = useMemo(() => {
@@ -223,13 +244,27 @@ export const LibraryView = memo(function LibraryView({
     const savedIds = new Set(props.tracks.map(track => track.globalId));
     return [...props.tracks, ...playlistStatsTracks.filter(track => !savedIds.has(track.globalId))];
   }, [props.tracks, playlistStatsTracks]);
-  const artists = useMemo(() => libraryArtists(statsTracks), [statsTracks]);
-  const albums = useMemo(() => libraryAlbums(statsTracks), [statsTracks]);
+  const grid = section === "artists" || section === "albums" ? section : null;
+  const [sort, setSort] = useState<GridSort>(grid ? chosenSorts[grid] : "name");
+  const { terms } = usePageFilter();
+  const allArtists = useMemo(() => libraryArtists(statsTracks), [statsTracks]);
+  const allAlbums = useMemo(() => libraryAlbums(statsTracks), [statsTracks]);
+  const artists = useMemo(() => {
+    const shown = allArtists.filter(artist => textMatches(artist.name, terms));
+    return sort === "tracks" ? shown.sort((a, b) => b.trackCount - a.trackCount) : shown;
+  }, [allArtists, terms, sort]);
+  const albums = useMemo(() => {
+    const shown = allAlbums.filter(album => textMatches(`${album.name}\n${album.artist}\n${album.releaseYear ?? ""}`, terms));
+    return sort === "artist" ? shown.sort((a, b) => a.artist.localeCompare(b.artist))
+      : sort === "newest" ? shown.sort((a, b) => (b.releaseYear ?? "").localeCompare(a.releaseYear ?? ""))
+      : sort === "tracks" ? shown.sort((a, b) => b.trackCount - a.trackCount) : shown;
+  }, [allAlbums, terms, sort]);
+  useReportPageMatches(grid && terms.length ? (grid === "artists" ? artists : albums).length : null);
   const durationTracks = section === "albums" ? statsTracks : props.tracks;
   const duration = useMemo(() => durationTracks.reduce((total, track) => total + track.durationSeconds, 0), [durationTracks]);
   if (section === "stats") return <ListeningStats entries={listeningEntries} registerScrollElement={props.registerScrollElement}
     songs={{ onAction: onSongAction, onOpenEntity: props.onOpenEntity!, songMenu }} />;
-  const empty = section === "artists" ? !artists.length : section === "albums" ? !albums.length : !props.tracks.length;
+  const empty = section === "artists" ? !allArtists.length : section === "albums" ? !allAlbums.length : !props.tracks.length;
   const guidance = section === "downloaded"
     ? "To listen offline, open a song’s options and choose Download."
     : props.emptyAction
@@ -238,6 +273,8 @@ export const LibraryView = memo(function LibraryView({
   const content =
     empty ? (
       <EmptyCollection message={loading ? "Loading your library…" : guidance} action={loading ? undefined : props.emptyAction} />
+    ) : grid && !(grid === "artists" ? artists : albums).length ? (
+      <EmptyCollection message={`No ${grid} match the filter.`} />
     ) : section === "artists" ? (
       <ArtistSection artists={artists} onOpenEntity={props.onOpenEntity} />
     ) : section === "albums" ? (
@@ -260,13 +297,17 @@ export const LibraryView = memo(function LibraryView({
           })}
         </div>
       )}
-      playbackActions={<LibraryActions tracks={props.tracks} />}
+      headerContent={grid && !empty && <div className="libraryTools">
+        <button type="button" className="uiButton" onClick={onFilter}><img src="/search.svg" alt="" aria-hidden="true" />Filter {grid}</button>
+        <Dropdown<GridSort> label={`Sort ${grid} by`} value={sort} options={gridSorts[grid]} onChange={value => { chosenSorts[grid] = value; setSort(value); }} />
+      </div>}
+      playbackActions={<LibraryActions tracks={props.tracks} onFilter={grid ? undefined : onFilter} />}
       compactActions={<LibraryActions tracks={props.tracks} className="libraryCompactBtn" />}
       summary={
         empty ? null : section === "artists"
           ? { count: artists.length, unit: "artist", showDuration: false }
           : section === "albums"
-            ? { count: albums.length, unit: "album", durationSeconds: duration }
+            ? { count: albums.length, unit: "album", durationSeconds: duration, showDuration: !terms.length }
             : undefined
       }
       content={content}
@@ -275,7 +316,8 @@ export const LibraryView = memo(function LibraryView({
 });
 
 export function CatalogAlbumGrid({ albums, onOpenEntity }: { albums: CatalogAlbum[]; onOpenEntity: (entity: BrowseEntity) => void }) {
-  return <VirtualEntityGrid items={albums} label="Albums" cacheKey="catalog-album-grid" renderItem={(album, index) => <article className="libraryEntityCard" role="listitem" aria-posinset={index + 1} aria-setsize={albums.length} key={album.id} data-virtual-item="">
+  const openCardMenu = useCardMenu();
+  return <VirtualEntityGrid items={albums} label="Albums" cacheKey="catalog-album-grid" renderItem={(album, index) => <article className="libraryEntityCard" onContextMenu={event => openCardMenu(event, { kind: "album", album })} role="listitem" aria-posinset={index + 1} aria-setsize={albums.length} key={album.id} data-virtual-item="">
     <button type="button" className="libraryEntityButton" onClick={() => onOpenEntity({ kind: "album", album })}>
       <ArtworkImage className="libraryAlbumCover" src={album.imageUrl} alt={`${album.title} album cover`} loading="lazy" />
       <h2 data-tooltip={album.title} data-tooltip-overflow="">{album.title}</h2>

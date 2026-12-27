@@ -7,13 +7,14 @@ import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { FadeOut,ZoomIn, ZoomInDown,useAnimatedReaction, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
-import type { CatalogAlbum, CatalogArtist, RecommendationMix } from "../../desktop/src/api/server";
+import type { CatalogAlbum, CatalogArtist, MixSource, RecommendationMix } from "../../desktop/src/api/server";
 import { currentTrack, sessionView, subscribe as subscribeSession } from "./client";
 import { Icon } from "./Icons";
 import type { Service } from "./servicePreferences";
+import { Arrive, ArrivesContext } from "./shell/arrival";
 import { PageGestureContext } from "./shell/gestures";
 import { SettledContext, handedOff } from "./shell/chrome";
-import { clearDockBar, setDockBar, useHasDockBar } from "./shell/dockBar";
+import { holdDockBar, useHasDockBar } from "./shell/dockBar";
 import { DOCK_FIELD_ROOM } from "./shell/DockField";
 import { colors, fonts, glass, haptic, radius, rubberBand, space, springs, textSize } from "./theme";
 import { Touchable } from "./Touchable";
@@ -31,7 +32,7 @@ export type Route =
   | { kind: "serverAdmin" }
   | { kind: "section"; section: "artists" | "albums" | "tracks" }
   | { kind: "playlist"; id: string; provider?: Service; name: string }
-  | { kind: "mix"; provider: Service; mix: RecommendationMix }
+  | { kind: "mix"; provider: MixSource; mix: RecommendationMix }
   | { kind: "album"; album: CatalogAlbum; /** The song to scroll to and highlight (desktop's revealTrack). */ revealTrack?: string }
   | { kind: "artist"; artist: CatalogArtist }
   | { kind: "downloads"; collection?: string }
@@ -95,6 +96,8 @@ const NavigationContext = createContext<Navigation | null>(null);
 const PageIndexContext = createContext(0);
 /** Whether a page is the one in front (top of the chosen tab), and how often its tab was tapped again. */
 const FrontPageContext = createContext({ front: false, top: false, tab: "Home" as Tab, toTop: 0 });
+/** Whether the page this is in is the one on the screen. */
+export const useFront = () => useContext(FrontPageContext).front;
 type Scrollable = { scrollTo?(options: { y: number; animated: boolean }): void; scrollToOffset?(options: { offset: number; animated: boolean }): void };
 
 /**
@@ -140,20 +143,16 @@ export function useKeyboardWanted() {
   else if (wanted && !top) setWanted(false);
   return wanted && top && front;
 }
-let nextBar = 0;
 /**
- * What a page floats over the slim player: its filter, or Search's field. The player draws it
- * (`DockBarHost`), so it rides up on the keyboard with the slim player and tab bar; it shows while
- * its page is the top one of the tab being gone to. Its own component, so that changing doesn't
- * re-render the page.
+ * What a page floats over the slim player: its filter, or Search's field. It's part of the page and
+ * moves with it; toasts keep clear of it while its page is the top one of the tab being gone to.
+ * Its own component, so that changing doesn't re-render the page.
  */
 export function DockBar({ children }: { children: ReactNode }) {
   const { top, tab } = useContext(FrontPageContext);
   const shown = useSyncExternalStore(subscribeHeading, currentHeading) === tab && top;
-  const [owner] = useState(() => ++nextBar);
-  useLayoutEffect(() => { if (shown) setDockBar({ owner, node: children }); }, [shown, owner, children]);
-  useLayoutEffect(() => shown ? () => clearDockBar(owner) : undefined, [shown, owner]);
-  return null;
+  useLayoutEffect(() => shown ? holdDockBar() : undefined, [shown]);
+  return children;
 }
 export function useNavigation() {
   const navigation = useContext(NavigationContext);
@@ -179,13 +178,15 @@ function built(entry: Entry, render: (route: Route) => ReactNode) {
 }
 
 /** Memoized: the player re-renders with every session update, and the pages needn't. */
-export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRoot, onNavigator, onShow, render }: {
+export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRoot, arrives, onNavigator, onShow, render }: {
   tab: Tab;
   /** Which tab shows, fractional while the tab bar moves it. */
   page: SharedValue<number>;
   bottomInset: number;
   /** Bumped by tapping the tab that is already chosen. */
   popToRoot: number;
+  /** At launch, whether the page in front comes in as the logo leaves (nothing covers it). */
+  arrives: boolean;
   /** Lets surfaces outside the pages (the player) open pages. */
   onNavigator?: (navigator: Navigator) => void;
   /** Takes the tab bar and pages to a tab, for opening a page that is already open there. */
@@ -376,7 +377,7 @@ export const TabPager = memo(function TabPager({ tab, page, bottomInset, popToRo
             {tabs.map((name, index) => (
               <TabColumn key={name} index={index} page={page} width={width} active={name === tab}>
                 {stacks[name].map((entry, at) => (
-                  <StackPage key={entry.id} entry={entry.id} tab={name} index={at} depth={depths[name]} width={width} top={at === topOf(name)} front={name === tab && at === topOf(name)} toTop={popToRoot} kept={at >= stacks[name].length - KEPT}>
+                  <StackPage key={entry.id} entry={entry.id} tab={name} index={at} depth={depths[name]} width={width} top={at === topOf(name)} front={name === tab && at === topOf(name)} toTop={popToRoot} kept={at >= stacks[name].length - KEPT} arrives={arrives}>
                     {built(entry, render)}
                   </StackPage>
                 ))}
@@ -409,7 +410,7 @@ function TabColumn({ index, page, width, active, children }: { index: number; pa
   );
 }
 
-function StackPage({ entry, tab, index, depth, width, top, front, toTop, kept, children }: { entry: number; tab: Tab; index: number; depth: SharedValue<number>; width: number; top: boolean; front: boolean; toTop: number; kept: boolean; children: ReactNode }) {
+function StackPage({ entry, tab, index, depth, width, top, front, toTop, kept, arrives, children }: { entry: number; tab: Tab; index: number; depth: SharedValue<number>; width: number; top: boolean; front: boolean; toTop: number; kept: boolean; arrives: boolean; children: ReactNode }) {
   const frontPage = useMemo(() => ({ front, top, tab, toTop }), [front, top, tab, toTop]);
   // The page's own push, so a tap on it counts against it and not against whichever page is in front by then.
   const outer = useContext(NavigationContext);
@@ -428,10 +429,12 @@ function StackPage({ entry, tab, index, depth, width, top, front, toTop, kept, c
   // under the finger, like the filter field, which raised the keyboard.
   const [arrived, setArrived] = useState(() => depth.get() > index - ARRIVED);
   useAnimatedReaction(() => depth.get() > index - ARRIVED, (now, before) => { if (now && !before) scheduleOnRN(setArrived, true); });
+  // Only the page first in front; a tab's own page brings its sections in itself, any other comes in whole.
+  const [comesIn] = useState(arrives && front);
   if (!kept) return null;
   return (
     <Animated.View pointerEvents={top && arrived ? "auto" : "none"} accessibilityElementsHidden={!top} importantForAccessibility={top ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, styles.page, style]}>
-      <NavigationContext.Provider value={own}><SettledContext.Provider value={settled}><PageIndexContext.Provider value={index}><FrontPageContext.Provider value={frontPage}>{children}</FrontPageContext.Provider></PageIndexContext.Provider></SettledContext.Provider></NavigationContext.Provider>
+      <NavigationContext.Provider value={own}><SettledContext.Provider value={settled}><PageIndexContext.Provider value={index}><FrontPageContext.Provider value={frontPage}><ArrivesContext.Provider value={comesIn}>{comesIn && index > 0 ? <Arrive style={styles.whole}>{children}</Arrive> : children}</ArrivesContext.Provider></FrontPageContext.Provider></PageIndexContext.Provider></SettledContext.Provider></NavigationContext.Provider>
       {index > 0 && <Animated.View pointerEvents="none" style={[styles.pageEdge, edge]} />}
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, shade]} />
     </Animated.View>
@@ -646,6 +649,7 @@ const styles = StyleSheet.create({
   edge: { position: "absolute", left: 0, top: 0, bottom: 0, width: 22 },
   // Pages under a pushed one sit off to the left; clipped, they can't show inside a neighbouring tab.
   tabColumn: { overflow: "hidden" },
+  whole: { flex: 1 },
   header: { paddingHorizontal: 20 },
   back: { position: "absolute", left: 8, width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: radius.pill },
   headerRow: { flexDirection: "row", alignItems: "flex-end", gap: space.md, paddingBottom: 16 },

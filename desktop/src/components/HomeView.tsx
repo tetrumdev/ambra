@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -16,16 +15,17 @@ import { ArtistLinks } from "./ArtistLinks";
 import { Dropdown } from "../design-system/Dropdown";
 import { MenuDotsIcon } from "./MenuDotsIcon";
 import {
-  loadProviderRecommendations, loadRecommendationArtwork, type RecommendationMix, type StreamingProvider,
+  loadProviderRecommendations, loadRecommendationArtwork, type MixSource, type RecommendationMix, type StreamingProvider,
 } from "../api/server";
 import type { Playlist, Track } from "../types/music";
 import type { ListeningEntry } from "../hooks/useListeningHistory";
 import { TrackArtwork } from "./TrackArtwork";
 import { TrackTitleLink } from "./TrackTitleLink";
 import { PlaylistCover } from "./PlaylistCover";
-import { TrackPlaybackMenu } from "./TrackPlaybackMenu";
+import { useCardMenu } from "./CardMenu";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
-import { creditsAction, SongContextMenu, isKeyboardMenuClick, playSongOnDoubleClick, songMenuPosition, useMenuHighlight } from "../utils/trackMenu";
+import { creditsAction, songMenuPosition, trackPlaybackActions, useMenuHighlight, type MenuPosition } from "../utils/trackMenu";
+import { nowPlayingState, useNowPlaying } from "../hooks/useNowPlaying";
 import { isTrackAvailable, unavailableReason, useProviders, useServiceAvailability, useServiceStatus } from "../hooks/useServiceAvailability";
 import { musicProviderName } from "../utils/musicProviderName";
 import { can } from "../utils/providers";
@@ -42,7 +42,7 @@ const monthMs = 30 * 24 * 60 * 60 * 1000;
 const rowLimit = 12;
 const recommendationRefreshMs = 10 * 60 * 1000;
 /** "ambra", or a service with recommendations. */
-export type RecommendationSource = StreamingProvider;
+export type RecommendationSource = MixSource;
 
 /** A loading line waits this long before it shows, so an answer that comes quickly never flashes it. */
 const statusDelayMs = 400;
@@ -172,7 +172,6 @@ function HomeRow({
 
 export type OnAction = (action: EntityAction, tracks: Track[], id?: string) => void;
 
-/** Like song rows elsewhere: the play button plays; the cover opens playback options, or plays on double-click with combined menus. */
 /** What a song card's options menu needs beyond playback. */
 export type SongMenuOptions = {
   playlistOptions: PlaylistMenuOptions;
@@ -180,70 +179,38 @@ export type SongMenuOptions = {
   addToLibrary: (track: Track) => void;
 };
 
-type CardMenu =
-  | { kind: "playback"; id: string; x: number; y: number; openedWithKeyboard: boolean }
-  | { kind: "collection"; id: string; x: number; y: number; flipY: number; returnFocusTo: HTMLElement };
-
-/** A list of songs' playback and options menus: `menus` renders whichever is open. */
+/** A list of songs' menu, the same from a right-click as from its button: `menus` renders it while open. */
 export function useSongMenus(tracks: Track[], onAction: OnAction, onOpenEntity: (entity: BrowseEntity) => void, songMenu: SongMenuOptions) {
-  const combinedMenu = useContext(SongContextMenu);
-  const [menu, setMenu] = useState<CardMenu | null>(null);
+  const nowPlaying = useNowPlaying();
+  const [menu, setMenu] = useState<{ id: string; at: MenuPosition } | null>(null);
   const lit = useMenuHighlight(menu?.id);
-  const menuTrack = menu && tracks.find(track => track.globalId === menu.id);
-  useEffect(() => setMenu(null), [combinedMenu]);
-  const openPlayback = (id: string, event: MouseEvent<HTMLElement>, openedWithKeyboard = false) => {
-    const { x, y } = songMenuPosition(event);
-    setMenu({ kind: "playback", id, x, y, openedWithKeyboard });
-  };
-  const openOptions = (id: string, button: HTMLElement) => {
-    const bounds = button.getBoundingClientRect();
-    setMenu({ kind: "collection", id, x: bounds.right, y: bounds.bottom + 4, flipY: bounds.top - 4, returnFocusTo: button });
-  };
+  const track = menu && tracks.find(track => track.globalId === menu.id);
+  const openMenu = (id: string, event: MouseEvent<HTMLElement>) => setMenu({ id, at: songMenuPosition(event) });
   // Portaled: a list can only hold items, and the row scrolls and clips.
-  const menus = <>
-    {menu?.kind === "playback" &&
-      createPortal(
-        <TrackPlaybackMenu
-          onClose={() => setMenu(null)}
-          xPos={menu.x}
-          yPos={menu.y}
-          trackId={menu.id}
-          openedWithKeyboard={menu.openedWithKeyboard}
-          playTrack={(id) => onAction("play", tracks, id)}
-          playStandalone={(id) => onAction("standalone", tracks, id)}
-          addToQueue={(id) =>
-            onAction(
-              "queue",
-              tracks.filter((track) => track.globalId === id),
-            )
-          }
-          playNext={(id) => onAction("next", tracks, id)}
-        />,
-        document.body,
-      )}
-    {menu?.kind === "collection" && menuTrack &&
-      createPortal(
-        <TrackCollectionMenu
-          trackId={menuTrack.globalId}
-          track={menuTrack}
-          playlistOptions={songMenu.playlistOptions}
-          onClose={() => setMenu(null)}
-          xPos={menu.x}
-          yPos={menu.y}
-          flipY={menu.flipY}
-          alignEnd
-          returnFocusTo={menu.returnFocusTo}
-          actions={[
-            ...(menuTrack.provider !== "local" && !songMenu.savedTrackIds.has(menuTrack.globalId)
-              ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => songMenu.addToLibrary(menuTrack) }] : []),
-            { label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(menuTrack), revealTrack: { trackId: menuTrack.globalId } }) },
-            ...creditsAction(menuTrack),
-          ]}
-        />,
-        document.body,
-      )}
-  </>;
-  return { combinedMenu, optionsOpenFor: menu?.kind === "collection" ? menu.id : null, lit, openPlayback, openOptions, menus };
+  const menus = menu && track && createPortal(
+    <TrackCollectionMenu
+      trackId={track.globalId}
+      track={track}
+      playlistOptions={songMenu.playlistOptions}
+      onClose={() => setMenu(null)}
+      {...menu.at}
+      actions={[
+        ...trackPlaybackActions({
+          pause: nowPlaying.trackId === track.globalId && nowPlaying.isPlaying ? nowPlaying.togglePlayback : undefined,
+          play: () => onAction("play", tracks, track.globalId),
+          playOnly: () => onAction("standalone", tracks, track.globalId),
+          playNext: () => onAction("next", tracks, track.globalId),
+          addToQueue: () => onAction("queue", [track]),
+        }),
+        ...(track.provider !== "local" && !songMenu.savedTrackIds.has(track.globalId)
+          ? [{ label: "Add to Library", icon: "/add.svg", onSelect: () => songMenu.addToLibrary(track) }] : []),
+        { label: "Go to Album", icon: "/album.svg", onSelect: () => onOpenEntity({ kind: "album", album: albumForTrack(track), revealTrack: { trackId: track.globalId } }) },
+        ...creditsAction(track),
+      ]}
+    />,
+    document.body,
+  );
+  return { openFor: menu?.id ?? null, lit, openMenu, menus };
 }
 
 function SongCards({
@@ -258,31 +225,26 @@ function SongCards({
   songMenu: SongMenuOptions;
 }) {
   const connected = useServiceAvailability();
-  const { combinedMenu, optionsOpenFor, lit, openPlayback, openOptions, menus } = useSongMenus(tracks, onAction, onOpenEntity, songMenu);
+  const nowPlaying = useNowPlaying();
+  const { openFor, lit, openMenu, menus } = useSongMenus(tracks, onAction, onOpenEntity, songMenu);
   return (
     <>
-      {tracks.map((track) => (
+      {tracks.map((track) => {
+        const state = nowPlayingState(nowPlaying, track.globalId);
+        return (
         <li className="homeCard" key={track.globalId} data-menu-open={lit === track.globalId || undefined} data-unavailable={!isTrackAvailable(track, connected) ? "true" : undefined} data-tooltip={unavailableReason(track, connected)}
-          onContextMenu={combinedMenu && isTrackAvailable(track, connected) ? event =>
-            openPlayback(track.globalId, event) : undefined}>
+          data-now-playing={state}
+          onContextMenu={isTrackAvailable(track, connected) ? event => openMenu(track.globalId, event) : undefined}>
           <button
             className="homeCardButton"
             disabled={!isTrackAvailable(track, connected)}
             type="button"
-            aria-haspopup="menu"
-            aria-label={`Playback options for ${track.name} by ${track.artist}`}
-            onClick={event => {
-              const keyboard = isKeyboardMenuClick(event);
-              if (combinedMenu && !keyboard) return;
-              openPlayback(track.globalId, event, keyboard);
-            }}
-            onDoubleClick={combinedMenu
-              ? event => playSongOnDoubleClick(event, () => onAction("play", tracks, track.globalId))
-              : undefined}
+            aria-label={`${state === "playing" ? "Pause" : "Play"} ${track.name} by ${track.artist}`}
+            onClick={() => state ? nowPlaying.togglePlayback() : onAction("play", tracks, track.globalId)}
           >
             <div className="homeArtwork">
               <TrackArtwork track={track} alt="" />
-              <span className="homeShade" aria-hidden="true" />
+              <span className="homePlay" aria-hidden="true"><img src={state === "playing" ? "/pause.svg" : "/play.svg"} alt="" /></span>
             </div>
           </button>
           <button
@@ -290,9 +252,9 @@ function SongCards({
             disabled={!isTrackAvailable(track, connected)}
             type="button"
             aria-haspopup="menu"
-            aria-expanded={optionsOpenFor === track.globalId}
+            aria-expanded={openFor === track.globalId}
             aria-label={`Options for ${track.name} by ${track.artist}`}
-            onClick={(event) => openOptions(track.globalId, event.currentTarget)}
+            onClick={event => openMenu(track.globalId, event)}
           >
             <MenuDotsIcon />
           </button>
@@ -301,21 +263,23 @@ function SongCards({
             <ArtistLinks track={track} onOpenEntity={onOpenEntity} />
           </div>
         </li>
-      ))}
+        );
+      })}
       {menus}
     </>
   );
 }
 
-function RecommendationCard({ title, imageUrl, albumImageUrls, onClick, detail }: {
+function RecommendationCard({ title, imageUrl, albumImageUrls, onClick, onContextMenu, detail }: {
   title: string;
   imageUrl: string | null;
   albumImageUrls?: string[];
   onClick: () => void;
+  onContextMenu: (event: MouseEvent<HTMLElement>) => void;
   detail?: string;
 }) {
   return (
-    <li className="homeCard">
+    <li className="homeCard" onContextMenu={onContextMenu}>
       <button type="button" className="homeCardButton" onClick={onClick}>
         <div className="homeArtwork">
           {imageUrl
@@ -327,7 +291,7 @@ function RecommendationCard({ title, imageUrl, albumImageUrls, onClick, detail }
               : <span className="homePlaylistPlaceholder" aria-hidden="true">♫</span>}
         </div>
         <span className="homeCardTitle" data-tooltip={title} data-tooltip-overflow="">{title}</span>
-        {detail && <span className="homeCardDetail">{detail}</span>}
+        {detail && <span className="homeCardDetail" data-tooltip={detail} data-tooltip-overflow="">{detail}</span>}
       </button>
     </li>
   );
@@ -342,8 +306,10 @@ function ProviderMixCard({ provider, mix, onOpenEntity }: {
   const load = useCallback((signal: AbortSignal) => loadRecommendationArtwork(provider, id, signal), [provider, id]);
   const { value } = useRecommendationRequest(mix.artworkFallback ? load : null, recommendationRefreshMs);
   const imageUrl = mix.imageUrl ?? value?.imageUrl ?? null;
+  const openCardMenu = useCardMenu();
+  const entity = { kind: "mix", mix: { ...mix, imageUrl, provider } } as const;
   return <RecommendationCard title={mix.title} imageUrl={imageUrl} albumImageUrls={value?.albumImageUrls}
-    onClick={() => onOpenEntity({ kind: "mix", mix: { ...mix, imageUrl, provider } })} />;
+    onClick={() => onOpenEntity(entity)} onContextMenu={event => openCardMenu(event, entity)} />;
 }
 
 function ProviderHome({ provider, onOpenEntity }: {
@@ -351,6 +317,7 @@ function ProviderHome({ provider, onOpenEntity }: {
 }) {
   const load = useCallback((signal: AbortSignal) => loadProviderRecommendations(provider, signal), [provider]);
   const { value, error, retry } = useRecommendationRequest(load, recommendationRefreshMs);
+  const openCardMenu = useCardMenu();
   const display = useProviders().find(({ id }) => id === provider)?.display;
   const defaultSection = display?.mixesTitle ?? "Made for you";
   const sections = new Map<string, RecommendationMix[]>();
@@ -383,7 +350,8 @@ function ProviderHome({ provider, onOpenEntity }: {
         <HomeRow title={display?.albumsTitle ?? "Recommended albums"} empty="" hasItems>
           {albums.map(album => (
             <RecommendationCard key={album.id} title={album.title} imageUrl={album.imageUrl}
-              detail={album.artist} onClick={() => onOpenEntity({ kind: "album", album, fromRecommendations: true })} />
+              detail={album.artist} onClick={() => onOpenEntity({ kind: "album", album, fromRecommendations: true })}
+              onContextMenu={event => openCardMenu(event, { kind: "album", album })} />
           ))}
         </HomeRow>
       )}
@@ -434,7 +402,8 @@ export function HomeView({ registerScrollElement, onOpenEntity, selectedSource, 
 function AmbraHome({ entries, tracks, libraryTracks, playlists, error, onAction, onSelectPlaylist, onOpenEntity, songMenu }: AmbraHomeProps & {
   onOpenEntity: (entity: BrowseEntity) => void;
 }) {
-  const discover = useDiscover(entries);
+  const discover = useDiscover();
+  const openCardMenu = useCardMenu();
   const tracksById = useMemo(
     () => new Map(tracks.map((track) => [track.globalId, track])),
     [tracks],
@@ -488,7 +457,7 @@ function AmbraHome({ entries, tracks, libraryTracks, playlists, error, onAction,
                 .slice(0, 4);
               const count = playlist.trackCount ?? playlist.trackIds.length;
               return (
-                <li className="homeCard" key={playlist.id}>
+                <li className="homeCard" key={playlist.id} onContextMenu={event => openCardMenu(event, { kind: "playlist", playlist })}>
                   <button className="homeCardButton" type="button" onClick={() => onSelectPlaylist(playlist.id)}>
                     <div className="homeArtwork homePlaylistArtwork" aria-hidden="true">
                       {playlist.artwork?.length ? <PlaylistCover artwork={playlist.artwork} /> : artwork.length > 0 ? (
@@ -516,12 +485,16 @@ function AmbraHome({ entries, tracks, libraryTracks, playlists, error, onAction,
         <SongCards tracks={older} onAction={onAction} onOpenEntity={onOpenEntity} songMenu={songMenu} />
       </HomeRow>
       <HomeRow
-        title="Discover"
+        title="Made for you"
         empty={discover.message}
-        hasItems={discover.tracks.length > 0}
+        hasItems={discover.mixes.length > 0}
         loading={discover.loading}
       >
-        <SongCards tracks={discover.tracks} onAction={onAction} onOpenEntity={onOpenEntity} songMenu={songMenu} />
+        {discover.mixes.map(({ id, title, albumImageUrls, detail }) => {
+          const entity = { kind: "mix", mix: { id, title, imageUrl: null, provider: "ambra" } } as const;
+          return <RecommendationCard key={id} title={title} imageUrl={null} albumImageUrls={albumImageUrls} detail={detail}
+            onClick={() => onOpenEntity(entity)} onContextMenu={event => openCardMenu(event, entity)} />;
+        })}
       </HomeRow>
     </>
   );

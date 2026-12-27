@@ -1,11 +1,13 @@
 import { resolveTrackPlayback, type SearchProvider } from "../api/server";
 import type { EntityAction } from "../components/EntityView";
-import type { GlobalTrackId, QueueContext, Track } from "../types/music";
+import type { GlobalTrackId, QueueContext, QueueItem, Track } from "../types/music";
 import { isTrackAvailable } from "./useServiceAvailability";
 import type { AudioPlayer } from "./useAudioPlayer";
 import { queueEntryForTrack, type QueueController } from "./useQueue";
 import type { useTrackSearch } from "./useTrackSearch";
 import { searchQueueContext, shuffledContextEntries } from "../utils/queueModel";
+import { restoreRemoved, withdrawQueued } from "../utils/queueNavigation";
+import { announceShortcut, queuedNotice } from "../utils/shortcuts";
 import { useStableCallback } from "./useStableCallback";
 
 type PlaybackActionsOptions = {
@@ -24,6 +26,11 @@ type QueueAction = "addToQueue" | "playNext";
 export function usePlaybackActions({
   queue, player, activeCollectionContext, search, searchQuery, searchProvider, browseContextKey, rememberTracks,
 }: PlaybackActionsOptions) {
+  // Songs added to an empty queue start playing at once, so there is nothing to take back quietly.
+  const announceQueued = (entries: QueueItem[], next: boolean, started: boolean) =>
+    announceShortcut(queuedNotice(entries.map(({ track }) => track), next), started ? undefined
+      : () => queue.change(state => withdrawQueued(state, entries, next)));
+
   const playFromCollection = useStableCallback((trackId: GlobalTrackId) => {
     queue.playFromContext(activeCollectionContext(), trackId);
     player.playTrack(trackId);
@@ -42,19 +49,29 @@ export function usePlaybackActions({
     const start = queue.currentEntry === undefined;
     if (next) queue.playNextAll(songs);
     else queue.addAllToQueue(songs);
+    announceQueued(songs, next, start);
     if (start) player.playTrack(songs[0].track.globalId);
   });
 
-  const actOnCollection = (action: QueueAction | "playStandalone", trackId: GlobalTrackId) => {
+  const playStandaloneFromCollection = useStableCallback((trackId: GlobalTrackId) => {
     const entry = queueEntryForTrack(activeCollectionContext(), trackId);
     if (!entry) return;
-    const shouldStart = action === "playStandalone" || queue.currentEntry === undefined;
-    queue[action](entry);
-    if (shouldStart) player.playTrack(trackId);
+    queue.playStandalone(entry);
+    player.playTrack(trackId);
+  });
+  /** One or several of the page's songs, in the order given. */
+  const queueFromCollection = (next: boolean, trackIds: GlobalTrackId[]) => {
+    const context = activeCollectionContext();
+    const entries = trackIds.flatMap(id => queueEntryForTrack(context, id) ?? []);
+    if (!entries.length) return;
+    const start = queue.currentEntry === undefined;
+    if (next) queue.playNextAll(entries);
+    else queue.addAllToQueue(entries);
+    announceQueued(entries, next, start);
+    if (start) player.playTrack(entries[0].track.globalId);
   };
-  const playStandaloneFromCollection = useStableCallback((id: GlobalTrackId) => actOnCollection("playStandalone", id));
-  const addToQueueFromCollection = useStableCallback((id: GlobalTrackId) => actOnCollection("addToQueue", id));
-  const playNextFromCollection = useStableCallback((id: GlobalTrackId) => actOnCollection("playNext", id));
+  const addToQueueFromCollection = useStableCallback((ids: GlobalTrackId[]) => queueFromCollection(false, ids));
+  const playNextFromCollection = useStableCallback((ids: GlobalTrackId[]) => queueFromCollection(true, ids));
 
   const searchContextKey = `search:${searchProvider}:${searchQuery.trim()}`;
   const resolvedSearchContext = async (trackId: GlobalTrackId) => {
@@ -93,6 +110,7 @@ export function usePlaybackActions({
       const entry = queueEntryForTrack(visibleSearchContext(trackId), trackId);
       if (!entry) return;
       queue[action](entry);
+      announceQueued([entry], action === "playNext", false);
       void search.resolveTrack(trackId);
       return;
     }
@@ -100,6 +118,7 @@ export function usePlaybackActions({
     const entry = queueEntryForTrack(context, trackId);
     if (!entry) return;
     queue[action](entry);
+    announceQueued([entry], action === "playNext", true);
     player.playTrack(trackId, track);
   };
   const addToQueueFromSearch = useStableCallback((id: GlobalTrackId) => queueFromSearch("addToQueue", id));
@@ -126,7 +145,8 @@ export function usePlaybackActions({
       const start = !queue.currentEntry;
       if (action === "next") queue.playNext(entry);
       else if (action === "nextAll") queue.playNextAll(context.entries);
-      else for (const item of context.entries) queue.addToQueue(item);
+      else queue.addAllToQueue(context.entries);
+      announceQueued(action === "next" ? [entry] : context.entries, action !== "queue", start);
       if (start) player.playTrack(track.globalId, track);
     } catch (error) { console.warn("Could not play catalog tracks:", error); }
   });
@@ -142,7 +162,15 @@ export function usePlaybackActions({
   });
 
   const deleteQueueEntries = useStableCallback((queueIds: number[]) => {
+    const total = queue.entries.length;
+    const removed = queue.entries.filter(entry => queueIds.includes(entry.queueId))
+      .map(({ queueId, ...item }) => ({ item, after: total - queueId }));
     const result = queue.removeEntries(queueIds);
+    announceShortcut(`Removed ${queueIds.length === 1 ? "1 song" : `${queueIds.length} songs`} from the queue`, () => {
+      queue.change(state => restoreRemoved(state, removed, result.currentRemoved));
+      // Removing the current song moved playback off it; undoing brings it back, from its start.
+      if (result.currentRemoved) player.playTrack(removed[0].item.track.globalId, removed[0].item.track);
+    });
     if (!result.currentRemoved) return;
     if (result.item) player.playTrack(result.item.track.globalId);
     else player.clear();

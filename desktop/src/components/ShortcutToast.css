@@ -17,6 +17,30 @@
     white-space: nowrap;
 }
 
+.playerToasts .shortcutToastBody[data-undo] {
+    pointer-events: auto;
+}
+
+/* Fills the pill's height, so the target is larger than the word. */
+.shortcutToastUndo {
+    flex: none;
+    margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-4)) calc(-1 * var(--space-2)) 0;
+    padding: var(--space-2) var(--space-4);
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-weight: var(--weight-semibold);
+    text-decoration: underline;
+    text-decoration-color: var(--ink-muted);
+    text-underline-offset: 3px;
+}
+
+.shortcutToastUndo:hover {
+    text-decoration-color: currentColor;
+}
+
 .shortcutToastText {
     overflow: hidden;
     text-overflow: ellipsis;

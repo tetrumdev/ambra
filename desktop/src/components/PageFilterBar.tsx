@@ -15,13 +15,15 @@ export type PageFilterBarProps = {
   onShortcutAgain?: () => void;
   /** Songs shown, for a list that counts its own rather than reporting to the page. */
   matches?: number;
+  /** What the page lists. */
+  unit?: "song" | "artist" | "album";
   label?: string;
   className?: string;
 };
 
 /** Narrows the songs on the current page; the app-wide search stays separate. */
 export function PageFilterBar({
-  query, onQueryChange, onClose, focusRequest, onShortcutAgain, label = "Filter songs on this page", className = "", ...props
+  query, onQueryChange, onClose, focusRequest, onShortcutAgain, unit = "song", label = `Filter ${unit}s on this page`, className = "", ...props
 }: PageFilterBarProps) {
   const input = useRef<HTMLInputElement>(null);
   const page = usePageFilter();
@@ -52,7 +54,7 @@ export function PageFilterBar({
         }
       }} />
     {query.trim() && <span className="pageFilterCount" aria-live="polite">
-      {matches === 0 ? "No matches" : `${matches.toLocaleString()} ${matches === 1 ? "song" : "songs"}`}
+      {matches === 0 ? "No matches" : `${matches.toLocaleString()} ${matches === 1 ? unit : `${unit}s`}`}
     </span>}
     <IconButton icon="/x.svg" label="Close filter" data-tooltip="Close (Esc)"
       onMouseDown={event => event.preventDefault()} onClick={onClose} />

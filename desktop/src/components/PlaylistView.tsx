@@ -126,7 +126,7 @@ export function PlaylistView({
       tracks={shownIds ? tracks.filter(track => shownIds.has(track.globalId)) : tracks}
       title={playlist.name}
       titleProvider={playlist.provider}
-      linkTrackTitles
+      plainAlbumLinks
       showProviderIcon={!playlist.provider}
       showRank
       removalLabel="Remove from Playlist"

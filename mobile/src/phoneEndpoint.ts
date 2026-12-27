@@ -3,7 +3,7 @@ import Constants from "expo-constants";
 import { AppState, Platform } from "react-native";
 import { configureAudioSession } from "./audioSession";
 import * as SecureStore from "expo-secure-store";
-import { type SessionView, Unpaired, clientId, command, offlineActive, currentTrack, endpointRequest, phoneMediaUrl, phonePlaybackSource, playingOutputs, prefetchMedia, refreshSession, sampleSyncClock, sessionView, setLocalControl, setLocalPlayback, subscribe, syncClockOffset } from "./client";
+import { type SessionView, Unpaired, clientId, command, offlineActive, currentTrack, endpointRequest, phoneMediaUrl, phonePlaybackSource, playingOutputs, prefetchMedia, refreshSession, sampleSyncClock, serverPlaying, sessionView, setLocalControl, setLocalPlayback, setPhoneArrival, subscribe, syncClockOffset } from "./client";
 import { PHONE_DEVICE_ID, PhonePlayback } from "./phonePlayback";
 import { flacOnServer, isPhoneDownloadUrl, phonePlayableDownload, phoneUrlForSource } from "./downloads";
 import { playerSync, setSystemVolume, subscribeSystemVolume, systemVolume } from "../modules/ambra-activity/src";
@@ -59,6 +59,8 @@ const QUIET_MS = 8000;
  * after, so this is most of what listening costs the battery: once a second was 3,600 an hour.
  */
 const KEEPALIVE_MS = 4000;
+/** A play waits at most this long for the server to hear from this phone. */
+const ARRIVAL_LIMIT_MS = 4000;
 /**
  * The phone's own position is shown again once it drifts this far from the one last shown.
  * Small, because lyrics follow it: the first reading after a seek or skip is taken before the
@@ -98,15 +100,29 @@ export function followPhoneOutput() {
     /** Opened, or back in front: once the server has heard from this phone, it takes the output. */
     let claim = true;
     let heard = false;
+    /** Plays pressed here, waiting for the server to hear from this phone (`setPhoneArrival`). */
+    const arriving = new Set<() => void>();
+    const arrived = () => { for (const go of arriving) go(); };
+    const here = { endpointId: id, deviceId: PHONE_DEVICE_ID, endpointName: name, deviceName: name };
     // The phone in hand is where a paused session plays next, not an output left from before
     // (speakers at home the phone just left). Something already playing stays where it is.
     // Tried as soon as the session arrives too, not only on the next presence report.
     const takeOutput = () => {
-      const view = sessionView();
-      if (!claim || !heard || !view || offlineActive()) return;
+      // A play waiting on this phone's arrival claims it itself, before it plays.
+      if (!claim || !heard || arriving.size || !sessionView() || offlineActive()) return;
       claim = false;
-      if (!view.playing && !ownsOutput()) void command("output", { output: { endpointId: id, deviceId: PHONE_DEVICE_ID, endpointName: name, deviceName: name } }).catch(() => {});
+      if (!serverPlaying() && !ownsOutput()) void command("output", { output: here }).catch(() => {});
     };
+    setPhoneArrival(async () => {
+      if (!heard && !abort.signal.aborted) await new Promise<void>(resolve => {
+        const go = () => { clearTimeout(timer); arriving.delete(go); resolve(); };
+        const timer = setTimeout(go, ARRIVAL_LIMIT_MS);
+        arriving.add(go);
+      });
+      if (!claim || !heard || abort.signal.aborted || offlineActive()) return null;
+      claim = false;
+      return serverPlaying() || ownsOutput() ? null : here;
+    });
     publish({ ...descriptor, ready: false, error: null });
     // One of the outputs the session plays on: leading it, or following in step (a synced group).
     // With the server away, this phone is the only output there is.
@@ -135,9 +151,11 @@ export function followPhoneOutput() {
           lastContact = Date.now();
           if (!info?.ready) publish({ ...descriptor, ready: true, error: null });
           heard = true;
-          takeOutput();
+          if (arriving.size) arrived(); else takeOutput();
         }
       } catch (reason) {
+        // Out of reach: a play goes on to downloads at once.
+        arrived();
         if (reason instanceof Unpaired) { abort.abort(); player?.release(); }
         if (!abort.signal.aborted && !info?.ready) publish({ ...descriptor, ready: false, error: reason instanceof Error ? reason.message : "Couldn't connect this phone to the server." });
       } finally {
@@ -184,7 +202,7 @@ export function followPhoneOutput() {
         created.shouldCorrectPitch = true;
         return created;
       },
-      activate: () => configureAudioSession(true),
+      activate: playing => configureAudioSession(true, playing),
       exactStart: playerSync ?? undefined,
       // A song downloaded to this phone plays from that copy, sparing the network; while the
       // server is away, songs are named by their download's own address.
@@ -273,7 +291,12 @@ export function followPhoneOutput() {
     unsubscribe = subscribe(sync);
     sync();
     foreground = AppState.addEventListener("change", state => {
-      if (state === "active") { claim = true; void report(); void refreshSession(abort.signal).catch(() => {}); }
+      if (state === "active") {
+        claim = true;
+        if (Date.now() - lastContact > QUIET_MS) heard = false;
+        void report();
+        void refreshSession(abort.signal).catch(() => {});
+      }
     });
     let quiet = false;
     const beat = () => {
@@ -358,6 +381,7 @@ export function followPhoneOutput() {
     if (heartbeat) clearTimeout(heartbeat);
     if (reportTimer) clearTimeout(reportTimer);
     setLocalControl(null);
+    setPhoneArrival(null);
     setLocalPlayback(null);
     if (engine === player) engine = null;
     player?.release();

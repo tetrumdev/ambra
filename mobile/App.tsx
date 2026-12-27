@@ -14,11 +14,12 @@ import { TextInputWarmup } from "./src/SearchScreen";
 import { colors } from "./src/theme";
 import { usePhoneOutput } from "./src/usePhoneOutput";
 import { followPhoneDownloads, refreshServerDownloads, startPhoneDownloads, useDownloads } from "./src/downloads";
-import { refreshLibrary } from "./src/library";
+import { refreshLibrary, useLibraryAnswered } from "./src/library";
 import { forgetState } from "./src/sharedState";
 import { useOfflineSession } from "./src/offlineSession";
 import { keepLastSession, restoreLastSession } from "./src/lastSession";
 import { StartupSplash } from "./src/StartupSplash";
+import { catchForKeyboard } from "./src/shell/keyboard";
 import { serverConnectionNotice } from "./src/connectionNotices";
 
 /**
@@ -62,13 +63,16 @@ export default function App() {
   const { phone } = useDownloads();
   const prolongedLoss = useSustained(paired && unreachableSince !== null);
   const [launching, setLaunching] = useState(true);
+  /** The logo has waited as long as it does; what hasn't loaded comes in after it. */
+  const [waited, setWaited] = useState(false);
+  const libraryAnswered = useLibraryAnswered();
   const [everConnected, setEverConnected] = useState(false);
   const offline = paired && phone.size > 0 && (
     (unreachableSince !== null && (wanted || cut || now - unreachableSince >= OFFLINE_AFTER_MS))
     // Not reached while the logo was up: the remembered song plays from its download.
     || (!launching && !everConnected));
   useEffect(() => {
-    const timer = setTimeout(() => setLaunching(false), LAUNCH_CONNECT_MS);
+    const timer = setTimeout(() => { setLaunching(false); setWaited(true); }, LAUNCH_CONNECT_MS);
     void restoreLastSession();
     const stop = keepLastSession();
     // The server's session arriving ends the wait at once, ahead of the next status check.
@@ -160,7 +164,7 @@ export default function App() {
   }, [paired]);
 
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.base }}>
+    <GestureHandlerRootView onStartShouldSetResponderCapture={catchForKeyboard} style={{ flex: 1, backgroundColor: colors.base }}>
       <SafeAreaProvider style={{ flex: 1 }}>
         <StatusBar style="light" />
         {!saved || (!fontsLoaded && !fontError) ? <View style={{ flex: 1 }} /> : paired
@@ -171,7 +175,7 @@ export default function App() {
             } : undefined}
             onPaired={() => { setNetworkError(null); setChangingServer(false); setSaved(current => ({ address: current?.address ?? null, paired: true })); }} />}
         {/* Unpaired, there's no server to wait for. */}
-        <StartupSplash ready={!!saved && (fontsLoaded || !!fontError) && (!paired || !launching)} />
+        <StartupSplash ready={!!saved && (fontsLoaded || !!fontError) && (!paired || (!launching && (libraryAnswered || waited)))} />
         {paired && <TextInputWarmup />}
       </SafeAreaProvider>
     </GestureHandlerRootView>

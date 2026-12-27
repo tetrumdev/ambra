@@ -168,8 +168,11 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue:
       return;
     }
     if (isPlayerView || ["search", "home", "settings"].includes(viewKey)) return;
-    if (!mainRef.current?.querySelector(".columnInfo")) return;
+    if (!mainRef.current?.querySelector(".columnInfo, .libraryTools")) return;
     event.preventDefault();
+    openPageFilter();
+  });
+  const openPageFilter = useStableCallback(() => {
     setPageFilter(current => ({
       view: viewKey,
       query: current?.view === viewKey ? current.query : "",
@@ -185,6 +188,7 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue:
     mainRef,
     activeScrollElement,
     registerScrollElement,
+    openPageFilter,
     pageFilter: activePageFilter && {
       query: activePageFilter.query,
       focusRequest: activePageFilter.focus,

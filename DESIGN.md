@@ -141,13 +141,23 @@ Use a hairline or a tonal change for structural division between workspace regio
 
 Use small corners for artwork, rows, and navigation highlights. Fields, menus, and dialogs step up in radius with the size of the container. Use pills for transport controls, segmented choices, search, and primary and secondary actions. Keep a stable hit area around any icon that scales on press.
 
+## Motion
+
+Songs have weight. A song set down among others sinks, rebounds, and sends a small ripple through its neighbours, and everything else follows from that.
+
+- Lists move the same way whether a change came from a drag, a menu, a shortcut, or another device. Rows glide to make room or close up, a removed row lifts away, and a single new row is set down with the drop's ripple. Use `useListMotion` for this. Sorting, filtering, and opening another list redraw without it.
+- Anything pressed gives at once and springs back. Labeled buttons and artwork cards scale as a whole, and icon buttons scale only their glyph.
+- Hover arrives quickly and leaves slowly. Add new hoverable rows and controls to the shared lists in [interaction.css](desktop/src/interaction.css) and [expressiveMotion.css](desktop/src/expressiveMotion.css).
+- Menus and dialogs grow slightly into place and fade out.
+- Take durations and curves from [motion.ts](desktop/src/utils/motion.ts) rather than writing new ones. The Simplified and Reduced animation settings and the low-graphics tier must still apply.
+
 ## Components
 
 | Desktop surface | Screens, parts, and states |
 | --- | --- |
 | Startup and window chrome | Local-library hydration, title bar and drag regions, Back and Forward, window and full-screen modes, connection and sync disclosure, navigation swipe. |
 | Workspace navigation and search controls | Home, My Library sections, local and service playlist groups, sort and reorder behavior, sidebar filter, creation and naming, Settings, sidebar resize, global search and service picker, in-page filter and count. |
-| Home and recommendations | Recently Played, playlists, forgotten tracks, Discover, service mixes, source picker, horizontal rows, artwork, skeletons, empty and retry states. |
+| Home and recommendations | Recently Played, playlists, forgotten tracks, Ambra and service mixes, source picker, horizontal rows, artwork, skeletons, empty and retry states. |
 | Library | Artists and Albums grids, Tracks and Downloaded collections, Listening Stats with timeframes, activity, genres and rankings, artwork placeholders, empty library and local import. |
 | Search | Tracks, artists and albums, featured and expanded results, provider identity, loading, no matches, service errors and retry. |
 | Artist, album, playlist and mix | Portraits and covers, collapsing collection header, saved and full tracklists, popular songs and releases, biographies, release groups, playback actions, cover preview, playlist naming, cover editing, export, packages, improvement and replacement, pending and unavailable states. |

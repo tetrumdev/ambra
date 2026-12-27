@@ -3,7 +3,7 @@ import { Window } from "happy-dom";
 import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import App from "../src/App";
-import { playableTrack, type RemoteTrack } from "../src/api/server";
+import { playableTrack, type AmbraMix, type DiscoverResponse, type RemoteTrack } from "../src/api/server";
 import { HomeView, type RecommendationSource } from "../src/components/HomeView";
 import { SearchBar } from "../src/components/SearchBar";
 import { updateServiceAvailability } from "../src/hooks/useServiceAvailability";
@@ -11,7 +11,7 @@ import type { Playlist, Track } from "../src/types/music";
 import type { ListeningEntry } from "../src/hooks/useListeningHistory";
 import { defaultPreferences, savePreferences } from "../src/utils/preferences";
 import { PLAYLIST_STORAGE_KEY } from "../src/utils/playlistStorage";
-import { SongContextMenu } from "../src/utils/trackMenu";
+import { CardMenuProvider } from "../src/components/CardMenu";
 
 const dom = new Window({ url: "http://localhost/" });
 const originalFetch = globalThis.fetch;
@@ -20,7 +20,9 @@ let container: HTMLDivElement;
 let discoverCalls = 0;
 const actions: [string, Track[], string | undefined][] = [];
 const track: Track = { globalId: "local:a", provider: "local", providerTrackId: "a.flac", playbackKind: "direct", audio: "/api/music/local/files/a.flac", cover: "/api/music/local/files/a.jpg", nativeCover: null, name: "Discovery Song", artist: "Discovery Artist", album: "Album", durationSeconds: 180, artists: [], albumArtists: [], version: null, albumVersion: null, albumId: null, trackNumber: null, discNumber: null, releaseDate: null, explicit: false, isrc: null, copyright: null, label: null, genres: [], upc: null, quality: null, maximumSamplingRateKHz: null, maximumBitDepth: null };
-let next = { tracks: [track], reasons: {}, status: "ready", generatedAt: 1, refreshAfterMs: null };
+const mixNamed = (title: string): AmbraMix => ({ id: "artist-1", title, detail: "Slint, Rodan", albumImageUrls: ["/api/music/local/files/a.jpg"] });
+let next: DiscoverResponse = { mixes: [mixNamed("Main Artist Mix")], status: "ready", refreshAfterMs: null };
+const played = [{ track, lastPlayedAt: Date.now() }] as ListeningEntry[];
 
 beforeAll(() => {
   Object.defineProperty(dom.document, "fonts", { value: { ready: Promise.resolve() } });
@@ -32,7 +34,7 @@ beforeAll(() => {
     getComputedStyle: dom.getComputedStyle.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
   });
   globalThis.fetch = (async (url) => {
-    if (String(url).includes("/recommendations/discover")) { discoverCalls++; return Response.json(next); }
+    if (String(url).endsWith("/recommendations/mixes")) { discoverCalls++; return Response.json(next); }
     if (String(url).includes("/auth/status")) return Response.json({ tidal: false, qobuz: false, spotify: false });
     throw new Error(`Unexpected URL: ${String(url)}`);
   }) as typeof fetch;
@@ -49,59 +51,82 @@ async function render(component: ReactNode) {
   await act(async () => { root.render(component); });
 }
 
-async function mount(combinedMenu = false, playlists: Playlist[] = [], entries: ListeningEntry[] = [], libraryTracks: Track[] = []) {
+async function mount(playlists: Playlist[] = [], entries: ListeningEntry[] = [], libraryTracks: Track[] = []) {
   function Harness() {
     const [source, setSource] = useState<RecommendationSource>("ambra");
-    return <SongContextMenu.Provider value={combinedMenu}><HomeView entries={entries} tracks={[]} libraryTracks={libraryTracks} playlists={playlists} error={null}
+    return <CardMenuProvider knownTracks={[track]} savedTrackIds={new Set()} onAction={(action, tracks) => actions.push([action, tracks, undefined])}
+      onAddTracks={() => {}} onOpenEntity={() => {}}><HomeView entries={entries} tracks={[]} libraryTracks={libraryTracks} playlists={playlists} error={null}
       onAction={(action, tracks, id) => actions.push([action, tracks, id])} onSelectPlaylist={() => {}} onOpenEntity={() => {}} songMenu={{ playlistOptions: undefined as never, savedTrackIds: new Set<string>(), addToLibrary: () => {} }}
-      selectedSource={source} onSelectSource={setSource} registerScrollElement={() => {}} /></SongContextMenu.Provider>;
+      selectedSource={source} onSelectSource={setSource} registerScrollElement={() => {}} /></CardMenuProvider>;
   }
   await render(<Harness />);
 }
 
-test("Search service choices show only icons and retain accessible names", async () => {
+test("the search service picker names every service and checks the current one", async () => {
   const changed: string[] = [];
   await render(<SearchBar query="" provider="all" providers={["spotify", "tidal", "qobuz"]}
     focusRequest={null} onQueryChange={() => {}} onConfirm={() => {}} onProviderChange={provider => changed.push(provider)} />);
   const trigger = container.querySelector<HTMLButtonElement>('.searchProviderControl .dropdownTrigger')!;
   await act(async () => { trigger.click(); });
   const options = [...container.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')];
-  expect(options.map(option => [option.textContent, option.getAttribute("aria-label"), option.querySelector("img")?.getAttribute("src")]))
-    .toEqual([["", "Spotify", "/spotify.svg"], ["", "TIDAL", "/tidal.svg"], ["", "Qobuz", "/qobuz.svg"]]);
-  // The trigger shows the chosen service; the menu offers only the others.
-  expect(trigger.querySelector("img")?.getAttribute("src")).toBe("/routed-search.svg");
-  await act(async () => { options[0].click(); });
+  expect(options.map(option => [option.textContent, option.getAttribute("aria-checked"), option.querySelector("img")?.getAttribute("src")]))
+    .toEqual([["All connected services", "true", "/routed-search.svg"], ["Spotify", "false", "/spotify.svg"], ["TIDAL", "false", "/tidal.svg"], ["Qobuz", "false", "/qobuz.svg"]]);
+  expect(trigger.textContent).toBe("All services");
+  expect(trigger.getAttribute("aria-label")).toBe("Search in: All connected services");
+  await act(async () => { options[1].click(); });
   expect(changed).toEqual(["spotify"]);
+  expect(container.querySelector('button[role="menuitemradio"]')).toBeNull();
 });
 
-test("Discover stays last, renders real track cards, and preserves Home empty states", async () => {
-  next = { ...next, tracks: [track], status: "ready" };
-  await mount();
+test("Ambra's mixes stay last and open as mixes", async () => {
+  const opened: unknown[] = [];
+  await render(<HomeView entries={[]} tracks={[]} libraryTracks={[]} playlists={[]} error={null}
+    onAction={() => {}} onSelectPlaylist={() => {}} onOpenEntity={entity => opened.push(entity)} songMenu={{ playlistOptions: undefined as never, savedTrackIds: new Set<string>(), addToLibrary: () => {} }}
+    selectedSource="ambra" onSelectSource={() => {}} registerScrollElement={() => {}} />);
   expect([...container.querySelectorAll("h2")].map(element => element.textContent))
-    .toEqual(["Recently played", "Your playlists", "Haven’t played in a while", "Discover"]);
-  const section = container.querySelector('section[aria-label="Discover"]')!;
-  expect(section.textContent).toContain("Discovery Song"); expect(section.textContent).toContain("Discovery Artist");
-  expect(section.querySelector("img")).not.toBeNull();
-  expect(section.querySelector("button.homeCardOptions")?.getAttribute("aria-label")).toBe("Options for Discovery Song by Discovery Artist");
+    .toEqual(["Recently played", "Your playlists", "Haven’t played in a while", "Made for you"]);
+  const card = container.querySelector<HTMLButtonElement>('section[aria-label="Made for you"] .homeCardButton')!;
+  expect(card.querySelector(".homeCardTitle")?.textContent).toBe("Main Artist Mix");
+  expect(card.querySelector(".homeCardDetail")?.textContent).toBe("Slint, Rodan");
+  expect(card.querySelectorAll(".homeMixArtwork img")).toHaveLength(1);
+  await act(async () => { card.click(); });
+  expect(opened).toEqual([{ kind: "mix", mix: { id: "artist-1", title: "Main Artist Mix", imageUrl: null, provider: "ambra" } }]);
 });
 
-test("Discover loading and insufficient-history states stay within their row", async () => {
-  next = { ...next, tracks: [], status: "loading" };
+test("an Ambra mix opens as a read-only playlist", async () => {
+  const serverFetch = globalThis.fetch;
+  globalThis.fetch = ((url, init) => String(url).endsWith("/recommendations/mixes/artist-1")
+    ? Promise.resolve(Response.json([track])) : serverFetch(url, init)) as typeof fetch;
+  try {
+    savePreferences({ ...defaultPreferences, ui: { ...defaultPreferences.ui, reduceMotion: true } });
+    await render(<App localOnly />);
+    await act(async () => { container.querySelector<HTMLButtonElement>('section[aria-label="Made for you"] .homeCardButton')!.click(); });
+    const page = container.querySelector(".playlistView")!;
+    expect(page.querySelector("h1")?.textContent).toBe("Main Artist Mix");
+    expect(page.textContent).toContain("Discovery Song");
+    await act(async () => { page.querySelector<HTMLButtonElement>('.playlistActions button[aria-haspopup="menu"], button[aria-label*="ptions for Main"]')!.click(); });
+    const menu = document.querySelector('[role="menu"]')!.textContent!;
+    expect(menu).toContain("Duplicate Playlist");
+    for (const missing of ["Improve Playlist", "Edit", "Delete"]) expect(menu).not.toContain(missing);
+  } finally { globalThis.fetch = serverFetch; }
+});
+
+test("mix loading and insufficient-history states stay within their row", async () => {
+  next = { ...next, mixes: [], status: "loading" };
   await mount();
-  expect(container.querySelector('section[aria-label="Discover"]')?.getAttribute("aria-busy")).toBe("true");
-  expect(container.textContent).toContain("Finding music for you");
+  expect(container.querySelector('section[aria-label="Made for you"]')?.getAttribute("aria-busy")).toBe("true");
+  expect(container.textContent).toContain("Making your mixes");
   await act(async () => { root.unmount(); });
-  next = { ...next, tracks: [], status: "insufficientHistory" };
+  next = { ...next, mixes: [], status: "insufficientHistory" };
   await mount();
-  expect(container.textContent).toContain("Listen to some music to discover new favorites.");
+  expect(container.textContent).toContain("Mixes appear here once you have songs you keep coming back to.");
   expect(container.querySelectorAll("section").length).toBe(4);
 });
 
 test("keyboard menu supports playback, queue, next, standalone and Escape", async () => {
-  next = { ...next, tracks: [track], status: "ready" };
-  await mount();
-  const trigger = container.querySelector<HTMLButtonElement>('section[aria-label="Discover"] button[aria-haspopup=menu]')!;
-  for (const [label, action] of [["Play from Here", "play"], ["Add to Queue", "queue"], ["Play Next", "next"], ["Standalone Play", "standalone"]]) {
+  await mount([], played);
+  const trigger = container.querySelector<HTMLButtonElement>('section[aria-label="Recently played"] button[aria-haspopup=menu]')!;
+  for (const [label, action] of [["Play", "play"], ["Add to Queue", "queue"], ["Play Next", "next"], ["Play Only This Song", "standalone"]]) {
     await act(async () => { trigger.focus(); trigger.click(); });
     const menu = document.querySelector('[role="menu"]')!;
     expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
@@ -109,66 +134,57 @@ test("keyboard menu supports playback, queue, next, standalone and Escape", asyn
     const button = [...menu.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === label)!;
     await act(async () => { button.click(); });
     expect(actions.at(-1)?.[0]).toBe(action); expect(actions.at(-1)?.[1][0].globalId).toBe(track.globalId);
-    expect(document.activeElement).toBe(trigger);
+    expect(document.activeElement === trigger).toBe(true);
   }
   await act(async () => { trigger.click(); });
-  await act(async () => { document.querySelector('[role="menu"]')!.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as KeyboardEvent); });
-  expect(document.querySelector('[role="menu"]')).toBeNull();
+  await act(async () => { document.querySelector('[role="menu"]')!.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }) as unknown as KeyboardEvent); });
+  expect(document.querySelectorAll('[role="menu"]')).toHaveLength(0);
 });
 
 test("Haven't played in a while lists only saved songs", async () => {
   const old = Date.now() - 31 * 24 * 60 * 60 * 1000;
   const song = (id: string, name: string): Track => ({ ...track, globalId: id, name });
   const [kept, listed, once] = [song("local:kept", "Library song"), song("local:listed", "Playlist song"), song("local:once", "Played once")];
-  await mount(false, [{ id: "p", name: "P", trackIds: [listed.globalId] }],
+  await mount([{ id: "p", name: "P", trackIds: [listed.globalId] }],
     [kept, listed, once].map(track => ({ track, lastPlayedAt: old }) as ListeningEntry), [kept]);
   const names = [...container.querySelectorAll('section[aria-label="Haven’t played in a while"] .homeCardTitle')].map(node => node.textContent);
   expect(names.sort()).toEqual(["Library song", "Playlist song"]);
 });
 
-test("Home artwork opens playback options on a single click and never plays", async () => {
-  next = { ...next, tracks: [track], status: "ready" };
-  await mount();
-  const click = (selector: string) => act(async () => {
-    container.querySelector(`section[aria-label="Discover"] ${selector}`)!
-      .dispatchEvent(new dom.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }) as unknown as MouseEvent);
+test("a song card's cover plays it, and its button and a right-click open the same menu", async () => {
+  await mount([], played);
+  const card = container.querySelector('section[aria-label="Recently played"] .homeCard')!;
+  const menus = () => [...document.querySelectorAll<HTMLElement>("#trackCollectionMenu")];
+  const labels = () => [...menus()[0].querySelectorAll("button")].map(button => button.textContent?.trim());
+  const mouse = (target: Element, type: string, detail: number, button = 0, clientX = 0, clientY = 0) => act(async () => {
+    target.dispatchEvent(new dom.MouseEvent(type, { detail, button, clientX, clientY, bubbles: true, cancelable: true }) as unknown as MouseEvent);
   });
-  await click("button.homeCardButton");
-  expect(actions).toEqual([]);
-  expect(document.querySelector("#trackPlaybackMenu")).not.toBeNull();
-  await act(async () => document.querySelector<HTMLElement>("#trackMenuBackdrop")?.click());
-  await click("button.homeCardOptions");
-  expect(actions).toEqual([]);
-  expect(document.querySelector("#trackPlaybackMenu")).toBeNull();
-  expect(document.querySelector("#trackCollectionMenu")?.textContent).toContain("Go to Album");
-});
-
-test("combined song menus use the shared popup on right-click and preserve cover playback", async () => {
-  next = { ...next, tracks: [track], status: "ready" };
-  await mount(true);
-  const card = container.querySelector('section[aria-label="Discover"] .homeArtwork')!;
-  const menu = () => document.querySelector<HTMLElement>("#trackPlaybackMenu");
-  const mouse = (type: string, detail: number, button = 0, clientX = 0, clientY = 0) => act(async () => {
-    card.dispatchEvent(new dom.MouseEvent(type, { detail, button, clientX, clientY, bubbles: true, cancelable: true }) as unknown as MouseEvent);
-  });
-  await mouse("click", 1);
-  expect(menu()).toBeNull();
-  expect(actions).toHaveLength(0);
-  await mouse("contextmenu", 0, 2, 65, 115);
-  expect(menu()?.textContent).toContain("Add to Queue");
-  expect(menu()?.classList.contains("uiMenu")).toBe(true);
-  expect(menu()?.style.animation).toBe("");
-  expect([menu()?.style.left, menu()?.style.top]).toEqual(["65px", "115px"]);
-  await mouse("contextmenu", 0, 2, 220, 120);
-  expect([menu()?.style.left, menu()?.style.top]).toEqual(["220px", "120px"]);
-  expect(document.querySelectorAll("#trackMenuBackdrop")).toHaveLength(1);
-  await act(async () => document.querySelector<HTMLElement>("#trackMenuBackdrop")!.click());
-  await mouse("click", 1);
-  await mouse("click", 2);
-  await mouse("dblclick", 2);
-  expect(menu()).toBeNull();
+  await mouse(card.querySelector(".homeArtwork")!, "click", 1);
+  expect(menus()).toHaveLength(0);
   expect(actions.map(([action, tracks, id]) => [action, tracks.map(song => song.globalId), id]))
     .toEqual([["play", [track.globalId], track.globalId]]);
+  await mouse(card.querySelector(".homeCardOptions")!, "click", 1);
+  const fromButton = labels();
+  expect(fromButton).toEqual(expect.arrayContaining(["Play", "Play Next", "Add to Queue", "Go to Album"]));
+  await act(async () => document.querySelector<HTMLElement>("#trackMenuBackdrop")!.click());
+  await mouse(card.querySelector(".homeArtwork")!, "contextmenu", 0, 2, 65, 115);
+  expect(labels()).toEqual(fromButton);
+  expect([menus()[0].style.left, menus()[0].style.top]).toEqual(["65px", "115px"]);
+  await mouse(card.querySelector(".homeArtwork")!, "contextmenu", 0, 2, 220, 120);
+  expect(menus()).toHaveLength(1);
+  expect([menus()[0].style.left, menus()[0].style.top]).toEqual(["220px", "120px"]);
+  expect(actions).toHaveLength(1);
+});
+
+test("right-clicking a playlist card plays or queues its songs without opening it", async () => {
+  await mount([{ id: "p", name: "P", trackIds: [track.globalId] }]);
+  const card = container.querySelector('section[aria-label="Your playlists"] .homeCard')!;
+  for (const [label, action] of [["Play", "play"], ["Shuffle", "shuffle"], ["Add to Queue", "queue"], ["Play Next", "nextAll"]]) {
+    await act(async () => { card.dispatchEvent(new dom.MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true }) as unknown as MouseEvent); });
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("#trackCollectionMenu button")].find(button => button.textContent?.trim() === label)!.click(); });
+    expect(actions.at(-1)).toEqual([action, [track], undefined]);
+    expect(document.querySelectorAll("#trackCollectionMenu")).toHaveLength(0);
+  }
 });
 
 test("Home song cards open the album and reveal the exact track, and each artist opens their own page", async () => {
@@ -192,7 +208,6 @@ test("Home song cards open the album and reveal the exact track, and each artist
   let finishAlbum!: (value: Response) => void;
   globalThis.fetch = ((url, init) => {
     const path = String(url).split("/api/")[1];
-    if (path === "recommendations/discover?limit=12") return Promise.resolve(Response.json({ ...next, status: "ready", tracks: [song] }));
     if (path === "providers/tidal/albums/discover-album/tracks") return new Promise<Response>(resolve => { finishAlbum = resolve; });
     if (path === "providers/tidal/artists/guest") return Promise.resolve(Response.json({
       artist: { id: "tidal:guest", provider: "tidal", name: guest.name, imageUrl: null },
@@ -211,16 +226,17 @@ test("Home song cards open the album and reveal the exact track, and each artist
   const back = () => click(container.querySelector<HTMLButtonElement>('.pageHistoryControls [aria-label="Back"]')!);
   const historyKey = "ambra.listening-history.v1";
   localStorage.setItem(historyKey, JSON.stringify({ version: 1, entries: [
-    { track: playableTrack(recent), lastPlayedAt: Date.now() },
+    { track: playableTrack(song), lastPlayedAt: Date.now() },
+    { track: playableTrack(recent), lastPlayedAt: Date.now() - 1000 },
     { track: playableTrack(older), lastPlayedAt: Date.now() - 31 * 24 * 60 * 60 * 1000 },
   ] }));
   localStorage.setItem(PLAYLIST_STORAGE_KEY, JSON.stringify({ version: 1, tracks: [playableTrack(song), playableTrack(older)], playlists: [
     { id: "discovery-playlist", name: "Discovery playlist", trackIds: [song.id, older.id] },
   ] }));
   try {
-    savePreferences({ ...defaultPreferences, ui: { ...defaultPreferences.ui, reduceMotion: true, songContextMenu: true } });
+    savePreferences({ ...defaultPreferences, ui: { ...defaultPreferences.ui, reduceMotion: true } });
     await render(<App localOnly />);
-    await click(homeButton("Discover", song.title));
+    await click(homeButton("Recently played", song.title));
     // The album page's code loads the first time it opens.
     for (let turn = 0; turn < 50 && !container.querySelector(".albumView h1"); turn++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     expect(container.querySelector(".albumView h1")?.textContent).toBe(song.album!.title);
@@ -234,7 +250,7 @@ test("Home song cards open the album and reveal the exact track, and each artist
     expect(container.querySelector("[data-revealed]")).toBeNull();
 
     await back();
-    for (const [section, track] of [["Recently played", recent], ["Haven’t played in a while", older], ["Discover", song]] as const) {
+    for (const [section, track] of [["Recently played", recent], ["Haven’t played in a while", older], ["Recently played", song]] as const) {
       await click(homeButton(section, track.title));
       expect(container.querySelector(".albumView [data-revealed='true']")?.getAttribute("data-track-id")).toBe(track.id);
       await back();
@@ -250,10 +266,15 @@ test("Home song cards open the album and reveal the exact track, and each artist
     expect(container.querySelector(`.albumView [data-track-id="${song.id}"]`)).not.toBeNull();
     expect(container.querySelector(".albumView [data-revealed]")).toBeNull();
     await back();
-    await click(container.querySelector<HTMLButtonElement>(".playlistView .trackTitleText button")!);
+    // Titles aren't links in a list; the song's menu is the way to it on its album.
+    expect(container.querySelectorAll(".playlistView .trackTitleText button")).toHaveLength(0);
+    await click(container.querySelector<HTMLButtonElement>(`.playlistView [data-track-id="${song.id}"] .trackCollectionMenuTrigger`)!);
+    await click([...document.querySelectorAll<HTMLButtonElement>("#trackCollectionMenu button")].find(button => button.textContent === "Go to Album")!);
     expect(container.querySelector(".albumView [data-revealed='true']")?.getAttribute("data-track-id")).toBe(song.id);
-    await click(container.querySelector<HTMLButtonElement>(`.albumView [data-track-id="${other.id}"] .trackTitleText button`)!);
-    expect(container.querySelector(".albumView [data-revealed='true']")?.getAttribute("data-track-id")).toBe(other.id);
+    // Already on its album, so the menu doesn't offer to go there.
+    await click(container.querySelector<HTMLButtonElement>(`.albumView [data-track-id="${other.id}"] .trackCollectionMenuTrigger`)!);
+    expect(document.querySelector("#trackCollectionMenu")?.textContent).not.toContain("Go to Album");
+    await act(async () => document.querySelector<HTMLElement>("#trackMenuBackdrop")!.click());
     await back();
     expect(container.querySelector(".playlistView h1")?.textContent).toBe("Discovery playlist");
   } finally {
@@ -265,19 +286,19 @@ test("Home song cards open the album and reveal the exact track, and each artist
 });
 
 test("rerenders avoid duplicate requests; reconnect refreshes the row", async () => {
-  next = { ...next, tracks: [track], status: "ready" };
+  next = { ...next, mixes: [mixNamed("Main Artist Mix")], status: "ready" };
   await mount(); const initial = discoverCalls;
   await act(async () => { updateServiceAvailability({ tidal: true, qobuz: false, spotify: false }); });
   expect(discoverCalls).toBe(initial + 1);
   await act(async () => { updateServiceAvailability({ tidal: true, qobuz: false, spotify: false }); });
   expect(discoverCalls).toBe(initial + 1);
-  expect(container.textContent).toContain("Discovery Song");
+  expect(container.textContent).toContain("Main Artist Mix");
 });
 
-test("late responses and unmounted requests cannot replace newer discoveries", async () => {
+test("late responses and unmounted requests cannot replace newer mixes", async () => {
   const serverFetch = globalThis.fetch;
   const pending: { resolve: (value: Response) => void; signal: AbortSignal }[] = [];
-  globalThis.fetch = ((url, init) => String(url).includes("/recommendations/discover")
+  globalThis.fetch = ((url, init) => String(url).endsWith("/recommendations/mixes")
     ? new Promise<Response>(resolve => pending.push({ resolve, signal: init!.signal! }))
     : serverFetch(url, init)) as typeof fetch;
   try {
@@ -287,8 +308,8 @@ test("late responses and unmounted requests cannot replace newer discoveries", a
     await act(async () => { updateServiceAvailability({ tidal: true, qobuz: false, spotify: false }); });
     expect(pending[0].signal.aborted).toBe(true);
     expect(pending.length).toBe(2);
-    await act(async () => { pending[1].resolve(Response.json({ ...next, tracks: [{ ...track, name: "New response" }] })); });
-    await act(async () => { pending[0].resolve(Response.json({ ...next, tracks: [{ ...track, name: "Stale response" }] })); });
+    await act(async () => { pending[1].resolve(Response.json({ ...next, mixes: [mixNamed("New response")] })); });
+    await act(async () => { pending[0].resolve(Response.json({ ...next, mixes: [mixNamed("Stale response")] })); });
     expect(container.textContent).toContain("New response"); expect(container.textContent).not.toContain("Stale response");
     await act(async () => { updateServiceAvailability({ tidal: false, qobuz: false, spotify: false }); });
     expect(pending.length).toBe(3);
@@ -299,7 +320,7 @@ test("late responses and unmounted requests cannot replace newer discoveries", a
 });
 
 test("Home groups saved playlists by service and preserves their order within each group", async () => {
-  await mount(false, [
+  await mount([
     { id: "spotify:b", name: "Second in alphabet", trackIds: [], provider: "spotify" },
     { id: "local", name: "Local playlist", trackIds: [] },
     { id: "qobuz:a", name: "Qobuz playlist", trackIds: [], provider: "qobuz" },
@@ -358,7 +379,7 @@ test("Provider shelves open mixes as playlists and releases as albums, then retu
     return serverFetch(url, init);
   }) as typeof fetch;
   updateServiceAvailability({ tidal: true, qobuz: true, spotify: true });
-  next = { ...next, tracks: [track], status: "ready" };
+  next = { ...next, mixes: [mixNamed("Main Artist Mix")], status: "ready" };
   try {
     savePreferences({ ...defaultPreferences, ui: { ...defaultPreferences.ui, reduceMotion: true } });
     await render(<App localOnly />);
@@ -403,7 +424,7 @@ test("Provider shelves open mixes as playlists and releases as albums, then retu
     expect(spotifySignal?.aborted).toBe(true);
     await act(async () => { spotifyReply(Response.json({ mixes: [mix("daylist", "daylist")], albums: [] })); });
     expect(container.textContent).not.toContain("daylist");
-    expect(container.textContent).not.toContain("Discovery Song");
+    expect(container.textContent).not.toContain("Main Artist Mix");
     expect(container.textContent).toContain("Daily Discovery");
     expect(calls).toEqual(["providers/spotify/recommendations", "providers/tidal/recommendations"]);
 
@@ -446,7 +467,7 @@ test("Provider shelves open mixes as playlists and releases as albums, then retu
       container.querySelector("h1")!.dispatchEvent(new dom.PointerEvent("pointerdown", { bubbles: true }) as unknown as PointerEvent);
     });
     expect(options()).toHaveLength(0);
-    expect(container.textContent).toContain("Discovery Song");
+    expect(container.textContent).toContain("Main Artist Mix");
     expect(container.textContent).not.toContain("WeeklyQ");
   } finally {
     globalThis.fetch = serverFetch;

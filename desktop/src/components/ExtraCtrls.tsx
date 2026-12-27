@@ -124,18 +124,35 @@ function VolumeMenu({ anchor, onClose, panel, onPanelChange, connectName, connec
   }, [panel]);
   return (
     <AudioControlsMenu anchor={anchor} onClose={onClose} className="volumeMenu">
+      <div ref={stack} className="audioPanelStack">
+        <div className="audioPanelContent" inert={panel !== "ambra"}>{children}</div>
+        {connectName && <div className="audioPanelContent audioPanelConnect" inert={panel !== "connect"}>{connect}</div>}
+      </div>
+      {/* Last, on the menu's anchored edge, so the tabs hold still while the panel above them resizes. */}
       {connectName && <div className="audioPanelSelector" data-panel={panel}>
         <Segmented label="Audio device setup" value={panel} onChange={changePanel} options={[
           { value: "ambra", label: "Ambra Devices" },
           { value: "connect", label: `${connectName} Connect` },
         ]} />
       </div>}
-      <div ref={stack} className="audioPanelStack">
-        <div className="audioPanelContent" inert={panel !== "ambra"}>{children}</div>
-        {connectName && <div className="audioPanelContent audioPanelConnect" inert={panel !== "connect"}>{connect}</div>}
-      </div>
     </AudioControlsMenu>
   );
+}
+
+/** The exact level, typed: applied on Enter or on leaving the field. */
+function VolumeField({ label, level, onSet }: { label: string; level: number; onSet: (level: number) => void }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const apply = () => {
+    const next = Number(typed);
+    if (typed?.trim() && Number.isFinite(next)) onSet(clampVolume(Math.round(next)));
+    setTyped(null);
+  };
+  return <input className="audioVolumeField" type="text" inputMode="numeric" maxLength={3} aria-label={label}
+    value={typed ?? String(Math.round(level))}
+    onFocus={(event) => event.currentTarget.select()}
+    onChange={(event) => setTyped(event.target.value.replace(/\D/g, ""))}
+    onBlur={apply}
+    onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); apply(); } }} />;
 }
 
 export function ExtraCtrls({
@@ -616,6 +633,7 @@ export function ExtraCtrls({
               }
               style={{ "--volume": `${level}%` } as CSSProperties}
             />
+            {!exclusive && <VolumeField label={`${label} volume percent`} level={level} onSet={(next) => setMemberVolume(output, next)} />}
           </div>
         )}
       </Fragment>
@@ -711,6 +729,10 @@ export function ExtraCtrls({
   // Follows each change at once, so wheel events arriving between renders build on one another.
   const latestVolume = useRef(volume);
   latestVolume.current = volume;
+  const setLocalLevel = (next: number) => {
+    latestVolume.current = next;
+    setLocalVolume(selectedDeviceId, next);
+  };
   function setLocalVolume(outputId: string, nextVolume: number) {
     if (!audio || audio.loading) return;
     const next = { outputId, volume: nextVolume };
@@ -1118,22 +1140,22 @@ export function ExtraCtrls({
             )}
             {/* With a server, each output playing has its own slider in the list instead. */}
             {!here && !linked && (
-              <input
-                className="volumeSlider"
-                type="range"
-                min="0"
-                max="100"
-                step="1"
-                disabled={isLoadingDevices || localExclusive(selectedDeviceId)}
-                value={volume}
-                aria-label="Volume"
-                aria-valuetext={`${Math.round(volume)}%`}
-                onChange={(event) => {
-                  latestVolume.current = Number(event.target.value);
-                  setLocalVolume(selectedDeviceId, Number(event.target.value));
-                }}
-                style={{ "--volume": `${volume}%` } as CSSProperties}
-              />
+              <div className="audioDeviceVolume">
+                <input
+                  className="volumeSlider"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  disabled={isLoadingDevices || localExclusive(selectedDeviceId)}
+                  value={volume}
+                  aria-label="Volume"
+                  aria-valuetext={`${Math.round(volume)}%`}
+                  onChange={(event) => setLocalLevel(Number(event.target.value))}
+                  style={{ "--volume": `${volume}%` } as CSSProperties}
+                />
+                {!localExclusive(selectedDeviceId) && <VolumeField label="Volume percent" level={volume} onSet={setLocalLevel} />}
+              </div>
             )}
           </VolumeMenu>
         )}

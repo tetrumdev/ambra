@@ -17,7 +17,7 @@ import { providerCan } from "../../desktop/src/utils/providers";
 import { useLibrary } from "./library";
 import { useProviders } from "./providers";
 import { serviceAllowed, servicePreferences, subscribeServicePreferences, type Service } from "./servicePreferences";
-import { DOCK_FIELD_ROOM, DockField, DockPicker } from "./shell/DockField";
+import { DOCK_FIELD_ROOM, DockField } from "./shell/DockField";
 import { forgetSearch, loadSearchHistory, rememberSearch, useSearchHistory } from "./searchHistory";
 import { Icon } from "./Icons";
 import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
@@ -74,12 +74,10 @@ function SearchHistory({ onPick }: { onPick(query: string): void }) {
   </View>;
 }
 
-/** How long after launch the text input warm-up waits (and then for a quiet moment). */
-const WARMUP_MS = 4000;
 /**
  * iOS sets up text input the first time any field takes focus, which held up the first arrival at
- * Search for a few hundred milliseconds. Once the app is quiet after launch, a hidden field takes
- * focus and lets it go, with no keyboard, so that arrival is quick.
+ * Search for a few hundred milliseconds. As the app launches, still behind its logo, a hidden field
+ * takes focus and lets it go, with no keyboard, so that arrival is quick.
  */
 export function TextInputWarmup() {
   const field = useRef<ComponentRef<typeof TextInput>>(null);
@@ -94,7 +92,7 @@ export function TextInputWarmup() {
         if (!reading && !TextInput.State.currentlyFocusedInput()) { field.current?.focus(); field.current?.blur(); }
         setDone(true);
       });
-    }, WARMUP_MS);
+    }, 0);
     return () => { live = false; cancel(); };
   }, [done]);
   return done ? null : <TextInput ref={field} showSoftInputOnFocus={false} caretHidden autoCorrect={false} spellCheck={false}
@@ -177,7 +175,7 @@ export function SearchScreen() {
   const withSections = (index: number, song: React.ReactElement) => index !== belowAt || !below.length ? song
     : <View>{song}<View onLayout={event => { belowHeight.current = event.nativeEvent.layout.height; }}>{below}{results.length > LEADING_SONGS && <Text style={styles.songsHeading}>More songs</Text>}</View></View>;
   return <GestureDetector gesture={reorder.scroller}><View style={styles.screen} {...reorder.containerProps}>
-    <FrontPageScroll as={AnimatedFlatList} list={list} scrollEnabled={reorder.listProps.scrollEnabled} data={results} keyExtractor={track => track.globalId} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets
+    <FrontPageScroll as={AnimatedFlatList} list={list} data={results} keyExtractor={track => track.globalId} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets
       showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange}
       scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true, listener: reorder.listProps.onScroll })}
       contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: bottomInset + 24 }}
@@ -186,7 +184,7 @@ export function SearchScreen() {
         reorder={rowReorder} drag={false} onPress={play} onMenu={menu} swipes={swipesAt} />)}
       onEndReached={() => { if (snapshot.hasMore && !snapshot.isSearching) void session.current?.loadMore(); }} onEndReachedThreshold={0.5}
       ListHeaderComponent={<View onLayout={event => reorder.onRowsLayout(event.nativeEvent.layout.height)}>
-        <View style={styles.bleed}><PageHeader title="Search" scroll={scroll} /></View>
+        <View style={styles.bleed}><PageHeader title="Search" subtitle={query.trim() ? `Results for “${query.trim()}”` : undefined} scroll={scroll} /></View>
         {snapshot.error ? <View style={styles.notice}><Text accessibilityRole="alert" style={styles.error}>{snapshot.error}</Text>{snapshot.canRetry && <Touchable accessibilityRole="button" onPress={() => setAttempt(value => value + 1)} style={styles.retry}><Text style={styles.retryText}>Retry search</Text></Touchable>}</View> : null}
         {above}
         {results.length > 0 && <Text style={styles.songsHeading}>Songs</Text>}
@@ -195,13 +193,14 @@ export function SearchScreen() {
       ListFooterComponent={snapshot.isSearching ? <ActivityIndicator accessibilityLabel="Searching music services" color={colors.muted} style={styles.loading} /> : undefined} />
     <ListScrollbar scroll={scroll} list={list} content={bar.content} viewport={bar.viewport} top={insets.top + 48} bottom={bottomInset} />
     {reorder.overlay}
-    <CompactBar title="Search" scroll={scroll} />
+    <CompactBar title={query.trim() ? `“${query.trim()}”` : "Search"} scroll={scroll} />
     <KeyboardFollower input={input} onLeave={() => rememberSearch(query)} />
     <DockBar>
-      <DockField input={input} value={query} onChangeText={setQuery} onBlur={() => rememberSearch(query)} placeholder="Songs, artists, albums" accessibilityLabel="Search Ambra">
-        <DockPicker<"all" | Service> label="Search service" value={provider} onChange={setProvider}
-          options={[{ value: "all" as const, label: "All services", icon: "routedSearch" as const }, ...searchable.map(({ id, name }) => ({ value: id, label: name, icon: `service:${id}` as const }))]} />
-      </DockField>
+      <DockField<"all" | Service> input={input} value={query} onChangeText={setQuery} onBlur={() => rememberSearch(query)} placeholder="Songs, artists, albums" accessibilityLabel="Search Ambra" rest={dockInset}
+        picker={{
+          label: "Search service", value: provider, onChange: setProvider,
+          options: [{ value: "all" as const, label: "All services", icon: "routedSearch" as const }, ...searchable.map(({ id, name }) => ({ value: id, label: name, icon: `service:${id}` as const }))],
+        }} />
     </DockBar>
   </View></GestureDetector>;
 }

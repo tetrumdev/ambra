@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { loadDiscover, type RemoteTrack } from "../src/api/server";
+import { loadDiscover, loadRecommendationMix, type RemoteTrack } from "../src/api/server";
 import { setServerForTesting } from "../src/api/serverConnection";
 
 const originalFetch = globalThis.fetch;
@@ -11,25 +11,32 @@ const remote: RemoteTrack = {
   trackNumber: null, discNumber: null, explicit: false, isrc: "GB123", copyright: null, quality: null, maximumSamplingRateKHz: null, maximumBitDepth: null,
 };
 
-test("Discover uses connected server and existing playable track conversion", async () => {
+test("mix covers load through the connected server", async () => {
   setServerForTesting("http://paired-server:38147", "paired-token");
   globalThis.fetch = (async (url, init) => {
-    expect(String(url)).toBe("http://paired-server:38147/api/recommendations/discover?limit=12");
+    expect(String(url)).toBe("http://paired-server:38147/api/recommendations/mixes");
     expect(init?.cache).toBe("no-store");
     expect(init?.signal).toBeInstanceOf(AbortSignal);
-    return Response.json({ tracks: [remote], reasons: { "tidal:42": "Because you listen to shoegaze" }, status: "ready", generatedAt: 1000, refreshAfterMs: null });
+    return Response.json({ mixes: [{ id: "genre-1", title: "Shoegaze Mix", detail: "Slowdive", albumImageUrls: ["/api/music/local/files/a.jpg"] }], status: "ready", refreshAfterMs: null });
   }) as typeof fetch;
   const value = await loadDiscover(new AbortController().signal);
-  expect(value.tracks[0].audio).toBe("http://paired-server:38147/api/providers/tidal/tracks/42/manifest.mpd?access_token=2.paired-token");
-  expect(value.tracks[0]).toMatchObject({ globalId: "tidal:42", artist: "Artist", name: "Song", album: "Album", playbackKind: "dash", cover: remote.album!.coverUrl });
+  expect(value.mixes[0].albumImageUrls).toEqual(["http://paired-server:38147/api/music/local/files/a.jpg?access_token=2.paired-token"]);
 });
 
-test("local discoveries rebase media onto connected server", async () => {
+test("an Ambra mix holds catalog songs, history songs and local files, all playable from the connected server", async () => {
   setServerForTesting("http://paired-server:38147", "paired-token");
-  globalThis.fetch = (async () => Response.json({ tracks: [{ globalId: "local:a", provider: "local", audio: "/api/music/local/files/a.flac", cover: "/api/music/local/files/a.jpg" }], status: "ready" })) as typeof fetch;
-  const value = await loadDiscover(new AbortController().signal);
-  expect(value.tracks[0].audio).toBe("http://paired-server:38147/api/music/local/files/a.flac?access_token=2.paired-token");
-  expect(value.tracks[0].cover).toBe("http://paired-server:38147/api/music/local/files/a.jpg?access_token=2.paired-token");
+  globalThis.fetch = (async url => {
+    expect(String(url)).toBe("http://paired-server:38147/api/recommendations/mixes/artist-7");
+    return Response.json([remote,
+      { globalId: "local:a", provider: "local", audio: "/api/music/local/files/a.flac", cover: "/api/music/local/files/a.jpg" },
+      { globalId: "qobuz:9", provider: "qobuz", audio: "http://127.0.0.1:38147/api/providers/qobuz/tracks/9/stream", cover: "https://static.qobuz.com/a.jpg" }]);
+  }) as typeof fetch;
+  const [catalog, local, history] = await loadRecommendationMix("ambra", "artist-7", new AbortController().signal);
+  expect(catalog.audio).toBe("http://paired-server:38147/api/providers/tidal/tracks/42/manifest.mpd?access_token=2.paired-token");
+  expect(catalog).toMatchObject({ globalId: "tidal:42", artist: "Artist", name: "Song", album: "Album", playbackKind: "dash", cover: remote.album!.coverUrl });
+  expect(local.audio).toBe("http://paired-server:38147/api/music/local/files/a.flac?access_token=2.paired-token");
+  expect(local.cover).toBe("http://paired-server:38147/api/music/local/files/a.jpg?access_token=2.paired-token");
+  expect(history.audio).toBe("http://paired-server:38147/api/providers/qobuz/tracks/9/stream?access_token=2.paired-token");
 });
 
 test("outages are surfaced without inventing recommendations", async () => {

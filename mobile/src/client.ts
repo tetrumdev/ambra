@@ -706,6 +706,21 @@ export function setLocalPlayback(next: LocalPlayback | null) {
 
 export function setLocalControl(control: typeof localControl) { localControl = control; }
 
+/** Whether the server itself has the session playing, apart from a play pressed here it hasn't answered. */
+export const serverPlaying = () => !!view?.playing;
+
+/**
+ * Waits until the server has heard from this phone since it was opened. An output it hasn't heard
+ * from is offline to it, and a play for one is dropped: play pressed as the app opened did nothing
+ * until it was pressed again. Gives the output to move to first, when that is this phone's to claim.
+ */
+let phoneArrival: (() => Promise<Output | null>) | null = null;
+export function setPhoneArrival(arrival: typeof phoneArrival) { phoneArrival = arrival; }
+async function startHere() {
+  const output = await phoneArrival?.();
+  if (output) await request(inSession("/api/session/command"), { method: "POST", body: JSON.stringify({ action: "output", output }) });
+}
+
 /** Phone-only playback of downloads while the server can't be reached (`offlineSession.ts`). */
 type Offline = {
   view(): SessionView;
@@ -1047,6 +1062,7 @@ export function command(action: string, details: Record<string, unknown> = {}) {
   const epoch = connectionEpoch;
   const selection = sessionEpoch;
   const plays = !handled && !!view && (action === "play" || action === "pause" || action === "toggle");
+  const starts = !handled && !view?.spotifyConnect && (action === "play" || action === "toggle" && !sessionView()?.playing);
   if (plays) {
     const now = shown ?? view!;
     const playing = action === "toggle" ? !now.playing : action === "play";
@@ -1092,6 +1108,7 @@ export function command(action: string, details: Record<string, unknown> = {}) {
   const behind = awaiting ? new Promise<void>(resolve => caughtUpWaiters.add(resolve)) : null;
   return inOrder(async () => {
     if (behind) await behind;
+    if (starts) await startHere();
     assertSession(epoch, selection);
     const answer = await request<ArrivingView>(inSession(`/api/session/command${view ? `?queue=${view.queueRevision}&patches=1` : ""}`), {
       method: "POST",
@@ -1204,6 +1221,7 @@ export function changeQueue(change: (queue: QueueSnapshot, revision: number) => 
   const behind = awaiting ? new Promise<void>(resolve => caughtUpWaiters.add(resolve)) : null;
   return inOrder(async () => {
     if (behind) await behind;
+    if (play && !view?.spotifyConnect) await startHere();
     const acceptCurrent = (next: ArrivingView) => {
       assertSession(epoch, selection);
       return accept(next);

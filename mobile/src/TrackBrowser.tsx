@@ -9,7 +9,8 @@ import { WhenSettled } from "./shell/chrome";
 import { changeQueue, command, currentTrack, type PlaylistContents, type QueueItem, type SessionView, type Track } from "./client";
 import { editUpcoming, playEntries, removeHistory, removeUpcoming, replayHistory } from "./queueModel";
 import { useLibrary } from "./library";
-import Reanimated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from "react-native-reanimated";
+import Reanimated, { useAnimatedReaction, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { openMenu } from "./shell/ContextMenu";
 import { useRun, type Route } from "./navigation";
 import { editActions, playbackActions } from "./TrackMenus";
@@ -20,8 +21,8 @@ import { SLIM_TAB_BAR_HEIGHT, TabBar } from "./shell/TabBar";
 import { LeavingRows, TrackRow, ROW_HEIGHT, rowAt, type Bound, type LivePlace, type RowIndex } from "./TrackRow";
 import { ReorderRow, arrivedNow, followKeys, movedMany, rowKeys, useLivePlaces, useReorder, type RowReorder } from "./reorder";
 import type { Swipes } from "./shell/SwipeRow";
-import { DOCK_FIELD_GAP, DOCK_FIELD_ROOM, DockField } from "./shell/DockField";
-import { useKeyboardHeight, useKeyboardShown } from "./shell/keyboard";
+import { DOCK_FIELD_ROOM, DockField } from "./shell/DockField";
+import { useKeyboardShown } from "./shell/keyboard";
 import { filterTerms, trackMatches } from "../../desktop/src/utils/trackFilter";
 
 /** For the lifted copies of rows: they look like the rows, ⋯ included, but do nothing. */
@@ -51,7 +52,7 @@ export function boundRows(contents: Pick<PlaylistContents, "playlist" | "tracks"
  */
 type PlayedEntry = { key: string; track: Track; historyId?: string };
 
-export function QueueSheet({ view, onClose, push, origin }: { view: SessionView | null; onClose: () => void; /** Opens a page from a song's menu (Go to Album…). */ push: (route: Route) => void; /** Where it ripples out from (see Sheet). */ origin?: { x: number; y: number } }) {
+export function QueueSheet({ view, onClose, push }: { view: SessionView | null; onClose: () => void; /** Opens a page from a song's menu (Go to Album…). */ push: (route: Route) => void; }) {
   const run = useRun();
   const [error, setError] = useState<string | null>(null);
   const now = currentTrack(view);
@@ -202,8 +203,12 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
   const nextPane = useAnimatedStyle(() => ({ transform: [{ translateX: -pane.get() * width }] }));
   const playedPane = useAnimatedStyle(() => ({ transform: [{ translateX: (1 - pane.get()) * width }] }));
   const heading = useSharedValue(0);
-  // The switch slides the panes itself, on the UI thread.
+  // The switch slides the panes itself, on the UI thread; the sheet redraws for the new tab only
+  // as they get there, as doing it on the way held the slide up.
   const show = useCallback((slot: number) => setTab(slot === 1 ? "played" : "next"), []);
+  useAnimatedReaction(() => Math.abs(pane.get() - heading.get()) < 0.04 ? heading.get() : -1, (at, before) => {
+    if (at >= 0 && before !== null && at !== before) scheduleOnRN(show, at);
+  });
   const library = useLibrary();
   // The latest first: this queue's own plays, then older listening history. A song the queue played, or is playing, shows only there.
   const played = useMemo((): PlayedEntry[] => {
@@ -296,21 +301,16 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
   const insets = useSafeAreaInsets();
   /** The sheet's foot under the list, which the list runs on into. */
   const foot = insets.bottom + space.md;
-  /** The room the switch and filter float in over the lists' ends, so the last song scrolls clear of them. */
-  /** While typing, the lists end above the keyboard, where the switch and filter have gone. */
-  const typingRoom = Math.max(0, useKeyboardShown() - foot + 8);
-  const clearance = foot + typingRoom + SLIM_TAB_BAR_HEIGHT + DOCK_FIELD_ROOM + space.md;
-  // The switch and the filter over it ride up on the keyboard, sitting 8 over it, as the slim player does.
-  const keyboardHeight = useKeyboardHeight();
-  const rest = Math.max(insets.bottom, space.md);
-  const riding = useAnimatedStyle(() => ({ transform: [{ translateY: -Math.max(0, keyboardHeight.get() - rest + 8) }] }));
+  /** The switch's top, which the filter floats over. */
+  const switchTop = foot + SLIM_TAB_BAR_HEIGHT;
+  /** The room the switch and filter float in over the lists' ends, so the last song scrolls clear of them; while typing, the keyboard and filter. */
+  const clearance = Math.max(switchTop, useKeyboardShown()) + DOCK_FIELD_ROOM + space.md;
   const content = header + upcoming.length * ROW_HEIGHT + clearance;
   return (
     <Sheet
       label="Queue"
       tall
       still
-      origin={origin}
       onClose={onClose}
       grip={<View style={styles.heading}>
         <View style={styles.headingText}>
@@ -336,7 +336,7 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
           scrollsToTop={false}
           {...reorder.listProps}
           onScroll={event => { reorder.listProps.onScroll(event); offset.current = event.nativeEvent.contentOffset.y; scroll.setValue(offset.current); }}
-          scrollEnabled={reorder.listProps.scrollEnabled && !clearing}
+          scrollEnabled={!clearing}
           onLayout={event => setViewport(event.nativeEvent.layout.height)}
           showsVerticalScrollIndicator={false}
           // Runs on under the home indicator, so the last song can scroll clear of the fade.
@@ -381,14 +381,10 @@ export function QueueSheet({ view, onClose, push, origin }: { view: SessionView 
         <Reanimated.View pointerEvents={tab === "played" ? "auto" : "none"} accessibilityElementsHidden={tab !== "played"} importantForAccessibility={tab === "played" ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, playedPane]}>
           {(settled || tab === "played") && <PlayedList played={playedShown} empty={filtering ? `No played songs match “${query.trim()}”.` : "Songs you play show up here"} front={tab === "played"} clearance={clearance} perform={perform} push={push} idle={!view?.queue.current} />}
         </Reanimated.View>
-        <Reanimated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, riding]}>
-          {upcoming.length + played.length > 0 && <View pointerEvents="box-none" style={[styles.filter, { bottom: foot + SLIM_TAB_BAR_HEIGHT + DOCK_FIELD_GAP }]}>
-            <DockField pill="Filter" value={query} onChangeText={setQuery} placeholder={tab === "next" ? "Filter up next" : "Filter played songs"} accessibilityLabel="Filter the queue" />
-          </View>}
-          <View style={[styles.switch, { bottom: foot }]}>
-            <TabBar slim labels={QUEUE_TABS} index={tab === "played" ? 1 : 0} page={pane} heading={heading} onSelect={show} />
-          </View>
-        </Reanimated.View>
+        <View style={[styles.switch, { bottom: foot }]}>
+          <TabBar slim labels={QUEUE_TABS} index={tab === "played" ? 1 : 0} page={pane} heading={heading} onSelect={noop} />
+        </View>
+        {upcoming.length + played.length > 0 && <DockField sheet pill="Filter" value={query} onChangeText={setQuery} placeholder={tab === "next" ? "Filter up next" : "Filter played songs"} accessibilityLabel="Filter the queue" rest={switchTop} />}
       </View>
       </>}</WhenSettled>}
     </Sheet>
@@ -577,8 +573,6 @@ const styles = StyleSheet.create({
   // .queueSectionTitle in desktop/src/components/Queue.css.
   // Floats at the foot, in reach of a thumb.
   switch: { position: "absolute", alignSelf: "center", width: 248 },
-  // Lined up with the slim player's field.
-  filter: { position: "absolute", left: 8, right: 8, top: 0 },
   hidden: { opacity: 0 },
   // Clear of the top fade, so the first heading isn't dimmed at rest.
   listTop: { paddingTop: space.sm },

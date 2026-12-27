@@ -376,6 +376,9 @@
                 var(--playlist-expanded-header-height)
         )
     );
+    /* Its own layer: drawn in place, the fade meets a moving fractional edge, which needs a GPU
+       program of its own, and building it froze the first scroll after every launch for over 100 ms. */
+    will-change: transform;
     margin-top: 14px;
     padding-top: 10px;
     padding-bottom: 24px;
@@ -459,6 +462,24 @@
     color: var(--ink);
     text-decoration: underline;
     text-underline-offset: 5px;
+}
+
+.libraryTools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: var(--space-2);
+    margin-top: var(--space-4);
+}
+
+.libraryTools img {
+    width: 24px;
+    height: 24px;
+    margin: 0 -4px 0 -8px;
+}
+
+.libraryTools .dropdownTrigger {
+    border-radius: var(--radius-pill);
 }
 
 .libraryEntityGrid {
@@ -632,6 +653,11 @@
     transform: rotate(90deg);
 }
 
+.libraryMoreBtn.libraryFilterBtn img {
+    height: 28px;
+    transform: none;
+}
+
 :is(.libraryPlayBtn, .libraryCompactPlay):focus-visible {
     outline-color: var(--focus-edge);
     outline-offset: -4px;
@@ -715,7 +741,17 @@
 }
 
 .libraryInfo span {
+    flex: none;
     margin: 0;
+    white-space: nowrap;
+}
+
+/* The last detail gives way first, so the line never wraps out of its fixed height. */
+.libraryInfo .collectionQuality {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .separator {
@@ -877,6 +913,7 @@
     transform-origin: 50% 0;
     /* Unfolding, it springs a touch past its size before settling. */
     transition:
+        background-color var(--motion-hover),
         height calc(var(--bind-speed, 200ms) * 0.65) cubic-bezier(0.2, 0.9, 0.3, 1),
         opacity calc(var(--bind-speed, 200ms) * 0.45) ease-out,
         transform calc(var(--bind-speed, 200ms) * 0.65) cubic-bezier(0.3, 1.45, 0.55, 1);
@@ -1131,6 +1168,8 @@
     border-radius: 7px;
     overflow: hidden;
     display: grid;
+    /* Fills the tile whatever the image's own size; the placeholder's is one pixel. */
+    grid-template: 100% / 100%;
     place-items: center;
 }
 

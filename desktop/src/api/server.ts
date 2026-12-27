@@ -828,24 +828,6 @@ export async function loadArtistBiography(artist: CatalogArtist, signal?: AbortS
 
 export type DiscoverStatus = "loading" | "ready" | "insufficientHistory" | "noProviders" | "noMatches"
   | "providerUnavailable" | "databaseUnavailable" | "stateUnavailable";
-export type DiscoverResponse = {
-  tracks: Track[];
-  reasons: Record<string, string>;
-  generatedAt: number;
-  status: DiscoverStatus;
-  refreshAfterMs: number | null;
-};
-
-/** The server owns taste, ranking, rotation, caching, and provider matching. */
-export async function loadDiscover(signal: AbortSignal): Promise<DiscoverResponse> {
-  const response = await fetch(`${serverBaseUrl}/api/recommendations/discover?limit=12`, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), cache: "no-store",
-  });
-  if (!response.ok) throw new Error(await responseError(response));
-  const value = await response.json() as Omit<DiscoverResponse, "tracks"> & { tracks: (RemoteTrack | Track)[] };
-  return { ...value, tracks: value.tracks.map(track => "globalId" in track ? JSON.parse(fromStorage(JSON.stringify(track))) as Track : playableTrack(track)) };
-}
-
 export type RecommendationMix = {
   id: string;
   title: string;
@@ -853,17 +835,34 @@ export type RecommendationMix = {
   section?: string;
   artworkFallback?: boolean;
 };
+/** One of Ambra's own mixes, made by the server from what is listened to most. */
+export type AmbraMix = { id: string; title: string; detail: string; albumImageUrls: string[] };
+export type DiscoverResponse = {
+  mixes: AmbraMix[];
+  status: DiscoverStatus;
+  refreshAfterMs: number | null;
+};
+
+/** The server owns taste, ranking, rotation, caching, and provider matching. */
+export async function loadDiscover(signal: AbortSignal): Promise<DiscoverResponse> {
+  const value = await mixesResponse("/api/recommendations/mixes", signal, 15_000) as DiscoverResponse;
+  return { ...value, mixes: value.mixes.map(mix => ({ ...mix, albumImageUrls: mix.albumImageUrls.map(serverUrl) })) };
+}
+
+/** Who made a mix. */
+export type MixSource = "ambra" | StreamingProvider;
 export type RecommendationArtwork = { imageUrl: string | null; albumImageUrls?: string[] };
 export type ProviderRecommendations = { mixes: RecommendationMix[]; albums: CatalogAlbum[] };
 
-async function recommendationResponse(provider: StreamingProvider, signal: AbortSignal, suffix = "") {
-  const path = `/api/providers/${provider}/recommendations${suffix}`;
+async function mixesResponse(path: string, signal: AbortSignal, timeoutMs = 55_000) {
   const response = await fetch(`${serverBaseUrl}${path}`, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(55_000)]), cache: "no-store",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]), cache: "no-store",
   });
   if (!response.ok) throw new Error(await responseError(response));
   return response.json();
 }
+const recommendationResponse = (provider: StreamingProvider, signal: AbortSignal, suffix = "") =>
+  mixesResponse(`/api/providers/${provider}/recommendations${suffix}`, signal);
 
 // Reuse a provider row across quick Home visits, well inside its ten-minute refresh.
 // Replacing the cache also isolates any outstanding responses from the old account.
@@ -892,7 +891,12 @@ export function loadRecommendationArtwork(provider: StreamingProvider, id: strin
   return recommendationResponse(provider, signal, `/${encodeURIComponent(id)}/artwork`);
 }
 
-export async function loadRecommendationMix(provider: StreamingProvider, id: string, signal: AbortSignal): Promise<Track[]> {
+export async function loadRecommendationMix(provider: MixSource, id: string, signal: AbortSignal): Promise<Track[]> {
+  if (provider === "ambra") {
+    // Songs from listening history are already the app's own tracks; new ones come from a catalog.
+    const tracks: (RemoteTrack | Track)[] = await mixesResponse(`/api/recommendations/mixes/${encodeURIComponent(id)}`, signal);
+    return tracks.map(track => "globalId" in track ? JSON.parse(fromStorage(JSON.stringify(track))) as Track : playableTrack(track));
+  }
   const tracks: RemoteTrack[] = await recommendationResponse(provider, signal, `/${encodeURIComponent(id)}`);
   return tracks.filter(track => track.provider === provider).map(playableTrack);
 }

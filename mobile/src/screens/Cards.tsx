@@ -1,5 +1,5 @@
-import { Image } from "expo-image";
-import { memo, useCallback, useContext, useEffect, useRef, type ReactElement } from "react";
+import { Image, type ImageProps } from "expo-image";
+import { memo, useCallback, useContext, useEffect, useRef, type ComponentRef, type ReactElement } from "react";
 import { Animated, FlatList, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { GestureDetector, ScrollView, usePanGesture } from "react-native-gesture-handler";
 import Reanimated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
@@ -14,6 +14,7 @@ import { ShapeHighlight, raiseOrder, useHoldCharge } from "../reorder";
 import { MENU_HOLD_MS, PRESS_DELAY_MS, Touchable } from "../Touchable";
 import { Icon, type IconName } from "../Icons";
 import { LiftedArtworkContext } from "../Artwork";
+import { Arriving, ArrivingCard, ROW_TURN_MS, useArrival, useAwaitedCover } from "../shell/arrival";
 import { claimTouch, noClaim, type TouchClaim } from "../shell/touches";
 
 const placeholder = require("../../assets/ambra.png");
@@ -33,13 +34,19 @@ export type Card = {
   onLongPress?(lift: Lifted): void;
 };
 
+/** A card's image; the logo stays up at launch until the ones it uncovers have loaded. */
+function CoverImage(props: ImageProps) {
+  const loaded = useAwaitedCover();
+  return <Image {...props} onLoad={loaded} onError={loaded} />;
+}
+
 /** A cover, or desktop's four-cover mosaic. */
 export function CardArt({ image, images, size, round = false, label, icon, fill = false }: { image: string | null; images?: string[]; size: number; round?: boolean; label?: string; icon?: IconName; /** Fills its parent, which clips and rounds it (a lifted card's art as it resizes). */ fill?: boolean }) {
   const lifted = useContext(LiftedArtworkContext);
   const frame = fill ? styles.fill : { width: size, height: size, borderRadius: round ? size / 2 : Math.max(8, size / 14) };
   if (!image && images && images.length >= 4) {
     return <View style={[styles.image, styles.mosaic, frame]}>
-      {images.slice(0, 4).map(url => <Image key={url} source={url} contentFit="cover" enforceEarlyResizing={!lifted} allowDownscaling={!lifted} cachePolicy="memory-disk" transition={0} style={styles.tile} />)}
+      {images.slice(0, 4).map(url => <CoverImage key={url} source={url} contentFit="cover" enforceEarlyResizing={!lifted} allowDownscaling={!lifted} cachePolicy="memory-disk" transition={0} style={styles.tile} />)}
     </View>;
   }
   const source = image ?? images?.[0] ?? null;
@@ -49,7 +56,7 @@ export function CardArt({ image, images, size, round = false, label, icon, fill 
   if (initial) return <View style={[styles.image, styles.emptyArt, styles.initialFrame, frame]}><Text style={[styles.initial, { fontSize: size * 0.38 }]}>{initial}</Text></View>;
   // Clipped by a plain view rather than the image's own corners: an image's rounding is lost at one corner while its card is scaled up for a hold.
   return <View style={[styles.image, frame, !source && styles.emptyArt]}>
-    <Image source={source || placeholder} contentFit={source ? "cover" : "contain"} enforceEarlyResizing={!lifted} allowDownscaling={!lifted} cachePolicy="memory-disk" transition={0} style={StyleSheet.absoluteFill} />
+    <CoverImage source={source || placeholder} contentFit={source ? "cover" : "contain"} enforceEarlyResizing={!lifted} allowDownscaling={!lifted} cachePolicy="memory-disk" transition={0} style={StyleSheet.absoluteFill} />
   </View>;
 }
 
@@ -121,28 +128,34 @@ export function CardRow({ title, cards, empty, size = CARD }: { title: string; c
   /** When the row last moved, so a touch can tell it caught the row moving. */
   const movedAt = useSharedValue(0);
   const moving = useCallback(() => Date.now() - movedAt.get() < 100, [movedAt]);
+  const section = useRef<ComponentRef<typeof View>>(null);
+  const arrival = useArrival(section, ROW_TURN_MS, cards.length > 0 || !!empty);
+  const heading = <Text accessibilityRole="header" style={styles.heading}>{title}</Text>;
+  const note = empty ? <Text style={styles.empty}>{empty}</Text> : null;
   return (
-    <Reanimated.View onTouchStart={() => order.set(raiseOrder())} style={[styles.section, lift]}>
-      <Text accessibilityRole="header" style={styles.heading}>{title}</Text>
+    <Reanimated.View ref={section} onTouchStart={() => order.set(raiseOrder())} style={[styles.section, lift]}>
+      {arrival ? <Arriving arrival={arrival}>{heading}</Arriving> : heading}
       {cards.length ? <FlatList horizontal data={cards} scrollsToTop={false}
         renderScrollComponent={props => <ScrollView {...props} block={page ?? undefined} />}
         initialNumToRender={4} maxToRenderPerBatch={4} windowSize={5}
         showsHorizontalScrollIndicator={false} decelerationRate="fast" snapToInterval={size + GAP} snapToAlignment="start"
         onScroll={() => { movedAt.set(Date.now()); noteScroll(); }} scrollEventThrottle={16}
         style={styles.rowScroll} contentContainerStyle={styles.row}
-        renderItem={({ item }) => <CardView card={item} width={size} moving={moving} />}
-      /> : empty ? <Text style={styles.empty}>{empty}</Text> : null}
+        renderItem={({ item, index }) => <ArrivingCard arrival={arrival} index={index}><CardView card={item} width={size} moving={moving} /></ArrivingCard>}
+      /> : note && arrival ? <Arriving arrival={arrival}>{note}</Arriving> : note}
     </Reanimated.View>
   );
 }
 
 /** Two columns of cards, for library artists and albums. */
-export function CardGrid({ cards, header, empty, bottomInset, scroll }: { cards: Card[]; header?: ReactElement; /** Said when there are no cards. */ empty?: string; bottomInset: number; scroll: Animated.Value }) {
+export function CardGrid({ cards, header, empty, bottomInset, scroll, onEnd }: { cards: Card[]; header?: ReactElement; /** Said when there are no cards. */ empty?: string; bottomInset: number; scroll: Animated.Value; /** Hears how far the grid scrolls, apart from `bottomInset`. */ onEnd?(end: number): void }) {
   const { width } = useWindowDimensions();
   const size = (width - 20 * 2 - 16) / 2;
   const list = useRef<FlatList<Card>>(null);
   const bar = useScrollFrame();
   const insets = useSafeAreaInsets();
+  const end = bar.viewport ? bar.content - bottomInset - bar.viewport : 0;
+  useEffect(() => { onEnd?.(end); }, [end, onEnd]);
   const renderItem = useCallback(({ item }: { item: Card }) => <CardView card={item} width={size} />, [size]);
   return <View style={styles.grid}>
     <FrontPageScroll

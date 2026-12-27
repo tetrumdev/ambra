@@ -35,6 +35,18 @@ export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, a
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
 
+  // Right-clicking a sidebar playlist opens the same menu at the pointer.
+  useEffect(() => {
+    const row = trigger.current?.closest<HTMLElement>(".sidebarPlaylistRow");
+    if (!row) return;
+    const open = (event: MouseEvent) => {
+      event.preventDefault();
+      setMenu({ x: event.clientX, y: event.clientY, flipY: event.clientY });
+    };
+    row.addEventListener("contextmenu", open);
+    return () => row.removeEventListener("contextmenu", open);
+  }, []);
+
   useEffect(() => {
     if (action) openDialog(dialog.current);
   }, [action]);

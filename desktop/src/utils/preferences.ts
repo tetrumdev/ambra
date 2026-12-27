@@ -50,7 +50,6 @@ export type AppPreferences = {
     showAudioQuality: boolean;
     playbackBarStyle: PlaybackBarStyle;
     librarySidebarStyle: LibrarySidebarStyle;
-    songContextMenu: boolean;
     /** Instant transitions across the app; independent of the system's animation setting. */
     reduceMotion: boolean;
     /** Shorter or fewer transitions in the desktop interface. */
@@ -107,7 +106,6 @@ export const defaultPreferences: AppPreferences = {
     showAudioQuality: false,
     playbackBarStyle: "simple",
     librarySidebarStyle: "default",
-    songContextMenu: false,
     reduceMotion: false,
     simplifiedAnimations: false,
     animateSwirl: true,
@@ -177,7 +175,7 @@ function readNavigation(value: unknown): NavigationPreferences | undefined {
       && isProviderId(candidate.provider)
       && (candidate.imageUrl === null || typeof candidate.imageUrl === "string")
       && (value.entity.kind === "album" ? typeof candidate.title === "string" && typeof candidate.artist === "string"
-        : value.entity.kind === "mix" ? typeof candidate.title === "string" && candidate.provider !== "local"
+        : value.entity.kind === "mix" ? typeof candidate.title === "string"
         : typeof candidate.name === "string")) {
       entity = value.entity as BrowseEntity;
     }
@@ -218,7 +216,6 @@ function migratePreferences(value: unknown): AppPreferences {
   const playbackBarStyle = ui.playbackBarStyle === "familiar" || ui.playbackBarStyle === "default" ? "familiar" : defaultPreferences.ui.playbackBarStyle;
   const theme = ui.theme === "ambra" || ui.theme === "light" ? ui.theme : defaultPreferences.ui.theme;
   const librarySidebarStyle = ui.librarySidebarStyle === "spotify" ? "spotify" : defaultPreferences.ui.librarySidebarStyle;
-  const songContextMenu = ui.songContextMenu === true;
   const reduceMotion = typeof ui.reduceMotion === "boolean"
     ? ui.reduceMotion
     : defaultPreferences.ui.reduceMotion;
@@ -261,7 +258,7 @@ function migratePreferences(value: unknown): AppPreferences {
     case 1:
       return {
         version: 4,
-        ui: { screen: screen === "search" ? "library" : screen, theme, showAudioQuality, playbackBarStyle, librarySidebarStyle, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
+        ui: { screen: screen === "search" ? "library" : screen, theme, showAudioQuality, playbackBarStyle, librarySidebarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
         search: { ...defaultPreferences.search },
         playback: { ...defaultPreferences.playback },
       };
@@ -280,7 +277,7 @@ function migratePreferences(value: unknown): AppPreferences {
 
       return {
         version: 4,
-        ui: { screen: screen === "search" ? "library" : screen, theme, showAudioQuality, playbackBarStyle, librarySidebarStyle, songContextMenu, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
+        ui: { screen: screen === "search" ? "library" : screen, theme, showAudioQuality, playbackBarStyle, librarySidebarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
         search: { ...defaultPreferences.search },
         playback: { trackId, positionSeconds },
       };
@@ -308,7 +305,6 @@ function migratePreferences(value: unknown): AppPreferences {
           theme,
           playbackBarStyle,
           librarySidebarStyle,
-          songContextMenu,
           reduceMotion,
           simplifiedAnimations,
           animateSwirl,
@@ -357,7 +353,6 @@ function migratePreferences(value: unknown): AppPreferences {
           theme,
           playbackBarStyle,
           librarySidebarStyle,
-          songContextMenu,
           reduceMotion,
           simplifiedAnimations,
           animateSwirl,

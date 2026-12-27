@@ -42,6 +42,7 @@ export function useDownloadFraction() {
  */
 export const DownloadButton = memo(function DownloadButton({ reserve, edge, onOpen }: { reserve: SharedValue<number>; edge: number; onOpen: () => void }) {
   const fraction = useDownloadFraction();
+  const { paused } = useDownloads();
   const busy = fraction !== null;
   const [shown, setShown] = useState(busy);
   const [mounted, setMounted] = useState(busy);
@@ -85,14 +86,14 @@ export const DownloadButton = memo(function DownloadButton({ reserve, edge, onOp
   return (
     <Animated.View style={[styles.button, { left: edge, bottom: edge }, style]}>
       {Platform.OS === "ios" && <BlurView pointerEvents="none" tint="dark" intensity={40} style={StyleSheet.absoluteFill} />}
-      <Touchable accessibilityRole="button" accessibilityLabel={busy ? `Downloading, ${percent}%` : "Downloads finished"} accessibilityHint="Shows download progress"
+      <Touchable accessibilityRole="button" accessibilityLabel={busy ? `${paused ? "Downloads paused" : "Downloading"}, ${percent}%` : "Downloads finished"} accessibilityHint="Shows download progress"
         haptic="tap" scale={0.88} onPress={onOpen} style={styles.press}>
         <Svg width={DOWNLOAD_BUTTON} height={DOWNLOAD_BUTTON} style={StyleSheet.absoluteFill}>
           <Circle cx={DOWNLOAD_BUTTON / 2} cy={DOWNLOAD_BUTTON / 2} r={RING} stroke={glass.lens} strokeWidth={STROKE} fill="none" />
           <AnimatedCircle cx={DOWNLOAD_BUTTON / 2} cy={DOWNLOAD_BUTTON / 2} r={RING} stroke={colors.text} strokeWidth={STROKE} fill="none" strokeLinecap="round"
             strokeDasharray={CIRCUMFERENCE} animatedProps={ringProps} rotation={-90} originX={DOWNLOAD_BUTTON / 2} originY={DOWNLOAD_BUTTON / 2} />
         </Svg>
-        <Icon name="download" size={18} />
+        <Icon name={paused ? "pause" : "download"} size={paused ? 15 : 18} />
       </Touchable>
     </Animated.View>
   );

@@ -12,8 +12,7 @@ type ArtworkImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> & {
   src: string | null | undefined;
 };
 
-/** Artwork that arrives after its placeholder has shown eases in from it instead of replacing it in one frame:
-    from white, or from nothing where the placeholder is hidden over initials (SearchView.css). */
+/** Artwork that arrives after its placeholder has shown eases in instead of replacing it in one frame. */
 export function useArtworkArrival(imageRef: RefObject<HTMLImageElement | null>, src: string) {
   const shown = useRef(src);
   useLayoutEffect(() => {
@@ -21,8 +20,7 @@ export function useArtworkArrival(imageRef: RefObject<HTMLImageElement | null>, 
     shown.current = src;
     const element = imageRef.current;
     if (!element || previous !== whiteArtwork || src === whiteArtwork || !appOnScreen() || reducedMotion() || lowGraphics()) return;
-    element.animate(element.closest(".artistPortrait") ? [{ opacity: 0 }, { opacity: 1 }]
-      : [{ filter: "contrast(0) brightness(2)" }, { filter: "none" }], motion.feedback);
+    element.animate([{ opacity: 0 }, { opacity: 1 }], motion.feedback);
   }, [imageRef, src]);
 }
 
@@ -65,6 +63,7 @@ export function ArtworkImage({ src: requestedSource, onError, ...imageProps }: A
       loading={nearby ? "eager" : "lazy"}
       src={display}
       data-placeholder={display === whiteArtwork || undefined}
+      data-missing={!requestedSource || (resolved?.source === source && display === whiteArtwork) || undefined}
       onError={(event) => {
         onError?.(event);
         setResolved({ source, display: whiteArtwork });

@@ -24,10 +24,23 @@
     .artistTextAction,
     .uiDialogClose,
     .trackPlayButton,
-    .homeShade,
-    .sidebarSettingsButton img
+    .homePlay,
+    .sidebarSettingsButton img,
+    .homeCardOptions,
+    .searchResult,
+    .searchResultMenuButton,
+    .searchShowAll,
+    .sidebarPlaylistRow,
+    .statsOptions,
+    .queueTextButton,
+    .queueHistoryToggle,
+    .queueHistoryClear,
+    .playbackSidebarTextButton,
+    .playbackSidebarHistoryToggle,
+    .settingsLink,
+    .dspPresetItem
 ) {
-    transition-property: background-color, border-color, color, opacity;
+    transition-property: background-color, border-color, box-shadow, color, opacity;
     transition-duration: var(--motion-hover-duration);
     transition-timing-function: ease;
 }

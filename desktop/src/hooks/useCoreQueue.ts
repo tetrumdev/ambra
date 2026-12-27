@@ -168,5 +168,6 @@ export function useCoreQueue(availableTracks: Track[]): QueueController {
     toggleShuffle,
     playFromContext, playStandalone, addToQueue, playNext, playNextAll, shuffleContext, addAllToQueue,
     next, completeCurrent, previous, jumpTo, replayHistory, reorderEntries, removeHistoryEntries, removeEntries, peekNext,
+    change: useCallback(transform => { const before = stateRef.current; return change(transform) !== before; }, [change]),
   };
 }

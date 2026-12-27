@@ -38,6 +38,18 @@ textarea {
     caret-color: var(--ink);
 }
 
+/* The artwork placeholder (utils/artworkPlaceholder.ts) is an image, so it can't follow the theme itself:
+   its pixels are moved out of view and the image's own background shows instead. */
+img[src^="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'"] {
+    background: rgb(var(--ink-rgb) / 0.08);
+    object-position: -9999px 0;
+}
+
+/* Artwork that couldn't be had, rather than still on its way. */
+img[data-missing] {
+    background: rgb(var(--ink-rgb) / 0.08) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23808080' stroke-width='1.5'%3E%3Ccircle cx='7' cy='17' r='3'/%3E%3Ccircle cx='17' cy='15' r='3'/%3E%3Cpath d='M10 17V6l10-2v11'/%3E%3C/svg%3E") center / 36% no-repeat;
+}
+
 .uiButton {
     box-sizing: border-box;
     display: inline-flex;
@@ -57,19 +69,26 @@ textarea {
     text-align: center;
 }
 
-:where(.uiButton, .dropdownTrigger, .libraryPlayBtn, .libraryShuffleBtn, .downloadActivitySummary) {
+:where(.uiButton, .dropdownTrigger, .libraryPlayBtn, .libraryShuffleBtn, .downloadActivitySummary, .homeCardButton, .libraryEntityButton, .searchEntity) {
     transition: background-color var(--motion-feedback), border-color var(--motion-feedback),
         color var(--motion-feedback), filter var(--button-press-time, var(--motion-feedback)),
         scale var(--button-press-time, var(--motion-feedback));
 }
 
-/* Buttons with a label give a little as a whole; icon buttons shrink only their glyph (below). */
-:root:not([data-window-waking]) :where(.uiButton, .dropdownTrigger, .libraryPlayBtn, .libraryShuffleBtn, .downloadActivitySummary):enabled:active {
+/* Buttons with a label and artwork cards give a little as a whole; icon buttons shrink only their glyph (below). */
+:root:not([data-window-waking]) :where(.uiButton, .dropdownTrigger, .libraryPlayBtn, .libraryShuffleBtn, .downloadActivitySummary, .homeCardButton, .libraryEntityButton, .searchEntity):enabled:active {
     --button-press-time: var(--motion-press-down);
     filter: brightness(86%);
 }
 
-:root:not([data-reduce-motion], [data-window-waking]) :where(.uiButton, .dropdownTrigger, .libraryPlayBtn, .libraryShuffleBtn, .downloadActivitySummary):enabled:active {
+:root:not([data-reduce-motion], [data-window-waking]) :where(.uiButton, .dropdownTrigger, .libraryPlayBtn, .libraryShuffleBtn, .downloadActivitySummary, .homeCardButton, .libraryEntityButton, .searchEntity):enabled:active {
+    scale: 0.96;
+}
+
+/* An album in search is a card with links inside rather than a button: pressing one of those is not pressing the card. */
+:root:not([data-reduce-motion], [data-window-waking]) .searchAlbum:active:not(:has(:is(.entityLink, .searchResultMenuButton):active)) {
+    --button-press-time: var(--motion-press-down);
+    filter: brightness(86%);
     scale: 0.96;
 }
 

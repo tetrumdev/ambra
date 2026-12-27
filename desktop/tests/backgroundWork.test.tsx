@@ -221,6 +221,58 @@ test("service adds appear before the POST resolves, serialize and reconcile once
   expect(store.busy.has(id)).toBe(false);
 });
 
+test("undoing a service add waits for it to arrive, then removes just those songs", async () => {
+  updateServiceAvailability(services);
+  const there = ["old"];
+  const removals: string[][] = [];
+  let refuse = false;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const listing = () => ({ id: "fast", name: "Fast", trackCount: there.length, editable: true });
+  globalThis.fetch = (async (url, init) => {
+    if (String(url).endsWith("/playlists")) return Response.json([listing()]);
+    if (!String(url).endsWith("/playlists/fast")) return Response.json(services);
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      if (body.action === "remove") {
+        removals.push(body.trackIds);
+        for (const id of body.trackIds) there.splice(there.indexOf(id), 1);
+        return Response.json({ ok: true });
+      }
+      await gate;
+      if (refuse) return Response.json({ error: "Denied" }, { status: 403 });
+      there.push(body.track.globalId.split(":")[1]);
+      return Response.json({ ok: true });
+    }
+    return Response.json({ playlist: listing(), revision: "2", entries: [], unavailableCount: 0,
+      tracks: there.map(id => ({ id: `tidal:${id}`, provider: "tidal", providerTrackId: id, title: id,
+        primaryArtist: { name: "Artist" }, artists: [], playback: { kind: "direct", url: `/api/${id}` } })) });
+  }) as typeof fetch;
+  let store!: ReturnType<typeof useServicePlaylists>;
+  function View() { store = useServicePlaylists("service:tidal:fast", true); return null; }
+  root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<View />));
+  const id = "service:tidal:fast";
+  const song = (name: string) => ({ globalId: `tidal:${name}`, name }) as Track;
+  let undone: unknown;
+  await act(async () => {
+    store.addTracks(id, [song("a"), song("b")]);
+    void store.undoAdd(id, ["tidal:a", "tidal:b"]).then(result => { undone = result; });
+  });
+  expect(removals).toEqual([]);
+  await act(async () => { release(); await Bun.sleep(20); });
+  expect(removals).toEqual([["a", "b"]]);
+  expect(undone).toBe(true);
+  expect(there).toEqual(["old"]);
+  expect(store.playlists[0].trackIds).toEqual(["tidal:old"]);
+
+  // The service turned the song down, so there is nothing to take out and nothing is sent.
+  refuse = true;
+  await act(async () => { store.addTrack(id, song("c")); undone = await store.undoAdd(id, ["tidal:c"]); });
+  expect(undone).toBe(false);
+  expect(removals).toHaveLength(1);
+});
+
 test("brief reconnects stay silent while real errors and sustained outages surface", async () => {
   let notice: string | null | undefined;
   let sustained = false;

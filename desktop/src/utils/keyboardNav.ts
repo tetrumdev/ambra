@@ -24,7 +24,8 @@ const NAV_ITEMS = [
 // Pinned over the top of a scrolling list; a revealed item must clear them.
 const STICKY_HEADERS = ".columnInfo, .playlistView .libraryHeader";
 
-export type NavAction = "play" | "queue" | "next";
+/** "select" is the cursor arriving on the item. */
+export type NavAction = "play" | "queue" | "next" | "select";
 /** Handles an action on an item it owns; returns a description for the feedback notice, or null when the item isn't its. */
 export type NavHandler = (action: NavAction, item: HTMLElement) => string | null | undefined;
 
@@ -138,6 +139,8 @@ function placeCursor(item: HTMLElement, items: HTMLElement[]) {
   item.focus({ preventScroll: true });
   reveal(item);
   showKeyboardCursor(true);
+  // One highlight for both: the arrows move the same selection a click makes.
+  for (const handler of handlers) handler.current("select", item);
 }
 
 /** The item holding the cursor on this page, if it's still there. */

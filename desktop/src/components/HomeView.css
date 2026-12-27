@@ -153,14 +153,28 @@
     position: relative;
 }
 
-.homeShade {
+/* A song card's cover plays it, so it shows the play button that click presses. */
+.homePlay {
     position: absolute;
-    inset: 0;
-    background: #0006;
+    inset: auto 8px 8px auto;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--ink);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.4);
     opacity: 0;
 }
 
-.homeCardButton:focus-visible .homeShade {
+.homePlay img {
+    width: 14px;
+    height: 14px;
+    filter: invert(calc(1 - var(--icon-invert)));
+}
+
+.homeCard:is(:hover, [data-menu-open], [data-now-playing]) .homeCardButton:not(:disabled) .homePlay,
+.homeCardButton:focus-visible .homePlay {
     opacity: 1;
 }
 
@@ -198,14 +212,6 @@
         opacity: 1;
     }
 }
-
-.homeCardButton:hover ~ .homeCardTitle,
-.homeCard[data-menu-open] .homeCardTitle,
-.homeCardButton:focus-visible ~ .homeCardTitle {
-    text-decoration: underline;
-    text-underline-offset: 3px;
-}
-
 
 .homeCardTitle,
 .homeCardDetail {

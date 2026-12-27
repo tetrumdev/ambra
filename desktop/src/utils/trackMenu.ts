@@ -1,10 +1,7 @@
 import { hasProviderWith } from "../hooks/useServiceAvailability";
 import type { Track } from "../types/music";
 import { showTrackCredits } from "./trackCredits";
-import { createContext, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
-import type { GlobalTrackId } from "../types/music";
-
-export const SongContextMenu = createContext(false);
+import { useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 
 /**
  * The area a menu stays inside: the sidebar or screen it opened in, a pixel in from that
@@ -43,61 +40,47 @@ export function isKeyboardMenuClick(event: { type: string; detail: number }) {
   return event.type === "click" && event.detail === 0;
 }
 
-export function isEntityLink(target: EventTarget) {
-  return target instanceof Element && target.closest(".entityLink") !== null;
-}
-
-function hasDirectSongAction(target: EventTarget) {
-  return target instanceof Element &&
-    target.closest(".entityLink, .trackPlayButton, [data-collection-menu-trigger]") !== null;
-}
-
-/** Suppress pointer clicks that precede a playback double-click. */
-export function suppressSongClick(event: MouseEvent) {
-  if (isKeyboardMenuClick(event) || hasDirectSongAction(event.target)) return;
-  event.preventDefault();
-  event.stopPropagation();
+/** Links and buttons inside a song row do their own thing; anywhere else on it selects or plays the song. */
+export function hasDirectSongAction(target: EventTarget) {
+  return target instanceof Element && target.closest(".entityLink, button") !== null;
 }
 
 export function playSongOnDoubleClick(event: MouseEvent, play: () => void) {
-  if (event.button !== 0 || hasDirectSongAction(event.target)) return;
+  if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || hasDirectSongAction(event.target)) return;
   event.preventDefault();
-  event.stopPropagation();
   play();
 }
 
-export function songMenuPosition(event: MouseEvent<HTMLElement>) {
+/** Where a menu opens, named as its props. */
+export type MenuPosition = { xPos: number; yPos: number; flipY: number; alignEnd?: boolean; returnFocusTo?: HTMLElement };
+
+/** A right-click opens its menu at the pointer; a menu button opens it lined up below itself. */
+export function songMenuPosition(event: MouseEvent<HTMLElement>): MenuPosition {
   event.preventDefault();
   event.stopPropagation();
-  if (isKeyboardMenuClick(event)) {
-    const anchor = event.currentTarget;
-    const rect = anchor.getBoundingClientRect();
-    return { x: rect.left, y: rect.bottom, flipY: rect.top, returnFocusTo: anchor };
-  }
-  return { x: event.clientX, y: event.clientY, flipY: event.clientY };
+  if (event.type === "contextmenu") return { xPos: event.clientX, yPos: event.clientY, flipY: event.clientY };
+  const button = event.currentTarget;
+  const { right, bottom, top } = button.getBoundingClientRect();
+  return { xPos: right, yPos: bottom + 4, flipY: top - 4, alignEnd: true, returnFocusTo: isKeyboardMenuClick(event) ? button : undefined };
 }
 
-export type TrackPlaybackActions = {
-  playTrack?: (trackId: GlobalTrackId) => void;
-  playStandalone: (trackId: GlobalTrackId) => void;
-  addToQueue: (trackId: GlobalTrackId) => void;
-  playNext: (trackId: GlobalTrackId) => void;
+type TrackPlaybackActions = {
+  /** Set while the song plays: offers Pause in Play's place. */
+  pause?: () => void;
+  /** Plays the song and carries on through its list; without it, Play plays the song alone. */
+  play?: () => void;
+  playOnly: () => void;
+  playNext: () => void;
+  addToQueue: () => void;
 };
 
-export function trackPlaybackActions(trackId: GlobalTrackId | null, { playTrack, playStandalone, addToQueue, playNext }: TrackPlaybackActions) {
-  const action = (id: string, iconId: string, label: string, icon: string, select: (trackId: GlobalTrackId) => void) => ({
-    id, iconId, label, icon, onSelect: () => { if (trackId !== null) select(trackId); },
-  });
+export function trackPlaybackActions({ pause, play, playOnly, playNext, addToQueue }: TrackPlaybackActions) {
   return [
-    action("standalonePlay", "menuPlayIcon", "Standalone Play", "/play.svg", playStandalone),
-    ...(playTrack ? [action("normalPlay", "menuPlayFromIcon", "Play from Here", "/skip.svg", playTrack)] : []),
-    action("playNext", "menuPlayNextIcon", "Play Next", "/play-next.svg", playNext),
-    action("addToQueue", "menuAddToQueueIcon", "Add to Queue", "/add-to-queue.svg", addToQueue),
+    pause ? { label: "Pause", icon: "/pause.svg", onSelect: pause } : { label: "Play", icon: "/play.svg", onSelect: play ?? playOnly },
+    ...(play ? [{ label: "Play Only This Song", icon: "/skip.svg", onSelect: playOnly }] : []),
+    { id: "playNext", label: "Play Next", icon: "/play-next.svg", onSelect: playNext },
+    { id: "addToQueue", label: "Add to Queue", icon: "/add-to-queue.svg", onSelect: addToQueue },
   ];
-}
-
-export function pauseTrackAction(onSelect: () => void) {
-  return { label: "Pause", icon: "/pause.svg", onSelect };
 }
 
 /**

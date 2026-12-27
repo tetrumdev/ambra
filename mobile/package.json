@@ -25,6 +25,7 @@
     "expo-modules-core": "~58.0.26",
     "expo-secure-store": "~58.0.2",
     "expo-sharing": "~58.0.22",
+    "expo-splash-screen": "~58.0.16",
     "expo-status-bar": "~58.0.4",
     "expo-web-browser": "~58.0.7",
     "hyphen": "^1.14.1",
@@ -55,7 +56,7 @@
     "lint": "expo lint",
     "network:ios": "bash scripts/build-network.sh ios",
     "network:android": "bash scripts/build-network.sh android",
-    "eas-build-post-install": "bash scripts/build-network.sh \"${EAS_BUILD_PLATFORM}\"",
+    "eas-build-pre-install": "bash scripts/eas-pre-install.sh",
     "test": "bun test --isolate ./tests",
     "typecheck": "tsc --noEmit"
   },

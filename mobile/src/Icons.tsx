@@ -36,6 +36,7 @@ const assets = {
   home: require("../assets/tab-home.svg"),
   library: require("../assets/tab-library.svg"),
   searchTab: require("../assets/tab-search.svg"),
+  export: require("../assets/export.svg"),
   sparkle: require("../../desktop/public/sparkle.svg"),
   artist: require("../../desktop/public/artist.svg"),
   volumeMid: require("../../desktop/public/volume-mid.svg"),
@@ -63,7 +64,7 @@ export const iconAsset = (name: AssetName): number => assets[name];
 const pack = new Set<AssetName>([
   "playNext", "addToQueue", "remove", "output", "search", "settings", "download", "add", "album", "credits",
   "edit", "duplicate", "playlistAdd", "sparkle", "volumeMid", "volumeMuted", "shuffle", "queue", "lyrics",
-  "lyricsFill", "close", "home", "library", "searchTab",
+  "lyricsFill", "close", "export", "routedSearch", "home", "library", "searchTab",
 ]);
 export const PACK_SCALE = 1.6;
 
@@ -81,7 +82,7 @@ export function Icon({ name, ...props }: { name: IconName; size?: number; color?
   return name.startsWith("service:") ? <ServiceLogo id={name.slice("service:".length)} {...props} /> : <Glyph name={name as AssetName} source={assets[name as AssetName]} {...props} />;
 }
 
-/** A service's own logo, drawn as the app's icons are; a record for one without a logo that can be drawn. */
+/** A service's own logo, drawn in the pack's padded square as the app's icons are; a record for one without a logo that can be drawn. */
 function ServiceLogo({ id, ...props }: { id: string; size?: number; color?: string; rotation?: number; optical?: boolean }) {
   useProviders();
   const [failed, setFailed] = useState<string | null>(null);

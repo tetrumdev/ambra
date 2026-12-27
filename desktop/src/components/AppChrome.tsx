@@ -95,7 +95,7 @@ export function AppChrome({
                     view.screen === "lyrics" && !!lyricsUnavailable
                   }
                   data-tooltip={
-                    view.screen === "lyrics" ? lyricsTooltip : undefined
+                    view.screen === "lyrics" ? lyricsTooltip ?? view.label : view.label
                   }
                   onClick={() => onSelectPlayerView(view.screen)}
                 >

@@ -10,11 +10,15 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.tetrum.ambra.remote",
-      "buildNumber": "15",
+      "appleTeamId": "3W3T3ZU87Q",
+      "buildNumber": "18",
       "infoPlist": {
         "UIBackgroundModes": [
           "audio",
-          "audio"
+          "processing"
+        ],
+        "BGTaskSchedulerPermittedIdentifiers": [
+          "com.tetrum.ambra.remote.downloads"
         ],
         "NSLocalNetworkUsageDescription": "Ambra connects to your Ambra server on this network.",
         "NSAppTransportSecurity": {
@@ -91,7 +95,17 @@
       ],
       "expo-web-browser",
       "expo-sharing",
-      "@bacons/apple-targets"
+      "@bacons/apple-targets",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#000000",
+          "android": {
+            "image": "./assets/splash-logo.png",
+            "imageWidth": 160
+          }
+        }
+      ]
     ],
     "backgroundColor": "#000000",
     "extra": {

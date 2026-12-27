@@ -108,6 +108,28 @@
     padding: 0 8px 4px 30px;
 }
 
+.audioVolumeField {
+    box-sizing: border-box;
+    flex: none;
+    width: 38px;
+    height: 24px;
+    margin: -6px 0 0 8px;
+    padding: 0 4px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--ink-secondary);
+    font: inherit;
+    font-size: var(--text-caption);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.audioVolumeField:is(:hover, :focus) {
+    border-color: var(--border-input);
+    color: var(--ink);
+}
+
 .audioDeviceVolume .volumeSlider {
     margin: -6px 0 -4px;
 }
@@ -479,7 +501,7 @@
     display: flex;
     flex-shrink: 0;
     justify-content: center;
-    margin-bottom: var(--space-1);
+    margin-top: var(--space-1);
 }
 
 .audioPanelSelector .settingsSegmented {

@@ -14,7 +14,8 @@ export type PhonePlayer = Pick<AudioPlayer, "playing" | "isLoaded" | "volume" | 
 };
 type Host = {
   create(source: string): PhonePlayer;
-  activate(): Promise<void>;
+  /** Takes the phone's audio; `playing` when a song starts right after. */
+  activate(playing: boolean): Promise<void>;
   mediaUrl(source: string): string;
   /** Starts downloading a song so it plays through a network change. */
   prefetch(source: string): void;
@@ -71,6 +72,8 @@ const SAME_START_MS = 20;
 const DEFAULT_PREPARE_MS = 300;
 /** Learned per seek: how long a seek takes to take effect. */
 const DEFAULT_SEEK_LATENCY_MS = 80;
+/** A play still silent after this long is made again. */
+const START_CHECK_MS = 1500;
 
 type Sync = {
   epoch: number;
@@ -120,6 +123,7 @@ export class PhonePlayback {
   private previous: { position: number; at: number; playing: boolean } | null = null;
   private volume = 100;
   private metadataSignature = "";
+  private startCheck: ReturnType<typeof setTimeout> | undefined;
   /**
    * The plays, pauses and seeks made on this phone (its own controls, the lock screen,
    * headphones): `seq` counts them, `playing` is what the latest left. Reports carry it and
@@ -549,8 +553,22 @@ export class PhonePlayback {
     const playing = action === "play";
     this.changedHere(playing);
     this.intendedPlaying = playing;
-    if (playing) { this.ended = false; player.play(); } else player.pause();
+    if (playing) { this.ended = false; this.start(player); } else player.pause();
     this.host.changed();
+  }
+
+  /**
+   * Plays, and makes sure it did: iOS can leave a play it accepted silent (its audio session
+   * settling, a stream just opened), which only another pause and play would get going.
+   */
+  private start(player: PhonePlayer, tries = 3) {
+    player.play();
+    clearTimeout(this.startCheck);
+    if (tries > 0) this.startCheck = setTimeout(() => {
+      if (this.player !== player || !this.intendedPlaying || this.ended || this.busy || this.skipping || this.sync || this.error || player.playing) return;
+      player.pause();
+      this.start(player, tries - 1);
+    }, START_CHECK_MS);
   }
 
   private observe(player: PhonePlayer, status: AudioStatus) {
@@ -627,7 +645,7 @@ export class PhonePlayback {
     this.intendedPlaying = autoplay;
     try {
       const url = this.host.mediaUrl(source);
-      await this.host.activate();
+      await this.host.activate(autoplay);
       if (controller.signal.aborted || !this.host.ownsOutput()) throw new Error("This phone is no longer the selected output.");
       const player = kept ?? this.host.create(url);
       this.player = player;
@@ -655,7 +673,7 @@ export class PhonePlayback {
       this.metadataSignature = JSON.stringify(metadata);
       // In a group: set while not yet playing, as when held for a start.
       if (keepSync && sync) player.setPlaybackRate?.(1, SYNC_PITCH);
-      if (autoplay) player.play();
+      if (autoplay) this.start(player);
     } catch (reason) {
       if (!controller.signal.aborted) {
         this.error = reason instanceof Error ? reason.message : "Couldn't play this song on your phone.";
@@ -693,7 +711,7 @@ export class PhonePlayback {
         return null;
       case "select_native_audio_device":
         if (args.deviceId !== PHONE_DEVICE_ID) throw new Error("This phone uses its system audio output.");
-        await this.host.activate();
+        await this.host.activate(false);
         return null;
       case "load_native_audio": {
         if (typeof args.source !== "string") throw new Error("The song has no audio source.");
@@ -714,7 +732,7 @@ export class PhonePlayback {
           // This phone's own position stands when its own control is newer than the core's.
           if (!this.overruled(args) && Math.abs(player.currentTime - position) > 2) await player.seekTo(position, 0, 0);
           this.intendedPlaying = autoplay;
-          if (autoplay) player.play(); else player.pause();
+          if (autoplay) this.start(player); else player.pause();
           this.setNext(next);
           this.host.changed();
           return null;
@@ -729,7 +747,7 @@ export class PhonePlayback {
         // Held: it plays when the group starts.
         if (holding) return null;
         if ((this.error || this.native?.error) && this.source) await this.load(this.source, this.player?.currentTime ?? 0, true);
-        else { this.ended = false; this.intendedPlaying = true; this.player?.play(); }
+        else { this.ended = false; this.intendedPlaying = true; if (this.player) this.start(this.player); }
         return null;
       case "pause_native_audio":
         if (this.overruled(args)) return null;
@@ -790,6 +808,7 @@ export class PhonePlayback {
   /** Stops and removes the player; `keep`, the next song's, stays as it is with its listeners. */
   release(keep: PhonePlayer | null = null) {
     this.clearSync();
+    clearTimeout(this.startCheck);
     this.loading?.abort();
     this.loading = null;
     if (!keep) {

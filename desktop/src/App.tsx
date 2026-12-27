@@ -115,7 +115,7 @@ import {
   collectionQueueContext,
   libraryQueueContext,
 } from "./utils/queueModel";
-import { setShortcutOverrides } from "./utils/shortcuts";
+import { announceShortcut, setShortcutOverrides, type Undo } from "./utils/shortcuts";
 import { ShortcutToast } from "./components/ShortcutToast";
 import { MusicDropZone } from "./components/MusicDropZone";
 import { PageFilterBar } from "./components/PageFilterBar";
@@ -161,7 +161,12 @@ import { useCoreQueue } from "./hooks/useCoreQueue";
 import { useServicePlaylists } from "./hooks/useServicePlaylists";
 import { TrackCreditsDialog } from "./components/TrackCreditsDialog";
 import { TrackVersionsDialog } from "./components/TrackVersionsDialog";
-import { SongContextMenu } from "./utils/trackMenu";
+import { CardMenuProvider } from "./components/CardMenu";
+
+function announcePlaylistAdd(saved: boolean, playlist: string, undo?: Undo) {
+  if (saved) announceShortcut(`Added to “${playlist}”`, undo);
+  return saved;
+}
 
 /** Longest the startup waits for the restored track's cover (typically ~150 ms from disk). */
 const STARTUP_COVER_WAIT_MS = 400;
@@ -719,11 +724,9 @@ function App({
     async (name: string, trackId: string) => {
       const track = findPlaylistTrack(trackId);
       if (!track || !isTrackAvailable(track)) return false;
-      return Boolean(
-        playlistStore.create(
-          name,
-          await resolveTrackPlayback(track, AbortSignal.timeout(8000)),
-        ),
+      return playlistStore.create(
+        name,
+        await resolveTrackPlayback(track, AbortSignal.timeout(8000)),
       );
     },
   );
@@ -758,9 +761,25 @@ function App({
           resolveTrackPlayback(track, AbortSignal.timeout(8000)),
         ),
       );
-      return Boolean(playlistStore.duplicate(name, resolved));
+      return playlistStore.duplicate(name, resolved);
     },
   );
+  // Asked before adding, as only the songs that weren't there yet are taken back out. A service's
+  // playlist that hasn't loaded can't tell which those are, so adding to it has no undo.
+  const playlistAddUndo = useStableCallback(
+    (id: string, trackIds: string[]): Undo | undefined => {
+      const playlist = playlists.find((playlist) => playlist.id === id);
+      if (!playlist || (playlist.provider && !servicePlaylistStore.contents[id]))
+        return undefined;
+      const added = trackIds.filter((trackId) => !playlist.trackIds.includes(trackId));
+      if (!added.length) return undefined;
+      return () =>
+        playlist.provider
+          ? servicePlaylistStore.undoAdd(id, added)
+          : playlistStore.removeTracks(id, added);
+    },
+  );
+  const undoPlaylistCreate = useStableCallback((id: string) => deletePlaylist(id));
   const togglePickerGroup = useCallback(
     (group: PlaylistGroup, expanded: boolean) =>
       setPreferences((current) =>
@@ -780,16 +799,31 @@ function App({
     [],
   );
   // Stable so playback-clock renders don't invalidate memoized track views.
+  const playlistName = useStableCallback((id: string) =>
+    playlists.find((playlist) => playlist.id === id)?.name ?? "playlist",
+  );
   const playlistOptions = useMemo(
     () => ({
       // Services whose playlists are hidden in Settings stay out of the picker too.
       playlists: visiblePlaylists.filter(
         (playlist) => playlist.editable !== false,
       ),
-      onAdd: addTrackToPlaylist,
-      onCreate: createPlaylistWithTrack,
-      onAddTracks: addTracksToPlaylist,
-      onCreateWithTracks: createPlaylistWithTracks,
+      onAdd: async (id: string, trackId: string) => {
+        const undo = playlistAddUndo(id, [trackId]);
+        return announcePlaylistAdd(await addTrackToPlaylist(id, trackId), playlistName(id), undo);
+      },
+      onCreate: async (name: string, trackId: string) => {
+        const id = await createPlaylistWithTrack(name, trackId);
+        return announcePlaylistAdd(Boolean(id), name, () => id && undoPlaylistCreate(id));
+      },
+      onAddTracks: async (id: string, tracks: Track[]) => {
+        const undo = playlistAddUndo(id, tracks.map((track) => track.globalId));
+        return announcePlaylistAdd(await addTracksToPlaylist(id, tracks), playlistName(id), undo);
+      },
+      onCreateWithTracks: async (name: string, tracks: Track[]) => {
+        const id = await createPlaylistWithTracks(name, tracks);
+        return announcePlaylistAdd(Boolean(id), name, () => id && undoPlaylistCreate(id));
+      },
       groups: preferences.ui.playlistPickerGroups,
       onToggleGroup: togglePickerGroup,
     }),
@@ -799,13 +833,17 @@ function App({
       createPlaylistWithTrack,
       addTracksToPlaylist,
       createPlaylistWithTracks,
+      playlistAddUndo,
+      undoPlaylistCreate,
+      playlistName,
       preferences.ui.playlistPickerGroups,
       togglePickerGroup,
     ],
   );
 
   const mix = browseEntity?.kind === "mix" ? browseEntity.mix : null;
-  const mixConnected = mix ? services?.[mix.provider] : undefined;
+  const mixConnected =
+    mix && (mix.provider === "ambra" || services?.[mix.provider]);
   const loadMix = useMemo(() => {
     if (!mix || mixConnected !== true) return null;
     return (signal: AbortSignal) =>
@@ -824,7 +862,7 @@ function App({
       mix && {
         id: `recommendation:${mix.provider}:${mix.id}`,
         name: mix.title,
-        provider: mix.provider,
+        provider: mix.provider === "ambra" ? undefined : mix.provider,
         editable: false,
         trackIds: mixTracks?.map((track) => track.globalId) ?? [],
       },
@@ -873,7 +911,7 @@ function App({
           : selectedPlaylist || playlistPending
             ? `playlist:${selectedPlaylistId}`
             : `library:${librarySection}`;
-  const { mainRef, activeScrollElement, registerScrollElement, pageFilter, queueFilter } =
+  const { mainRef, activeScrollElement, registerScrollElement, openPageFilter, pageFilter, queueFilter } =
     usePageLayout(viewKey, isPlayerView, openQueue, sidebarView === "queue");
   const openEntity = useStableCallback((entity: BrowseEntity) => {
     if (entity.kind === "album" && entity.revealTrack) pageFilter?.onClose();
@@ -1153,23 +1191,25 @@ function App({
     [],
   );
 
-  const serviceReadOnly = Boolean(
-    selectedPlaylist?.provider &&
-    (!selectedPlaylist.editable ||
-      servicePlaylistStore.busy.has(selectedPlaylist.id)),
+  const readOnly = Boolean(
+    mix ||
+    (selectedPlaylist?.provider &&
+      (!selectedPlaylist.editable ||
+        servicePlaylistStore.busy.has(selectedPlaylist.id))),
   );
   const collectionViewProps = {
     onOpenEntity: openEntity,
     tracks: collectionTracks,
     playlistOptions,
     playTrack: playFromCollection,
+    playTracks: (tracks: Track[]) => void onEntityAction("play", tracks),
     playStandalone: playStandaloneFromCollection,
     addToQueue: addToQueueFromCollection,
     playNext: playNextFromCollection,
-    removeTracks: serviceReadOnly ? undefined : removeFromCollection,
-    reorderTracks: serviceReadOnly ? undefined : reorderCollectionTracks,
+    removeTracks: readOnly ? undefined : removeFromCollection,
+    reorderTracks: readOnly ? undefined : reorderCollectionTracks,
     // Only AMBRA's own playlists can bind songs into packages; the library and service playlists can't hold them.
-    ...(selectedPlaylist && !selectedPlaylist.provider
+    ...(selectedPlaylist && !selectedPlaylist.provider && !mix
       ? {
           packages: collectionPackages,
           bindTracks: (trackIds: GlobalTrackId[]) =>
@@ -1234,7 +1274,17 @@ function App({
   );
 
   return (
-    <SongContextMenu.Provider value={preferences.ui.songContextMenu}>
+    <CardMenuProvider
+      knownTracks={availableTracks}
+      savedTrackIds={libraryTrackIds}
+      playlistOptions={playlistOptions}
+      onOpenEntity={openEntity}
+      onAddTracks={addEntityTracks}
+      onAction={(action, tracks) => {
+        rememberTracks(tracks);
+        void onEntityAction(action, tracks);
+      }}
+    >
       <NowPlayingProvider
         trackId={player.currentTrack?.globalId}
         qualityLabel={soloistPlaybackQualityLabel(player.audioQuality)}
@@ -1459,6 +1509,7 @@ function App({
                   onOpenEntity={openEntity}
                   playlistOptions={playlistOptions}
                   query={search.query}
+                  staleQuery={search.staleQuery}
                   provider={searchProvider}
                   tracks={search.results}
                   order={search.order}
@@ -1480,7 +1531,7 @@ function App({
                       );
                     }
                   }}
-                  onAlbumAction={onEntityAction}
+                  onTracksAction={onEntityAction}
                   addTracksToLibrary={addEntityTracks}
                   savedTrackIds={libraryTrackIds}
                   registerScrollElement={registerScrollElement}
@@ -1566,7 +1617,7 @@ function App({
                     if (track) addEntityTrack(track);
                   }}
                   onImprove={
-                    selectedPlaylist.provider
+                    mix || selectedPlaylist.provider
                       ? undefined
                       : () => playlistImprovement.improve(selectedPlaylist.id)
                   }
@@ -1592,7 +1643,7 @@ function App({
                     playlistImprovement.reports[selectedPlaylist.id]
                   }
                   suggestions={
-                    selectedPlaylist.provider
+                    mix || selectedPlaylist.provider
                       ? undefined
                       : playlistImprovement.suggestions[selectedPlaylist.id]
                   }
@@ -1603,13 +1654,13 @@ function App({
                     playlistImprovement.dismiss(selectedPlaylist.id)
                   }
                   onFindMissing={
-                    selectedPlaylist.provider
+                    mix || selectedPlaylist.provider
                       ? undefined
                       : () =>
                           playlistImprovement.findMissing(selectedPlaylist.id)
                   }
                   replaceTrack={
-                    selectedPlaylist.provider
+                    mix || selectedPlaylist.provider
                       ? undefined
                       : (trackId, copy) =>
                           void playlistStore.replaceTracks(
@@ -1645,11 +1696,13 @@ function App({
                   onSongAction={onEntityAction}
                   songMenu={homeSongMenu}
                   section={librarySection}
+                  onFilter={openPageFilter}
                 />
               )}
               </Suspense>
             </main>
-            {pageFilter && <PageFilterBar {...pageFilter} />}
+            {pageFilter && <PageFilterBar {...pageFilter}
+              unit={viewKey === "library:artists" ? "artist" : viewKey === "library:albums" ? "album" : "song"} />}
           </PageFilterProvider>
         </TrackColumnsContext.Provider>
         {!isPlayerView && <UpdateNotice />}
@@ -1817,7 +1870,7 @@ function App({
           contextKey={`${screen}:${viewKey}:${settingsTab}`}
         />
       </NowPlayingProvider>
-    </SongContextMenu.Provider>
+    </CardMenuProvider>
   );
 }
 

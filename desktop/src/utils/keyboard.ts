@@ -72,7 +72,7 @@ export function moveTabFocus(event: KeyboardEvent, from: EventTarget | null = ev
   if (event.key !== "Tab" || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
   if (!(from instanceof Element)) return;
   document.documentElement.setAttribute("data-keyboard-nav", "");
-  if (from.closest(".dropdownMenu, .columnPickerMenu, #trackPlaybackMenu")) return;
+  if (from.closest(".dropdownMenu, .columnPickerMenu, #trackCollectionMenu[role='menu']")) return;
 
   blockBrowserDefault(event);
   const scope = from.closest(".uiMenuPopup, [role='dialog'], dialog")

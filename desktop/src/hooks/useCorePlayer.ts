@@ -714,6 +714,8 @@ export function useCorePlayer(
       };
       clock.setRunning(false);
       clock.set(0);
+      // Shown as playing while it loads, not as a paused song at 0:00.
+      setPendingPlaying({ playing: true, at: performance.now() });
       void coreCommand("playTrack", { trackId }).catch(() => {});
       ensureOutput();
     },

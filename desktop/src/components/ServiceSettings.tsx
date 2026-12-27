@@ -29,7 +29,7 @@ export function ServiceSettings({ active, managed, onServiceConnected, onOpenCon
   const status = useServiceStatus(active && connected && !manageLocal);
   const [localStatus, setLocalStatus] = useState<ServiceAuthStatus | null>(null);
   const selectedProviders = useProviders();
-  const [localProviders, setLocalProviders] = useState<ProviderDescriptor[]>([]);
+  const [localProviders, setLocalProviders] = useState<ProviderDescriptor[]>(builtInProviders);
   const providers = manageLocal ? localProviders : selectedProviders;
   const nameOf = (id: StreamingProvider) => providers.find(provider => provider.id === id)?.name ?? id;
   const [statusError, setStatusError] = useState("");

@@ -4,20 +4,26 @@
     .lyricsSyncNudges button, .lyricsMessage button, .playbackError button, .sidebarBtn,
     .sidebarPlaylistGroup > summary, #createPlaylistBtn, .homeRowControls button, .columnSortButton,
     .librarySectionButton, .artistTextAction, .uiDialogClose, .trackPlayButton,
-    .homeShade, .sidebarSettingsButton img
+    .homePlay, .sidebarSettingsButton img,
+    .homeCardOptions, .searchResult, .searchResultMenuButton, .searchShowAll, .sidebarPlaylistRow, .statsOptions,
+    .queueTextButton, .queueHistoryToggle, .queueHistoryClear, .playbackSidebarTextButton, .playbackSidebarHistoryToggle,
+    .settingsLink, .dspPresetItem
 ) {
     transition: background-color 240ms var(--motion-enter-ease), border-color 240ms var(--motion-enter-ease),
-        color 240ms var(--motion-enter-ease), opacity 240ms var(--motion-enter-ease);
+        box-shadow 240ms var(--motion-enter-ease), color 240ms var(--motion-enter-ease), opacity 240ms var(--motion-enter-ease);
 }
 
 :where(:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"])) :where(
     .libraryItem, .menuItem, .uiMenuOption, .selectionActionMenu button, .selectionDeleteButton,
     .lyricsSyncNudges button, .lyricsMessage button, .playbackError button, .sidebarBtn,
     .sidebarPlaylistGroup > summary, #createPlaylistBtn, .homeRowControls button, .columnSortButton,
-    .librarySectionButton, .artistTextAction, .uiDialogClose, .trackPlayButton
+    .librarySectionButton, .artistTextAction, .uiDialogClose, .trackPlayButton,
+    .homeCardOptions, .searchResult, .searchResultMenuButton, .searchShowAll, .sidebarPlaylistRow, .statsOptions,
+    .queueTextButton, .queueHistoryToggle, .queueHistoryClear, .playbackSidebarTextButton, .playbackSidebarHistoryToggle,
+    .settingsLink, .dspPresetItem
 ):hover,
 :where(:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]))
-:where(.homeCard:hover .homeShade, .sidebarSettingsButton:hover img) {
+:where(.homeCard:hover :is(.homePlay, .homeCardOptions), .statsSong:hover .statsOptions, .sidebarSettingsButton:hover img) {
     transition-duration: var(--motion-hover-duration);
     transition-timing-function: var(--motion-hover-ease);
 }
@@ -25,6 +31,15 @@
 :root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .uiMenu:not([data-menu-ghost]) {
     transition: none;
     animation: expressiveMenuIn var(--motion-feedback) both;
+}
+
+/* Dialogs grow into place as menus do. */
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .uiDialog[open] {
+    transition: opacity var(--motion-feedback), scale var(--motion-panel);
+
+    @starting-style {
+        scale: 0.96;
+    }
 }
 
 @keyframes expressiveMenuIn {

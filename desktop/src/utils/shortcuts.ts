@@ -59,6 +59,7 @@ export const shortcutDefinitions = {
   playSelected: { label: "Play selected song", category: "Lists", defaults: [key("Enter")], hint: "Opens an album, artist or card" },
   addSelectedToQueue: { label: "Add selected song to queue", category: "Lists", defaults: [key("Enter", { shift: true })] },
   playSelectedNext: { label: "Play selected song next", category: "Lists", defaults: [key("Enter", { mod: true })] },
+  undo: { label: "Undo", category: "Lists", defaults: [key("KeyZ", { mod: true })], hint: "A queue or playlist change, while its message shows" },
   clearSelection: { label: "Stop selecting songs", category: "Lists", defaults: [key("Escape")], hint: "Clears the selection" },
 
   filterSidebar: { label: "Filter sidebar", category: "Sidebar", defaults: [key("KeyK", { mod: true })], hint: "Find a playlist or service" },
@@ -186,8 +187,19 @@ export function formatBinding(binding: ShortcutBinding) {
   return bindingKeys(binding).join(isMac ? "" : "+");
 }
 
-/** Says what a shortcut did, in the brief notice at the bottom of the window (ShortcutToast). Only for
- * results the screen doesn't show by itself, such as queueing a song or shuffling rather than playing. */
-export function announceShortcut(text: string) {
-  window.dispatchEvent(new CustomEvent<string>("ambra:shortcut", { detail: text }));
+/** What queueing these songs did, for the notice below. */
+export function queuedNotice(tracks: readonly { name: string }[], next: boolean) {
+  const songs = tracks.length === 1 ? `“${tracks[0].name}”` : `${tracks.length} songs`;
+  return next ? `${songs} ${tracks.length === 1 ? "plays" : "play"} next` : `Added ${songs} to the queue`;
 }
+
+/** Says what an action or shortcut did, in the brief notice at the bottom of the window (ShortcutToast). Only for
+ * results the screen doesn't show by itself, such as queueing a song or shuffling rather than playing. With `undo`,
+ * the notice stays longer and offers to take the change back. */
+export function announceShortcut(text: string, undo?: Undo) {
+  window.dispatchEvent(new CustomEvent<ShortcutNotice>("ambra:shortcut", { detail: { text, undo } }));
+}
+
+/** Takes the announced change back; `false` when it could not. */
+export type Undo = () => unknown;
+export type ShortcutNotice = { text: string; undo?: Undo };

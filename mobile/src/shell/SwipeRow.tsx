@@ -18,7 +18,7 @@ export type Swipes = { start?: SwipeAction[]; end?: SwipeAction[] };
 /** How far the row around is swiped aside, for parts of it that step back while it moves. */
 export const SwipeOffset = createContext<SharedValue<number> | null>(null);
 
-/** The app's own palette: the full-swipe action in desktop's amber, the rest a shade up from black. */
+/** The app's own palette: the full-swipe action in the accent, the rest a shade up from black. */
 const tones = {
   primary: { fill: colors.accent, ink: colors.accentInk },
   secondary: { fill: "#2a2a2a", ink: colors.text },

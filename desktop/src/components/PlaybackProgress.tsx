@@ -85,6 +85,7 @@ export function PlaybackProgress({
   const shownTime = scrub ?? (held ? lastTime.current : playbackTime);
   const press = useRef(false);
   const input = useRef<HTMLInputElement>(null);
+  const timeLabel = useRef<HTMLSpanElement>(null);
   const lastProgress = useRef<number | undefined>(undefined);
   const lastSong = useRef(songKey);
   const wipes = useRef<Wipe[]>([]);
@@ -145,6 +146,9 @@ export function PlaybackProgress({
         const elapsed = (now - seeking.start) / seeking.length;
         if (!expressiveMotion() || document.hidden || elapsed >= 1 || wipes.current.length || held) glide.current = null;
         else progress = seeking.from + (target - seeking.from) * glideEase(Math.max(0, elapsed));
+        // The time beside the bar moves with it, rather than arriving first.
+        const text = timeLabel.current?.firstChild;
+        if (text) text.nodeValue = formatTime(glide.current ? progress * duration : shownTime);
       }
       // While the bar only follows the clock, skip frames where its edge would move less than a
       // sixteenth of a device pixel: each write restyles and repaints the bar, and at high refresh
@@ -231,7 +235,7 @@ export function PlaybackProgress({
 
   return (
     <div id="progressContainer">
-      <span id="currentTime">{formatTime(currentTime)}</span>
+      <span id="currentTime" ref={timeLabel}>{formatTime(currentTime)}</span>
       <input
         ref={input}
         id="progressBar"

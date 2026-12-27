@@ -36,6 +36,8 @@ pub struct Offline {
     store: Arc<Store>,
     base_url: String,
     jobs: Mutex<HashMap<String, Job>>,
+    /// What downloads each song, so it can be stopped.
+    tasks: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -83,7 +85,7 @@ pub async fn open(directory: &str) -> Result<Arc<Offline>> {
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    let offline = Arc::new(Offline { store, base_url: format!("http://{address}/{capability}"), jobs: Mutex::new(HashMap::new()) });
+    let offline = Arc::new(Offline { store, base_url: format!("http://{address}/{capability}"), jobs: Mutex::new(HashMap::new()), tasks: Mutex::new(HashMap::new()) });
     let mut slot = OFFLINE.lock().map_err(|_| "Offline lock failed")?;
     // Another call may have opened it meanwhile; keep the first.
     Ok(slot.get_or_insert(offline).clone())
@@ -149,7 +151,7 @@ impl Offline {
         }
         let offline = self.clone();
         let key = id.clone();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let progress = |received: u64, expected: Option<u64>| {
                 if let Ok(mut jobs) = offline.jobs.lock()
                     && let Some(job) = jobs.get_mut(&key)
@@ -166,7 +168,20 @@ impl Offline {
                 });
             }
         });
+        self.tasks.lock().map_err(|_| "Offline lock failed")?.insert(id.clone(), task);
         Ok(id)
+    }
+
+    /// Stops a song still downloading and drops what had arrived; returns once it has let go of its file.
+    pub async fn cancel(&self, id: &str) -> Result<()> {
+        let task = self.tasks.lock().map_err(|_| "Offline lock failed")?.remove(id);
+        if let Some(task) = task {
+            task.abort();
+            let _ = task.await;
+        }
+        let mut jobs = self.jobs.lock().map_err(|_| "Offline lock failed")?;
+        if jobs.get(id).is_some_and(|job| job.state == "running") { jobs.remove(id); }
+        Ok(())
     }
 }
 
@@ -596,6 +611,12 @@ mod tests {
 
         offline.remove(&["tidal:1".into(), "qobuz:2".into()]).unwrap();
         assert_eq!(offline.list(), json!([]));
+
+        // A stopped download is no longer under way, so it can be started again.
+        offline.jobs.lock().unwrap().insert("tidal:3".into(), Job { state: "running", error: None, received: 0, expected: None });
+        offline.tasks.lock().unwrap().insert("tidal:3".into(), tokio::spawn(std::future::pending()));
+        offline.cancel("tidal:3").await.unwrap();
+        assert_eq!(offline.jobs(), json!({}));
         let _ = std::fs::remove_dir_all(root);
     }
 

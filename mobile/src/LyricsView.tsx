@@ -2,7 +2,7 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import { AccessibilityInfo, ActivityIndicator, AppState, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent, type TextStyle, type ViewProps } from "react-native";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
-import Animated, { Easing, useAnimatedReaction, useAnimatedStyle, useFrameCallback, useSharedValue, withTiming, type FrameInfo, type SharedValue } from "react-native-reanimated";
+import Animated, { Easing, FadeIn, useAnimatedReaction, useAnimatedStyle, useFrameCallback, useSharedValue, withTiming, type FrameInfo, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { needsLyricsRetry, type TrackLyrics } from "../../desktop/src/utils/lyricsWire";
 import { lyricActive } from "../../desktop/src/utils/lyricsTiming";
@@ -26,6 +26,8 @@ import { colors, fonts, radius, space, textSize } from "./theme";
 const FadeMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
 const sources = { amll: "AMLL TTML DB", "lrc.red": "lrc.red", lrclib: "LRCLIB" };
 /** Desktop's blur for groups by distance from the sung line (blurSteps), in points. */
+/** A song's lyrics coming in. */
+const REVEAL = { duration: 300 };
 const BLUR_STEPS = [0, 0, 0.8, 1.4, 2];
 // CSS `ease`, matching the desktop line and group fades.
 const lyricEase = Easing.bezier(0.25, 0.1, 0.25, 1);
@@ -395,15 +397,16 @@ function LyricLines({ lyrics, view, duration, active, height, disabled, onSeek, 
   // Only the lines near the sung one animate, so only they hear the clock start or stop.
   const renderItem = useCallback(({ item, index }: { item: LyricBlock; index: number }) => { const distance = Math.min(4, Math.abs(index - focus)); return <Group block={item} {...{ index, following, time, fontSize, plain, reduced, disabled, scrollMotion, followingUI, blurred, distance }} running={running && (distance <= 2 || item.kind === "pause")} side={index < focus ? -1 : index === focus ? 0 : 1} offset={lyrics.offsetMs} onSeek={lineSeek} />; }, [focus, following, time, fontSize, plain, reduced, running, disabled, lyrics.offsetMs, lineSeek, scrollMotion, followingUI, blurred]);
   const contentStyle = useMemo(() => ({ paddingHorizontal: 26, paddingTop: plain ? 24 : height * 0.43, paddingBottom: plain ? 90 : height * 0.57 }), [plain, height]);
-  // Opened mid-song, rows settle into place for a moment; they fade in once the list sits at the sung line.
-  const revealed = useSharedValue(startAt === undefined ? 1 : 0);
-  useAnimatedReaction(() => aligned.get(), done => { if (done) revealed.set(withTiming(1, { duration: 220 })); });
+  // A song's lyrics always come in softly. Opened mid-song, rows settle into place for a moment
+  // first: they come in once the list sits at the sung line.
+  const revealed = useSharedValue(0);
+  useAnimatedReaction(() => aligned.get(), done => { if (done) revealed.set(withTiming(1, REVEAL)); });
   useEffect(() => {
     // In case alignment never comes (paused before the first line, plain lyrics), show them anyway.
-    const timer = setTimeout(() => revealed.set(withTiming(1, { duration: 220 })), 1200);
+    const timer = setTimeout(() => revealed.set(withTiming(1, REVEAL)), startAt === undefined ? 0 : 1200);
     return () => clearTimeout(timer);
-  }, [revealed]);
-  const revealStyle = useAnimatedStyle(() => ({ opacity: revealed.get() }));
+  }, [revealed, startAt]);
+  const revealStyle = useAnimatedStyle(() => ({ opacity: revealed.get(), transform: [{ translateY: (1 - revealed.get()) * 14 }] }));
   return <View style={styles.fill}>
     <Animated.View style={[styles.fill, revealStyle]}>
     <FadeMask style={styles.fill} maskElement={<LinearGradient colors={["transparent", "black", "black", "transparent"]} locations={[0, 0.14, 0.82, 1]} style={StyleSheet.absoluteFill} />}>
@@ -424,8 +427,7 @@ export function LyricsView({ track, view, active, height, disabled, onSeek }: { 
   const sync = useLyricSync(track, result.lyrics ?? null);
   const shiftMs = sync.value.correctionMs + sync.globalMs;
   const lyrics = useMemo(() => result.lyrics && shiftMs ? { ...result.lyrics, offsetMs: result.lyrics.offsetMs + shiftMs } : result.lyrics, [result.lyrics, shiftMs]);
-  // The player keys this component by song. Never retain an outgoing native list
-  // over a new one, or animate the entire masked text surface as a bitmap.
+  // The player keys this component by song, and fades the last song's out before the new one's come in.
   const [showLoading, setShowLoading] = useState(false);
   useEffect(() => {
     if (!result.loading) return;
@@ -441,12 +443,12 @@ export function LyricsView({ track, view, active, height, disabled, onSeek }: { 
 
 function LyricsMessage({ track, result }: { track: Track | null; result: ReturnType<typeof useLyrics> }) {
   const instrumental = result.lyrics?.status === "instrumental";
-  return <View style={styles.message}>
+  return <Animated.View entering={FadeIn.duration(REVEAL.duration)} style={styles.message}>
     {result.loading ? <ActivityIndicator color={colors.text} accessibilityLabel="Finding lyrics" /> : <Icon name="lyrics" size={30} color={colors.secondary} />}
     <Text style={styles.messageTitle}>{!track ? "Choose a song" : result.loading ? "Finding lyrics…" : instrumental ? "Instrumental" : result.error ? "Lyrics couldn’t load" : "No lyrics for this song yet"}</Text>
     <Text style={styles.messageDetail}>{instrumental ? "No vocals in this track." : result.error || (!track ? "Your lyrics will appear here." : " ")}</Text>
     {!!track && !result.loading && !instrumental && <Touchable accessibilityRole="button" accessibilityLabel="Retry lyrics" onPress={result.retry} scale={0.96} style={styles.retry}><Text style={styles.retryText}>Try again</Text></Touchable>}
-  </View>;
+  </Animated.View>;
 }
 
 const styles = StyleSheet.create({

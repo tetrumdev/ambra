@@ -62,6 +62,8 @@ export type QueueController = {
     currentRemoved: boolean;
     item: QueueItem | undefined;
   };
+  /** An edit of whatever the queue is by then, such as undoing an earlier one; false when it changed nothing. */
+  change: (transform: (state: QueueState) => QueueState) => boolean;
   peekNext: () => QueueItem | undefined;
 };
 
@@ -278,6 +280,13 @@ export function useQueue(
     if (nextState !== stateRef.current) commitState(nextState);
   }, [commitState]);
 
+  const change = useCallback((transform: (state: QueueState) => QueueState) => {
+    const nextState = transform(stateRef.current);
+    if (nextState === stateRef.current) return false;
+    commitState(nextState);
+    return true;
+  }, [commitState]);
+
   const peekNext = useCallback(
     () => stateRef.current.upcoming[0],
     [],
@@ -318,6 +327,7 @@ export function useQueue(
     reorderEntries,
     removeHistoryEntries,
     removeEntries,
+    change,
     peekNext,
   };
 }

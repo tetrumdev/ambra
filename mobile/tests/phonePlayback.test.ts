@@ -139,3 +139,22 @@ test("rapid lyric taps preview only the latest seek and keep reports on the audi
   expect(playback.position()).toBe(132.1);
   playback.release();
 });
+
+test("a play the phone accepted but left silent is made again, and a pause ends that", async () => {
+  const created: { source: string; player: PhonePlayer; emit: Listener }[] = [];
+  const playback = new PhonePlayback(host(created, []));
+  await playback.execute("load_native_audio", { source: "/api/a", positionSeconds: 0, autoplay: false });
+  const player = created[0].player as PhonePlayer & { playing: boolean };
+  let plays = 0;
+  player.play = () => { plays += 1; if (plays === 2) player.playing = true; };
+  await playback.execute("play_native_audio", {});
+  expect(player.playing).toBe(false);
+  await new Promise(resolve => setTimeout(resolve, 1600));
+  expect(player.playing).toBe(true);
+  player.play = () => { plays += 1; };
+  player.pause();
+  await playback.local("play");
+  await playback.local("pause");
+  await new Promise(resolve => setTimeout(resolve, 1600));
+  expect(plays).toBe(3);
+});

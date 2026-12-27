@@ -14,6 +14,7 @@ import { Sheet, SheetScrollView } from "./Sheet";
 import { colors, fonts, haptic, radius, space, textSize } from "./theme";
 import { Button, Field } from "./DesignControls";
 import { Touchable } from "./Touchable";
+import { TYPING_CONTROLS } from "./shell/keyboard";
 
 type DownloadRequest = { tracks: Track[]; title: string; collection?: Omit<DownloadedCollection, "title" | "trackIds"> };
 let downloadRequest: DownloadRequest | null = null;
@@ -177,7 +178,7 @@ export function PlaylistPicker({ tracks, onClose }: { tracks: Track[]; onClose: 
   const create = (close: () => void) => { if (name.trim()) add(close, () => createPlaylist(name, tracks), name.trim()); };
   return (
     <Sheet label="Add to Playlist" tall onClose={onClose} grip={<View style={styles.heading}><Text style={styles.title}>Add to Playlist</Text></View>}
-      dock={naming ? close => <View style={styles.create}>
+      dock={naming ? close => <View nativeID={TYPING_CONTROLS} style={styles.create}>
         <Field autoFocus value={name} onChangeText={setName} onBlur={() => setNaming(false)} onSubmitEditing={() => create(close)} returnKeyType="done" placeholder="New playlist" style={styles.input} accessibilityLabel="New AMBRA playlist name" />
         <Button title="Create" variant="primary" disabled={!name.trim()} onPress={() => create(close)} />
       </View> : undefined}>

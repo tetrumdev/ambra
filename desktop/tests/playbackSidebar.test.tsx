@@ -217,13 +217,15 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
 
     await click('[aria-label="Actions for Second"].trackCollectionMenuTrigger');
     expect(menu()?.textContent).toContain("Credits");
-    expect(menu()?.textContent).not.toContain("Move to Front");
+    expect(menu()?.textContent).toContain("Move to Front");
     await menuAction("Add to Playlist");
     await menuAction("Sidebar song");
     expect(savedPlaylist("sidebar-song")).toEqual([next[1].globalId]);
 
     await click('[aria-label="Upcoming songs"] .libraryItem:has([aria-label="Play Second"]) .trackName');
-    expect(menu()?.textContent).toContain("Play from Here");
+    expect(menu()).toBeNull();
+    expect(pane()?.querySelectorAll('.libraryItem[data-selected="true"]')).toHaveLength(1);
+    await click('[aria-label="Actions for Second"].trackCollectionMenuTrigger');
     await menuAction("Move to Front");
     expect(upcoming()).toEqual(["Play Second", "Play First", "Play Third", "Play Fourth"]);
 
@@ -242,7 +244,7 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     }) as unknown as PointerEvent;
     try {
       await act(async () => {
-        dragFrom.querySelector("[data-playback-menu-trigger]")!.dispatchEvent(pointer("pointerdown", 250));
+        dragFrom.querySelector(".coverImgContainer")!.dispatchEvent(pointer("pointerdown", 250));
         window.dispatchEvent(pointer("pointermove", 190));
         window.dispatchEvent(pointer("pointerup", 190));
       });
@@ -252,8 +254,10 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     expect(upcoming()).toEqual(["Play Second", "Play Third", "Play First", "Play Fourth"]);
 
     await act(async () => {
-      row("Third").dispatchEvent(new dom.MouseEvent("contextmenu", { bubbles: true, cancelable: true }) as unknown as MouseEvent);
+      row("Third").dispatchEvent(new dom.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as MouseEvent);
     });
+    // One selected song is only highlighted; the bar and checkboxes wait for a second.
+    expect(pane()?.querySelector(".playbackSidebarSelection")).toBeNull();
     await act(async () => {
       row("First").dispatchEvent(new dom.MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }) as unknown as MouseEvent);
     });
@@ -271,16 +275,19 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     await click(".playbackSidebarHistoryToggle");
     expect(trackPlays("Played songs")).toEqual(expect.arrayContaining(["Play Older", "Play Latest"]));
     const latestRow = '[aria-label="Played songs"] .libraryItem:has([aria-label="Play Latest"])';
-    await click(`${latestRow} .trackName`);
-    expect(menu()?.textContent).toContain("Standalone Play");
+    const rowMouse = (type: string, init = {}) => act(async () => {
+      pane()!.querySelector(latestRow)!
+        .dispatchEvent(new dom.MouseEvent(type, { bubbles: true, cancelable: true, ...init }) as unknown as MouseEvent);
+    });
+    await rowMouse("contextmenu");
     expect(menu()?.textContent).toContain("Add to Queue");
     await menuAction("Play Next");
     expect(upcoming()).toEqual(["Play Latest", "Play Fourth"]);
+    await rowMouse("click");
     await act(async () => {
-      pane()!.querySelector(latestRow)!
-        .dispatchEvent(new dom.MouseEvent("contextmenu", { bubbles: true, cancelable: true }) as unknown as MouseEvent);
+      pane()!.querySelector('[aria-label="Played songs"] .libraryItem:has([aria-label="Play Older"])')!
+        .dispatchEvent(new dom.MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }) as unknown as MouseEvent);
     });
-    await click('[aria-label="Played songs"] [aria-label="Select Older"]');
     expect(pane()?.querySelectorAll('.libraryItem[data-selected="true"]')).toHaveLength(2);
     await click(".playbackSidebarSelection button:nth-child(2)");
     await menuAction("Sidebar history");
@@ -302,9 +309,6 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     await press("q", "KeyQ");
     expect(pane()?.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute("aria-label")).toBe("Queue");
     await click(".playbackSidebarHistoryToggle");
-    await click(`${latestRow} .coverImgContainer`);
-    expect(menu()?.textContent).toContain("Standalone Play");
-    await click("#trackMenuBackdrop");
     await click(`${latestRow} .trackPlayButton`);
     expect(savedQueue().current.globalTrackId).toBe(recent[1].globalId);
 
@@ -421,10 +425,9 @@ test("the sidebar divider clamps drag and keyboard resizing and restores the cho
   }
 });
 
-test("Combined song menus preserve single-click playback from the full play button", async () => {
+test("a song row plays on a double-click, and on a single click only from its play button", async () => {
   const { TrackList } = await import("../src/components/TrackList");
   const { NowPlayingProvider } = await import("../src/hooks/useNowPlaying");
-  const { SongContextMenu } = await import("../src/utils/trackMenu");
   const track = song("Combined play button");
   const playTrack = mock(() => {});
   const togglePlayback = mock(() => {});
@@ -436,11 +439,9 @@ test("Combined song menus preserve single-click playback from the full play butt
   });
 
   const render = (playing?: boolean) => act(async () => root.render(
-    <SongContextMenu.Provider value={true}>
       <NowPlayingProvider trackId={playing === undefined ? undefined : track.globalId} isPlaying={playing ?? false} togglePlayback={togglePlayback}>
-        <TrackList tracks={[track]} showRank playTrack={playTrack} playStandalone={() => {}} addToQueue={() => {}} playNext={() => {}} />
-      </NowPlayingProvider>
-    </SongContextMenu.Provider>,
+        <TrackList tracks={[track]} showRank playTrack={playTrack} playTracks={() => {}} playStandalone={() => {}} addToQueue={() => {}} playNext={() => {}} />
+      </NowPlayingProvider>,
   ));
 
   try {
@@ -475,33 +476,125 @@ test("Combined song menus preserve single-click playback from the full play butt
   }
 });
 
-test("Combined song menus open from the dots without starting playback", async () => {
+test("songs select like files, and one menu acts on whatever is selected", async () => {
+  const { TrackList } = await import("../src/components/TrackList");
+  const tracks = ["One", "Two", "Three", "Four"].map(song);
+  const played: string[] = [];
+  const queued: string[] = [];
+  const next: string[] = [];
+  const viewport = document.createElement("div");
+  viewport.className = "libraryView";
+  document.body.append(viewport);
+  const root = createRoot(viewport);
+  const row = (index: number) => viewport.querySelector<HTMLElement>(`[data-track-id="${tracks[index].globalId}"]`)!;
+  const mouse = (target: Element, type: string, init = {}) => act(async () => {
+    target.dispatchEvent(new dom.MouseEvent(type, { detail: 1, bubbles: true, cancelable: true, ...init }) as unknown as MouseEvent);
+  });
+  const selected = () => tracks.filter((_, index) => row(index).dataset.selected === "true").map(track => track.name);
+  const labels = () => [...viewport.querySelectorAll("#trackCollectionMenu button")].map(button => button.textContent?.trim());
+  const choose = (label: string) => act(async () => {
+    [...viewport.querySelectorAll<HTMLButtonElement>("#trackCollectionMenu button")].find(button => button.textContent?.trim() === label)!.click();
+  });
+  const escape = () => act(async () => {
+    window.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }) as unknown as KeyboardEvent);
+  });
+  const opened: unknown[] = [];
+  const playedTogether: string[][] = [];
+  try {
+    await act(async () => root.render(<TrackList tracks={tracks} playTrack={id => played.push(id)} playTracks={songs => playedTogether.push(songs.map(song => song.name))} playStandalone={() => {}}
+      addToQueue={ids => queued.push(...ids)} playNext={ids => next.push(...ids)} onOpenEntity={entity => opened.push(entity)} removeTracks={() => {}} />));
+
+    // The title is part of the row: it selects and plays rather than opening the album.
+    const title = row(1).querySelector(".trackTitleText")!;
+    await mouse(title, "click");
+    expect(selected()).toEqual(["Two"]);
+    expect(row(1).dataset.selecting).toBeUndefined();
+    await mouse(title, "dblclick", { detail: 2 });
+    expect(played).toEqual([tracks[1].globalId]);
+    expect(opened).toEqual([]);
+    await mouse(row(3), "click");
+    expect(selected()).toEqual(["Four"]);
+
+    // The range grows and shrinks from where it started.
+    await mouse(row(0), "click", { shiftKey: true });
+    expect(selected()).toEqual(["One", "Two", "Three", "Four"]);
+    await mouse(row(2), "click", { shiftKey: true });
+    expect(selected()).toEqual(["Three", "Four"]);
+    await mouse(row(0), "click", { ctrlKey: true });
+    expect(selected()).toEqual(["One", "Three", "Four"]);
+    await mouse(row(0).querySelector(".trackCollectionMenuTrigger")!, "click");
+    expect(selected()).toEqual(["Three", "Four"]);
+
+    // On the selection the menu is the selection's; Escape closes it and keeps the songs selected.
+    await mouse(row(2), "contextmenu", { button: 2 });
+    expect(labels()).toContain("Deselect All");
+    await escape();
+    expect(labels()).toEqual([]);
+    expect(selected()).toEqual(["Three", "Four"]);
+    await mouse(row(2), "contextmenu", { button: 2 });
+    await choose("Play Next");
+    expect(next).toEqual([tracks[2].globalId, tracks[3].globalId]);
+    expect(selected()).toEqual([]);
+    await mouse(row(3), "click");
+    await mouse(row(1), "click", { ctrlKey: true });
+    await mouse(row(1), "contextmenu", { button: 2 });
+    await choose("Play");
+    expect(playedTogether).toEqual([["Two", "Four"]]);
+    expect(selected()).toEqual([]);
+
+    // Anywhere else, a right-click selects that song alone and opens the menu its dots open.
+    await mouse(row(2), "click");
+    await mouse(row(3), "click", { ctrlKey: true });
+    await mouse(row(0), "contextmenu", { button: 2 });
+    expect(selected()).toEqual(["One"]);
+    const fromRightClick = labels();
+    expect(fromRightClick).toEqual(expect.arrayContaining(["Play", "Play Only This Song", "Play Next", "Add to Queue", "Go to Album", "Credits"]));
+    await escape();
+    await mouse(row(0).querySelector(".trackCollectionMenuTrigger")!, "click");
+    expect(labels()).toEqual(fromRightClick);
+    await choose("Add to Queue");
+    expect(queued).toEqual([tracks[0].globalId]);
+
+    // Empty space and Escape both clear it.
+    expect(selected()).toEqual(["One"]);
+    await mouse(viewport, "click");
+    expect(selected()).toEqual([]);
+    await mouse(row(1), "click");
+    await escape();
+    expect(selected()).toEqual([]);
+  } finally {
+    await act(async () => root.unmount());
+    viewport.remove();
+  }
+});
+
+test("a queued song's menu replaces an open playlist menu, and both start songs in place", async () => {
   const { default: App } = await import("../src/App");
   const { AudioSettingsProvider } = await import("../src/hooks/AudioSettingsContext");
   const { defaultAudioSettings } = await import("../src/utils/audioSettings");
   const { loadPreferences, preferencesKey } = await import("../src/utils/preferences");
   const audio = { native: false, load: async () => defaultAudioSettings(), devices: async () => [], save: async () => {} };
-  const tracks = [song("Combined first"), song("Combined second")];
+  const tracks = [song("Playlist first"), song("Playlist second")];
   const [first, second] = tracks;
   const fixture = {
-    [preferencesKey]: { version: 4, ui: {} },
+    // The setting this gesture model replaced is ignored where it was saved.
+    [preferencesKey]: { version: 4, ui: { songContextMenu: true } },
     "ambra.device-view.v1": { version: 4, ui: { screen: "home" } },
     "ambra.playback.v1": { trackId: first.globalId, positionSeconds: 0 },
     "ambra.queue.v1": queueSnapshot([], queueSong(first, 0), [queueSong(second, 1)]),
     [PLAYLIST_STORAGE_KEY]: { version: 1, tracks, playlists: [
-      { id: "combined", name: "Combined test playlist", trackIds: tracks.map(track => track.globalId) },
+      { id: "menus", name: "Menu test playlist", trackIds: tracks.map(track => track.globalId) },
     ] },
   };
   const previous = Object.keys(fixture).map(key => [key, localStorage.getItem(key)] as const);
   for (const [key, value] of Object.entries(fixture)) localStorage.setItem(key, JSON.stringify(value));
-
   const viewport = document.createElement("div");
   viewport.className = "appViewport";
   document.body.append(viewport);
   const root = createRoot(viewport);
   const find = (selector: string, parent: ParentNode = viewport) => {
     const target = parent.querySelector<HTMLElement>(selector);
-    expect(target).not.toBeNull();
+    expect(target, selector).not.toBeNull();
     return target!;
   };
   const click = (selector: string) => act(async () => find(selector).click());
@@ -509,25 +602,16 @@ test("Combined song menus open from the dots without starting playback", async (
     target.dispatchEvent(new dom.MouseEvent(type, { button, detail, clientX, clientY, bubbles: true, cancelable: true }) as unknown as MouseEvent);
   });
   const row = (track: Track) => find(`main .libraryItem[data-track-id="${track.globalId}"]`);
-  const menu = () => viewport.querySelector("#trackMenuBackdrop");
-  const labels = () => [...menu()!.querySelectorAll("button")].map(button => button.textContent?.trim());
-  const removedActions = ["Go to Album", "Go to Artist", "Credits", "Resume"];
+  const labels = () => [...document.querySelectorAll("#trackCollectionMenu button")].map(button => button.textContent?.trim());
   const selectAction = (label: string) => act(async () => {
-    const action = [...menu()!.querySelectorAll("button")].find(button => button.textContent?.trim() === label);
-    expect(action).toBeDefined();
+    const action = [...viewport.querySelectorAll<HTMLButtonElement>("#trackCollectionMenu button")].find(button => button.textContent?.trim() === label);
+    expect(action, label).toBeDefined();
     action!.click();
   });
-  const trigger = '[aria-label="Combined song menu"]';
-  const appearanceTrigger = `#settings-panel-appearance:not([hidden]) ${trigger}`;
-  const openPlaylist = () => click('[data-tooltip="Combined test playlist"].sidebarPlaylistName');
+  const playing = () => loadPreferences().playback.trackId;
 
   try {
     await act(async () => root.render(<AudioSettingsProvider api={audio}><App localOnly /></AudioSettingsProvider>));
-    await openPlaylist();
-    await mouse(find(".trackName", row(second)), "click", 1);
-    expect(menu()?.querySelector("#trackPlaybackMenu")).not.toBeNull();
-    await click("#trackMenuBackdrop");
-
     await click(".sidebarSettingsButton");
     const playlistStats = (provider: string) => `[aria-label="Include ${provider} playlists"]`;
     expect(loadPreferences().ui.libraryStatsPlaylists).toEqual({});
@@ -537,115 +621,51 @@ test("Combined song menus open from the dots without starting playback", async (
     await click(playlistStats("Qobuz"));
     await click(playlistStats("TIDAL"));
     expect(loadPreferences().ui.libraryStatsPlaylists).toEqual({ qobuz: false, tidal: true, spotify: true });
-    expect(viewport.querySelector(`#settings-panel-general ${trigger}`)).toBeNull();
-    await click("#settings-tab-appearance");
-    expect((find(appearanceTrigger) as HTMLInputElement).checked).toBe(false);
-    await click(appearanceTrigger);
-    expect(loadPreferences().ui.songContextMenu).toBe(true);
-    await click('.pageHistoryControls [aria-label="Back"]');
-    await openPlaylist();
+    await click('.settingsSidebar [aria-label="Close settings"]');
+    await click('[data-tooltip="Menu test playlist"].sidebarPlaylistName');
 
-    const nestedTrigger = find(".trackCollectionMenuTrigger", row(second));
-    await mouse(find(".trackName", row(second)), "click", 1);
-    expect(menu()).toBeNull();
-    expect(loadPreferences().playback.trackId).toBe(first.globalId);
-
-    await mouse(find("img", nestedTrigger), "click", 1);
-    const dotsActions = labels();
-    const dotsAnimation = find("#trackCollectionMenu").style.animation;
-    expect(dotsActions).toContain("Play from Here");
-    expect(nestedTrigger.getAttribute("aria-expanded")).toBe("true");
-    expect(loadPreferences().playback.trackId).toBe(first.globalId);
-    await click("#trackMenuBackdrop");
+    // Right-clicking the sidebar playlist opens the menu its dots open, at the pointer.
+    await mouse(find(".sidebarPlaylistRow:has([data-tooltip='Menu test playlist'])"), "contextmenu", 0, 2, 30, 50);
+    expect(labels()).toContain("Edit Playlist");
+    await act(async () => document.querySelector<HTMLElement>("#trackMenuBackdrop")!.click());
 
     await mouse(row(second), "contextmenu", 0, 2, 35, 40);
-    const combinedActions = labels();
-    expect(combinedActions).toEqual(dotsActions);
-    expect(combinedActions).toEqual(expect.arrayContaining(["Play from Here", "Add to Queue", "Add to Playlist", "Select Song"]));
-    expect(combinedActions.filter(label => label && removedActions.includes(label))).toEqual([]);
-    expect(viewport.querySelectorAll("#trackMenuBackdrop")).toHaveLength(1);
-    expect(menu()?.hasAttribute("data-song-context-menu")).toBe(true);
-    const panel = find("#trackCollectionMenu");
-    expect(panel.classList.contains("uiMenu")).toBe(true);
-    expect(panel.style.animation).toBe(dotsAnimation);
-    expect([panel.style.left, panel.style.top]).toEqual(["35px", "40px"]);
-    panel.getBoundingClientRect = () => new dom.DOMRect(0, 0, 220, 300);
+    expect([find("#trackCollectionMenu").style.left, find("#trackCollectionMenu").style.top]).toEqual(["35px", "40px"]);
+    expect(playing()).toBe(first.globalId);
     await selectAction("Add to Playlist");
-    expect(menu()?.querySelector(".playlistMenuList")).not.toBeNull();
+    expect(viewport.querySelector(".playlistMenuList")).not.toBeNull();
     await mouse(row(first), "contextmenu", 0, 2, 310, 155);
-    const moved = find("#trackCollectionMenu");
-    expect([moved.style.left, moved.style.top]).toEqual(["310px", "155px"]);
-    expect(labels()).toContain("Play from Here");
-    expect(labels().filter(label => label && removedActions.includes(label))).toEqual([]);
-    expect(moved.style.animation).toBe(dotsAnimation);
+    expect(labels()).toContain("Play Only This Song");
     expect(row(first).dataset.menuOpen).toBe("true");
-    expect(document.querySelector('#trackCollectionMenu[aria-hidden="true"]')).toBeNull();
     await mouse(find(".sidebarSettingsButton"), "click", 1);
-    expect(menu()).toBeNull();
-    expect(viewport.querySelector(trigger)).toBeNull();
+    expect(labels()).toEqual([]);
+    expect(viewport.querySelector(".settingsView")).toBeNull();
 
-    await act(async () => { nestedTrigger.focus(); nestedTrigger.click(); });
-    expect(labels()).toEqual(combinedActions);
-    expect(find("#trackCollectionMenu").style.animation).toBe("");
+    // Opened from the keyboard, the menu starts on its first action and returns to its button.
+    const dots = find(".trackCollectionMenuTrigger", row(second));
+    await act(async () => { dots.focus(); dots.click(); });
+    expect(document.activeElement?.textContent).toBe("Play");
     await act(async () => {
       document.activeElement!.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }) as unknown as KeyboardEvent);
     });
-    expect(menu()).toBeNull();
-    expect(document.activeElement).toBe(nestedTrigger);
-
-    await mouse(row(second), "contextmenu", 0, 2);
-    await selectAction("Select Song");
-    expect(row(second).dataset.selected).toBe("true");
-    await mouse(row(first), "click", 1);
-    expect(row(first).dataset.selected).toBeUndefined();
-    expect(menu()).toBeNull();
+    expect(labels()).toEqual([]);
+    expect(document.activeElement === dots).toBe(true);
 
     await click("#queueBtn");
-    const queued = find('#playbackSidebar [aria-label="Upcoming songs"] .libraryItem');
-    await mouse(find(".trackCollectionMenuTrigger", queued), "click", 1);
-    expect(labels()).toContain("Remove from Queue");
-    await click("#trackMenuBackdrop");
+    const queued = () => find('#playbackSidebar [aria-label="Upcoming songs"] .libraryItem');
     await mouse(row(second), "contextmenu", 0, 2, 35, 40);
-    await mouse(queued, "contextmenu", 0, 2);
+    await mouse(queued(), "contextmenu", 0, 2);
     expect(viewport.querySelectorAll("#trackMenuBackdrop")).toHaveLength(1);
-    expect(labels()).toEqual(expect.arrayContaining(["Play from Here", "Move to Front", "Remove from Queue", "Add to Playlist"]));
-    expect(labels().filter(label => label && removedActions.includes(label))).toEqual([]);
+    expect(labels()).toEqual(expect.arrayContaining(["Play", "Move to Front", "Remove from Queue", "Add to Playlist", "Go to Album", "Credits"]));
     await click("#trackMenuBackdrop");
-    await mouse(queued, "dblclick", 2);
-    expect(menu()).toBeNull();
-    expect(loadPreferences().playback.trackId).toBe(second.globalId);
-
-    // Changing playback doesn't clear the playlist selection. Return to single-song actions.
-    await mouse(row(second), "contextmenu", 0, 2);
-    await selectAction("Deselect All");
-    expect(row(second).dataset.selected).toBeUndefined();
-    const firstTrigger = find(".trackCollectionMenuTrigger", row(first));
-    await mouse(firstTrigger, "click", 1);
-    expect(labels()).toContain("Play from Here");
-    await click("#trackMenuBackdrop");
-    await mouse(firstTrigger, "dblclick", 2);
-    expect(menu()).toBeNull();
-    expect(loadPreferences().playback.trackId).toBe(second.globalId);
+    await mouse(queued(), "dblclick", 2);
+    expect(playing()).toBe(second.globalId);
     await mouse(row(first), "dblclick", 2);
-    expect(menu()).toBeNull();
-    expect(loadPreferences().playback.trackId).toBe(first.globalId);
-
-    const newQueued = find('#playbackSidebar [aria-label="Upcoming songs"] .libraryItem');
-    await mouse(newQueued, "contextmenu", 0, 2);
+    expect(playing()).toBe(first.globalId);
+    const removed = queued();
+    await mouse(removed, "contextmenu", 0, 2);
     await selectAction("Remove from Queue");
-    expect(newQueued.isConnected).toBe(false);
-
-    await click(".sidebarSettingsButton");
-    await click("#settings-tab-appearance");
-    await click(appearanceTrigger);
-    expect(loadPreferences().ui.songContextMenu).toBe(false);
-    await click('.pageHistoryControls [aria-label="Back"]');
-    await openPlaylist();
-    await mouse(find(".trackName", row(second)), "click", 1);
-    expect(menu()?.querySelector("#trackPlaybackMenu")).not.toBeNull();
-    await click("#trackMenuBackdrop");
-    await act(async () => find(".trackCollectionMenuTrigger", row(second)).click());
-    expect(labels()).toContain("Credits");
+    expect(removed.isConnected).toBe(false);
   } finally {
     await act(async () => root.unmount());
     viewport.remove();

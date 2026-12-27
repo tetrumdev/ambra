@@ -9,6 +9,8 @@
  * swipe inside it) share one claim, told apart from other fingers by where and when they landed.
  */
 
+import { keyboardTakesTouch } from "./keyboard";
+
 /** Fingers landing closer together than this count as landing at once. */
 const SIMULTANEOUS_MS = 150;
 /** Claims this close, landing this close in time, are the same finger reaching several handlers. */
@@ -20,7 +22,7 @@ const STALE_MS = 60_000;
 type Finger = { x: number; y: number; at: number; ok: boolean; cancels: Set<() => void> };
 
 export type TouchClaim = {
-  /** This finger is the one in charge: it may hold, drag or swipe. False if it came second, or was called off. */
+  /** This finger is the one in charge: it may hold, drag or swipe. False if it came second, was called off, or only puts the keyboard away. */
   readonly ok: boolean;
   /** Called once the finger lifts (or the handler stops tracking it). Safe to call twice. */
   release(): void;
@@ -38,7 +40,7 @@ export function claimTouch(x: number, y: number, onCancel: () => void): TouchCla
   let finger = fingers.find(other => Math.abs(other.x - x) <= SAME_FINGER_PX && Math.abs(other.y - y) <= SAME_FINGER_PX && now - other.at < SAME_FINGER_MS);
   if (!finger) {
     const first = fingers[0];
-    finger = { x, y, at: now, ok: !first, cancels: new Set() };
+    finger = { x, y, at: now, ok: !first && !keyboardTakesTouch(), cancels: new Set() };
     // Landed with the first, before it had done anything: neither is meant, so both go.
     if (first?.ok && now - first.at < SIMULTANEOUS_MS) {
       for (const other of fingers) {

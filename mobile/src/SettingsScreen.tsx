@@ -42,7 +42,7 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const bar = useScrollFrame();
   const insets = useSafeAreaInsets();
-  const { phone, active } = useDownloads();
+  const { phone, active, paused } = useDownloads();
   const lyricBlur = useLyricBlur();
   const downloadedBytes = [...phone.values()].reduce((sum, entry) => sum + entry.sizeBytes, 0);
   const enabled = useSyncExternalStore(subscribeServicePreferences, servicePreferences);
@@ -206,7 +206,7 @@ export function SettingsScreen({ onChangeServer }: { onChangeServer: () => void 
     </View>
     <Text accessibilityRole="header" style={styles.sectionTitle}>Downloads</Text>
     <View style={styles.card}>
-      <PageRow title={`${phone.size} ${phone.size === 1 ? "song" : "songs"} on this phone`} detail={`${(downloadedBytes / 1024 ** 3).toFixed(2)} GB, encrypted${active ? ` · downloading ${active.done + 1} of ${active.total}` : ""}`} onPress={() => push({ kind: "downloads" })} />
+      <PageRow title={`${phone.size} ${phone.size === 1 ? "song" : "songs"} on this phone`} detail={`${(downloadedBytes / 1024 ** 3).toFixed(2)} GB, encrypted${active ? ` · ${paused ? "paused at" : "downloading"} ${active.done + 1} of ${active.total}` : ""}`} onPress={() => push({ kind: "downloads" })} />
     </View>
     {loading && <ActivityIndicator color={colors.muted} style={styles.loading} />}
     {error && <View style={styles.errorBox}><Text accessibilityRole="alert" style={styles.error}>{error}</Text><Touchable accessibilityRole="button" onPress={() => { setLoading(true); setError(null); setAttempt(value => value + 1); }} style={styles.retry}><Text style={styles.buttonText}>Retry</Text></Touchable></View>}

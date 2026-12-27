@@ -78,6 +78,11 @@
     cursor: default;
 }
 
+.dropdownMenu .uiMenuOption:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+}
+
 .dropdownOptionLabel {
     min-width: 0;
     overflow-wrap: anywhere;
@@ -91,20 +96,15 @@
 
 .dropdownMenu:has(.dropdownMark) {
     border-radius: 22px;
-    width: 144px;
+    min-width: 190px;
 }
 
 .uiMenuOption:has(.dropdownMark) {
-    grid-template-columns: 16px 1fr;
+    grid-template-columns: 16px minmax(0, 1fr) var(--icon-sm);
     gap: var(--space-3);
+    min-height: 44px;
+    padding-inline: 14px;
     border-radius: var(--radius-pill);
-}
-
-.dropdownIcon {
-    width: 32px;
-    height: 32px;
-    object-fit: contain;
-    flex: none;
 }
 
 .playlistDropdown[open] > summary .dropdownChevron {

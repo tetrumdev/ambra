@@ -24,7 +24,7 @@ export type MenuAction = {
   leaves?: boolean;
   /** The main thing to do: a full-width button above everything else. */
   primary?: boolean;
-  /** A shorter name for a half-width tile, where the full one would be cut off. */
+  /** A shorter name for a half-width tile, where the full one would be cut off. On a menu's only destructive action, it gets a tile of its own rather than Remove's popup: it must ask first by itself. */
   short?: string;
 };
 /** An item picked up out of its list: where it sits, a copy of it to float, and for a card its art (the part that casts the shadow). */
@@ -49,6 +49,8 @@ export type MenuRequest = {
   track?: Track;
   title?: string;
   subtitle?: string;
+  /** Keeps the app in place behind it: stepped back, the open player drew its cover coarse. */
+  still?: boolean;
   actions: MenuAction[];
 };
 
@@ -176,7 +178,7 @@ function MenuSheet({ request, under, onClosed }: { request: MenuRequest; under: 
   const returningCard = !!(lifted?.art && lifted.row);
   return (
     // A held song floats above its menu, so it is the heading; the sheet keeps room for it.
-    <Sheet label={title ? `Options for ${title}` : "Options"} onClose={() => { onClosed(); if (removal.current && leave) leave(removal.current.run); }} recede={!lifted} returningCard={returningCard}
+    <Sheet label={title ? `Options for ${title}` : "Options"} onClose={() => { onClosed(); if (removal.current && leave) leave(removal.current.run); }} recede={!lifted && !request.still} returningCard={returningCard}
       // Cut off at the slim player's top: an item held behind it rises out from behind it, rather than popping in front (it never ends up there).
       behind={lifted ? motion => <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: under, overflow: "hidden" }]}>
         {/* Under the page's top bar, as the item was: near the top it stays faded behind it rather than popping in front. */}
@@ -351,20 +353,31 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
   // The copy shows exactly while the row is hidden for it: both read the one token, so they
   // swap in the same frame and are never drawn together. A row with no token goes by the lift.
   const visible = useDerivedValue(() => frame.token ? (floatToken.get() === frame.token || tail.get() ? 1 : 0) : live.get() ? 1 : 0);
-  // On a view of its own as well: beside the copy's layout changes (`outer`) hiding reached the screen a frame after the
+  // On a view of its own as well: beside the copy's layout changes (`box`) hiding reached the screen a frame after the
   // row was back. Appearing still waits for that layout, so the copy never shows before it is in place.
   const visibility = useAnimatedStyle(() => ({ opacity: visible.get() }));
-  const outer = useAnimatedStyle(() => {
-    const l = raised.get();
+  // Its layout, apart from the rest: a style sends all it holds whenever any of it changes, and with
+  // these in it every frame of the copy's rise and wobble laid the page out again.
+  const box = useAnimatedStyle(() => {
     if (morphs) {
       const m = shape.get();
       const lerp = (from: number, to: number) => from + (to - from) * m;
       return {
-        opacity: visible.get(),
         left: lerp(frame.x - STICKER_PAD, ROW_INSET),
         width: lerp(frame.width + 2 * STICKER_PAD, rowWidth),
         height: lerp(frame.height + 2 * STICKER_PAD, ROW_HEIGHT),
-        borderRadius: lerp(artRadius + STICKER_PAD, radius.md),
+      };
+    }
+    // A card keeps its width; its box is the sticker below, reaching `STICKER_PAD` past it.
+    const inset = art ? 0 : 10 * depth.get();
+    return { left: frame.x + inset, width: frame.width - 2 * inset };
+  });
+  const outer = useAnimatedStyle(() => {
+    const l = raised.get();
+    if (morphs) {
+      return {
+        opacity: visible.get(),
+        borderRadius: artRadius + STICKER_PAD + (radius.md - artRadius - STICKER_PAD) * shape.get(),
         transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * depth.get()) * (1 - SET_DOWN_SINK * (frame.sink?.get() ?? 0)) }, ...morphY(speed.get(), CARRY_GIVE * l), ...squash(give.get() * l)],
         shadowOpacity: 0.8 * depth.get(),
         elevation: Math.round(20 * depth.get()),
@@ -373,13 +386,10 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
     }
     return {
       opacity: visible.get(),
-      // A card keeps its width; its box is the sticker below, reaching `STICKER_PAD` past it.
-      // A card (which can sit anywhere along a row, even half off screen) glides over to the menu's own edge as it rises.
-      left: art ? frame.x + (space.lg + STICKER_PAD - frame.x) * travel.get() : frame.x + 10 * depth.get(),
-      width: frame.width - (art ? 0 : 20 * depth.get()),
       borderRadius: art ? 0 : radius.md * l,
       // Matches the carried row (reorder.tsx GROW and shadow), so either can take over from the other.
-      transform: [{ translateY: top.get() }, { scale: (1 + 0.06 * depth.get()) * (1 - SET_DOWN_SINK * (frame.sink?.get() ?? 0)) * (ripple && (holding.get() > 0 || tail.get()) ? rippleScale(0, 0, ripple.clock.get()) : 1) }, ...morphY(speed.get(), CARRY_GIVE * l), ...squash(give.get() * l)],
+      // A card (which can sit anywhere along a row, even half off screen) glides over to the menu's own edge as it rises.
+      transform: [{ translateX: art ? (space.lg + STICKER_PAD - frame.x) * travel.get() : 0 }, { translateY: top.get() }, { scale: (1 + 0.06 * depth.get()) * (1 - SET_DOWN_SINK * (frame.sink?.get() ?? 0)) * (ripple && (holding.get() > 0 || tail.get()) ? rippleScale(0, 0, ripple.clock.get()) : 1) }, ...morphY(speed.get(), CARRY_GIVE * l), ...squash(give.get() * l)],
       shadowOpacity: art ? 0 : 0.8 * depth.get(),
       elevation: art ? 0 : Math.round(20 * depth.get()),
       // The card's fill sets down with it, so the row it hands back to never pops out of a box.
@@ -429,7 +439,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
   const wash = useAnimatedStyle(() => ({ opacity: raised.get() }));
   const sticker = useAnimatedStyle(() => ({ opacity: raised.get(), shadowOpacity: 0.8 * depth.get(), elevation: Math.round(20 * depth.get()) }));
   if (morphs) return (
-    <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[StyleSheet.absoluteFill, visibility]}><Animated.View style={[styles.lifted, outer]}>
+    <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[StyleSheet.absoluteFill, visibility]}><Animated.View style={[styles.lifted, box, outer]}>
       <Animated.View style={[styles.liftedCard, card]}>
         {/* The whole box wears the shade, at one strength from start to end (the row is drawn without its own). */}
         {shaded && <View style={[StyleSheet.absoluteFill, styles.liftedWash]} />}
@@ -441,7 +451,7 @@ function LiftedRow({ frame, art, row, shaded = false, motion, children }: { fram
     </Animated.View></Animated.View>
   );
   return (
-    <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[StyleSheet.absoluteFill, visibility]}><Animated.View style={[styles.lifted, { height: frame.height }, outer]}>
+    <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[StyleSheet.absoluteFill, visibility]}><Animated.View style={[styles.lifted, { height: frame.height }, box, outer]}>
       {art && <Animated.View style={[styles.sticker, { borderRadius: art.radius + STICKER_PAD }, sticker]}>
         <View style={[StyleSheet.absoluteFill, styles.liftedWash, { borderRadius: art.radius + STICKER_PAD }]} />
       </Animated.View>}
@@ -520,7 +530,7 @@ function MenuOptions({ actions, close, onRemove, returningCard }: { returningCar
   const compact = useWindowDimensions().height < COMPACT_BELOW;
   const [removing, setRemoving] = useState(false);
   return (
-    <SheetScrollView style={[styles.options, styles.trailRoom]} contentContainerStyle={[styles.blocks, styles.trailRoomContent, compact && styles.blocksCompact]} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
+    <SheetScrollView style={[styles.options, styles.trailRoom]} contentContainerStyle={[styles.blocks, styles.trailRoomContent]} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
       {/* Each block follows the sheet up a beat behind the last, so the menu settles rather than appears. */}
       {blocks(actions).map((block, index) => <Trailing key={index} index={index} raised={block.kind === "footer"}><Animated.View entering={appear(index)} style={block.kind === "card" ? styles.card : block.kind === "footer" ? styles.footer : styles.tiles}>
         {block.kind === "hero"
@@ -530,7 +540,7 @@ function MenuOptions({ actions, close, onRemove, returningCard }: { returningCar
           : block.kind === "footer"
           ? <>
             {block.actions.length > 0 && <View style={[styles.card, styles.footerCard]}>
-              {block.actions.map((action, at) => <MenuItem key={action.label} action={action} compact={compact} rule={at > 0} onPress={() => choose(action)} />)}
+              {block.actions.map((action, at) => <MenuItem key={action.label} action={action} compact={compact} shorten rule={at > 0} onPress={() => choose(action)} />)}
             </View>}
             <RemovePill actions={block.removes ?? []} open={removing} compact={compact} onToggle={() => setRemoving(open => !open)} onChoose={action => { setRemoving(false); choose(action); }} />
           </>
@@ -553,6 +563,7 @@ function Trailing({ index, raised, children }: { index: number; raised?: boolean
  * slim row and are never chosen by a stray tap.
  */
 function RemovePill({ actions, open, compact, onToggle, onChoose }: { actions: MenuAction[]; open: boolean; compact: boolean; onToggle: () => void; onChoose: (action: MenuAction) => void }) {
+  const only = actions.length === 1 && actions[0].short ? actions[0] : null;
   const shown = useSharedValue(0);
   useEffect(() => { shown.set(withSpring(open ? 1 : 0, springs.settle)); }, [open, shown]);
   const popup = useAnimatedStyle(() => {
@@ -568,16 +579,16 @@ function RemovePill({ actions, open, compact, onToggle, onChoose }: { actions: M
       </Animated.View>
       <Touchable
         accessibilityRole="button"
-        accessibilityLabel="Remove"
-        accessibilityHint="Shows the ways to remove this"
-        accessibilityState={{ expanded: open }}
-        haptic="select"
+        accessibilityLabel={only ? only.label : "Remove"}
+        accessibilityHint={only ? undefined : "Shows the ways to remove this"}
+        accessibilityState={only ? undefined : { expanded: open }}
+        haptic={only ? "remove" : "select"}
         scale={0.94}
-        onPress={onToggle}
+        onPress={only ? () => onChoose(only) : onToggle}
         style={[styles.pill, compact && styles.pillCompact, open && styles.pillOpen]}
       >
         <Icon name="remove" size={MENU_ICON} color={colors.error} optical />
-        <Text style={styles.pillLabel} numberOfLines={1}>Remove</Text>
+        <Text style={styles.pillLabel} numberOfLines={1}>{only?.short ?? "Remove"}</Text>
       </Touchable>
     </View>
   );
@@ -622,7 +633,7 @@ function MenuTile({ action, wide, compact, onPress }: { action: MenuAction; wide
 }
 
 /** A row in a card: its icon, then its name, a centred hairline from the one above. */
-function MenuItem({ action, rule, compact, onPress }: { action: MenuAction; rule: boolean; compact: boolean; onPress: () => void }) {
+function MenuItem({ action, rule, compact, shorten, onPress }: { action: MenuAction; rule: boolean; compact: boolean; /** Half as wide. */ shorten?: boolean; onPress: () => void }) {
   const tint = action.destructive ? colors.error : colors.text;
   return (
     <Touchable
@@ -640,7 +651,7 @@ function MenuItem({ action, rule, compact, onPress }: { action: MenuAction; rule
     >
       {rule && <View style={styles.rule} />}
       <Icon name={action.icon} size={MENU_ICON} color={tint} optical />
-      <Text style={[styles.label, { color: tint }]} numberOfLines={2}>{action.label}</Text>
+      <Text style={[styles.label, { color: tint }]} numberOfLines={2}>{shorten ? action.short ?? action.label : action.label}</Text>
     </Touchable>
   );
 }
@@ -665,16 +676,16 @@ const styles = StyleSheet.create({
   // The blocks trail the sheet by up to 40 (useTrail): the list reaches that far into the sheet's bottom padding, so a stretched sheet never clips its last row.
   trailRoom: { marginBottom: -40 },
   trailRoomContent: { paddingBottom: 40 },
-  blocks: { gap: space.md },
-  blocksCompact: { gap: space.sm },
+  // The same between blocks as between the tiles in one.
+  blocks: { gap: space.sm },
   raised: { zIndex: 2 },
   dismiss: { zIndex: 1 },
   // Downloads beside Remove, half and half: one more row of the tile grid above.
-  footer: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.sm },
+  footer: { flexDirection: "row", alignItems: "stretch", justifyContent: "flex-end", gap: space.sm },
   footerCard: { flex: 1 },
-  removeAnchor: { flex: 1, alignSelf: "stretch", justifyContent: "center" },
-  pill: { flexDirection: "row", alignItems: "center", gap: ICON_GAP, height: 56, paddingHorizontal: INSET, borderRadius: radius.lg + 2, borderCurve: "continuous", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
-  pillCompact: { height: 48 },
+  removeAnchor: { flex: 1 },
+  pill: { flexDirection: "row", alignItems: "center", gap: ICON_GAP, minHeight: 56, flexGrow: 1, paddingHorizontal: INSET, borderRadius: radius.lg + 2, borderCurve: "continuous", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
+  pillCompact: { minHeight: 48 },
   pillOpen: { backgroundColor: fill.faint },
   pillLabel: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "500" },
   // Grows up out of the pill, its right edge on the pill's.

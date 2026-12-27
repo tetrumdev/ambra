@@ -106,6 +106,8 @@ const repeatLabels: Record<RepeatMode, string> = { off: "Repeat off", context: "
 
 type PlayerControlsProps = {
   isPlaying: boolean;
+  /** Playing, but the song is still loading. */
+  buffering?: boolean;
   desktop?: boolean;
   previousActivation?: number;
   nextActivation?: number;
@@ -123,6 +125,7 @@ type PlayerControlsProps = {
 
 export function PlayerControls({
   isPlaying,
+  buffering = false,
   desktop = false,
   previousActivation,
   nextActivation,
@@ -167,11 +170,13 @@ export function PlayerControls({
         onClick={onTogglePlayback}
         className={isPlaying ? "uiIconButton pause" : "uiIconButton play"}
         disabled={disabled || !canTogglePlayback}
-        data-tooltip={isPlaying ? "Pause" : "Play"}
+        data-buffering={buffering || undefined}
+        data-tooltip={buffering ? "Loading…" : isPlaying ? "Pause" : "Play"}
         aria-label={isPlaying ? "Pause" : "Play"}
       >
         <PlayPauseIcon playing={isPlaying} desktop={desktop} />
       </button>
+      <span className="playbackBuffering" role="status">{buffering ? "Loading song" : ""}</span>
 
       <button className="uiIconButton" id="skipBtn" type="button" onClick={onNext} disabled={disabled || !canSkip} data-tooltip="Next" aria-label="Next">
         <SkipIcon activation={nextActivation} />

@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { loadDiscover, type DiscoverResponse, type DiscoverStatus } from "../api/server";
 import { serverBaseUrl } from "../api/serverConnection";
 import { useServiceAvailability } from "./useServiceAvailability";
-import type { ListeningEntry } from "./useListeningHistory";
 import { serverStateStatus, subscribeServerState } from "../utils/serverState";
 
 const refreshMs = 60_000;
@@ -10,34 +9,31 @@ const debounceMs = 2000;
 
 export function discoverMessage(status: DiscoverStatus | "error") {
   switch (status) {
-    case "loading": return "Finding music for you…";
-    case "insufficientHistory": return "Listen to some music to discover new favorites.";
-    case "noProviders": return "Connect a music service or import music to discover new favorites.";
-    case "noMatches": return "No new matches yet. Keep listening to explore more music.";
-    case "databaseUnavailable": return "Discovery metadata is temporarily unavailable. Try again later.";
+    case "loading": return "Making your mixes…";
+    case "insufficientHistory": return "Mixes appear here once you have songs you keep coming back to.";
+    case "noProviders": return "Connect a music service or import music to get mixes.";
+    case "noMatches": return "Not enough music for a mix yet. Keep listening.";
+    case "databaseUnavailable": return "Mix metadata is temporarily unavailable. Try again later.";
     case "stateUnavailable": return "Listening history is temporarily unavailable. Try again later.";
     case "providerUnavailable": return "Music services are temporarily unavailable. Try again later.";
-    case "error": return "Discover could not reach your server. It will retry when connected.";
-    default: return "Listen to some music to discover new favorites.";
+    case "error": return "Mixes could not be loaded from your server. It will retry when connected.";
+    default: return "Mixes appear here once you have songs you keep coming back to.";
   }
 }
 
-/** Debounced history updates; cancellation and sequence guard reject stale responses.
- * Server-side jobs survive navigation. Every connected client receives the same ranking.
+/** Cancellation and a sequence guard reject stale responses. The server makes a day's mixes once,
+ * and every connected client receives the same ones.
  */
-export function useDiscover(entries: ListeningEntry[]) {
+export function useDiscover() {
   const connected = useServiceAvailability();
   const [data, setData] = useState<DiscoverResponse | null>(null);
   const [error, setError] = useState(false);
-  const refresh = useRef<((delay?: number) => void) | null>(null);
-  const history = useRef(entries);
 
   useEffect(() => {
     let disposed = false;
     let sequence = 0;
     let timer: ReturnType<typeof setTimeout>;
     let controller: AbortController | undefined;
-    let lastRequest = 0;
     const server = serverBaseUrl;
     const schedule = (delay = refreshMs) => {
       clearTimeout(timer);
@@ -47,7 +43,6 @@ export function useDiscover(entries: ListeningEntry[]) {
       controller?.abort();
       controller = new AbortController();
       const current = ++sequence;
-      lastRequest = Date.now();
       try {
         const value = await loadDiscover(controller.signal);
         if (disposed || current !== sequence || server !== serverBaseUrl) return;
@@ -60,8 +55,6 @@ export function useDiscover(entries: ListeningEntry[]) {
         schedule(refreshMs);
       }
     };
-    // Meaningful changes coalesce; no more than one normal refresh per minute.
-    refresh.current = (delay = debounceMs) => schedule(Math.max(delay, refreshMs - (Date.now() - lastRequest)));
     const reconnect = () => schedule(debounceMs);
     let wasReady = serverStateStatus().ready && !serverStateStatus().error;
     const unsubscribe = subscribeServerState(() => {
@@ -78,19 +71,12 @@ export function useDiscover(entries: ListeningEntry[]) {
       sequence++;
       clearTimeout(timer);
       controller?.abort();
-      refresh.current = null;
       unsubscribe();
       window.removeEventListener("online", reconnect);
       window.removeEventListener("focus", reconnect);
     };
   }, [connected]);
 
-  useEffect(() => {
-    if (history.current === entries) return;
-    history.current = entries;
-    refresh.current?.();
-  }, [entries]);
-
-  return { tracks: data?.tracks ?? [], message: discoverMessage(error ? "error" : data?.status ?? "loading"),
+  return { mixes: data?.mixes ?? [], message: discoverMessage(error ? "error" : data?.status ?? "loading"),
     loading: !error && (!data || data.status === "loading") };
 }

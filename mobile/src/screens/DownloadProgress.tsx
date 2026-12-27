@@ -7,11 +7,14 @@ import type { RemoteTrack } from "../../../desktop/src/api/server";
 import type { Track } from "../../../desktop/src/types/music";
 import { Artwork } from "../Artwork";
 import { request } from "../client";
-import { useDownloads, type DownloadJob } from "../downloads";
+import { pauseDownloads, resumeDownloads, stopDownloads, useDownloads, type DownloadJob } from "../downloads";
+import { Icon } from "../Icons";
 import { playableTrack } from "../library";
 import { ListScrollbar, useScrollFrame } from "../ListScrollbar";
 import { CompactBar, FrontPageScroll, PageHeader, useNavigation } from "../navigation";
-import { colors, fonts, space, springs, textSize } from "../theme";
+import { askFirst } from "../shell/ContextMenu";
+import { colors, fonts, radius, space, springs, textSize } from "../theme";
+import { Touchable } from "../Touchable";
 
 /** Rows shown at once; the rest are counted below them. */
 const SHOWN = 30;
@@ -51,7 +54,7 @@ function useTrack(id: string) {
  * and once saved it leaves, the next rising into its place at the top.
  */
 export function DownloadProgressScreen() {
-  const { active, jobs } = useDownloads();
+  const { active, jobs, paused } = useDownloads();
   const { bottomInset } = useNavigation();
   const insets = useSafeAreaInsets();
   const scroll = useAnimatedValue(0);
@@ -64,9 +67,18 @@ export function DownloadProgressScreen() {
     <FrontPageScroll as={RNAnimated.ScrollView} list={list} showsVerticalScrollIndicator={false} onLayout={bar.onLayout} onContentSizeChange={bar.onContentSizeChange} style={styles.screen}
       contentContainerStyle={{ paddingBottom: bottomInset + 24 }} scrollEventThrottle={16}
       onScroll={RNAnimated.event([{ nativeEvent: { contentOffset: { y: scroll } } }], { useNativeDriver: true })}>
-      <PageHeader title="Downloading" subtitle={active ? `${active.done + 1} of ${active.total} on this phone` : undefined} scroll={scroll} />
+      <PageHeader title="Downloading" subtitle={active ? `${paused ? "Paused at " : ""}${active.done + 1} of ${active.total} on this phone` : undefined} scroll={scroll} />
+      {active && <View style={styles.controls}>
+        <Touchable accessibilityRole="button" accessibilityLabel={paused ? "Resume downloads" : "Pause downloads"} haptic="firm" scale={0.95} onPress={paused ? resumeDownloads : pauseDownloads} style={styles.control}>
+          <Icon name={paused ? "play" : "pause"} size={14} /><Text style={styles.controlLabel}>{paused ? "Resume" : "Pause"}</Text>
+        </Touchable>
+        <Touchable accessibilityRole="button" accessibilityLabel="Stop downloads" haptic="select" scale={0.95} style={styles.control}
+          onPress={() => askFirst("Stop downloading?", "Songs already saved stay on this phone.", { label: "Stop Downloading", icon: "close", destructive: true, run: stopDownloads })}>
+          <Icon name="close" size={13} /><Text style={styles.controlLabel}>Stop</Text>
+        </Touchable>
+      </View>}
       {server.map(job => <JobRow key={`server:${job.id}`} job={job} />)}
-      {songs.slice(0, SHOWN).map((id, index) => <SongRow key={id} id={id} progress={index === 0 ? active!.progress : 0} waiting={index > 0} />)}
+      {songs.slice(0, SHOWN).map((id, index) => <SongRow key={id} id={id} progress={index === 0 ? active!.progress : 0} waiting={index > 0} paused={paused} />)}
       {more > 0 && <Animated.Text layout={CLOSE_UP} style={styles.more}>{more === 1 ? "1 more song" : `${more} more songs`}</Animated.Text>}
       {!songs.length && !server.length && <Animated.Text entering={FadeIn.duration(200)} style={styles.more}>Nothing is downloading.</Animated.Text>}
     </FrontPageScroll>
@@ -75,10 +87,10 @@ export function DownloadProgressScreen() {
   </View>;
 }
 
-function SongRow({ id, progress, waiting }: { id: string; progress: number; waiting: boolean }) {
+function SongRow({ id, progress, waiting, paused }: { id: string; progress: number; waiting: boolean; paused: boolean }) {
   const track = useTrack(id);
   return <ProgressRow progress={progress} art={<Artwork track={track} size={44} />}
-    title={track?.name ?? " "} detail={waiting ? `${track?.artist ?? ""}` : `${Math.round(progress * 100)}% · ${track?.artist ?? ""}`} />;
+    title={track?.name ?? " "} detail={waiting ? `${track?.artist ?? ""}` : `${paused ? "Paused" : `${Math.round(progress * 100)}%`} · ${track?.artist ?? ""}`} />;
 }
 
 function JobRow({ job }: { job: DownloadJob }) {
@@ -114,6 +126,10 @@ function ProgressRow({ progress, art, title, detail }: { progress: number; art: 
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.base },
+  // As a collection's Shuffle button (TrackListScreen).
+  controls: { flexDirection: "row", gap: 10, paddingHorizontal: 20, paddingTop: space.xs, paddingBottom: space.lg },
+  control: { flex: 1, height: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, borderRadius: radius.pill, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.35)" },
+  controlLabel: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.row, fontWeight: "600" },
   row: { height: ROW, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, overflow: "hidden" },
   washClip: { ...StyleSheet.absoluteFill, overflow: "hidden" },
   wash: { position: "absolute", left: 0, top: 0, bottom: 0, flexDirection: "row" },

@@ -13,6 +13,9 @@ import { AboutDialog } from "./AboutDialog";
 import type { EntityViewProps } from "./EntityView";
 import "./ArtistView.css";
 
+/** The longest an artist's releases wait for the slower services before showing. */
+const RELEASES_WAIT_MS = 2500;
+
 export function ArtistView({ artist, ...props }: EntityViewProps<"artist"> & { artist: CatalogArtist }) {
   const key = entityKey(props.entity);
   const cached = props.cache.get(key);
@@ -26,7 +29,14 @@ export function ArtistView({ artist, ...props }: EntityViewProps<"artist"> & { a
   const [releases, setReleases] = useState<Releases>(() => cached?.releases ?? Object.fromEntries(
     initialSources.flatMap(source => { const page = cachedArtistAlbums(source); return page ? [[source.id, page]] : []; }),
   ));
-  const albumsLoaded = !!releases[artist.id];
+  // Other services' releases reclassify and reorder the cards, so the first look waits for them, briefly.
+  const [waitForSources, setWaitForSources] = useState(artist.provider !== "local" && !cached?.releases);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaitForSources(false), RELEASES_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const allReleases = sourcesFound && sources.every(source => releases[source.id]);
+  const albumsLoaded = !!releases[artist.id] && (!waitForSources || allReleases);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [releaseError, setReleaseError] = useState<string | null>(null);
   const [profileLoading, setProfileLoading] = useState(artist.provider !== "local" && !initialProfile);
@@ -125,8 +135,8 @@ export function ArtistView({ artist, ...props }: EntityViewProps<"artist"> & { a
   const biography = useMemo(() => artistBiography(about?.biography), [about?.biography]);
   const listProps = { playlistOptions: props.playlistOptions, onOpenEntity: props.onOpenEntity, savedTrackIds: savedIds, addToLibrary: (id: string) => { const track = [...popular, ...saved].find(track => track.globalId === id); if (track) props.onAddTrack(track); } };
   const trackList = (tracks: typeof saved, ranked = false) => <TrackList {...listProps} tracks={tracks} showRank={ranked}
-    playTrack={id => props.onAction("play", ranked ? popular : saved, id)} playStandalone={id => props.onAction("standalone", tracks, id)}
-    addToQueue={id => props.onAction("queue", tracks.filter(track => track.globalId === id))} playNext={id => props.onAction("next", tracks, id)} />;
+    playTrack={id => props.onAction("play", ranked ? popular : saved, id)} playTracks={selected => props.onAction("play", selected)} playStandalone={id => props.onAction("standalone", tracks, id)}
+    addToQueue={ids => props.onAction("queue", tracks.filter(track => ids.includes(track.globalId)))} playNext={ids => props.onAction("nextAll", tracks.filter(track => ids.includes(track.globalId)))} />;
   const retryProfile = () => setProfileAttempt(value => value + 1);
   return <>
     {artist.provider !== "local" && <AboutDialog title={profile?.artist.name ?? artist.name} open={showAbout} onClose={() => setShowAbout(false)}>
@@ -137,8 +147,8 @@ export function ArtistView({ artist, ...props }: EntityViewProps<"artist"> & { a
         </>}
     </AboutDialog>}
     <TrackCollectionView className="entityView artistView" title={profile?.artist.name ?? artist.name} tracks={playable} summary={null}
-    registerScrollElement={props.registerScrollElement} playTrack={id => props.onAction("play", playable, id)}
-    playStandalone={id => props.onAction("standalone", playable, id)} addToQueue={id => props.onAction("queue", playable.filter(track => track.globalId === id))} playNext={id => props.onAction("next", playable, id)}
+    registerScrollElement={props.registerScrollElement} playTrack={id => props.onAction("play", playable, id)} playTracks={selected => props.onAction("play", selected)}
+    playStandalone={id => props.onAction("standalone", playable, id)} addToQueue={ids => props.onAction("queue", playable.filter(track => ids.includes(track.globalId)))} playNext={ids => props.onAction("nextAll", playable.filter(track => ids.includes(track.globalId)))}
     shuffleCollection={() => props.onAction("shuffle", playable)}
     headerArtwork={<ArtistPortrait artist={profile?.artist ?? artist} eager expandable />}
     headerContent={<p className="entityByline">Artist{artist.provider !== "local" &&
@@ -153,9 +163,9 @@ export function ArtistView({ artist, ...props }: EntityViewProps<"artist"> & { a
         {!profile ? <div className="artistTrackSkeleton" aria-label="Loading popular tracks" role="status">{Array.from({ length: 5 }, (_, index) => <div key={index}><span /><span /></div>)}</div> : trackList(shownPopular, true)}
         {popular.length > 5 && <button type="button" className="artistTextAction" onClick={() => setExpandedPopular(value => !value)}>{expandedPopular ? "Show less" : "Show more"}</button>}
       </section>}
-      {releaseSections.map(section => <section key={section.title}><h2 className="entitySectionTitle uiSectionTitle">{section.title}</h2><CatalogAlbumGrid albums={section.albums} onOpenEntity={props.onOpenEntity} /></section>)}
+      {(albumsLoaded || !waitForSources || artist.provider === "local") && releaseSections.map(section => <section key={section.title}><h2 className="entitySectionTitle uiSectionTitle">{section.title}</h2><CatalogAlbumGrid albums={section.albums} onOpenEntity={props.onOpenEntity} /></section>)}
       {artist.provider !== "local" && !albumsLoaded && <section aria-busy={releasesLoading}><h2 className="entitySectionTitle uiSectionTitle">Albums</h2><div className="artistReleaseSkeleton" aria-label="Loading releases" role="status">{Array.from({ length: 4 }, (_, index) => <div key={index} />)}</div></section>}
-      {releasesLoading && <p className="artistStatus uiMessage" role="status">Loading releases…</p>}
+      {releasesLoading && <p className="artistStatus uiMessage" role="status">{albumsLoaded ? "Adding releases from other services…" : "Loading releases…"}</p>}
       {releaseError && <p className="artistStatus uiMessage" role="alert">{releaseError} <button type="button" className="entityLink" onClick={() => loadReleases([{ source: artist, offset: releases[artist.id]?.nextOffset ?? 0 }], true)}>Retry</button></p>}
       {moreReleases.length > 0 && <button type="button" className="artistTextAction" disabled={releasesLoading} onClick={() => loadReleases(moreReleases.map(source => ({ source, offset: releases[source.id]!.nextOffset! })))}>More releases</button>}
       {!!saved.length && <section><h2 className="entitySectionTitle uiSectionTitle">Saved songs</h2>{trackList(saved)}</section>}

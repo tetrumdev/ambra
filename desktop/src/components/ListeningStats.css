@@ -202,6 +202,33 @@
     font-size: var(--text-caption);
 }
 
+.statsBody[aria-busy="true"] {
+    opacity: 0.5;
+}
+
+.statsTopList li {
+    position: relative;
+}
+
+/* One link per card, stretched over its artwork and figures. */
+.statsLink {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.statsLink::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+}
+
+:is(.statsSpotlight, .statsAlbums li, .statsTopList li):hover > :not(.statsSpotlightGlow) .statsLink {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
 /* Spotlights: the period's favourites over a soft glow of their own artwork. */
 .statsSpotlight {
     position: relative;
@@ -466,6 +493,7 @@
 }
 
 .statsAlbums li {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 2px;

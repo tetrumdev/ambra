@@ -27,7 +27,7 @@ Both player sizes use one persistent surface, album cover and pair of song label
 
 The app mirrors desktop's views, laid out for a vertical touchscreen. Each tab keeps its own page stack; pages slide in on top and Back (or Android's back gesture) returns.
 
-- **Home**: Recently Played, Your Playlists, Haven't Played in a While and Discover, as desktop's AMBRA home. Pick a connected service above them for its own home: its mixes by section (tap one to open it) and its recommended albums.
+- **Home**: Recently Played, Your Playlists, Haven't Played in a While and Made for You (the server's mixes), as desktop's AMBRA home. Pick a connected service above them for its own home: its mixes by section (tap one to open it) and its recommended albums.
 - **Library**: Tracks, Artists and Albums from the server's saved library, in desktop's saved order and without songs removed on any device; this phone's Downloads; AMBRA playlists (create with +) and each signed-in service's playlists. Playlist pages have Play, Shuffle and desktop's playlist menu: Rename, Duplicate, Download and Delete. Edits go to the server's shared state, so desktop sees them; a change made on another device at the same time is kept, and this phone's change is made again on top of it.
 - **Album and artist pages**: an album's songs; an artist's popular songs, albums and biography.
 - **Search**: artists and albums above the merged song results; tap one to open its page. The field floats over the slim player and rides up on the keyboard with it and the tab bar; the service picker at its end unfolds upward. With nothing typed, the page lists recent searches, shared with desktop.
@@ -36,9 +36,11 @@ The app mirrors desktop's views, laid out for a vertical touchscreen. Each tab k
 
 Album and playlist ⋯ menus also play the whole page next, add it to the queue, the library or a playlist. Artist pages split releases into Albums, EPs & singles, Live and Other releases, and list the artist's songs already in your library.
 
-AMBRA playlists' menus also have Improve Playlist, which runs desktop's search for the best-sounding copy of each song (`desktop/src/utils/playlistUpgrades.ts`, shared by both apps), and Export Playlist, which hands desktop's CSV to the share sheet. Library › Import Music picks audio files on this phone; the native bridge reads their tags and cover, uploads them by content hash and adds them to the server's library, as desktop's importer does. Settings › Music services signs services in or out: Qobuz and Spotify redirect the in-app browser to a loopback address this phone listens on, and Tidal's final address is pasted, as on desktop.
+AMBRA playlists' menus also have Improve, which runs desktop's search for the best-sounding copy of each song (`desktop/src/utils/playlistUpgrades.ts`, shared by both apps), and Export, which hands desktop's CSV to the share sheet. Library › Import Music picks audio files on this phone; the native bridge reads their tags and cover, uploads them by content hash and adds them to the server's library, as desktop's importer does. Settings › Music services signs services in or out: Qobuz and Spotify redirect the in-app browser to a loopback address this phone listens on, and Tidal's final address is pasted, as on desktop.
 
 Download opens the same choices as desktop: Download to Server or Download to Client, at Highest (up to 24-bit/192 kHz, the default), Hi-Res, CD or Lossy quality. Any open app can be chosen, this phone included. Songs downloaded to this phone are fetched by the native bridge and encrypted with this installation's own key (`ambra-vault`); the download folder holds no playable audio. A loopback address on a random port and secret path decrypts them for the player as they play. When this phone is the shared output, it plays its own copy of a downloaded song instead of streaming it.
+
+Downloading (from Library's Downloads) pauses, resumes or stops this phone's downloads; songs already saved stay. The song under way starts over when resumed. Downloads carry on in the background: on iOS 26 as a continued processing task, whose Live Activity is the system's own, and before that for the short while iOS allows, picking up again when the app is opened. Swiping the Live Activity away hides it for the rest of that run. Downloads still waiting are not kept if the app is closed, and downloads to the server can't be paused or stopped from here.
 
 When the server has been out of reach for ten seconds and songs are downloaded here, the app switches to offline playback: Home and Library show this phone's downloads, and the player, queue and lock screen control a phone-only session. It returns to the server's session as soon as the server is reachable. Phone downloads need a rebuilt native app, since the bridge gained the `offline_*` operations.
 
@@ -115,7 +117,7 @@ bun run network:android
 bunx expo run:android
 ```
 
-Expo autolinks `modules/ambra-network` on iOS and Android. EAS post-install runs the corresponding Rust build script; builders must have the documented Rust/native prerequisites. iOS creates a device/simulator XCFramework. Android packages JNI libraries for arm64-v8a, armeabi-v7a and x86_64. Preserve the Rust source and vendor directories in the EAS archive. Neither build needs a JavaScript networking runtime in the installed application.
+Expo autolinks `modules/ambra-network` on iOS and Android. On EAS, `scripts/eas-pre-install.sh` builds the Rust library before dependencies are installed, adding Rust (and Go on iOS) when the builder lacks them; Android builders still need cargo-ndk and the NDK. iOS creates a device/simulator XCFramework. Android packages JNI libraries for arm64-v8a, armeabi-v7a and x86_64. Preserve the Rust source and vendor directories in the EAS archive. Neither build needs a JavaScript networking runtime in the installed application.
 
 Run `ambra pair qr` or open desktop Settings, Server, Show QR code. Scan the code or paste its public pairing link. Approve the phone's six-digit code on that server. Existing address-only pairings require explicit re-pairing to pin the public key. SecureStore keeps the device token and public pairing information; Rust keeps its private device key in protected application storage.
 
@@ -137,7 +139,7 @@ The old `start:tailscale` script remains only for legacy development environment
 
 ## System media controls
 
-When this phone is the selected output, Ambra publishes track metadata and playback state through the system Now Playing session. The normal iOS Lock Screen, Control Center and headset controls operate the shared playback session. Actual phone audio uses the background audio capability. There is no custom Live Activity, widget extension, shared app group, or silent keepalive player. iOS decides how its own Now Playing interface appears, including on Dynamic Island.
+When this phone is the selected output, Ambra publishes track metadata and playback state through the system Now Playing session. The normal iOS Lock Screen, Control Center and headset controls operate the shared playback session. Actual phone audio uses the background audio capability. Playback has no custom Live Activity, shared app group, or silent keepalive player; the widget extension (`targets/downloads`) only draws the downloads' Live Activity. iOS decides how its own Now Playing interface appears, including on Dynamic Island.
 
 Validation:
 

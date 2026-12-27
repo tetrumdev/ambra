@@ -12,7 +12,7 @@ import { enqueueEntries, playEntries, playlistEntries, shuffledEntries } from ".
 import { serviceAllowed, servicePreferences, subscribeServicePreferences } from "../servicePreferences";
 import { openMenu, type MenuAction } from "../shell/ContextMenu";
 import { colors, fonts, haptic, radius, space, textSize } from "../theme";
-import { Touchable, anchorOf, type Anchor, type Frame } from "../Touchable";
+import { Touchable, type Frame } from "../Touchable";
 import { ROW_HEIGHT, TrackRow } from "../TrackRow";
 import { ListScrollbar } from "../ListScrollbar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -22,7 +22,7 @@ import { movedMany, rowKeys, useLivePlaces, useOptimisticOrder, useReorder } fro
 import { useSettled } from "../shell/chrome";
 import { CardArt } from "./Cards";
 import { SongRow } from "./SongRow";
-import { DOCK_FIELD_ROOM, DockField } from "../shell/DockField";
+import { DOCK_FIELD_ROOM, DockField, pillTucks } from "../shell/DockField";
 import { filterTerms, trackMatches } from "../../../desktop/src/utils/trackFilter";
 import { packageIndex } from "../../../desktop/src/utils/playlistPackages";
 
@@ -76,7 +76,8 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
   /** A song to scroll to and highlight once the songs are in (desktop's revealTrack). */
   reveal?: string;
 }) {
-  const bottomInset = useNavigation().bottomInset + DOCK_FIELD_ROOM;
+  const { bottomInset: dockInset } = useNavigation();
+  const bottomInset = dockInset + DOCK_FIELD_ROOM;
   const { trackId: nowId, playing } = useNowPlaying();
   const run = useRun();
   const enabled = useSyncExternalStore(subscribeServicePreferences, servicePreferences);
@@ -113,31 +114,36 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
   };
   const { openSong, swipes: songSwipes } = useTrackMenus(remove);
   /** Desktop's collection menu: the songs shown, all at once. Adding to an empty queue starts it. */
-  const wholeActions = (anchor?: Anchor): MenuAction[] => {
+  const wholeActions = (): MenuAction[] => {
     if (!shown.length) return [];
     const queueEmpty = !sessionView()?.queue.current;
     const enqueue = (next: boolean, order: QueueItem[]) => run(() => changeQueue(queue => enqueueEntries(queue, order, shown, next), queueEmpty), next ? "Playing next" : "Added to queue");
-    // Desktop's Play and… and Shuffle and… submenus, as a second menu from the same spot. Play and
-    // Shuffle above replace the queue; these keep the song playing.
-    const andThen = (shuffle: boolean) => {
+    // Desktop's Shuffle and… submenu, as a second menu. Play and Shuffle above replace the queue;
+    // these keep the song playing.
+    const shuffleInto = () => {
       // Shuffled once, so a conflict retry keeps the same order.
-      const order = shuffle ? shuffledEntries(entries) : entries;
-      openMenu({ anchor, title: shuffle ? "Shuffle and…" : "Play and…", subtitle: title, actions: [
+      const order = shuffledEntries(entries);
+      openMenu({ title: "Shuffle Into Queue", subtitle: title, actions: [
         { label: "Play Next", icon: "playNext", run: () => enqueue(true, order) },
         { label: "Add to Queue", icon: "addToQueue", run: () => enqueue(false, order) },
       ] });
     };
     const unsaved = offlineActive() || source.kind === "library" ? [] : shown.filter(track => isStreaming(track.globalId) && !inLibrary(track.globalId));
     return [
-      { label: "Play and…", icon: "play", run: () => andThen(false) },
-      { label: "Shuffle and…", icon: "shuffle", run: () => andThen(true) },
+      { label: "Play Next", icon: "playNext", run: () => enqueue(true, entries) },
+      { label: "Add to Queue", icon: "addToQueue", run: () => enqueue(false, entries) },
       ...(unsaved.length ? [{ label: "Add to Library", short: "Library", icon: "add" as const, run: () => run(() => addToLibrary(unsaved), "Added to library", false) }] : []),
-      ...(!offlineActive() ? [{ label: "Add to Playlist", short: "Playlist", icon: "playlistAdd" as const, run: () => openPlaylistPicker(shown) }] : []),
+      ...(!offlineActive() ? [{ label: "Add to Playlist", short: unsaved.length ? "Playlist" : undefined, icon: "playlistAdd" as const, run: () => openPlaylistPicker(shown) }] : []),
+      { label: "Shuffle Into Queue", icon: "shuffle", section: true, run: shuffleInto },
     ];
   };
   const list = useRef<FlatList<Track>>(null);
   // Rows are one height, so the list's whole length is known before they're drawn.
   const [frame, setFrame] = useState({ header: 0, footer: 0, viewport: 0 });
+  /** How far the list scrolls when it leaves the filter's pill no room at its end. */
+  const end = frame.header + shown.length * ROW_HEIGHT + (footer && !filtering ? frame.footer : 0) + dockInset + space.sm - frame.viewport;
+  const tucks = !filtering && frame.viewport > 0 && pillTucks(end);
+  const foot = tucks ? dockInset + space.sm : bottomInset + 16;
   const insets = useSafeAreaInsets();
   const settled = useSettled();
   // The page slides in with the songs that show already on it, and the rest come once it has stopped:
@@ -257,7 +263,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
           <Icon name="shuffle" size={18} /><Text style={styles.shuffleLabel}>Shuffle</Text>
         </Touchable>
         {!!(collectionActions?.length || shown.length) && <Touchable accessibilityRole="button" accessibilityLabel={`Options for ${title}`} haptic="select" scale={0.85}
-          onPress={event => { const anchor = anchorOf(event); openMenu({ anchor, title, subtitle, actions: [...wholeActions(anchor), ...(collectionActions ?? []).map((action, at) => at === 0 && shown.length ? { ...action, section: true } : action)] }); }} style={styles.more}>
+          onPress={() => openMenu({ title, subtitle, actions: [...wholeActions(), ...(collectionActions ?? [])] })} style={styles.more}>
           {/* Drawn, not the menu.svg icon: iOS redraws that tiny and stretched once the button has been pressed. */}
           <View style={styles.dots}>{[0, 1, 2].map(dot => <View key={dot} style={styles.dot} />)}</View>
         </Touchable>}
@@ -274,7 +280,6 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
       <FrontPageScroll
         as={AnimatedFlatList}
         list={list}
-        scrollEnabled={reorder.listProps.scrollEnabled}
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -285,7 +290,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
         })}
         data={rows}
         keyExtractor={(_, index) => keys[index]}
-        contentContainerStyle={[styles.content, { paddingBottom: bottomInset + 16 }]}
+        contentContainerStyle={[styles.content, { paddingBottom: foot }]}
         showsVerticalScrollIndicator={false}
         getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: frame.header + ROW_HEIGHT * index, index })}
         extraData={`${nowId}:${playing}:${revealed}`}
@@ -305,10 +310,10 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
         renderItem={renderItem}
         strictMode
       />
-      <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + (footer && !filtering ? frame.footer : 0) + bottomInset + 16} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
+      <ListScrollbar scroll={scroll} list={list} content={frame.header + shown.length * ROW_HEIGHT + (footer && !filtering ? frame.footer : 0) + foot} viewport={frame.viewport} top={insets.top + 48} bottom={bottomInset} />
       {reorder.overlay}
       <CompactBar title={title} scroll={scroll} threshold={filtering ? 20 : 300} titled={filtering} />
-      {kept.length > 0 && <DockBar><DockField pill="Filter" value={query} onChangeText={setQuery} placeholder={`Filter ${kept.length} ${kept.length === 1 ? "song" : "songs"}`} accessibilityLabel="Filter songs on this page" /></DockBar>}
+      {kept.length > 0 && <DockBar><DockField pill="Filter" value={query} onChangeText={setQuery} placeholder={`Filter ${kept.length} ${kept.length === 1 ? "song" : "songs"}`} accessibilityLabel="Filter songs on this page" rest={dockInset} tuck={tucks ? { scroll, end } : undefined} /></DockBar>}
     </View>
     </GestureDetector>
   );

@@ -1,14 +1,28 @@
 import { requireNativeViewManager, requireOptionalNativeModule } from "expo-modules-core";
 import { AppState, Platform, type ViewProps } from "react-native";
 
-/** The downloads Live Activity (Dynamic Island, Lock Screen); absent in Expo Go and on Android. */
+/**
+ * Downloads as iOS shows them and keeps them going away from the app: its own background task from
+ * iOS 26, a Live Activity (Dynamic Island, Lock Screen) before that; absent in Expo Go and on Android.
+ */
 const native = requireOptionalNativeModule<{
-  show(done: number, total: number, title: string | null): Promise<void>;
+  show(done: number, total: number, progress: number): Promise<void>;
   finish(total: number): Promise<void>;
+  end(): Promise<void>;
+  addListener(event: "onExpire", listener: (event: { resumes: boolean }) => void): { remove(): void };
 }>("AmbraActivity");
 
-export const showDownloadActivity = (done: number, total: number, title: string | null) => native?.show(done, total, title).catch(() => {});
+/** `progress` is how much of the song after the `done` ones has arrived (0 to 1). */
+export const showDownloadActivity = (done: number, total: number, progress: number) => native?.show(done, total, progress).catch(() => {});
+/** Everything is saved: says so for a moment. */
 export const finishDownloadActivity = (total: number) => native?.finish(total).catch(() => {});
+/** Paused or stopped: goes at once. */
+export const endDownloadActivity = () => native?.end().catch(() => {});
+/** Hears iOS taking the background time back; `resumes` when downloads should go on once the app is in front again. */
+export function subscribeDownloadExpiry(listener: (event: { resumes: boolean }) => void) {
+  const subscription = native?.addListener("onExpire", listener);
+  return () => subscription?.remove();
+}
 
 /** The system volume (0 to 1), which the phone's buttons also set; absent in Expo Go and on Android. */
 const volume = requireOptionalNativeModule<{

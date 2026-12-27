@@ -1,4 +1,4 @@
-import type { CatalogAlbum, CatalogArtist, RecommendationMix, StreamingProvider } from "../api/server";
+import type { CatalogAlbum, CatalogArtist, MixSource, RecommendationMix } from "../api/server";
 import type { GlobalTrackId, MusicProvider, Track, TrackArtist } from "../types/music";
 import { isProviderId } from "./providers";
 import { trackArtistCredits } from "./trackArtists";
@@ -8,7 +8,7 @@ export type TrackReveal = { trackId: GlobalTrackId };
 export type BrowseEntity =
   | { kind: "album"; album: CatalogAlbum; fromRecommendations?: true; revealTrack?: TrackReveal }
   | { kind: "artist"; artist: CatalogArtist }
-  | { kind: "mix"; mix: RecommendationMix & { provider: StreamingProvider } };
+  | { kind: "mix"; mix: RecommendationMix & { provider: MixSource } };
 export function entityKey(entity: BrowseEntity) {
   switch (entity.kind) {
     case "album": return `album:${entity.album.id}`;
