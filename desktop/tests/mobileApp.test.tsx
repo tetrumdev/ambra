@@ -26,10 +26,11 @@ mock.module("../../mobile/src/downloads", () => ({
   followPhoneDownloads: () => () => {}, useDownloads: () => ({ phone: new Map() }),
 }));
 mock.module("../../mobile/src/providers", () => ({ loadProviders: async () => {} }));
-mock.module("../../mobile/src/library", () => ({ refreshLibrary: async () => {} }));
+mock.module("../../mobile/src/library", () => ({ refreshLibrary: async () => {}, useLibraryAnswered: () => true }));
 mock.module("../../mobile/src/sharedState", () => ({ forgetState: () => {} }));
 mock.module("../../mobile/src/offlineSession", () => ({ useOfflineSession: () => {} }));
 mock.module("../../mobile/src/lastSession", () => ({ restoreLastSession: async () => {}, keepLastSession: () => () => {} }));
+mock.module("../../mobile/src/shell/keyboard", () => ({ catchForKeyboard: () => false }));
 mock.module("../../mobile/src/StartupSplash", () => ({ StartupSplash: () => null }));
 
 let audioActive = false;

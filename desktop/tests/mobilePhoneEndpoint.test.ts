@@ -16,7 +16,7 @@ class TestPlayer {
   updateLockScreenMetadata(metadata: { title?: string }) { this.metadata = metadata; }
   remove() { this.removed = true; }
 }
-mock.module("../../mobile/node_modules/expo-audio", () => ({ createAudioPlayer: (source: string) => new TestPlayer(source), setAudioModeAsync: async () => {} }));
+mock.module("../../mobile/node_modules/expo-audio", () => ({ createAudioPlayer: (source: string) => new TestPlayer(source), setAudioModeAsync: async () => {}, setIsAudioActiveAsync: async () => {} }));
 mock.module("../../mobile/node_modules/expo-constants", () => ({ default: { deviceName: "Test iPhone" } }));
 mock.module("../../mobile/node_modules/react-native", () => ({ Platform: { OS: "ios" }, AppState: { addEventListener: () => ({ remove() {} }) } }));
 mock.module("../../mobile/node_modules/expo-secure-store", () => ({

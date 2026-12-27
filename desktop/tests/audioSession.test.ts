@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 
 const modes: { interruptionMode?: string; shouldPlayInBackground?: boolean }[] = [];
 mock.module("../../mobile/node_modules/expo-audio", () => ({
-  setAudioModeAsync: async (mode: typeof modes[number]) => { modes.push(mode); },
+  setAudioModeAsync: async (mode: typeof modes[number]) => { modes.push(mode); }, setIsAudioActiveAsync: async () => {},
 }));
 const { configureAudioSession } = await import("../../mobile/src/audioSession");
 

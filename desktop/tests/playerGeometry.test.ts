@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MINI_HEIGHT, PLAYER_HANDLE_HEIGHT, TAB_BAR_HEIGHT, playerBackdrop, playerFrame, playerLayout } from "../../mobile/src/playerGeometry";
+import { MINI_HEIGHT, PLAYER_HANDLE_HEIGHT, TAB_BAR_HEIGHT, playerFrame, playerLayout, swirlOpacity } from "../../mobile/src/playerGeometry";
 
 test("closing from lyrics carries one title down beside the artwork", () => {
   const layout = playerLayout(393, 852, 59, 34);
@@ -35,24 +35,16 @@ describe("continuous player geometry", () => {
     }
   });
 
-  test("the album background follows both card edges and fades continuously", () => {
-    for (const phone of phones) {
-      const layout = playerLayout(phone.width, phone.height, phone.top, phone.bottom);
-      let previous = 0;
-      for (let step = 0; step <= 100; step++) {
-        const frame = playerFrame(layout, step / 100);
-        const layer = playerBackdrop(layout, frame);
-        const centre = phone.height / 2 + layer.translateY;
-        expect(centre - phone.height * layer.scaleY / 2).toBeCloseTo(frame.top);
-        expect(centre + phone.height * layer.scaleY / 2).toBeCloseTo(frame.top + frame.height);
-        expect(layer.scaleX * phone.width).toBeCloseTo(frame.width);
-        expect(layer.opacity).toBeGreaterThanOrEqual(previous);
-        expect(layer.opacity - previous).toBeLessThan(0.025);
-        if (step === 0) expect(layer.opacity).toBe(0);
-        previous = layer.opacity;
-      }
-      expect(previous).toBe(1);
+  test("the album background fades in continuously as the card opens", () => {
+    let previous = 0;
+    for (let step = 0; step <= 100; step++) {
+      const opacity = swirlOpacity(step / 100);
+      expect(opacity).toBeGreaterThanOrEqual(previous);
+      expect(opacity - previous).toBeLessThan(0.025);
+      if (step === 0) expect(opacity).toBe(0);
+      previous = opacity;
     }
+    expect(previous).toBe(1);
   });
   test("lyrics mode uses the same artwork in a compact header and keeps transport below the lyric viewport", () => {
     for (const phone of phones) {
