@@ -270,6 +270,7 @@ test("Spotify Connect lists remote devices and returns playback to Ambra", async
       state: "ready",
       devices: [
         { id: "ambra", name: "Ambra", local: true, canTransfer: true },
+        { id: "soloist", name: "Ambra Soloist Pairing", canTransfer: true },
         { id: "phone", name: "Phone", canTransfer: true },
         { id: "speaker", name: "Speaker", local: false, canTransfer: true },
         { id: "restricted", name: "Restricted", local: false, canTransfer: false },
@@ -295,6 +296,11 @@ test("Spotify Connect lists remote devices and returns playback to Ambra", async
     expect(button("Echo Dot").disabled).toBe(true);
     expect(host.textContent).toContain("Start Spotify on an unavailable device to enable transfers.");
 
+    // Ambra's own player: already playing here, so there is nothing to transfer.
+    expect(button("Ambra Soloist Pairing")).toBeUndefined();
+    await act(async () => button("This app").click());
+    expect(commands).toEqual([]);
+
     await act(async () => button("Phone").click());
     expect(commands).toEqual([{ type: "transfer", deviceId: "phone" }]);
     expect(button("Phone").getAttribute("aria-current")).toBe("true");
@@ -302,8 +308,11 @@ test("Spotify Connect lists remote devices and returns playback to Ambra", async
     await act(async () => root!.render(<ConnectDevices provider="spotify" connected linked />));
     expect(host.querySelector('[aria-label="Pause Spotify"]')).toBeNull();
     expect(host.querySelector('input[placeholder*="URI"]')).toBeNull();
+    await act(async () => button("This app").click());
+    expect(commands.at(-1)).toEqual({ type: "disconnect" });
     await act(async () => button("Return to Ambra playback").click());
     expect(commands.at(-1)).toEqual({ type: "disconnect" });
+    expect(commands).toHaveLength(3);
 
     const lastStatus = statusRequests.at(-1)!;
     await act(async () => root!.render(<ConnectDevices provider="spotify" connected active={false} />));

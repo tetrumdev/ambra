@@ -9,6 +9,8 @@ import { useConnectStatus } from "../hooks/useConnectStatus";
 import { musicProviderName } from "../utils/musicProviderName";
 
 const LAN_REFRESH_MS = 15_000;
+/** The name under which Spotify lists Ambra's own lossless player. It is also what Spotify's app shows for pairing. */
+const OWN_PLAYER = "Ambra Soloist Pairing";
 
 export function ConnectDevices({ provider, connected, active = true, linked = false }: {
   provider: ConnectProvider;
@@ -86,7 +88,8 @@ function DeviceControls({ provider, active, linked }: {
   </>;
 
   const error = commandError ?? (updating ? null : status.error);
-  const devices = mergeConnectDevices(status.devices.filter(device => !device.local), receivers);
+  const devices = mergeConnectDevices(status.devices.filter(device => !device.local), receivers)
+    .map(device => device.name === OWN_PLAYER ? { ...device, name: "This app", own: true } : { ...device, own: false });
   const controls = status.controls;
   const volume = controls?.supportsVolume && controls.volumePercent !== null ? volumePreview ?? controls.volumePercent : null;
   return <>
@@ -100,7 +103,10 @@ function DeviceControls({ provider, active, linked }: {
           className="uiMenuOption connectDevice"
           aria-current={device.id === status.activeDeviceId ? "true" : undefined}
           disabled={!!pending || updating || !device.canTransfer}
-          onClick={() => send({ type: "transfer", deviceId: device.id })}
+          onClick={() => {
+            if (!device.own) send({ type: "transfer", deviceId: device.id });
+            else if (linked) send({ type: "disconnect" });
+          }}
         >
           <span className="audioDeviceName"
             data-tooltip={device.restricted && !device.canTransfer ? `${name} restricts control of this device` : device.name}
