@@ -1,7 +1,7 @@
 # AMBRA
 
 > [!IMPORTANT]
-> We are targeting a **Christmas full release on December 25th, 2026**. All builds and releases are not v1 and are missing features. Feel free to contribute or build from source to see what we have cooking up so far.
+> We are targeting a **New Years full release on December 31th, 2026**. All builds and releases are not v1 and are missing features. Feel free to contribute or build from source to see what we have cooking up so far.
 
 ## What is AMBRA?
 
