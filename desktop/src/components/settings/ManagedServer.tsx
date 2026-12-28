@@ -42,6 +42,11 @@ export function ManagedServerHeader({ title, managed, disabled }: { title: strin
 
 /** Stands in for a page whose server can't be reached. */
 export function ServerUnavailable({ managed, purpose, onOpenConnection }: { managed: ManagedServer; purpose: string; onOpenConnection: () => void }) {
+  const installation = managed.local.overview?.installation;
+  if (!managed.selected && !managed.manageLocal && installation?.available && !installation.installed) return <div className="settingsGroup">
+    <p className="settingsMuted">Set up a server on this computer, or connect to another, to {purpose}.</p>
+    <button type="button" className="uiButton uiButtonPrimary" onClick={onOpenConnection}>Set up a server</button>
+  </div>;
   return <div className="settingsGroup">
     <p className="settingsMuted">{managed.manageLocal ? `Start the server on this computer to ${purpose}.`
       : managed.selected ? `${managed.selected.name} is offline. Reconnect to ${purpose}.` : `Connect to a server to ${purpose}.`}</p>

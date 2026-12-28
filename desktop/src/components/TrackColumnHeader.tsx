@@ -50,7 +50,7 @@ export function TrackColumnHeader({ headerRef, sort = null, onSortChange }: Prop
     const owner = header?.parentElement;
     if (!header || !owner) return;
     const visible = visibleColumns();
-    const leading = getComputedStyle(header).getPropertyValue("--library-leading-width").trim() || "100px";
+    const leading = getComputedStyle(header).getPropertyValue("--library-leading-width").trim() || "94px";
     const template = [leading, ...visible.map(column => column.key === "duration"
       ? `${Math.max(64, Math.min(180, widths.duration ?? 64))}px`
       : `minmax(${visible.length === 2 ? 0 : column.min}px, ${widths[column.key] ?? column.min}fr)`), "40px"].join(" ");
@@ -252,7 +252,7 @@ function ColumnPicker() {
     </button>
     {/* On the page itself: a scroller around the list would otherwise place this fixed menu relative to it. */}
     {position && createPortal(<div ref={menu} id={id} className="columnPickerMenu uiMenu uiMenuPopup" role="menu" aria-label="Columns" onKeyDown={moveFocus}
-      style={position}>
+      data-above={"bottom" in position || undefined} style={position}>
       <span className="uiMenuHeading" aria-hidden="true">Show columns</span>
       {trackColumns.filter(column => column.key !== "track" && !excluded.includes(column.key)).map(column => {
         const key = column.key;

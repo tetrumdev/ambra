@@ -82,10 +82,11 @@ function AlbumView({
   );
   const [scope, setScope] = useState({
     revealTrack,
-    entire: Boolean(props.entity.fromRecommendations || revealTrack) || (cached?.entire ?? !saved.length),
+    entire: Boolean(props.entity.fromRecommendations || revealTrack) || (cached?.entire ?? true),
+    chosen: false,
   });
   const entire = scope.revealTrack !== revealTrack || scope.entire || !saved.length;
-  const setEntire = (entire: boolean) => setScope({ revealTrack, entire });
+  const setEntire = (entire: boolean) => setScope({ revealTrack, entire, chosen: true });
   const [catalogTracks, setCatalogTracks] = useState<Track[] | undefined>(
     cached?.tracks,
   );
@@ -116,7 +117,9 @@ function AlbumView({
       ? tracksForEntity(props.entity, props.catalogTracks) : saved,
     [revealTrack, album.provider, props.entity, props.catalogTracks, saved],
   );
-  const tracks = album.provider === "local" ? localTracks : entire ? (catalogTracks ?? []) : saved;
+  // Switched to the full list, the saved songs stay until it arrives, so the rest join them; they also stand in when it can't load.
+  const tracks = album.provider === "local" ? localTracks
+    : entire ? catalogTracks ?? (scope.chosen || error ? saved : []) : saved;
   // Known from the first render, so a tracklist still on its way never reads as an empty album.
   const settled = album.provider === "local" || !entire || catalogTracks !== undefined;
   const loading = !settled && !error;

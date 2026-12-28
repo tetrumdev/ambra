@@ -35,7 +35,7 @@
 
 .libraryView,
 .searchView {
-    --library-leading-width: 100px;
+    --library-leading-width: 94px;
     --library-columns: var(--library-leading-width) minmax(140px, 2fr)
         var(--library-artist-column) var(--library-album-column) var(--library-duration-column) 40px;
     overflow-y: auto;
@@ -855,7 +855,8 @@
     background-color: var(--surface-black);
     cursor: default;
     padding-left: 15px;
-    height: 76px;
+    height: 66px;
+    font-size: 0.9rem;
     display: grid;
     align-items: center;
     box-sizing: border-box;
@@ -1155,8 +1156,8 @@
 }
 
 .coverImgContainer {
-    width: 56px;
-    height: 56px;
+    width: 50px;
+    height: 50px;
     padding: 0;
     border: 0;
     background: transparent;
@@ -1165,7 +1166,7 @@
     align-content: center;
     justify-content: center;
     cursor: default;
-    border-radius: 7px;
+    border-radius: 6px;
     overflow: hidden;
     display: grid;
     /* Fills the tile whatever the image's own size; the placeholder's is one pixel. */
@@ -1311,29 +1312,10 @@
     background: transparent;
 }
 
-/* Over the â‹¯ (or with its menu open), a soft round lift fades in behind it, over the row's own
-   shade, so moving down the list never hops a hard block from cell to cell. */
-.trackCollectionMenuTrigger::before {
-    content: "";
-    position: absolute;
-    inset: 50% auto auto 50%;
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    background: rgb(235 235 235 / 10%);
+/* Right-clicking the row opens the same menu, so its button shows only to the keyboard. */
+.libraryItem:not([data-selecting="true"]) .trackCollectionMenuTrigger:not(:focus-visible) {
     opacity: 0;
-    translate: -50% -50%;
-    transition: opacity var(--motion-hover);
     pointer-events: none;
-}
-
-.libraryItem:not([data-selecting="true"]) .trackCollectionMenuTrigger:not(:disabled):hover::before,
-.trackCollectionMenuTrigger[data-collection-menu-open="true"]::before {
-    opacity: 1;
-}
-
-:root:is([data-keyboard-nav], [data-reduce-motion], [data-graphics="low"]) .trackCollectionMenuTrigger::before {
-    transition: none;
 }
 
 .trackCollectionMenuTrigger img {

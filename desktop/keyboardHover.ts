@@ -16,6 +16,9 @@
  * While a mouse button is held (`data-pointer-held`, src/utils/keyboardNav.ts) hover stays only on
  * the pressed control and what contains it, as in native controls: WebKit otherwise leaves `:hover`
  * on everything the pointer crosses until the press ends.
+ *
+ * While a song menu is open (`data-song-menu-open`, src/components/TrackMenuBackdrop.tsx) hover stays only
+ * inside it: a click anywhere else just closes the menu.
  */
 
 type Rule = {
@@ -31,6 +34,7 @@ const KEYBOARD_HOVER = ":is(:focus-visible, [data-nav-cursor], :has(:focus-visib
 // `:has()` can't hold another `:has()`.
 const KEYBOARD_HOVER_IN_HAS = ":is(:focus-visible, [data-nav-cursor])";
 const UNLESS_HELD_ELSEWHERE = ":where(:not(:root[data-pointer-held] *), :active)";
+const UNLESS_MENU_ELSEWHERE = ":where(:not(:root[data-song-menu-open] *), #trackMenuBackdrop *, .menuFlyout *)";
 
 /** Limits a selector to one input mode without changing its specificity. */
 function onlyWhen(selector: string, state: string) {
@@ -60,7 +64,7 @@ function stylesChildByType(selector: string) {
 /** Keeps hover styles on an item while its popup is expanded, including its ancestors. */
 function popupSelector(selector: string, pointer = false) {
   const plain = stylesChildByType(selector);
-  const hover = pointer ? `:hover${UNLESS_HELD_ELSEWHERE}` : ":hover";
+  const hover = pointer ? `:hover${UNLESS_HELD_ELSEWHERE}${UNLESS_MENU_ELSEWHERE}` : ":hover";
   let result = "";
   const functions: string[] = [];
   for (let index = 0; index < selector.length; index++) {

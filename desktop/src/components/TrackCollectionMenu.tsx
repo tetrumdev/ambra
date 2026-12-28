@@ -2,7 +2,8 @@ import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import "./TrackMenus.css";
 import { ProviderIcon } from "./ProviderIcon";
 import { musicProviderName } from "../utils/musicProviderName";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Playlist, Track } from "../types/music";
 import { DropdownChevron } from "../design-system/DropdownChevron";
 import { moveMenuFocus } from "../design-system/menuNavigation";
@@ -35,7 +36,7 @@ export type TrackCollectionAction = {
   /** Still offered when the song's service is signed out, e.g. removing it. */
   whenUnavailable?: boolean;
   onSelect?: () => void;
-  /** Opens these in the menu's place, as Add to Playlist opens its picker. */
+  /** Opens these beside the menu, as Add to Playlist opens its picker. */
   submenu?: TrackCollectionAction[];
 };
 
@@ -66,6 +67,65 @@ type TrackCollectionMenuProps = {
   replaceTrack?: (copy: Track) => void;
 };
 
+const PLAYLISTS = "Add to Playlist";
+/** Resting on an item opens its submenu after this long. */
+const OPEN_MS = 80;
+/** An open submenu survives this long over other items, so the pointer can cut across them to reach it. */
+const LEAVE_MS = 220;
+
+/** A submenu beside the item that opens it. On the page itself, so the view the menu opened in can't clip it. */
+function MenuFlyout({ trigger, picker, focusFirst, onEnter, onKeyDown, children }: {
+  trigger: HTMLElement;
+  /** The playlist picker, which has a field and groups rather than plain actions. */
+  picker: boolean;
+  /** Opened from the keyboard, which moves into it. */
+  focusFirst: boolean;
+  onEnter: () => void;
+  onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
+  children: ReactNode;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{ left: number; top: number; side: "left" | "right" }>({ left: 0, top: 0, side: "right" });
+  useLayoutEffect(() => {
+    const element = panel.current;
+    const menu = trigger.closest<HTMLElement>("#trackCollectionMenu");
+    if (!element || !menu) return;
+    const place = () => {
+      const bounds = sizeTrackMenu(element);
+      const beside = menu.getBoundingClientRect();
+      const width = element.offsetWidth;
+      const overlap = 4;
+      const side = beside.right - overlap + width <= bounds.right || beside.left + overlap - width < bounds.left ? "right" : "left";
+      const left = Math.max(bounds.left, Math.min(side === "right" ? beside.right - overlap : beside.left + overlap - width, bounds.right - width));
+      // From the layout rather than the item's rect, which is still settling as the menu opens.
+      const top = Math.max(4, Math.min(beside.top + trigger.offsetTop - menu.scrollTop - overlap, bounds.bottom - element.offsetHeight));
+      setPosition(current => current.left === left && current.top === top && current.side === side ? current : { left, top, side });
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(element);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [trigger]);
+  useLayoutEffect(() => {
+    if (focusFirst) panel.current?.querySelector<HTMLElement>(picker ? "summary, input" : ".menuItem:not(:disabled)")?.focus();
+  }, [focusFirst, picker]);
+  return createPortal(
+    <div ref={panel} className="menuFlyout uiMenu uiMenuPopup" role={picker ? "dialog" : "menu"} aria-label={trigger.dataset.submenu}
+      data-side={position.side} data-picker={picker || undefined} style={{ left: position.left, top: position.top }}
+      onPointerEnter={onEnter} onKeyDown={onKeyDown}
+      onPointerMove={picker ? undefined : event => (event.target as Element).closest<HTMLElement>(".menuItem")?.focus({ preventScroll: true })}
+      // React passes a portal's clicks on to the menu's backdrop, which closes on them.
+      onClick={event => event.stopPropagation()}>
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
 export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, playlistOptions, placement = "below", flipY, tracks, startWithPlaylistPicker = false, returnFocusTo, downloads = true, alignEnd = false, track, replaceTrack }: TrackCollectionMenuProps) {
   const collection = tracks !== undefined;
   const connected = useServiceAvailability();
@@ -90,26 +150,41 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
   if (downloads && trackId && isDownloadedOnServer(trackId) && serverOnline) {
     actions = [...actions, { label: "Remove from Server Downloads", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => void removeServerDownloads([trackId]) }];
   }
-  const [choosingPlaylist, setChoosingPlaylist] = useState(startWithPlaylistPicker);
-  const [submenuLabel, setSubmenuLabel] = useState<string | null>(null);
-  const submenu = actions.find(action => action.submenu && action.label === submenuLabel);
+  /** The open submenu, by its item's label. */
+  const [flyout, setFlyout] = useState<{ label: string; focus: boolean } | null>(null);
+  const aimed = useRef<Element | null>(null);
+  const aimTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(aimTimer.current), []);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const pickerTrigger = useRef<HTMLButtonElement>(null);
-  /** The trigger to focus back on: the playlist picker's (true) or a submenu's label. */
-  const returning = useRef<boolean | string>(false);
-  function backToActions() {
-    if (submenu) {
-      returning.current = submenu.label;
-      setSubmenuLabel(null);
-      return;
-    }
-    if (startWithPlaylistPicker) return onClose();
-    returning.current = true;
-    setError(null);
-    setChoosingPlaylist(false);
+  function openFlyout(label: string, focus: boolean) {
+    clearTimeout(aimTimer.current);
+    setFlyout({ label, focus });
+  }
+  /** The pointer is over this item: its submenu opens, and any other closes, once it has rested there. */
+  function aim(item: HTMLElement) {
+    if (aimed.current === item) return;
+    aimed.current = item;
+    clearTimeout(aimTimer.current);
+    const label = item.dataset.submenu;
+    if (label === flyout?.label) return;
+    aimTimer.current = setTimeout(() => setFlyout(label ? { label, focus: false } : null), flyout ? LEAVE_MS : OPEN_MS);
+  }
+  const findTrigger = (label: string) =>
+    [...panel.current?.querySelectorAll<HTMLElement>("[data-submenu]") ?? []].find(item => item.dataset.submenu === label);
+  function handleFlyoutKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (!flyout) return;
+    if (event.key === "ArrowLeft" && !(event.target as Element).matches("input")) {
+      event.preventDefault();
+      event.stopPropagation();
+      findTrigger(flyout.label)?.focus();
+      setFlyout(null);
+    } else if (event.key === "Tab" && flyout.label !== PLAYLISTS) {
+      event.preventDefault();
+      onClose();
+    } else moveMenuFocus(event);
   }
   async function save(action: () => boolean | Promise<boolean>) {
     if (saving) return;
@@ -154,28 +229,23 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
       observer.disconnect();
       window.removeEventListener("resize", reposition);
     };
-  }, [xPos, yPos, placement, flipY, alignEnd, choosingPlaylist, submenuLabel]);
+  }, [xPos, yPos, placement, flipY, alignEnd]);
   useLayoutEffect(() => {
     const element = panel.current;
     if (!element) return;
-    const back = returning.current;
-    const target = typeof back === "string" ? [...element.querySelectorAll<HTMLElement>("[data-submenu]")].find(item => item.dataset.submenu === back) ?? null
-      : back ? pickerTrigger.current
-      : choosingPlaylist ? element.querySelector<HTMLElement>(".playlistMenuGroup summary, input")
-      : submenuLabel ? element.querySelector<HTMLElement>(".menuSubList .menuItem")
+    const target = startWithPlaylistPicker ? element.querySelector<HTMLElement>(".playlistMenuGroup summary, input")
       : returnFocusTo ? element.querySelector<HTMLElement>(".menuItem:not(:disabled)") : null;
-    returning.current = false;
     if (returnFocusTo) element.dataset.navigation = "keyboard";
     (target ?? element).focus({ preventScroll: !target });
-  }, [choosingPlaylist, submenuLabel]);
+  }, []);
   useEffect(() => () => {
     if (returnFocusTo?.isConnected) returnFocusTo.focus({ preventScroll: true });
   }, [returnFocusTo]);
   function renderActions(group: TrackCollectionAction["group"], list = actions) {
     return list.filter(action => action.group === group).map(action => action.submenu ? (
       <button type="button" role="menuitem" aria-haspopup="menu" key={action.id ?? action.label} className="menuItem playlistPickerTrigger"
-        data-submenu={action.label} data-group={group} disabled={action.disabled}
-        onClick={() => setSubmenuLabel(action.label)}>
+        data-submenu={action.label} data-group={group} disabled={action.disabled} aria-expanded={flyout?.label === action.label}
+        onClick={event => openFlyout(action.label, event.detail === 0)}>
         <img className="menuIcon" src={action.icon} alt="" aria-hidden="true" />
         <span className="menuItemLabel">{action.label}</span>
         <DropdownChevron />
@@ -189,73 +259,85 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
       </button>
     ));
   }
-  const width = choosingPlaylist ? 300 : "max-content";
+  const picker = playlistOptions && <>
+      <div className="playlistMenuList">
+        {playlistOptions.playlists.length === 0 && <p>No playlists yet. Create one below.</p>}
+        {[...new Set([undefined, ...playlistOptions.playlists.map(playlist => playlist.provider)])].map(provider => {
+          const playlists = playlistOptions.playlists.filter(playlist => playlist.provider === provider);
+          if (!playlists.length) return null;
+          return <details className="playlistMenuGroup playlistDropdown" key={provider ?? "ambra"}
+            open={playlistOptions.groups[provider ?? "ambra"] !== false} onToggle={event => playlistOptions.onToggleGroup(provider ?? "ambra", event.currentTarget.open)}>
+            <summary><DropdownChevron /><ProviderIcon provider={provider ?? "local"} label="" />{provider ? musicProviderName(provider) : "AMBRA"}</summary>
+            {playlists.map(playlist => {
+          const added = collection
+            ? Boolean(tracks?.length) && tracks!.every(track => playlist.trackIds.includes(track.globalId))
+            : playlist.trackIds.includes(trackId);
+          return <button type="button" className="menuItem" key={playlist.id} data-added={added || undefined}
+            aria-label={added ? `${playlist.name}, already added` : undefined} disabled={added || saving || (collection && !tracks?.length)} onClick={() => {
+            void save(() => collection ? playlistOptions.onAddTracks(playlist.id, tracks ?? []) : playlistOptions.onAdd(playlist.id, trackId));
+          }}><span>{playlist.name}</span>{added && <img src="/check.svg" alt="" />}</button>;
+            })}
+          </details>;
+        })}
+      </div>
+      <form className="playlistMenuCreate" onSubmit={event => {
+        event.preventDefault();
+        if (!name.trim() || saving || (collection && !tracks?.length)) return;
+        void save(() => collection ? playlistOptions.onCreateWithTracks(name, tracks ?? []) : playlistOptions.onCreate(name, trackId));
+      }}>
+        <input className="uiField" spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off" aria-label="New AMBRA playlist name" placeholder="New playlist name" value={name} onChange={event => { setName(event.target.value); setError(null); }} />
+        <button className="uiButton uiButtonPrimary" type="submit" disabled={!name.trim() || saving || (collection && !tracks?.length)}>{saving ? "Saving…" : "Create"}</button>
+        {error && <span role="alert">{error}</span>}
+      </form>
+  </>;
+  const submenu = flyout && actions.find(action => action.submenu && action.label === flyout.label)?.submenu;
+  const flyoutContent = !flyout ? null : submenu ? <div className="menuSubList">{renderActions(undefined, submenu)}</div>
+    : flyout.label === PLAYLISTS ? picker : null;
+  const flyoutTrigger = flyout && findTrigger(flyout.label);
   return (
     <TrackMenuBackdrop onClose={onClose}>
       <div ref={panel} id="trackCollectionMenu" className="uiMenu uiMenuPopup" tabIndex={-1} data-instant={returnFocusTo ? "" : undefined}
-        role={choosingPlaylist ? "dialog" : "menu"} aria-label={choosingPlaylist ? "Add to Playlist" : "Actions"}
+        role={startWithPlaylistPicker ? "dialog" : "menu"} aria-label={startWithPlaylistPicker ? PLAYLISTS : "Actions"}
+        data-above={position.above || undefined}
         onPointerMove={event => {
           // Only one action is lit at a time: the pointer takes over from the arrow keys, and they take it back.
           delete event.currentTarget.dataset.navigation;
-          if (!choosingPlaylist) (event.target as Element).closest<HTMLElement>(".menuItem")?.focus({ preventScroll: true });
+          // A playlist name being typed beside the menu keeps its field.
+          if (startWithPlaylistPicker || name) return;
+          const item = (event.target as Element).closest<HTMLElement>(".menuItem");
+          if (!item) return;
+          item.focus({ preventScroll: true });
+          aim(item);
         }}
         onKeyDown={event => {
-          if (event.key === "Tab" && !choosingPlaylist) {
+          const target = event.target as HTMLElement;
+          if (event.key === "Tab" && !startWithPlaylistPicker) {
             event.preventDefault();
             onClose();
-          } else if (event.key === "ArrowLeft" && (choosingPlaylist || submenu) && !(event.target as Element).matches("input")) {
+          } else if (event.key === "ArrowLeft" && startWithPlaylistPicker && !target.matches("input")) {
             event.preventDefault();
             event.stopPropagation();
-            backToActions();
-          } else if (event.key === "ArrowRight" && (event.target === pickerTrigger.current || (event.target as HTMLElement).dataset.submenu)) {
+            onClose();
+          } else if (event.key === "ArrowRight" && target.dataset.submenu) {
             event.preventDefault();
             event.stopPropagation();
-            (event.target as HTMLElement).click();
-          } else if (moveMenuFocus(event)) event.currentTarget.dataset.navigation = "keyboard";
-        }} style={{
-        left: position.left, top: position.top, transformOrigin: `${Math.max(0, xPos - position.left)}px ${position.above ? "bottom" : "top"}`,
-        width,
-      }} onClick={event => event.stopPropagation()}>
-        {choosingPlaylist && playlistOptions ? <>
-          <button type="button" className="menuItem menuBack" aria-label={startWithPlaylistPicker ? "Close playlist picker" : "Back to actions"} onClick={backToActions}><DropdownChevron />Add to Playlist</button>
-          <div className="playlistMenuList">
-            {playlistOptions.playlists.length === 0 && <p>No playlists yet. Create one below.</p>}
-            {[...new Set([undefined, ...playlistOptions.playlists.map(playlist => playlist.provider)])].map(provider => {
-              const playlists = playlistOptions.playlists.filter(playlist => playlist.provider === provider);
-              if (!playlists.length) return null;
-              return <details className="playlistMenuGroup playlistDropdown" key={provider ?? "ambra"}
-                open={playlistOptions.groups[provider ?? "ambra"] !== false} onToggle={event => playlistOptions.onToggleGroup(provider ?? "ambra", event.currentTarget.open)}>
-                <summary><DropdownChevron /><ProviderIcon provider={provider ?? "local"} label="" />{provider ? musicProviderName(provider) : "AMBRA"}</summary>
-                {playlists.map(playlist => {
-              const added = collection
-                ? Boolean(tracks?.length) && tracks!.every(track => playlist.trackIds.includes(track.globalId))
-                : playlist.trackIds.includes(trackId);
-              return <button type="button" className="menuItem" key={playlist.id} data-added={added || undefined}
-                aria-label={added ? `${playlist.name}, already added` : undefined} disabled={added || saving || (collection && !tracks?.length)} onClick={() => {
-                void save(() => collection ? playlistOptions.onAddTracks(playlist.id, tracks ?? []) : playlistOptions.onAdd(playlist.id, trackId));
-              }}><span>{playlist.name}</span>{added && <img src="/check.svg" alt="" />}</button>;
-                })}
-              </details>;
-            })}
-          </div>
-          <form className="playlistMenuCreate" onSubmit={event => {
-            event.preventDefault();
-            if (!name.trim() || saving || (collection && !tracks?.length)) return;
-            void save(() => collection ? playlistOptions.onCreateWithTracks(name, tracks ?? []) : playlistOptions.onCreate(name, trackId));
-          }}>
-            <input className="uiField" spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off" aria-label="New AMBRA playlist name" placeholder="New playlist name" value={name} onChange={event => { setName(event.target.value); setError(null); }} />
-            <button className="uiButton uiButtonPrimary" type="submit" disabled={!name.trim() || saving || (collection && !tracks?.length)}>{saving ? "Saving…" : "Create"}</button>
-            {error && <span role="alert">{error}</span>}
-          </form>
-        </> : submenu ? <>
-          <button type="button" className="menuItem menuBack" aria-label="Back to actions" onClick={backToActions}><DropdownChevron />{submenu.label}</button>
-          <div className="menuSubList">{renderActions(undefined, submenu.submenu)}</div>
+            openFlyout(target.dataset.submenu, true);
+          } else if (moveMenuFocus(event)) {
+            event.currentTarget.dataset.navigation = "keyboard";
+            clearTimeout(aimTimer.current);
+            setFlyout(null);
+          }
+        }} style={{ left: position.left, top: position.top, width: startWithPlaylistPicker ? 300 : "max-content" }}
+        onClick={event => event.stopPropagation()}>
+        {startWithPlaylistPicker && playlistOptions ? <>
+          <button type="button" className="menuItem menuBack" aria-label="Close playlist picker" onClick={onClose}><DropdownChevron />Add to Playlist</button>
+          {picker}
         </> : <>
           {renderActions(undefined)}
           {playlistOptions && (
-            <button ref={pickerTrigger} type="button" role="menuitem" aria-haspopup="dialog"
+            <button type="button" role="menuitem" aria-haspopup="dialog" data-submenu={PLAYLISTS} aria-expanded={flyout?.label === PLAYLISTS}
               className="menuItem playlistPickerTrigger" disabled={collection && !tracks?.length}
-              onClick={() => setChoosingPlaylist(true)}>
+              onClick={event => openFlyout(PLAYLISTS, event.detail === 0)}>
               <img className="menuIcon" src="/playlist-add.svg" alt="" aria-hidden="true" />
               Add to Playlist
               <DropdownChevron />
@@ -266,6 +348,12 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
           {renderActions("remove")}
         </>}
       </div>
+      {flyout && flyoutTrigger && flyoutContent && (
+        <MenuFlyout key={flyout.label} trigger={flyoutTrigger} picker={flyout.label === PLAYLISTS} focusFirst={flyout.focus}
+          onEnter={() => { clearTimeout(aimTimer.current); aimed.current = null; }} onKeyDown={handleFlyoutKey}>
+          {flyoutContent}
+        </MenuFlyout>
+      )}
     </TrackMenuBackdrop>
   );
 }

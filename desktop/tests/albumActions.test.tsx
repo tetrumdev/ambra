@@ -108,7 +108,7 @@ test("song menus put playlist and download actions before details and removals",
   host.remove();
 });
 
-test("a menu item with a submenu opens it in place and goes back", async () => {
+test("a menu item with a submenu opens it beside the menu, at rest or on a click, and closes it from the arrow keys", async () => {
   const chosen: string[] = [];
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
@@ -118,12 +118,17 @@ test("a menu item with a submenu opens it in place and goes back", async () => {
       { label: "Add to Queue", icon: "/add-to-queue.svg", onSelect: () => chosen.push("queue") },
     ] },
   ]} />));
-  const item = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("#trackCollectionMenu .menuItem")].find(button => button.textContent?.includes(label));
+  const item = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".menuFlyout .menuItem")].find(button => button.textContent?.includes(label));
   await act(async () => document.querySelector<HTMLButtonElement>('[data-submenu="Shuffle and…"]')!.click());
-  expect(item("Play Next")).toBeDefined();
-  await act(async () => document.querySelector<HTMLButtonElement>(".menuBack")!.click());
+  expect(document.activeElement === item("Play Next")).toBe(true);
+  // The menu itself stays where it was.
+  expect(document.querySelectorAll("#trackCollectionMenu .menuItem")).toHaveLength(1);
+  await act(async () => { document.activeElement!.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }) as unknown as KeyboardEvent); });
   expect(item("Play Next")).toBeUndefined();
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-submenu="Shuffle and…"]')!.click());
+  await act(async () => {
+    document.querySelector('[data-submenu="Shuffle and…"]')!.dispatchEvent(new dom.MouseEvent("pointermove", { bubbles: true }) as unknown as MouseEvent);
+    await new Promise(resolve => setTimeout(resolve, 150));
+  });
   await act(async () => item("Add to Queue")!.click());
   expect(chosen).toEqual(["queue", "closed"]);
   await act(async () => root.unmount());

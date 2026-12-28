@@ -6,13 +6,7 @@ import { DropdownChevron } from "./DropdownChevron";
 import { moveMenuFocus } from "./menuNavigation";
 import "./controls.css";
 
-export type DropdownOption<Value extends string> = {
-  value: Value;
-  label: string;
-  icon?: string;
-  /** The name on the closed control, where the full one is too long for it. */
-  shortLabel?: string;
-};
+export type DropdownOption<Value extends string> = { value: Value; label: string; icon?: string };
 
 type DropdownProps<Value extends string> = {
   label: string;
@@ -35,7 +29,7 @@ function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement) {
   menu.style.maxHeight = `${Math.max(0, opensBelow ? below : above)}px`;
   menu.style.left = `${Math.max(edge, Math.min(bounds.right, window.innerWidth - edge) - menu.offsetWidth)}px`;
   menu.style.top = `${opensBelow ? bounds.bottom + gap : bounds.top - gap - menu.offsetHeight}px`;
-  menu.style.transformOrigin = opensBelow ? "top right" : "bottom right";
+  menu.toggleAttribute("data-above", !opensBelow);
 }
 
 function DropdownMenu({ menu, trigger, id, label, instant, children }: {
@@ -160,7 +154,7 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
           }
         }}>
         {selected?.icon && <img className="dropdownMark" src={selected.icon} alt="" />}
-        <span className="dropdownValue">{selected?.shortLabel ?? selectedLabel}</span>
+        <span className="dropdownValue">{selectedLabel}</span>
         <DropdownChevron />
       </button>
       {expanded && (

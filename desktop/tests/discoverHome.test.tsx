@@ -62,20 +62,28 @@ async function mount(playlists: Playlist[] = [], entries: ListeningEntry[] = [],
   await render(<Harness />);
 }
 
-test("the search service picker names every service and checks the current one", async () => {
+test("the search service picker shows only icons, opens from the chosen one, and closes on a choice", async () => {
   const changed: string[] = [];
   await render(<SearchBar query="" provider="all" providers={["spotify", "tidal", "qobuz"]}
     focusRequest={null} onQueryChange={() => {}} onConfirm={() => {}} onProviderChange={provider => changed.push(provider)} />);
-  const trigger = container.querySelector<HTMLButtonElement>('.searchProviderControl .dropdownTrigger')!;
-  await act(async () => { trigger.click(); });
-  const options = [...container.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')];
-  expect(options.map(option => [option.textContent, option.getAttribute("aria-checked"), option.querySelector("img")?.getAttribute("src")]))
-    .toEqual([["All connected services", "true", "/routed-search.svg"], ["Spotify", "false", "/spotify.svg"], ["TIDAL", "false", "/tidal.svg"], ["Qobuz", "false", "/qobuz.svg"]]);
-  expect(trigger.textContent).toBe("All services");
-  expect(trigger.getAttribute("aria-label")).toBe("Search in: All connected services");
-  await act(async () => { options[1].click(); });
+  const services = [...container.querySelectorAll<HTMLButtonElement>(".searchService")];
+  const press = (key: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true })); });
+  expect(services.map(service => [service.textContent, service.getAttribute("aria-label"), service.querySelector("img")?.getAttribute("src")]))
+    .toEqual([["", "Search service: All services", "/routed-search.svg"], ["", "Spotify", "/spotify.svg"], ["", "TIDAL", "/tidal.svg"], ["", "Qobuz", "/qobuz.svg"]]);
+  const reachable = () => services.filter(service => !service.hasAttribute("inert")).length;
+  expect(reachable()).toBe(1);
+  services[0].focus();
+  await press("ArrowRight");
+  expect([services[0].getAttribute("aria-expanded"), reachable()]).toEqual(["true", 4]);
+  await press("ArrowLeft");
+  expect(document.activeElement).toBe(services[3]);
+  await press("ArrowRight");
+  expect(document.activeElement).toBe(services[0]);
+  await press("ArrowRight");
+  expect(document.activeElement).toBe(services[1]);
+  await act(async () => { services[1].click(); });
   expect(changed).toEqual(["spotify"]);
-  expect(container.querySelector('button[role="menuitemradio"]')).toBeNull();
+  expect([services[0].getAttribute("aria-expanded"), reachable()]).toEqual(["false", 1]);
 });
 
 test("Ambra's mixes stay last and open as mixes", async () => {
@@ -170,6 +178,8 @@ test("a song card's cover plays it, and its button and a right-click open the sa
   await mouse(card.querySelector(".homeArtwork")!, "contextmenu", 0, 2, 65, 115);
   expect(labels()).toEqual(fromButton);
   expect([menus()[0].style.left, menus()[0].style.top]).toEqual(["65px", "115px"]);
+  await mouse(card.querySelector(".homeArtwork")!, "contextmenu", 0, 2, 220, 120);
+  expect(menus()).toHaveLength(0);
   await mouse(card.querySelector(".homeArtwork")!, "contextmenu", 0, 2, 220, 120);
   expect(menus()).toHaveLength(1);
   expect([menus()[0].style.left, menus()[0].style.top]).toEqual(["220px", "120px"]);

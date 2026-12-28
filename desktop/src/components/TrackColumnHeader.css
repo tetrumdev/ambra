@@ -72,6 +72,8 @@
     grid-row: 1;
     justify-self: center;
     align-self: center;
+    /* Taller than the labels beside it; it mustn't stretch their row and sit below their line. */
+    margin-block: -6px;
 }
 
 .columnPickerButton {

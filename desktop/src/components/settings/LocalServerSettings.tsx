@@ -44,11 +44,11 @@ export function useLocalServer(active: boolean) {
 type Lifecycle = "start" | "stop" | "restart" | "download" | "update";
 const working: Record<Lifecycle, string> = {
   start: "Starting the server…", stop: "Stopping the server…", restart: "Restarting the server…",
-  download: "Downloading the server…", update: "Updating the server…",
+  download: "Setting up the server…", update: "Updating the server…",
 };
 const completed: Record<Lifecycle, string> = {
   start: "Server started.", stop: "Server stopped.", restart: "Server restarted.",
-  download: "The server is installed and ready to start.", update: "Server updated.",
+  download: "The server is installed and running.", update: "Server updated.",
 };
 
 /** Running a server on this computer, whichever one is selected. */
@@ -89,7 +89,13 @@ export function LocalServerSettings({ active, local, onConnected }: {
     setError("");
     try {
       if (selected && running) await flushServerState();
-      const result = action === "download" ? await downloadLocalServer() : await localServerAction<unknown>({ type: action });
+      if (action === "download") await downloadLocalServer();
+      const result = await localServerAction<unknown>({ type: action === "download" ? "start" : action });
+      // Set up from here, it is the server to use, unless this desktop already has another.
+      if (action === "download" && !getServerConnection()?.server) {
+        await applyConnection("connect_local_desktop", setSharedPlayback);
+        onConnected();
+      }
       // An update says which version it installed, or that there was none to install.
       setMessage(action === "update" && typeof result === "string" ? result : completed[action]);
     } catch (reason) { setError(String(reason)); }
@@ -115,7 +121,7 @@ export function LocalServerSettings({ active, local, onConnected }: {
             onClick={() => confirmLifecycle("restart")}>Restart</button>}
         </> : installation?.installed
           ? <button type="button" className="uiButton uiButtonPrimary" disabled={busy !== null} onClick={() => void lifecycle("start")}>Start server</button>
-          : installation?.available && <button type="button" className="uiButton uiButtonPrimary" disabled={busy !== null} onClick={() => void lifecycle("download")}>Download server</button>}
+          : installation?.available && <button type="button" className="uiButton uiButtonPrimary" disabled={busy !== null} onClick={() => void lifecycle("download")}>Set up server</button>}
         {local.error && <button type="button" className="uiButton" onClick={() => void refresh()}>Retry</button>}
       </div>
     </SettingRow>

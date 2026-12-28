@@ -734,7 +734,7 @@ button.lyricLine:hover {
     margin-bottom: 24px;
 }
 
-.lyricsView[data-compact] .lyricLine {
+.lyricsView[data-compact] :is(.lyricLine, .lyricPauseGroup, .lyricPause) {
     font-size: clamp(26px, 8.5cqi, 38px);
 }
 

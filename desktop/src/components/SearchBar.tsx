@@ -2,8 +2,8 @@ import { IconButton } from "../design-system/IconButton";
 import "./SearchBar.css";
 import { isUnmodifiedKey } from "../utils/keyboard";
 import type { SearchProvider, StreamingProvider } from "../api/server";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Dropdown } from "../design-system/Dropdown";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { SearchServices, type SearchService } from "./SearchServices";
 import { moveMenuFocus } from "../design-system/menuNavigation";
 import { useProviders } from "../hooks/useServiceAvailability";
 import { motion } from "../utils/motion";
@@ -90,7 +90,9 @@ export function SearchBar({
   const history = useSearchHistory();
   const [historyFocus, setHistoryFocus] = useState(false);
   const historyList = useRef<HTMLDivElement>(null);
-  const historyOpen = searchExpanded && historyFocus && !query && history.length > 0 && away === undefined;
+  const [choosingService, setChoosingService] = useState(false);
+  const servicesOpen = choosingService && away === undefined;
+  const historyOpen = searchExpanded && historyFocus && !servicesOpen && !query && history.length > 0 && away === undefined;
   const pickSearch = (entry: string) => {
     input.current?.focus();
     onQueryChange(entry);
@@ -123,7 +125,10 @@ export function SearchBar({
   }, [focusRequest]);
 
   useProviders();
-  const options: SearchProvider[] = ["all", ...providers];
+  const services: SearchService[] = [
+    { value: "all", label: "All services", icon: "/routed-search.svg" },
+    ...providers.map(value => ({ value, label: musicProviderName(value), icon: providerIcon(value) })),
+  ];
 
   return (
     <div
@@ -133,6 +138,8 @@ export function SearchBar({
       role="search"
       data-away={away}
       data-summoned={summoned || undefined}
+      data-services-open={servicesOpen || undefined}
+      style={{ "--service-count": services.length } as CSSProperties}
       inert={away !== undefined}
       onFocus={(event) => setHistoryFocus(event.target === input.current || Boolean(historyList.current?.contains(event.target)))}
       onBlur={(event) => {
@@ -163,7 +170,10 @@ export function SearchBar({
               ref={input}
               type="search"
               value={query}
-              onChange={(event) => onQueryChange(event.target.value)}
+              onChange={(event) => {
+                setChoosingService(false);
+                onQueryChange(event.target.value);
+              }}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return;
                 if (isUnmodifiedKey(event, "ArrowDown") && historyOpen) {
@@ -211,10 +221,8 @@ export function SearchBar({
           </button>
         )}
       </div>
-      <Dropdown label="Search in" className="searchProviderControl" value={provider} disabled={away !== undefined}
-        options={options.map(value => value === "all" ? { value, label: "All connected services", shortLabel: "All services", icon: "/routed-search.svg" }
-          : { value, label: musicProviderName(value), icon: providerIcon(value) })}
-        onChange={onProviderChange} />
+      <SearchServices value={provider} services={services} open={servicesOpen}
+        onOpenChange={setChoosingService} onChange={onProviderChange} />
       <div className="searchHistory" data-open={historyOpen || undefined} inert={!historyOpen}
         // Keeps focus in the field, so a click picks or removes a search and typing carries on.
         onPointerDown={(event) => event.preventDefault()}

@@ -396,7 +396,7 @@ export function Sidebar({
             )}
           </div>
           <div className="playlistEditButtons">
-            <button type="button" className="uiButton" onClick={cancelCreatingPlaylist}>Cancel</button>
+            <button type="button" className="uiButton playlistEditCancel" onClick={cancelCreatingPlaylist}>Cancel</button>
             <button className="uiButton uiButtonPrimary" type="submit" disabled={!newPlaylistName.trim()}>
               Create
             </button>

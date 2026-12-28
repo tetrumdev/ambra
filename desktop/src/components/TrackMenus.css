@@ -7,7 +7,7 @@
     background-color: transparent;
     /* Above the now-playing bar's content (z-index 12), so menus open over it. */
     z-index: 13;
-    /* Right-clicking elsewhere moves the menu there; other outside clicks only close it (TrackMenuBackdrop). */
+    /* A click outside, with either button, only closes the menu (TrackMenuBackdrop). */
     pointer-events: none;
 }
 
@@ -15,13 +15,20 @@
     pointer-events: auto;
 }
 
-#trackCollectionMenu {
-    min-width: min(210px, var(--menu-available-width));
+/* The menu, and the submenus beside it. */
+:is(#trackCollectionMenu, .menuFlyout) {
+    --menu-inset: 5px;
+    --menu-row-height: 30px;
+    min-width: min(180px, var(--menu-available-width));
     width: max-content;
     display: flex;
     flex-direction: column;
     overflow-y: auto;
     overflow-x: hidden;
+}
+
+.menuFlyout[data-picker] {
+    width: 260px;
 }
 
 /* The chooser insets its list separately from the header and form. */
@@ -31,37 +38,37 @@
 }
 :is(#trackCollectionMenu:not(:has(.menuBack)), .menuSubList) > .menuItem {
     grid-template-columns: 20px minmax(0, 1fr);
-    padding: 6px 14px 6px 10px;
+    padding: 2px 12px 2px 8px;
     white-space: normal;
     overflow-wrap: anywhere;
     font-size: var(--text-small);
     font-weight: 450;
-    gap: 12px;
+    gap: 10px;
 }
-#trackCollectionMenu .menuIcon {
+:is(#trackCollectionMenu, .menuFlyout) .menuIcon {
     /* Each icon's size below is tuned against the others; this keeps them in step with the text. */
     scale: 1.1;
     opacity: 0.62;
     transition: opacity var(--motion-feedback);
 }
-#trackCollectionMenu .menuItem:is(:hover, :focus-visible) .menuIcon {
+:is(#trackCollectionMenu, .menuFlyout) .menuItem:is(:hover, :focus-visible) .menuIcon {
     opacity: 1;
 }
 
 /* Divide adjacent groups only when both are present. */
-[data-action="playNext"],
+.menuItem + [data-action="playNext"],
 [data-action="addToQueue"] + .menuItem,
 .menuItem:not([data-group="details"]) + [data-group="details"],
 .menuItem:not([data-group="remove"]) + [data-group="remove"] {
     position: relative;
-    margin-top: 11px;
+    margin-top: 9px;
 
     &::before {
         content: "";
         position: absolute;
         left: 6px;
         right: 6px;
-        top: -6px;
+        top: -5px;
         height: 1px;
         background: var(--menu-separator);
         pointer-events: none;
@@ -108,7 +115,7 @@
 
 .menuItem:hover:not(:disabled),
 .menuItem:focus-visible {
-    background-color: rgb(var(--ink-rgb) / 0.085);
+    background-color: rgb(var(--ink-rgb) / 0.065);
     cursor: default;
 }
 
@@ -118,7 +125,7 @@
 }
 
 /* The arrow keys moved on from the action still under the pointer. */
-#trackCollectionMenu[data-navigation="keyboard"] .menuItem:hover:not(:focus) {
+#trackCollectionMenu[data-navigation="keyboard"] .menuItem:hover:not(:focus, [aria-expanded="true"]) {
     background-color: transparent;
 }
 
@@ -163,16 +170,16 @@
 .menuItem[data-group="remove"]:enabled:not(:hover, :focus-visible) {
     color: var(--ink-secondary);
 }
-#trackCollectionMenu > * {
+:is(#trackCollectionMenu, .menuFlyout) > * {
     flex-shrink: 0;
 }
-#trackCollectionMenu button:disabled {
+:is(#trackCollectionMenu, .menuFlyout) button:disabled {
     opacity: var(--disabled-opacity);
     cursor: default;
 }
 .menuBack {
     grid-template-columns: 10px 1fr;
-    min-height: 42px;
+    min-height: 36px;
     border-radius: 0;
     font-weight: 600;
     border-bottom: 1px solid var(--border-subtle);

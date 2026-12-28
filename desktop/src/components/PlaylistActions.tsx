@@ -7,6 +7,7 @@ import { closeDialog, openDialog } from "../utils/dialogs";
 import { MenuDotsIcon } from "./MenuDotsIcon";
 import { isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
 import { playlistArtworkUrl } from "../api/playlists";
+import { PlaylistCover } from "./PlaylistCover";
 
 type Props = {
   playlist: Playlist;
@@ -80,6 +81,7 @@ export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, a
   // A cover AMBRA keeps (on the server, or in an AMBRA playlist) can be taken away again; one the service keeps belongs to it.
   const currentCover = playlist.artwork?.length === 1 ? playlist.artwork[0] : null;
   const shownCover = cover === undefined ? currentCover && playlistArtworkUrl(currentCover) : coverPreview;
+  const tiledCover = !shownCover && playlist.artwork && playlist.artwork.length > 1 ? playlist.artwork : null;
   const coverRemovable = cover ? true : cover === undefined && Boolean(currentCover?.startsWith("/api/") || currentCover?.startsWith("data:"));
 
   return (
@@ -152,25 +154,30 @@ export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, a
             <h2>
               {action === "edit" ? "Edit playlist" : "Delete playlist?"}
             </h2>
-            {action === "edit" && onChangeCover && (
-              <div className="playlistEditCover">
-                {shownCover
-                  ? <img src={shownCover} alt="" />
-                  : <span className="playlistEditCoverEmpty" aria-hidden="true" />}
-                <button type="button" className="uiButton" onClick={chooseCover}>{shownCover ? "Change cover…" : "Add cover…"}</button>
-                {coverRemovable && <button type="button" className="settingsLink" onClick={() => setCover(cover ? undefined : null)}>Remove</button>}
+            {action === "edit" ? (
+              <div className="playlistEditFields">
+                {onChangeCover && (
+                  <button type="button" className="playlistEditCover" onClick={chooseCover}
+                    aria-label={shownCover || tiledCover ? "Change cover" : "Add cover"}>
+                    {shownCover ? <img src={shownCover} alt="" /> : tiledCover && <PlaylistCover artwork={tiledCover} />}
+                    <span data-empty={!shownCover && !tiledCover || undefined} aria-hidden="true">{shownCover || tiledCover ? "Change" : "Add cover"}</span>
+                  </button>
+                )}
+                <div>
+                  {onRename && (
+                    <input className="uiField"
+                      spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
+                      data-dialog-focus=""
+                      aria-label="Playlist name"
+                      placeholder="Playlist name"
+                      value={name}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onChange={(event) => { setName(event.target.value); setError(false); }}
+                    />
+                  )}
+                  {onChangeCover && coverRemovable && <button type="button" className="playlistEditRemove" onClick={() => setCover(cover ? undefined : null)}>Remove cover</button>}
+                </div>
               </div>
-            )}
-            {action === "edit" ? onRename && (
-              <input className="uiField"
-                spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
-                data-dialog-focus=""
-                aria-label="Playlist name"
-                placeholder="Playlist name"
-                value={name}
-                onFocus={(event) => event.currentTarget.select()}
-                onChange={(event) => { setName(event.target.value); setError(false); }}
-              />
             ) : (
               <p>“{playlist.name}” will be deleted. Songs in your library will stay there.</p>
             )}
@@ -179,7 +186,7 @@ export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, a
             )}
           </div>
           <div className="playlistEditButtons">
-            <button type="button" className="uiButton" onClick={close}>Cancel</button>
+            <button type="button" className="uiButton playlistEditCancel" onClick={close}>Cancel</button>
             <button
               className="uiButton uiButtonPrimary"
               type="submit"

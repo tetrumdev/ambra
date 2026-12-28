@@ -443,7 +443,7 @@ const QueueRow = memo(function QueueRow({ entry, index, selecting: selectionActi
         aria-haspopup={selecting ? undefined : "menu"}
         aria-expanded={selecting ? undefined : menuOpen}
         onClick={event => onAction(selecting ? "toggle" : "menu", event, entry)}
-        data-collection-menu-trigger data-collection-menu-open={menuOpen && !selecting ? "true" : undefined}>
+        data-collection-menu-trigger>
         <img src={selecting ? selected ? "/select.svg" : "/no-select.svg" : "/menu.svg"}
           alt={selecting ? "Selection status" : "Menu"} className={selecting ? "selectionIndicator" : undefined} />
       </button>

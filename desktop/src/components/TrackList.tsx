@@ -187,7 +187,7 @@ export function TrackList({
     enabled: tracks.length > VIRTUALIZE_AFTER_ROWS,
     probeRef: columnHeaderRef,
     probeIsContainer: false,
-    fallback: { rowHeight: 76 },
+    fallback: { rowHeight: 66 },
     cacheKey: "track-list",
     overscanRows: 10,
     pinnedIndex: pinnedRange ? null : draggedIndex,
@@ -522,7 +522,6 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, una
         aria-expanded={selecting ? undefined : menuOpen}
         onClick={(event) => onAction(selecting ? "toggle" : "menu", event, index)}
         data-collection-menu-trigger
-        data-collection-menu-open={menuOpen ? "true" : undefined}
       >
         <img
           src={

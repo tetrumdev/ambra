@@ -22,7 +22,7 @@ const shapes = {
   pause: ["M5.5 3L9.75 3L9.75 21L5.5 21Z", "M14.25 3L18.5 3L18.5 21L14.25 21Z"],
 };
 
-function PlayPauseIcon({ playing, desktop }: { playing: boolean; desktop: boolean }) {
+function PlayPauseIcon({ playing, buffering, desktop }: { playing: boolean; buffering: boolean; desktop: boolean }) {
   const icon = useRef<SVGSVGElement>(null);
   // React draws the first shape only; GSAP owns the paths from then on, so a re-render never cuts a morph short.
   const [initial] = useState(() => shapes[playing ? "pause" : "play"]);
@@ -50,6 +50,28 @@ function PlayPauseIcon({ playing, desktop }: { playing: boolean; desktop: boolea
     });
     return () => { unsubscribe(); stop(); };
   }, [playing, desktop]);
+  // While the song loads, the pause bars hand the light back and forth, then settle when it starts.
+  useLayoutEffect(() => {
+    if (!buffering) return;
+    const paths = icon.current!.querySelectorAll("path");
+    const stop = () => gsap.killTweensOf(paths, "scaleY,opacity");
+    const wait = () => {
+      stop();
+      gsap.set(paths, { svgOrigin: "12 12" });
+      if (reducedMotion()) {
+        gsap.set(paths, { scaleY: 1, opacity: 0.5 });
+        return;
+      }
+      gsap.to(paths, { scaleY: 0.7, opacity: 0.3, duration: 0.6, ease: "sine.inOut", stagger: { each: 0.6, repeat: -1, yoyo: true } });
+    };
+    wait();
+    const unsubscribe = subscribeReducedMotion(wait);
+    return () => {
+      unsubscribe();
+      stop();
+      gsap.to(paths, { scaleY: 1, opacity: 1, duration: reducedMotion() ? 0 : 0.25, ease: "power3.out" });
+    };
+  }, [buffering]);
   return (
     <svg ref={icon} viewBox="3 3 18 18" aria-hidden="true">
       {initial.map((d, index) => <path key={index} d={d} style={{ fill: "var(--ink)" }} />)}
@@ -170,11 +192,10 @@ export function PlayerControls({
         onClick={onTogglePlayback}
         className={isPlaying ? "uiIconButton pause" : "uiIconButton play"}
         disabled={disabled || !canTogglePlayback}
-        data-buffering={buffering || undefined}
         data-tooltip={buffering ? "Loading…" : isPlaying ? "Pause" : "Play"}
         aria-label={isPlaying ? "Pause" : "Play"}
       >
-        <PlayPauseIcon playing={isPlaying} desktop={desktop} />
+        <PlayPauseIcon playing={isPlaying} buffering={buffering} desktop={desktop} />
       </button>
       <span className="playbackBuffering" role="status">{buffering ? "Loading song" : ""}</span>
 

@@ -14,7 +14,7 @@ export function useFadeOutOnUnmount(ref: RefObject<HTMLElement | null>) {
     closingMenu = undefined;
     return () => {
       // Layout cleanups run before React detaches the element, so it can still be copied.
-      if (!element?.isConnected || element.closest("[data-menu-replacing]") || !expressiveMotion()) return;
+      if (!element?.isConnected || !expressiveMotion()) return;
       const ghost = fadingCopy(element);
       if (!ghost) return;
       // StrictMode's rehearsal unmount leaves the element in place; only a real close fades.

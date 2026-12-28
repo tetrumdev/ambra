@@ -72,7 +72,7 @@ export function moveTabFocus(event: KeyboardEvent, from: EventTarget | null = ev
   if (event.key !== "Tab" || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
   if (!(from instanceof Element)) return;
   document.documentElement.setAttribute("data-keyboard-nav", "");
-  if (from.closest(".dropdownMenu, .columnPickerMenu, #trackCollectionMenu[role='menu']")) return;
+  if (from.closest(".dropdownMenu, .columnPickerMenu, #trackCollectionMenu[role='menu'], .menuFlyout[role='menu']")) return;
 
   blockBrowserDefault(event);
   const scope = from.closest(".uiMenuPopup, [role='dialog'], dialog")
@@ -111,7 +111,7 @@ export function isBrowserShortcut(event: KeyPress) {
 }
 
 // Controls that use the arrow keys themselves: sliders, menus, lists and column resizing.
-const ARROW_KEY_OWNERS = "input[type='range'], [role='slider'], [role='separator'], [role='menu'], [role='listbox'], [role='radiogroup'], [role='tablist'], select, .columnResizeHandle";
+const ARROW_KEY_OWNERS = "input[type='range'], [role='slider'], [role='separator'], [role='menu'], [role='listbox'], [role='radiogroup'], [role='tablist'], select, .columnResizeHandle, .searchServices";
 
 /**
  * Whether a single-key playback shortcut may act: nothing is being typed, nothing open such as a

@@ -11,7 +11,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.tetrum.ambra.remote",
       "appleTeamId": "3W3T3ZU87Q",
-      "buildNumber": "18",
+      "buildNumber": "20",
       "infoPlist": {
         "UIBackgroundModes": [
           "audio",

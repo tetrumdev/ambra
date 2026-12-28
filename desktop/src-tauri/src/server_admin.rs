@@ -212,7 +212,7 @@ async fn request(
     }
 }
 
-async fn run_server(args: &[&str], input: Option<Value>) -> Result<String, String> {
+pub(crate) async fn run_server(args: &[&str], input: Option<Value>) -> Result<String, String> {
     let path = server_install::installed_path()
         .ok_or("Download the Ambra server before using this control.")?;
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();

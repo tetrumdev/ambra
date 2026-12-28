@@ -10,7 +10,7 @@
     --surface-field: #151515;
     --surface-selected: #303030;
     --surface-hover: rgb(var(--ink-rgb) / 0.07);
-    --surface-selection: var(--surface-selected);
+    --surface-selection: #272727;
     --ink-rgb: 255 255 255;
     --ink: #ebebeb;
     --ink-inverse: #000;
@@ -40,7 +40,6 @@
     --menu-edge: rgb(var(--ink-rgb) / 0.07);
     --menu-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 2px 6px rgb(0 0 0 / 0.35), 0 16px 40px rgb(0 0 0 / 0.55);
     --menu-separator: rgb(var(--ink-rgb) / 0.06);
-    --glass-dialog: rgb(22 22 22 / 0.88);
     --glass-feedback: rgb(22 22 22 / 0.6);
     --glass-control-steady: rgb(22 22 22 / 0.86);
     --glass-panel-steady: #1a1a1a;
@@ -51,7 +50,6 @@
     --player-glass-inactive: rgb(38 38 38 / 0.96);
     --player-glass-low: #262626;
     --glass-blur: blur(20px);
-    --glass-dialog-blur: blur(10px);
     --dialog-backdrop: rgb(0 0 0 / 0.55);
     --dialog-shadow: 0 20px 64px rgb(0 0 0 / 0.45);
 }
@@ -69,6 +67,7 @@
     --surface-raised: #f0f0f0;
     --surface-field: #fdfdfd;
     --surface-selected: #dedede;
+    --surface-selection: var(--surface-selected);
     --ink-rgb: 0 0 0;
     --ink: #202020;
     --ink-inverse: #fff;
@@ -96,7 +95,6 @@
     --menu-edge: rgb(var(--ink-rgb) / 0.09);
     --menu-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6), 0 2px 6px rgb(0 0 0 / 0.08), 0 14px 34px rgb(0 0 0 / 0.16);
     --menu-separator: rgb(var(--ink-rgb) / 0.08);
-    --glass-dialog: rgb(252 252 252 / 0.96);
     --glass-feedback: rgb(252 252 252 / 0.93);
     --glass-control-steady: #f4f4f4;
     --glass-panel-steady: #fafafa;
@@ -156,8 +154,6 @@
     --glass-control: var(--glass-control-steady);
     --glass-menu: var(--glass-panel-steady);
     --glass-popup: var(--glass-panel-steady);
-    --glass-dialog: var(--glass-panel-steady);
     --glass-feedback: var(--glass-panel-steady);
     --glass-blur: none;
-    --glass-dialog-blur: none;
 }

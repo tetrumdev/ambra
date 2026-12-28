@@ -237,7 +237,13 @@
     box-shadow: 0 0 0 6px var(--surface-selection);
 }
 
-/* The top result's play button sits on its cover, so the cover lines up with the details under it.
+/* A song's menu opens on a right-click; its button only shows for the keyboard, or as a checkbox while selecting. */
+.searchResult:not([data-selecting="true"]) .searchResultMenuButton:not(:focus-visible) {
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* The top result's play button sits on its cover.
    Only when Tracks leads; in the half-width column the first song is a row like the rest. */
 .searchTrackSection[data-primary="true"] .searchResult[data-variant="featured"] .searchResultLeading {
     position: relative;
@@ -264,12 +270,7 @@
 }
 
 .searchTrackSection[data-primary="true"] .searchResult[data-variant="featured"] .searchResultMenuButton {
-    inset: var(--space-2) auto auto calc(var(--art-size) - 30px - var(--space-2));
-    background: var(--surface-raised);
-}
-
-.searchTrackSection[data-primary="true"] .searchResult[data-variant="featured"] .searchResultMenuButton:is(:hover, :focus-visible) {
-    background: var(--surface-selected);
+    inset: var(--space-2) var(--space-2) auto auto;
 }
 
 .searchTrackSection[data-primary="true"] .searchResult[data-variant="featured"] .searchResultDuration {
@@ -429,7 +430,7 @@
 .searchTrackSection[data-primary="true"] #searchResults,
 .searchSectionLayout section[data-primary="true"]:not(.searchTrackSection) {
     display: grid;
-    grid-template-columns: minmax(0, 1.15fr) repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));
     gap: 24px 30px;
 }
 
@@ -452,14 +453,14 @@
 .searchSectionLayout
     section[data-primary="true"]
     > .searchEntity:first-of-type {
-    --art-size: 150px;
+    --art-size: 180px;
     grid-column: 1;
     grid-row: span 2;
-    grid-template-columns: minmax(0, 1fr);
-    align-content: start;
-    justify-items: start;
-    gap: 18px;
-    padding: 0 16px 0 0;
+    gap: var(--space-5);
+    padding: 12px;
+    grid-template-columns: var(--art-size) minmax(0, 1fr);
+    border-radius: var(--radius-lg);
+    background-color: rgb(var(--ink-rgb) / 0.04);
 }
 
 .searchTrackSection[data-primary="true"]
@@ -479,13 +480,30 @@
     section[data-primary="true"]
     > .searchEntity:first-of-type
     strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
     padding-right: 0;
     font-size: 1.5rem;
+    line-height: 1.2;
     white-space: normal;
     overflow-wrap: anywhere;
 }
 
-@container (width < 1000px) {
+/* The top song is a card at rest too, so its highlight stays within its edges. */
+.searchTrackSection[data-primary="true"] .searchResult[data-variant="featured"] {
+    &:is(:hover, [data-menu-open]) {
+        background-color: var(--surface-hover);
+        box-shadow: none;
+    }
+
+    &[data-selected="true"] {
+        background-color: var(--surface-selection);
+        box-shadow: none;
+    }
+}
+
+@container (width < 1200px) {
     .searchTrackSection[data-primary="true"] #searchResults,
     .searchSectionLayout section[data-primary="true"]:not(.searchTrackSection) {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -498,7 +516,6 @@
         > .searchEntity:first-of-type {
         grid-column: 1 / -1;
         grid-row: auto;
-        grid-template-columns: var(--art-size) minmax(0, 1fr);
     }
 
 }
@@ -519,6 +536,5 @@
         section[data-primary="true"]
         > .searchEntity:first-of-type {
         --art-size: 100px;
-        padding: 0;
     }
 }

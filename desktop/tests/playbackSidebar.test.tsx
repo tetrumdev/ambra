@@ -191,7 +191,7 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
   const upcoming = () => trackPlays("Upcoming songs");
   const menu = () => viewport.querySelector("#trackMenuBackdrop");
   const menuAction = async (label: string) => {
-    const button = [...menu()!.querySelectorAll("button")].find(button => button.textContent?.trim() === label);
+    const button = [...document.querySelectorAll<HTMLButtonElement>("#trackMenuBackdrop button, .menuFlyout button")].find(button => button.textContent?.trim() === label);
     expect(button).toBeDefined();
     await act(async () => button!.click());
   };
@@ -633,7 +633,11 @@ test("a queued song's menu replaces an open playlist menu, and both start songs 
     expect([find("#trackCollectionMenu").style.left, find("#trackCollectionMenu").style.top]).toEqual(["35px", "40px"]);
     expect(playing()).toBe(first.globalId);
     await selectAction("Add to Playlist");
-    expect(viewport.querySelector(".playlistMenuList")).not.toBeNull();
+    expect(document.querySelector(".menuFlyout .playlistMenuList")).not.toBeNull();
+    // Elsewhere, a right-click only closes the menu; the next opens it there.
+    await mouse(row(first), "contextmenu", 0, 2, 310, 155);
+    expect(labels()).toEqual([]);
+    expect(document.querySelector(".menuFlyout")).toBeNull();
     await mouse(row(first), "contextmenu", 0, 2, 310, 155);
     expect(labels()).toContain("Play Only This Song");
     expect(row(first).dataset.menuOpen).toBe("true");
@@ -654,6 +658,10 @@ test("a queued song's menu replaces an open playlist menu, and both start songs 
     await click("#queueBtn");
     const queued = () => find('#playbackSidebar [aria-label="Upcoming songs"] .libraryItem');
     await mouse(row(second), "contextmenu", 0, 2, 35, 40);
+    const wheel = new dom.Event("wheel", { bubbles: true, cancelable: true });
+    row(second).dispatchEvent(wheel as unknown as Event);
+    expect(wheel.defaultPrevented).toBe(true);
+    await mouse(queued(), "contextmenu", 0, 2);
     await mouse(queued(), "contextmenu", 0, 2);
     expect(viewport.querySelectorAll("#trackMenuBackdrop")).toHaveLength(1);
     expect(labels()).toEqual(expect.arrayContaining(["Play", "Move to Front", "Remove from Queue", "Add to Playlist", "Go to Album", "Credits"]));

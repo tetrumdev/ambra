@@ -20,10 +20,6 @@
         background-color: var(--surface-selected);
     }
 
-    .trackCollectionMenuTrigger::before {
-        background-color: var(--surface-hover);
-    }
-
     :is(.extraCellEmpty, .lyricsView[data-compact] .lyricsCredit, .aboutDialog .aboutContent .creditsSource) {
         color: var(--ink-subtle);
     }

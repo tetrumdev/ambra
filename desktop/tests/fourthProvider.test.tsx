@@ -74,8 +74,7 @@ function Services() {
 
 test("search offers a service the app has never heard of, by its own name and logo", async () => {
   await render(<SearchBar query="" onQueryChange={() => {}} provider="all" providers={["demo"]} onProviderChange={() => {}} onConfirm={() => {}} focusRequest={null} />);
-  await act(async () => host.querySelector<HTMLElement>("[aria-label^='Search in']")!.click());
-  const option = [...host.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find(item => item.textContent === "Demo Tunes");
+  const option = [...host.querySelectorAll<HTMLElement>(".searchService")].find(item => item.getAttribute("aria-label") === "Demo Tunes");
   expect(option?.querySelector("img")?.getAttribute("src")).toStartWith("data:image/svg+xml,");
 });
 

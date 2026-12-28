@@ -292,20 +292,80 @@
     gap: var(--space-4);
 }
 
-.playlistEditCover {
+.playlistEditFields {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-3);
+    gap: var(--space-5);
 }
 
-.playlistEditCover :is(img, .playlistEditCoverEmpty) {
+.playlistEditFields > div {
+    flex: 1;
+    min-width: 0;
+}
+
+/* The cover is its own button: pointing at it says what a click does. */
+.playlistEditCover {
+    position: relative;
     flex: none;
-    width: 56px;
-    height: 56px;
+    width: 112px;
+    height: 112px;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
     border-radius: var(--radius-sm);
-    object-fit: cover;
     background: var(--surface-field);
+    font-family: inherit;
+}
+
+.playlistEditCover > img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.playlistEditCover > span:last-child {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: #fff;
+    background: rgb(0 0 0 / 0.55);
+    font-size: var(--text-caption);
+    opacity: 0;
+    transition: opacity var(--motion-hover);
+}
+
+.playlistEditCover:is(:hover, :focus-visible) > span:last-child {
+    opacity: 1;
+}
+
+.playlistEditCover > span[data-empty]:last-child {
+    border: 1px dashed var(--border-control);
+    border-radius: inherit;
+    color: var(--ink-secondary);
+    background: none;
+    opacity: 1;
+}
+
+.playlistEditCover:is(:hover, :focus-visible) > span[data-empty]:last-child {
+    border-color: var(--border-hover);
+    color: var(--ink);
+}
+
+.playlistEditRemove {
+    margin: var(--space-2) 0 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink-secondary);
+    font-family: inherit;
+    font-size: var(--text-caption);
+}
+
+.playlistEditRemove:is(:hover, :focus-visible) {
+    color: var(--ink);
+    text-decoration: underline;
 }
 
 .playlistEditButtons {
@@ -318,6 +378,18 @@
 .playlistEditButtons .uiButton {
     min-width: 92px;
 }
+
+.playlistEditButtons .playlistEditCancel {
+    min-width: 0;
+    border-color: transparent;
+    background: none;
+    color: var(--ink-secondary);
+}
+
+.playlistEditButtons .playlistEditCancel:is(:hover, :focus-visible) {
+    color: var(--ink);
+}
+
 @media screen and (width <= 799px) {
     .appScreen .mainLogoContainer,
     .appScreen #libraryContainer,

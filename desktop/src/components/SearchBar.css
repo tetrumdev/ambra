@@ -1,5 +1,6 @@
 #searchBar {
     --search-field-width: 220px;
+    --service-size: 40px;
     position: absolute;
     /* Keep the same window-edge inset alongside the scrollbar column. */
     inset-inline-end: var(--workspace-control-inset);
@@ -30,19 +31,39 @@
     width: var(--search-field-width);
 }
 
+/* The open row takes its room from the field, so the bar keeps its size. */
+#searchBar[data-services-open] .searchInputControl[data-expanded="true"] {
+    width: max(92px, calc(var(--search-field-width) - (var(--service-count) - 1) * var(--service-size)));
+}
+
+#searchBar[data-services-open] #input {
+    padding-right: 6px;
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent calc(100% - 4px));
+    mask-image: linear-gradient(to right, black calc(100% - 28px), transparent calc(100% - 4px));
+}
+
+#searchBar[data-services-open] .searchClearButton {
+    opacity: 0;
+    visibility: hidden;
+}
+
+/* Open, it covers the page like any menu, so it takes the menus' denser glass. */
+#searchBar[data-services-open] {
+    background: var(--glass-popup);
+}
+
 .searchExpandButton {
     display: grid;
     width: 40px;
     height: 40px;
     padding: 0;
-    margin-left: 2px;
     place-items: center;
     border: 0;
     border-radius: 20px 0 0 20px;
     background: transparent;
 }
 
-/* The same box as the provider marks beside it, so the two draw at one size and weight. */
+/* The same box as the service marks beside it, so the two draw at one size and weight. */
 .searchExpandButton img,
 .searchInputIcon {
     width: 32px;
@@ -52,7 +73,7 @@
 .searchInputIcon {
     position: absolute;
     top: 50%;
-    left: 8px;
+    left: 4px;
     z-index: 1;
     pointer-events: none;
     transform: translateY(-50%);
@@ -65,7 +86,7 @@
     border-radius: 20px 0 0 20px;
     border: none;
     color: var(--ink);
-    padding: 0 30px 0 43px;
+    padding: 0 30px 0 40px;
     font-size: var(--text-body);
     font-family: inherit;
     background-color: transparent;
@@ -88,28 +109,123 @@
     transform: translateY(-50%);
 }
 
-.searchProviderControl {
+/* A window onto the row of services, fixed at the bar's right end: one service wide until opened. */
+.searchServices {
     position: relative;
+    flex: none;
+    width: var(--service-size);
+    height: var(--service-size);
+    overflow: clip;
+    border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
 }
 
-.searchProviderControl .dropdownTrigger {
-    width: max-content;
-    min-height: var(--control-regular);
-    gap: var(--space-2);
-    padding: 0 14px 0 12px;
-    border: none;
-    border-radius: var(--radius-pill);
+.searchServices[data-open] {
+    width: calc(var(--service-count) * var(--service-size));
+}
+
+/* Held by its right end, so the window's width never moves the icons; closed, it's pushed along
+   until the chosen service sits in the window. */
+.searchServiceRow {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: flex;
+    translate: calc((var(--service-count) - 1 - var(--service-index)) * var(--service-size)) 0;
+}
+
+.searchServices[data-open] .searchServiceRow {
+    translate: 0 0;
+}
+
+.searchServiceMarker,
+.searchService::before {
+    position: absolute;
+    inset: 4px;
+    border-radius: 50%;
+}
+
+/* Glides to the service being chosen while the row closes on it. */
+.searchServiceMarker {
+    right: auto;
+    width: calc(var(--service-size) - 8px);
+    background: var(--surface-selected);
+    opacity: 0;
+    translate: calc(var(--service-index) * var(--service-size)) 0;
+}
+
+.searchServices[data-open] .searchServiceMarker {
+    opacity: 1;
+}
+
+.searchService {
+    position: relative;
+    display: grid;
+    flex: none;
+    width: var(--service-size);
+    height: var(--service-size);
+    padding: 0;
+    place-items: center;
+    border: 0;
     background: transparent;
-    font-size: var(--text-control);
-    font-weight: var(--weight-medium);
+    opacity: 0;
 }
 
-.searchProviderControl .dropdownTrigger:is(:hover, [aria-expanded="true"]) {
+.searchServices[data-open] .searchService {
+    opacity: 0.6;
+}
+
+.searchServices .searchService:is([aria-pressed="true"], :hover, :focus-visible) {
+    opacity: 1;
+}
+
+.searchService::before {
+    content: "";
+}
+
+.searchService:not([aria-pressed="true"]):hover::before {
     background: var(--surface-hover);
 }
 
-.searchProviderControl .dropdownChevron {
-    color: var(--ink-secondary);
+.searchService:focus-visible {
+    outline: none;
+}
+
+.searchService:focus-visible::before {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+}
+
+.searchService img {
+    position: relative;
+    width: 32px;
+    height: 32px;
+    object-fit: contain;
+}
+
+:root:not([data-reduce-motion], [data-graphics="low"]) {
+    .searchInputControl {
+        transition: width var(--motion-snappy);
+    }
+
+    .searchClearButton {
+        transition: opacity var(--motion-panel);
+    }
+
+    .searchServices[data-moving] {
+        transition: width var(--motion-snappy);
+
+        .searchServiceRow {
+            transition: translate var(--motion-snappy);
+        }
+
+        .searchServiceMarker {
+            transition: translate var(--motion-snappy), opacity var(--motion-panel);
+        }
+
+        .searchService {
+            transition: opacity var(--motion-panel);
+        }
+    }
 }
 
 /* The right edge stays put while the field expands and collapses. */
@@ -134,10 +250,9 @@
     inset: calc(-1 * var(--border-width));
     border: var(--border-width) solid var(--menu-edge);
     border-radius: inherit;
-    background: var(--glass-popup);
+    /* Solid, as the dropdowns are: inside the bar's own glass, a blur can't reach the page behind. */
+    background: color-mix(in srgb, var(--glass-panel-steady) 78%, var(--surface-black));
     box-shadow: var(--menu-shadow);
-    -webkit-backdrop-filter: var(--glass-blur);
-    backdrop-filter: var(--glass-blur);
     transform-origin: top;
     scale: 0.94 0.55;
 }
@@ -230,7 +345,7 @@
     }
 }
 
-:root[data-expressive-motion] .searchHistory[data-open] {
-    /* Let the field expand before the glass drops into place. */
-    --history-delay: var(--motion-hover-duration);
+:root:not([data-reduce-motion], [data-graphics="low"]) .searchHistory[data-open] {
+    /* Let the field start expanding before the glass drops into place. */
+    --history-delay: 40ms;
 }

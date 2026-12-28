@@ -287,8 +287,8 @@
 /* Rows: the library's, at the sidebar's size. */
 
 .playbackSidebar .playbackSidebarRow {
-    --library-columns: 80px minmax(0, 1fr) 32px;
-    height: 64px;
+    --library-columns: 78px minmax(0, 1fr) 32px;
+    height: 60px;
     gap: var(--space-2);
     padding-inline: var(--space-2);
     background-color: var(--sidebar-surface);
@@ -308,8 +308,8 @@
 }
 
 .playbackSidebarRow .coverImgContainer {
-    width: 46px;
-    height: 46px;
+    width: 44px;
+    height: 44px;
     border-radius: var(--radius-sm);
 }
 

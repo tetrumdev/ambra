@@ -79,10 +79,6 @@
     width: 32px;
 }
 
-:root[data-bigscreen-minimal] .queueItem:not(:hover, :focus-within, [data-menu-open], [data-selecting]) .trackCollectionMenuTrigger {
-    opacity: 0;
-}
-
 @media (width < 800px) {
     :root[data-bigscreen-minimal] .bigscreenQueue {
         inset-inline-start: 0;

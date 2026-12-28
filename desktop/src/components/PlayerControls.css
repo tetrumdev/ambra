@@ -34,31 +34,6 @@
     pointer-events: none;
 }
 
-#playBtn {
-    position: relative;
-}
-
-#playBtn[data-buffering]::after {
-    content: "";
-    position: absolute;
-    inset: 1px;
-    border: 2px solid rgb(var(--ink-rgb) / 0.2);
-    border-top-color: var(--ink);
-    border-radius: 50%;
-    pointer-events: none;
-    animation: playbackBuffering 900ms linear infinite;
-}
-
-@keyframes playbackBuffering {
-    to { rotate: 1turn; }
-}
-
-/* Without motion the ring stays, whole. */
-:root[data-reduce-motion] #playBtn[data-buffering]::after {
-    border-color: rgb(var(--ink-rgb) / 0.6);
-    animation: none;
-}
-
 .playbackBuffering {
     position: absolute;
     width: 1px;

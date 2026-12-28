@@ -109,7 +109,7 @@ export function PlaybackSidebar({
 const MIN_SIDEBAR_WIDTH = 320;
 const MAX_SIDEBAR_WIDTH = 520;
 
-const ROW_HEIGHT = 64;
+const ROW_HEIGHT = 60;
 const VIRTUALIZE_AFTER_ROWS = 120;
 
 type SidebarEntry = { id: string; track: Track; queueId?: QueueId; historyId?: string; current?: boolean };
@@ -494,7 +494,7 @@ const SidebarRow = memo(function SidebarRow({
         aria-pressed={selecting ? selected : undefined}
         aria-haspopup={selecting ? undefined : "menu"}
         aria-expanded={selecting ? undefined : menuOpen}
-        data-collection-menu-trigger data-collection-menu-open={menuOpen && !selecting ? "true" : undefined}
+        data-collection-menu-trigger
         onClick={event => onAction(selecting ? "toggle" : "menu", event, entry)}>
         <img src={selecting ? selected ? "/select.svg" : "/no-select.svg" : "/menu.svg"}
           alt="" className={selecting ? "selectionIndicator" : undefined} />

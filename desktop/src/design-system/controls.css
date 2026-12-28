@@ -98,13 +98,39 @@
     font-weight: var(--weight-medium);
 }
 
-:root:not([data-reduce-motion], [data-keyboard-nav], [data-graphics="low"]) .uiMenu:not([data-instant]) {
-    transition: opacity var(--motion-panel), scale var(--motion-panel);
+/* A menu is there at once, and its items settle into place one just after another, so it reads as
+   a list opening rather than a card growing. All of it is over in about 150ms. */
+:root:not([data-reduce-motion], [data-graphics="low"]) .uiMenu:not([data-instant], [data-menu-ghost]) {
+    animation: fadeIn 60ms backwards;
 
-    @starting-style {
-        opacity: 0;
-        scale: 0.97;
+    :is(.menuItem, .uiMenuOption) {
+        animation: menuItemIn 110ms cubic-bezier(0.2, 0, 0, 1) backwards;
+        animation-delay: min(calc((sibling-index() - 1) * 5ms), 40ms);
     }
+
+    &[data-above] :is(.menuItem, .uiMenuOption) {
+        animation-delay: min(calc((sibling-count() - sibling-index()) * 5ms), 40ms);
+    }
+}
+
+.uiMenu:is([data-above], .devAudioControls, .lyricsSyncPanel, .downloadActivityPanel) {
+    --menu-item-from: 0 5px;
+}
+
+.uiMenu[data-side="right"] {
+    --menu-item-from: -5px 0;
+}
+
+.uiMenu[data-side="left"] {
+    --menu-item-from: 5px 0;
+}
+
+@keyframes menuItemIn {
+    from { opacity: 0; translate: var(--menu-item-from, 0 -5px); }
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; }
 }
 
 /* Output and dropdown options share a rounded highlight and a check for the active choice. */
@@ -155,11 +181,9 @@
     width: min(460px, calc(100vw - var(--space-8)));
     max-height: calc(100% - var(--space-8));
     padding: var(--space-6);
-    border: var(--border-width) solid var(--border-control);
+    border: var(--border-width) solid var(--menu-edge);
     border-radius: var(--radius-lg);
-    background: var(--glass-dialog);
-    -webkit-backdrop-filter: var(--glass-dialog-blur);
-    backdrop-filter: var(--glass-dialog-blur);
+    background: color-mix(in srgb, var(--glass-panel-steady) 78%, var(--surface-black));
     box-shadow: var(--dialog-shadow);
     color: var(--ink);
     font-family: var(--font-sans);
@@ -170,11 +194,14 @@
     background: var(--dialog-backdrop);
 }
 
+/* Titled like the pages, so a dialog reads as one of them. */
 .uiDialog h2 {
     margin: 0;
-    font-size: var(--text-heading);
-    line-height: 1.3;
-    font-weight: var(--weight-semibold);
+    font-family: var(--font-serif);
+    font-size: 1.6rem;
+    line-height: 1.2;
+    font-weight: var(--weight-medium);
+    letter-spacing: var(--tracking-title);
 }
 
 .uiDialogClose {

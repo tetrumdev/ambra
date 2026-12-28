@@ -80,6 +80,9 @@ pub async fn install_server_command(app: AppHandle) -> Result<ServerCommand, Str
     tauri::async_runtime::spawn_blocking(move || install(&url))
         .await
         .map_err(|error| error.to_string())??;
+    // Adds `ambra` to new terminals. Servers before 0.7.1 don't know how, and work without it.
+    #[cfg(windows)]
+    let _ = crate::server_admin::run_server(&["install"], None).await;
     server_command_status()
 }
 
