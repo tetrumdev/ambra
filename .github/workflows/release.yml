@@ -9,6 +9,9 @@ permissions:
   contents: write
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   build:
     strategy:
       fail-fast: false
@@ -99,8 +102,24 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.build.outputs.releaseId }}
         run: |
+          # Both can be tagged at once: the server's own release may still be building.
+          for _ in {1..90}; do
+            gh release view "v$(cat desktop/server-version)" --repo tetrumdev/ambra-server >/dev/null 2>&1 && break
+            sleep 20
+          done
           gh release download "v$(cat desktop/server-version)" --repo tetrumdev/ambra-server --pattern 'ambra-server-*' --pattern SHA256SUMS --dir servers
           (cd servers && sha256sum --check --strict SHA256SUMS)
           for asset in servers/ambra-server-*; do
             gh api --method POST "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$(basename "$asset")" --header "Content-Type: application/octet-stream" --input "$asset"
           done
+
+  # The release stays a draft unless every build and test passed.
+  publish:
+    needs: [test, build, server]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/${{ needs.build.outputs.releaseId }}" -F draft=false -f make_latest=true

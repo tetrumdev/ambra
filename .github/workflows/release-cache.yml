@@ -1,0 +1,46 @@
+name: Release cache
+
+# A release can only reuse libraries compiled on main: what one tag caches, the next can't see.
+# This compiles them there, often enough that GitHub doesn't drop them (after a week unused).
+on:
+  schedule:
+    - cron: '0 8 * * 1,4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The job's name, its environment and the cache's key all have to match release.yml's build job.
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.9
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+          key: ${{ matrix.target }}
+      - run: bun install --frozen-lockfile
+        working-directory: desktop
+      - run: bun run tauri build --no-bundle --target ${{ matrix.target }}
+        working-directory: desktop

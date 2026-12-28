@@ -126,7 +126,7 @@ scripts/workspace.sh ~/ambra-workspace
 
 Building against neighbours changes the shared crates' lines in each `Cargo.lock`; leave those out of commits. After a change to `ambra-provider-api` or another shared crate lands in ambra-server, update the `rev` in the repositories that use it.
 
-`scripts/release.sh` tags a release of the apps. `desktop/server-version` names the ambra-server release it ships beside.
+`scripts/release.sh` tags a release of the apps, which publishes itself once every build and test passes. `desktop/server-version` names the ambra-server release it ships beside.
 
 ## Additional Info
 

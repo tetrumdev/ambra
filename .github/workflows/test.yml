@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Releases run these while they build.
+  workflow_call:
 
 permissions:
   contents: read
