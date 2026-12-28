@@ -14,15 +14,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
           - platform: macos-latest
             target: aarch64-apple-darwin
             bundles: app,dmg
           - platform: macos-latest
             target: x86_64-apple-darwin
             bundles: app,dmg
-          - platform: windows-latest
-            target: x86_64-pc-windows-msvc
-            bundles: nsis
 
     runs-on: ${{ matrix.platform }}
     # Every platform uploads to the same draft, so whichever sets this last names the same release.
@@ -72,7 +72,14 @@ jobs:
           includeUpdaterJson: true
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: AMBRA v__VERSION__
-          releaseBody: See the assets below to download AMBRA for macOS (.dmg) or Windows (.exe).
+          releaseBody: |
+            ## Download
+
+            1. **Windows**: [AMBRA for Windows](https://github.com/${{ github.repository }}/releases/download/v__VERSION__/AMBRA___VERSION___x64-setup.exe)
+            2. **macOS**: [Apple silicon](https://github.com/${{ github.repository }}/releases/download/v__VERSION__/AMBRA___VERSION___aarch64.dmg) or [Intel](https://github.com/${{ github.repository }}/releases/download/v__VERSION__/AMBRA___VERSION___x64.dmg)
+            3. **Linux**: the [server](https://github.com/tetrumdev/ambra-server/releases) only, for now
+
+            To run a server on your computer, open AMBRA, then Settings, Connection, **Set up server**.
           releaseDraft: true
           prerelease: false
 
