@@ -184,6 +184,13 @@ test("minimal Big Screen keeps the queue and lyrics shortcuts available", async 
 
     await press("KeyH");
     expect(navigation.minimalPlayer).toBe(false);
+    // An open queue closes on the first press, also while the controls rest.
+    dom.document.documentElement.removeAttribute("data-bigscreen-idle");
+    await press("KeyQ");
+    expect(navigation.sidebarView).toBe("queue");
+    dom.document.documentElement.dataset.bigscreenIdle = "true";
+    await press("KeyQ");
+    expect(navigation.sidebarView).toBeNull();
     await press("KeyH");
     await act(async () => navigation.closeCurrentScreen());
     await act(async () => navigation.openPlayer());

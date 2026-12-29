@@ -164,6 +164,8 @@ export function TrackCollectionView({
   const collapseFrameRef = useRef<number | null>(null);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastScrollTopRef = useRef(0);
+  /** The geometry last drawn fully collapsed, until the header opens again or is measured anew. */
+  const collapsedRef = useRef<HeaderGeometry | null>(null);
 
   const updateCollapsibleHeader = useCallback((element: HTMLDivElement) => {
     const geometry = headerGeometryRef.current;
@@ -174,6 +176,12 @@ export function TrackCollectionView({
     // Locked to the scroll, not eased behind it: the column headings and the rows under the
     // header follow the scroll exactly, and a lagging header drifts apart from them on a quick flick.
     const rawProgress = Math.min(1, Math.max(0, element.scrollTop / COLLAPSE_DISTANCE));
+    // Past the collapse nothing here changes, and writing it again would restyle the header every frame.
+    if (rawProgress === 1 && collapsedRef.current === geometry && !element.hasAttribute("data-playlist-actions-settled")) {
+      lastScrollTopRef.current = element.scrollTop;
+      return;
+    }
+    collapsedRef.current = rawProgress === 1 ? geometry : null;
     const { titleProgress, actionsProgress, detailsProgress, artworkSize, titleScale, titleShift } = headerCollapse(rawProgress);
     const actionsShift =
       geometry.titleHeight * (1 - titleScale) + 8 * titleProgress + 6 * detailsProgress;

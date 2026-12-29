@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { AlbumActions } from "../src/components/AlbumActions";
+import { CardMenuProvider, useCardMenu } from "../src/components/CardMenu";
 import type { EntityAction } from "../src/components/EntityView";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "../src/components/TrackCollectionMenu";
 import type { Track } from "../src/types/music";
@@ -42,6 +43,20 @@ test("the album menu queues, plays next and saves the whole album", async () => 
   const ids = tracks.map(track => track.globalId);
   expect(actions).toEqual([["queue", ids], ["nextAll", ids]]);
   expect(saved).toEqual([ids.slice(1)]);
+  await act(async () => root.unmount());
+});
+
+test("an album card's menu says it queues the album", async () => {
+  function Card() {
+    const openCardMenu = useCardMenu();
+    return <div className="card" onContextMenu={event => openCardMenu(event, { kind: "album", album: { id: "local:a", provider: "local", title: "A", artist: "B", imageUrl: null } })} />;
+  }
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(<CardMenuProvider knownTracks={[]} savedTrackIds={new Set()} onAction={() => {}} onAddTracks={() => {}} onOpenEntity={() => {}}><Card /></CardMenuProvider>));
+  await act(async () => { host.querySelector(".card")!.dispatchEvent(new dom.MouseEvent("contextmenu", { bubbles: true, cancelable: true }) as unknown as MouseEvent); });
+  const labels = [...document.querySelectorAll(".menuItem")].map(item => item.textContent?.trim());
+  expect(labels).toEqual(expect.arrayContaining(["Add Album to Queue", "Play Album Next"]));
   await act(async () => root.unmount());
 });
 

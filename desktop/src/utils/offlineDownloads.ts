@@ -2,7 +2,7 @@ import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useMemo, useSyncExternalStore } from "react";
 import type { RemoteTrack } from "../api/server";
-import { getServerConnection, serverBaseUrl, serverConnectionSignal, subscribeServerConnection } from "../api/serverConnection";
+import { getServerConnection, isFriend, serverBaseUrl, serverConnectionSignal, subscribeServerConnection } from "../api/serverConnection";
 import type { GlobalTrackId, Track } from "../types/music";
 import { providerCan } from "./providers";
 import { remoteTrack } from "./remoteTrack";
@@ -127,7 +127,7 @@ export function downloadLabel(ids: GlobalTrackId[]) {
 }
 
 export function isDownloadable(id: GlobalTrackId) {
-  return providerCan(id.split(":", 1)[0], "downloads");
+  return !isFriend() && providerCan(id.split(":", 1)[0], "downloads");
 }
 
 /** A downloaded song as the app shows it, with its saved cover, for use without a server. */
@@ -158,7 +158,7 @@ export async function refreshServerDownloads() {
   const refresh = ++downloadRefresh;
   const connectionSignal = serverConnectionSignal();
   clearTimeout(jobPoll);
-  if (!getServerConnection()?.server && isTauri()) {
+  if (isFriend() || (!getServerConnection()?.server && isTauri())) {
     publish({ server: new Set(), serverEntries: [], jobs: [] });
     return;
   }

@@ -8,6 +8,26 @@
     display: flex;
     top: 10px;
     overflow: visible;
+    background: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+
+/* The bar's glass, drawn apart: a blur inside another blurred element can't reach the page behind,
+   and the search history opening from the bar has its own. */
+#searchBar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--glass-control);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+}
+
+#searchBar:focus-within::before {
+    background: var(--glass-menu);
 }
 
 /* Keep a summoned search available without revealing the surrounding page. */
@@ -48,7 +68,7 @@
 }
 
 /* Open, it covers the page like any menu, so it takes the menus' denser glass. */
-#searchBar[data-services-open] {
+#searchBar[data-services-open]::before {
     background: var(--glass-popup);
 }
 
@@ -237,12 +257,22 @@
     left: calc(-1 * var(--border-width));
     border: var(--border-width) solid transparent;
     border-radius: var(--radius-md);
-    opacity: 0;
     translate: 0 -10px;
     pointer-events: none;
 }
 
-/* The menus' surface (uiMenu in controls.css), drawn apart so only the glass stretches:
+/* Faded separately: fading them together would cut the glass off from the page until the fade ends. */
+.searchHistory::before,
+.searchHistoryList {
+    opacity: 0;
+}
+
+.searchHistory[data-open]::before,
+.searchHistory[data-open] .searchHistoryList {
+    opacity: 1;
+}
+
+/* The focused bar's glass with the menus' edge and shadow, drawn apart so only the glass stretches:
    the list reveals at its natural size inside the moving edge. */
 .searchHistory::before {
     content: "";
@@ -250,15 +280,15 @@
     inset: calc(-1 * var(--border-width));
     border: var(--border-width) solid var(--menu-edge);
     border-radius: inherit;
-    /* Solid, as the dropdowns are: inside the bar's own glass, a blur can't reach the page behind. */
-    background: color-mix(in srgb, var(--glass-panel-steady) 78%, var(--surface-black));
+    background: var(--glass-menu);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
     box-shadow: var(--menu-shadow);
     transform-origin: top;
     scale: 0.94 0.55;
 }
 
 .searchHistory[data-open] {
-    opacity: 1;
     translate: 0 0;
     pointer-events: auto;
 }
@@ -328,8 +358,7 @@
     .searchHistory {
         --history-motion: var(--motion-panel);
         --history-delay: 0ms;
-        transition: opacity var(--motion-hover) var(--history-delay),
-            translate var(--history-motion) var(--history-delay);
+        transition: translate var(--history-motion) var(--history-delay);
     }
 
     .searchHistory[data-open] {
@@ -337,11 +366,13 @@
     }
 
     .searchHistory::before {
-        transition: scale var(--history-motion) var(--history-delay);
+        transition: opacity var(--motion-hover) var(--history-delay),
+            scale var(--history-motion) var(--history-delay);
     }
 
     .searchHistoryList {
-        transition: clip-path var(--history-motion) var(--history-delay);
+        transition: opacity var(--motion-hover) var(--history-delay),
+            clip-path var(--history-motion) var(--history-delay);
     }
 }
 

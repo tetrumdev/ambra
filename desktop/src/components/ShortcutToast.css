@@ -17,6 +17,18 @@
     white-space: nowrap;
 }
 
+.shortcutToastBody[data-leaving] {
+    opacity: 0;
+}
+
+:root:not([data-reduce-motion], [data-graphics="low"]) .shortcutToastBody {
+    transition: opacity var(--motion-feedback);
+
+    @starting-style {
+        opacity: 0;
+    }
+}
+
 .playerToasts .shortcutToastBody[data-undo] {
     pointer-events: auto;
 }
@@ -35,6 +47,11 @@
     text-decoration: underline;
     text-decoration-color: var(--ink-muted);
     text-underline-offset: 3px;
+}
+
+/* Two actions in a row share one gap. */
+.shortcutToastUndo:not(:last-child) {
+    margin-right: calc(-1 * var(--space-4));
 }
 
 .shortcutToastUndo:hover {

@@ -237,8 +237,8 @@
     box-shadow: 0 0 0 6px var(--surface-selection);
 }
 
-/* A song's menu opens on a right-click; its button only shows for the keyboard, or as a checkbox while selecting. */
-.searchResult:not([data-selecting="true"]) .searchResultMenuButton:not(:focus-visible) {
+/* A result's menu opens on a right-click; its button only shows for the keyboard, or as a checkbox while selecting songs. */
+:is(.searchResult:not([data-selecting="true"]), .searchAlbum) .searchResultMenuButton:not(:focus-visible) {
     opacity: 0;
     pointer-events: none;
 }

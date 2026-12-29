@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { serviceAuthStatus, type ServiceAuthStatus, type StreamingProvider } from "../api/server";
 import { isDeviceTrack } from "../utils/nativeAudioSource";
 import { isDownloadedOnServer, offlineSource, useLocalDownloads, useServerDownloads } from "../utils/offlineDownloads";
-import { hasServerConnection, serverConnection, serverOnline, subscribeServerConnection, subscribeServerOnline } from "../api/serverConnection";
+import { hasServerConnection, isFriend, serverConnection, serverOnline, subscribeServerConnection, subscribeServerOnline } from "../api/serverConnection";
 import type { Track } from "../types/music";
 import { can, isInstalled, providerProblem, providers, subscribeProviders, type ProviderCapability } from "../utils/providers";
 
@@ -132,5 +132,5 @@ export function hasProviderWith(capability: ProviderCapability) {
 /** The service other devices can be played on through, signed in or ready to be. */
 export function useConnectProvider(): StreamingProvider | null {
   const connected = useServiceStatus();
-  return useProviders().find(provider => can(provider, "connect") && (connected?.[provider.id] || isInstalled(provider)))?.id ?? null;
+  return useProviders().find(provider => !isFriend() && can(provider, "connect") && (connected?.[provider.id] || isInstalled(provider)))?.id ?? null;
 }

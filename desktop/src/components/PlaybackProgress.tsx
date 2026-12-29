@@ -115,6 +115,7 @@ export function PlaybackProgress({
     if (!element) return;
     const style = element.style;
     const scheduler = createFrameScheduler();
+    let nextMove: ReturnType<typeof setTimeout> | undefined;
     const canWipe = () => !disabled && scrub === null && !reducedMotion() && !lowGraphics() && !document.hidden;
     const followClock = isPlaying && !disabled && duration > 0 && !held && scrub === null;
     const now = performance.now();
@@ -153,8 +154,9 @@ export function PlaybackProgress({
       // While the bar only follows the clock, skip frames where its edge would move less than a
       // sixteenth of a device pixel: each write restyles and repaints the bar, and at high refresh
       // rates most frames moved it by far less than the soft edge can show.
-      const unseen = followClock && !seeking && !wipes.current.length && lastProgress.current !== undefined
-        && barPixels.current > 0 && Math.abs(progress - lastProgress.current) * barPixels.current < 1 / 16;
+      const following = followClock && !seeking && !wipes.current.length && barPixels.current > 0;
+      const unseen = following && lastProgress.current !== undefined
+        && Math.abs(progress - lastProgress.current) * barPixels.current < 1 / 16;
       if (lastProgress.current !== progress && !unseen) {
         lastProgress.current = progress;
         style.setProperty("--progress", `${progress * 100}%`);
@@ -185,16 +187,24 @@ export function PlaybackProgress({
         if (!wipes.current.length) style.removeProperty("--wipe-held");
         paintedWipe.current = wipes.current.length > 0;
       }
-      if (!document.hidden && (followClock || wipes.current.length || glide.current)) scheduler.request(paint);
+      if (document.hidden || !(followClock || wipes.current.length || glide.current)) return;
+      // Asking for a frame costs the WebView one even when it draws nothing, so wait until the edge
+      // has moved far enough to show.
+      if (following) nextMove = setTimeout(() => scheduler.request(paint), duration * 1000 / (barPixels.current * 16));
+      else scheduler.request(paint);
+    };
+    const cancel = () => {
+      clearTimeout(nextMove);
+      scheduler.cancel();
     };
     const updateVisibility = () => {
-      scheduler.cancel();
+      cancel();
       paint(performance.now());
     };
     paint(now);
     if (followClock || wipes.current.length || glide.current) document.addEventListener("visibilitychange", updateVisibility);
     return () => {
-      scheduler.cancel();
+      cancel();
       document.removeEventListener("visibilitychange", updateVisibility);
     };
   }, [clock, disabled, duration, expressive, held, isPlaying, reduced, scrub, shownTime, songKey, step]);

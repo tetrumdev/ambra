@@ -24,9 +24,10 @@ import { acceptsPlaybackShortcut } from "../utils/keyboard";
 import { reducedMotion } from "../utils/reducedMotion";
 import { spring } from "../utils/spring";
 import { getPersistentItem, setPersistentItem } from "../utils/persistentStorage";
+import { playMovesHere } from "../utils/handoff";
 import { matchesShortcut } from "../utils/shortcuts";
 import "./ExtraCtrls.css";
-import { invokeOn, useEndpoints } from "../utils/playbackTarget";
+import { invokeOn, outputOnThisComputer, useEndpoints, type RemoteEndpoint } from "../utils/playbackTarget";
 import {
   coreCommand,
   coreOutputs,
@@ -38,7 +39,7 @@ import {
   type CoreOutput,
   type CoreStage,
 } from "../api/core";
-import { serverConnection } from "../api/serverConnection";
+import { isFriend, serverConnection } from "../api/serverConnection";
 import {
   applyLoudnessTarget,
   GENERAL_STAGE,
@@ -49,6 +50,8 @@ import { MAX_TARGET_LUFS, MIN_TARGET_LUFS } from "../utils/audioSettings";
 
 /** How far keyboard and wheel input change the volume, in percent. */
 const VOLUME_STEP = 5;
+/** How long a friend has to answer (`ASKED_FOR` in the server's session.rs). */
+const FRIEND_ASK_MS = 60_000;
 /** Where unmuting goes for an output that was already silent when muted. */
 const UNMUTE_FALLBACK_VOLUME = 50;
 // Each output's level before M muted it, so M restores it.
@@ -69,6 +72,19 @@ function sameOutputs(left: CoreOutput[], right: CoreOutput[]) {
     left.length === right.length &&
     right.every((output) => keys.has(outputKey(output)))
   );
+}
+
+function byOutputName(a: CoreOutput, b: CoreOutput) {
+  return a.deviceName.localeCompare(b.deviceName, undefined, { sensitivity: "base", numeric: true })
+    || a.endpointName.localeCompare(b.endpointName);
+}
+
+/** "40%" when every output shares a level, "40 · 65%" when they differ, the range when there are too many to list. */
+export function formatLevels(levels: number[]) {
+  const lowest = Math.min(...levels);
+  const highest = Math.max(...levels);
+  if (lowest === highest) return `${lowest}%`;
+  return levels.length <= 3 ? `${levels.join(" · ")}%` : `${lowest}–${highest}%`;
 }
 
 const volumeLevels = ["muted", "mid", "high"] as const;
@@ -195,7 +211,11 @@ export function ExtraCtrls({
   // With a server, its core picks the output from every computer's; the volume lives on the
   // computer that output belongs to.
   const sharedCore = useSyncExternalStore(subscribeCore, coreView);
-  const core = shared ? sharedCore : null;
+  // Paused elsewhere, play pressed here starts here: this computer's output and volume show already.
+  const outputHere = outputOnThisComputer(audio?.settings);
+  const core = shared && sharedCore && outputHere && playMovesHere(sharedCore, outputHere.endpointId)
+    ? { ...sharedCore, output: outputHere, outputs: [outputHere] }
+    : shared ? sharedCore : null;
   const linked = core?.spotifyConnect;
   const canUseConnect = shared && coreSession() === MAIN_SESSION;
   const coreOutput = core?.output ?? null;
@@ -213,7 +233,7 @@ export function ExtraCtrls({
     stages,
     activeStage,
     save: saveStages,
-  } = useStages(core !== null, audioMenuOpen);
+  } = useStages(core !== null && !isFriend(), audioMenuOpen);
   const [editing, setEditing] = useState<StageDraft | null>(null);
   useEffect(() => {
     if (!audioMenuOpen) setEditing(null);
@@ -251,7 +271,9 @@ export function ExtraCtrls({
 
   // Every output playing keeps its own volume, set from the slider under it; the volume button
   // shows the leading one's, and keys and the wheel move them all together.
-  const groupOutputs = coreOutputs(core);
+  // Friends' devices are kept out of it all: only they set their volume, and stages are the owner's.
+  const isFriends = (endpointId: string) => (core?.friends?.includes(endpointId) ?? false) || endpoints.some(endpoint => endpoint.id === endpointId && endpoint.friend);
+  const groupOutputs = coreOutputs(core).filter(output => !isFriends(output.endpointId));
   const isOnThisComputer = (output: CoreOutput) =>
     output.endpointId === serverConnection?.clientId;
   const [remoteVolumes, setRemoteVolumes] = useState<Record<string, number>>(
@@ -386,26 +408,26 @@ export function ExtraCtrls({
       }, 80),
     );
   };
-  // The button shows the shared level, "Var" when the outputs differ or some are exclusive, and
-  // nothing when all are exclusive.
+  // Levels that can be changed here: none when every output playing is exclusive.
   const levels =
     groupOutputs.length > 0
       ? groupOutputs.filter((output) => !isExclusive(output)).map(memberVolume)
       : localExclusive(selectedDeviceId)
         ? []
         : [localVolume(selectedDeviceId)];
-  const someExclusive =
-    groupOutputs.length > 0
-      ? levels.length < groupOutputs.length
-      : levels.length === 0;
   const volume = linked ? linked.volumePercent ?? 100 : levels.length > 0 ? Math.max(...levels) : 100;
+  // Exclusive outputs play at full volume, whatever level they keep for later.
+  const heardLevel = (output: CoreOutput) => isExclusive(output) ? 100 : memberVolume(output);
+  // Every output's level, in the menu's order.
+  const outputLevels = [...groupOutputs].sort(byOutputName).map((output) => ({
+    output,
+    level: Math.round(heardLevel(output)),
+  }));
   const volumeReadout = linked
     ? linked.volumePercent === null ? null : `${linked.volumePercent}%`
     : levels.length === 0
       ? null
-      : someExclusive || levels.some((level) => level !== levels[0])
-        ? "Var"
-        : `${Math.round(levels[0])}%`;
+      : formatLevels(outputLevels.length > 0 ? outputLevels.map(({ level }) => level) : [Math.round(levels[0])]);
 
   const sameOutput = (output: CoreOutput) => (member: CoreOutput) =>
     member.endpointId === output.endpointId &&
@@ -542,6 +564,9 @@ export function ExtraCtrls({
     const device = (endpoint?.availableDevices ?? endpoint?.devices)?.find(device => device.id === id);
     return formatOutputName(device ?? { id, name }, endpoint?.name ?? endpointName);
   };
+  const levelsByName = !linked && outputLevels.length > 1
+    ? outputLevels.map(({ output, level }) => `${outputName(output)}: ${level}%`).join("\n")
+    : undefined;
   // On General, the row plays there alone and the box beside it adds or removes the output; on
   // another stage, the rows only show its outputs and their volumes.
   const groupRow = (
@@ -556,7 +581,7 @@ export function ExtraCtrls({
     const playing = inGroup(output);
     const picking = !fixed && general !== null;
     const exclusive = isExclusive(output);
-    const level = memberVolume(output);
+    const level = heardLevel(output);
     const displayName = outputName(output);
     const label = displayName === output.deviceName ? `${displayName} on ${output.endpointName}` : displayName;
     const name = (
@@ -661,7 +686,7 @@ export function ExtraCtrls({
           disabled: isChangingDevice,
           offline: false,
         })),
-        ...endpoints.flatMap((endpoint) =>
+        ...endpoints.filter((endpoint) => !endpoint.friend).flatMap((endpoint) =>
           endpoint.devices.map((device) => ({
             output: {
               endpointId: endpoint.id,
@@ -680,14 +705,18 @@ export function ExtraCtrls({
           disabled: false,
           offline: true,
         })),
-      ].sort(
-        (a, b) =>
-          a.output.deviceName.localeCompare(b.output.deviceName, undefined, {
-            sensitivity: "base",
-            numeric: true,
-          }) || a.output.endpointName.localeCompare(b.output.endpointName),
-      )
+      ].sort((a, b) => byOutputName(a.output, b.output))
     : [];
+
+  const friends = endpoints.filter((endpoint) => endpoint.friend);
+  const [askedFriends, setAskedFriends] = useState<Record<string, number>>({});
+  /** Brings a friend's device into the music, once they allow it, or takes it out. */
+  const toggleFriend = (endpoint: RemoteEndpoint, listening: boolean) => {
+    setAskedFriends((current) => ({ ...current, [endpoint.id]: listening ? performance.now() : -Infinity }));
+    run(coreCommand("friend", { endpointId: endpoint.id, listening }));
+    // Drawn again once the ask has run out, so it stops saying so.
+    if (listening) setTimeout(() => setAskedFriends((current) => ({ ...current })), FRIEND_ASK_MS);
+  };
 
   const selectAudioDevice = async (deviceId: string) => {
     if (!audio || audio.saving) return;
@@ -1122,6 +1151,33 @@ export function ExtraCtrls({
                       );
                     })
                   )}
+                  {here && friends.length > 0 && (
+                    <>
+                      <span className="uiMenuHeading" aria-hidden="true">
+                        Friends
+                      </span>
+                      {friends.map((endpoint) => {
+                        const listening = core?.friends?.includes(endpoint.id) ?? false;
+                        const asking = !listening && performance.now() - (askedFriends[endpoint.id] ?? -Infinity) < FRIEND_ASK_MS;
+                        return (
+                          <button
+                            key={endpoint.id}
+                            className="uiMenuOption"
+                            type="button"
+                            role="checkbox"
+                            aria-checked={listening}
+                            aria-current={listening || undefined}
+                            aria-label={asking ? `${endpoint.name}, asked to join` : `Play for ${endpoint.name} too`}
+                            onClick={() => toggleFriend(endpoint, !listening)}
+                          >
+                            <span className="uiMenuCheck" aria-hidden="true" />
+                            <span className="audioDeviceName">{endpoint.name}</span>
+                            {asking && <span className="audioFriendAsked">Asked</span>}
+                          </button>
+                        );
+                      })}
+                    </>
+                  )}
                 </div>
               </>
             )}
@@ -1164,7 +1220,8 @@ export function ExtraCtrls({
           id="volumeBtn"
           type="button"
           aria-label={volume <= 0 ? "Volume (muted)" : "Volume"}
-          data-tooltip={linked?.deviceName ? `Playing on ${linked.deviceName}` : hasNativeAudio ? "Volume and output device" : "Volume"}
+          aria-description={levelsByName}
+          data-tooltip={linked?.deviceName ? `Playing on ${linked.deviceName}` : levelsByName ?? (hasNativeAudio ? "Volume and output device" : "Volume")}
           aria-haspopup={hasNativeAudio ? "dialog" : undefined}
           aria-expanded={hasNativeAudio ? audioMenuOpen : undefined}
           onClick={() => {
@@ -1197,7 +1254,7 @@ export function ExtraCtrls({
         {linked?.deviceName ? (
           <span className="volumePercentage connectOutputName" title={linked.deviceName}>{linked.deviceName}</span>
         ) : (
-          <span className="volumePercentage" aria-live="polite">{volumeReadout}</span>
+          <span className="volumePercentage" aria-live="polite" data-tooltip={levelsByName}>{volumeReadout}</span>
         )}
       </div>
       <button

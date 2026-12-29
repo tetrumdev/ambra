@@ -73,6 +73,7 @@ import {
 } from "react";
 import {
   getServerConnection,
+  isFriend,
   subscribeServerConnection,
 } from "./api/serverConnection";
 import {
@@ -117,6 +118,9 @@ import {
 } from "./utils/queueModel";
 import { announceShortcut, setShortcutOverrides, type Undo } from "./utils/shortcuts";
 import { ShortcutToast } from "./components/ShortcutToast";
+import { HandoffToast, InviteToast } from "./components/HandoffToast";
+import { FriendHome } from "./components/FriendHome";
+import { outputOnThisComputer } from "./utils/playbackTarget";
 import { MusicDropZone } from "./components/MusicDropZone";
 import { PageFilterBar } from "./components/PageFilterBar";
 import { UpdateNotice } from "./components/UpdateNotice";
@@ -208,6 +212,9 @@ function App({
   /** Root asks, as the server comes back, what this computer is playing by itself (null if nothing), for the server to take on. */
   onPlaybackHandOver?: (take: () => LocalPlayback | null) => void;
 }) {
+  // Listening along with someone else's server: its library, playlists and settings stay theirs.
+  const [friend] = useState(() => sharedPlayback && isFriend());
+  const noLibrary = localOnly || friend;
   // Rerenders when a service connects or drops, so what the pages offer stays current.
   const services = useServiceAvailability();
   const [preferences, setPreferences] = useState(loadPreferences);
@@ -263,11 +270,11 @@ function App({
     playlistStore.playlists,
     playlistStore.tracks,
     playlistStore.replaceTracks,
-    !localOnly,
+    !noLibrary,
   );
   const servicePlaylistStore = useServicePlaylists(
     selectedPlaylistId,
-    !localOnly,
+    !noLibrary,
     preferences.ui.screen === "home",
     preferences.ui.libraryStatsPlaylists,
     preferences.ui.librarySidebarStyle === "spotify"
@@ -384,7 +391,7 @@ function App({
       searchProvidersRequest.current++;
     };
   }, [refreshSearchProviders, localOnly, services]);
-  const library = useMusicLibrary(localOnly, sharedPlayback);
+  const library = useMusicLibrary(noLibrary, sharedPlayback);
   const search = useTrackSearch(localOnly ? "" : searchQuery, searchProvider);
   const downloadedTracks = useDownloadedTracks();
   const availableTracks = useMemo(() => {
@@ -526,7 +533,7 @@ function App({
     },
     repeat: {
       mode: repeatTrack ? "track" : "off",
-      onPress: repeatTrack === undefined ? undefined : toggleRepeatTrack,
+      onPress: friend || repeatTrack === undefined ? undefined : toggleRepeatTrack,
     },
   };
   useStaleTrackRefresh(
@@ -553,7 +560,7 @@ function App({
     if (player.currentTrack) tracks.unshift(player.currentTrack);
     const controller = new AbortController();
     void preloadLyrics(tracks, controller.signal);
-    if (preferences.ui.autoSyncLyrics && isTauri())
+    if (preferences.ui.autoSyncLyrics && isTauri() && !friend)
       void prepareLyricSync(tracks, controller.signal);
     return () => controller.abort();
   }, [
@@ -564,7 +571,7 @@ function App({
   ]);
 
   useEffect(() => {
-    if (localOnly || library.isServerReachable || library.isLoading) return;
+    if (noLibrary || library.isServerReachable || library.isLoading) return;
 
     const retryStreamingMusic = () => {
       void library.refreshStreamingMusic().catch(() => {});
@@ -579,7 +586,7 @@ function App({
       document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [
-    localOnly,
+    noLibrary,
     library.isLoading,
     library.isServerReachable,
     library.refreshStreamingMusic,
@@ -624,7 +631,7 @@ function App({
     isPlayerView,
     minimalPlayer,
     isSettingsView,
-    isHomeView,
+    isHomeView: homeOpen,
     isSearchView,
     browseEntity,
     librarySection,
@@ -668,6 +675,8 @@ function App({
     currentTrackId: player.currentTrack?.globalId,
     localOnly,
   });
+  // A friend has no library pages here, so home stands in for them.
+  const isHomeView = homeOpen || (friend && !isSettingsView && !isSearchView && !browseEntity && !selectedPlaylistId);
   const latestSessionRef = useRef({
     preferences: sessionPreferences,
     player,
@@ -688,14 +697,11 @@ function App({
   useEffect(() => {
     onPlaybackHandOver?.(() => {
       const { player, usingCore, queue, audioSettings } = latestSessionRef.current;
-      const connection = getServerConnection();
-      if (usingCore || !player.isPlaying || !queue.currentEntry || !connection) return null;
-      // This computer's current output, as useCorePlayer's `outputHere`.
-      const deviceId = audioSettings?.settings?.selectedOutputId ?? "";
-      const deviceName = audioSettings?.settings?.outputs.find(output => output.id === deviceId)?.name ?? "System Output";
+      const output = outputOnThisComputer(audioSettings?.settings);
+      if (usingCore || !player.isPlaying || !queue.currentEntry || !output) return null;
       return {
         queue: { history: queue.historyEntries, current: queue.currentEntry, upcoming: queue.upcomingEntries, shuffleActive: queue.shuffleActive },
-        output: { endpointId: connection.clientId, deviceId, endpointName: connection.clientName, deviceName },
+        output,
         positionSeconds: player.clock.get(),
       };
     });
@@ -889,7 +895,7 @@ function App({
     ? servicePlaylistStore.groups.some(
         (group) => group.provider === selectedPlaylistProvider,
       )
-    : !serverConnectionInfo?.server || (!localOnly && serverState.ready);
+    : !serverConnectionInfo?.server || friend || (!localOnly && serverState.ready);
   const playlistPending =
     selectedPlaylistId !== null && !selectedPlaylist && !selectedPlaylistGone;
   const servicePlaylistError =
@@ -1177,6 +1183,7 @@ function App({
     searchProvider,
     browseContextKey: browseContextKey ?? "browse",
     rememberTracks,
+    friend,
   });
   const togglePlayback = useStableCallback(() => {
     void player.togglePlayback();
@@ -1536,6 +1543,8 @@ function App({
                   savedTrackIds={libraryTrackIds}
                   registerScrollElement={registerScrollElement}
                 />
+              ) : isHomeView && friend ? (
+                <FriendHome track={player.currentTrack} registerScrollElement={registerScrollElement} />
               ) : isHomeView ? (
                 <HomeView
                   entries={listeningHistory.entries}
@@ -1734,10 +1743,10 @@ function App({
           onPrevious={player.previous}
           onTogglePlayback={player.togglePlayback}
           onNext={player.next}
-          canGoBack={spotify ? !spotify.disallowed.includes("skipping_prev") : queue.historyEntries.length > 0}
+          canGoBack={friend ? player.isPlaying : spotify ? !spotify.disallowed.includes("skipping_prev") : queue.historyEntries.length > 0}
           queueStep={queueStep}
-          canSkip={spotify ? !spotify.disallowed.includes("skipping_next") : queue.upcomingEntries.length > 0}
-          canSeek={!spotify?.disallowed.includes("seeking")}
+          canSkip={spotify ? !spotify.disallowed.includes("skipping_next") : queue.upcomingEntries.length > 0 && (!friend || player.isPlaying)}
+          canSeek={!friend && !spotify?.disallowed.includes("seeking")}
           canTogglePlayback={!spotify?.disallowed.includes(player.isPlaying ? "pausing" : "resuming")}
           onSeek={player.seek}
           onOpenBigscreen={openPlayer}
@@ -1747,6 +1756,7 @@ function App({
           toasts={
             <>
               <ShortcutToast />
+              {usingCore && (friend ? <InviteToast /> : <HandoffToast />)}
             {!isPlayerView &&
               !isSettingsView &&
               servicePlaylistError &&

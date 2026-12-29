@@ -15,6 +15,7 @@ type PersistedQueueItem = {
   source: QueueSource;
   shufflePackageId: string | null;
   shuffleOrder?: number;
+  addedBy?: string;
 };
 
 type PersistedHistoryEntry = PersistedQueueItem & {
@@ -38,6 +39,7 @@ function persistedItem(item: QueueItem): PersistedQueueItem {
     source: item.source,
     shufflePackageId: item.shufflePackageId,
     ...(item.shuffleOrder === undefined ? {} : { shuffleOrder: item.shuffleOrder }),
+    ...(item.addedBy ? { addedBy: item.addedBy } : {}),
   };
 }
 
@@ -139,6 +141,7 @@ export function resolveQueueSnapshot(
           source: item.source,
           shufflePackageId: item.shufflePackageId,
           ...(Number.isSafeInteger(item.shuffleOrder) ? { shuffleOrder: item.shuffleOrder } : {}),
+          ...(typeof item.addedBy === "string" ? { addedBy: item.addedBy } : {}),
         }
       : null;
   };

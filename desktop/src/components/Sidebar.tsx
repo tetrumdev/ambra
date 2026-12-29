@@ -11,6 +11,7 @@ import { librarySections } from "../utils/librarySections";
 import { closeDialog, openDialog } from "../utils/dialogs";
 import type { PlaylistServiceGroup } from "../hooks/useServicePlaylists";
 import { unavailableReason, useServiceAvailability } from "../hooks/useServiceAvailability";
+import { visitingFriend } from "../api/serverConnection";
 import { musicProviderName } from "../utils/musicProviderName";
 import { DropdownChevron } from "../design-system/DropdownChevron";
 import { slideDetails } from "../utils/detailsMotion";
@@ -272,7 +273,7 @@ export function Sidebar({
             <h2 className="sidebarHeading uiSectionLabel">Your Library</h2>
             <PlaylistRows filtering={Boolean(query)} label="Your Library" playlists={visibleArtworkPlaylists} activePlaylistId={activePlaylistId}
               onSelectPlaylist={onSelectPlaylist} scrollRef={scrollRef} actions={playlistActions} artworkTracks={artworkTracks}
-              firstRow={matches("Downloaded") && <div className="sidebarPlaylistRow" data-current={activeLibrarySection === "downloaded" || undefined}>
+              firstRow={!visitingFriend() && matches("Downloaded") && <div className="sidebarPlaylistRow" data-current={activeLibrarySection === "downloaded" || undefined}>
                 <button type="button" className="sidebarBtn sidebarLibraryButton sidebarPlaylistName sidebarArtworkButton"
                   onClick={() => onOpenLibrarySection("downloaded")}
                   aria-current={activeLibrarySection === "downloaded" ? "page" : undefined}>
@@ -292,7 +293,7 @@ export function Sidebar({
             </PlaylistRows>
           </> : <>
             {(() => {
-              const sections = librarySections.filter(({ label }) => matches("My Library") || matches(label));
+              const sections = visitingFriend() ? [] : librarySections.filter(({ label }) => matches("My Library") || matches(label));
               return sections.length > 0 && <details className="sidebarPlaylistGroup playlistDropdown sidebarLibraryGroup" open={query ? true : playlistGroups.library !== false}
                 onToggle={event => { if (!query) onTogglePlaylistGroup("library", event.currentTarget.open); }}>
                 <summary className="uiSectionLabel" onClick={slideDetails}><DropdownChevron />My Library</summary>
@@ -345,7 +346,7 @@ export function Sidebar({
           </>}
         </div>
         <div className="sidebarFooter">
-          <button type="button" onClick={beginCreatingPlaylist} id="createPlaylistBtn" aria-label="Create Playlist">Create Playlist</button>
+          {!visitingFriend() && <button type="button" onClick={beginCreatingPlaylist} id="createPlaylistBtn" aria-label="Create Playlist">Create Playlist</button>}
           <button
             type="button"
             className="sidebarBtn sidebarLibraryButton sidebarSettingsButton"

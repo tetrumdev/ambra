@@ -95,7 +95,12 @@ test("a notice with an undo stays longer, and as long as it is focused", async (
   const toast = await mount();
   const wait = (milliseconds: number) => act(async () => { jest.advanceTimersByTime(milliseconds); });
   await act(async () => announceShortcut("Plain"));
-  await wait(1500);
+  const leaving = () => toast.host.querySelector("[data-leaving]") !== null;
+  await wait(1200);
+  expect(leaving()).toBe(false);
+  await wait(100);
+  expect([toast.text(), leaving()]).toEqual(["Plain", true]);
+  await wait(200);
   expect(toast.text()).toBeUndefined();
   await act(async () => announceShortcut("Added", () => {}));
   await wait(5000);

@@ -47,6 +47,7 @@ function JoinFlow({ server, onCancel, onConnected }: {
   const completed = useRef(onConnected);
   completed.current = onConnected;
   const [pairing, setPairing] = useState<PairingStarted | null>(null);
+  const invited = server.address.includes("?invite=");
   const [error, setError] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
@@ -82,9 +83,10 @@ function JoinFlow({ server, onCancel, onConnected }: {
         else timer = setTimeout(poll, 1500);
       } catch (reason) { if (!disposed) setError(String(reason)); }
     };
-    timer = setTimeout(poll, 1500);
+    // An invite lets this device in at once.
+    timer = setTimeout(poll, invited ? 0 : 1500);
     return () => { disposed = true; clearTimeout(timer); };
-  }, [pairing, setSharedPlayback]);
+  }, [pairing, invited, setSharedPlayback]);
   const copyCode = async (code: string) => {
     try {
       await navigator.clipboard.writeText(code);
@@ -92,7 +94,7 @@ function JoinFlow({ server, onCancel, onConnected }: {
     } catch { setCopyStatus("failed"); }
   };
   return <div className="serverJoin">
-    {error ? <p className="settingsError" role="alert">{error}</p> : pairing ? <>
+    {error ? <p className="settingsError" role="alert">{error}</p> : pairing && !invited ? <>
       <p>On <strong>{pairing.serverName}</strong>, open Settings → Devices and approve the request with this code.</p>
       <p className="serverJoinCode" aria-label={`Code ${pairing.code}`}>{pairing.code.slice(0, 3)} {pairing.code.slice(3)}</p>
       <div className="settingsActions">
@@ -100,7 +102,7 @@ function JoinFlow({ server, onCancel, onConnected }: {
       </div>
       {copyStatus === "failed" && <p className="settingsError" role="alert">Could not copy the code. Enter the six digits shown above.</p>}
       <p className="settingsMuted" role="status">Waiting for approval.</p>
-    </> : <p className="settingsMuted">Asking {server.name}…</p>}
+    </> : <p className="settingsMuted" role="status">{invited ? "Joining with your invite…" : `Asking ${server.name}…`}</p>}
     <button type="button" className="settingsLink" onClick={onCancel}>{error ? "Close" : "Cancel"}</button>
   </div>;
 }
@@ -134,7 +136,7 @@ function FindServers({ onConnected }: { onConnected: () => void }) {
     </div>
     <div className="settingsGroup">
       <h2 className="uiSectionLabel">Connect by address</h2>
-      <SettingRow label="Address or pairing link" help="An IP address, a hostname, or the ambra://pair/ link from the server's QR code.">
+      <SettingRow label="Address or pairing link" help="An IP address, a hostname, the ambra://pair/ link from the server's QR code, or an invite from a friend.">
         <span className="settingsActions">
           <input className="uiField serverAddressInput" aria-label="Server address or pairing link" placeholder="ambra://pair/… or music.local" value={address}
             onChange={event => setAddress(event.currentTarget.value)} onKeyDown={event => { if (event.key === "Enter") join(); }} />
@@ -318,9 +320,11 @@ export function ServerSettings({ active, children }: { active: boolean; children
           {!server && !isTauri() && <p className="settingsMuted">Use the desktop app to add a server.</p>}
           {server && network.error && <p className="settingsError" role="status">{network.error}</p>}
           {server && <>
-            {isTauri() && <ServerUpdate key={server.id} active={active} name={server.name} />}
-            <SettingRow label="Shared playback" help="Controls the server's queue and shares this device's outputs with it. Turn it off to play your own local queue.">
-              <Toggle label="Shared playback" checked={sharedPlayback} disabled={!connected && !sharedPlayback} onChange={shared => void setSharedPlayback(shared).catch(reason => setError(String(reason)))} />
+            {isTauri() && !server.friend && <ServerUpdate key={server.id} active={active} name={server.name} />}
+            <SettingRow label={server.friend ? "Listen along" : "Shared playback"} help={server.friend
+              ? "Follows the music playing there. Turn it off to play your own local queue."
+              : "Controls the server's queue and shares this device's outputs with it. Turn it off to play your own local queue."}>
+              <Toggle label={server.friend ? "Listen along" : "Shared playback"} checked={sharedPlayback} disabled={!connected && !sharedPlayback} onChange={shared => void setSharedPlayback(shared).catch(reason => setError(String(reason)))} />
             </SettingRow>
             <SettingRow label="Connection type"
               help="Automatic chooses the best available connection. A manual type never falls back to another. Changing the type reconnects and turns off shared playback.">
@@ -328,14 +332,14 @@ export function ServerSettings({ active, children }: { active: boolean; children
                 disabled={changing || !isTauri()}
                 onChange={method => void change("set_connection_method", { method: method || null })} />
             </SettingRow>
-            <SettingRow label="Forget this server" hint="Disconnects and removes the pairing. Connecting again needs a new code.">
+            <SettingRow label="Forget this server" hint={`Disconnects and removes the pairing. Connecting again needs a new ${server.friend ? "invite" : "code"}.`}>
               <button type="button" className="uiButton" disabled={changing || !server.publicKey}
                 onClick={() => void change("forget_saved_server", { publicKey: server.publicKey })}>Forget</button>
             </SettingRow>
           </>}
         </article>
       </div>
-      {server && sharedPlayback && connected && <PlaybackSessions />}
+      {server && !server.friend && sharedPlayback && connected && <PlaybackSessions />}
       {isTauri() && (server || saved.length > 0) && <SavedServers saved={saved} changing={changing} onAdd={addServer}
         onChange={(command, args) => void change(command, args)} />}
       {children}

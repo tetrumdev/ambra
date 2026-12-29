@@ -26,7 +26,7 @@ import { ServerSettings } from "./settings/ServerSettings";
 import { KeyboardSettings } from "./settings/KeyboardSettings";
 import { invokeOn, useEndpoints, type RemoteEndpoint } from "../utils/playbackTarget";
 import { coreCommand, coreView, subscribeCore } from "../api/core";
-import { serverConnection } from "../api/serverConnection";
+import { isFriend, serverConnection } from "../api/serverConnection";
 import { preferredService, setPreferredService, subscribePreferredService, type PreferredService } from "../utils/servicePreference";
 
 /**
@@ -131,7 +131,7 @@ export function SettingsView({
   const audio = useAudioSettings()!;
   const { connected, sharedPlayback } = useClientConnection();
   // Following a server, the target loudness is the playing stage's.
-  const { activeStage, save: saveStages } = useStages(sharedPlayback);
+  const { activeStage, save: saveStages } = useStages(sharedPlayback && !isFriend());
   const playlistProviders = useProviders().filter(provider => can(provider, "playlists"));
   const managed = useManagedServer(["services", "server", "devices", "configuration"].includes(tab));
   const openConnection = () => setTab("server");
@@ -268,7 +268,7 @@ export function SettingsView({
             <small>ms</small>
           </span>
         </SettingRow>
-        {connected && tab === "lyrics" && <VocalTimingSetting key={serverConnection?.server?.id} />}
+        {connected && !isFriend() && tab === "lyrics" && <VocalTimingSetting key={serverConnection?.server?.id} />}
       </div>
     </section>
 
@@ -443,7 +443,8 @@ function UpdateSettings() {
 /** Outputs on the other devices using this server, set up from here as on that device. */
 function RemoteOutputs({ active }: { active: boolean }) {
   const { connected, sharedPlayback } = useClientConnection();
-  const endpoints = useEndpoints(active && connected && sharedPlayback, true);
+  // A friend's outputs are set up on their own device only.
+  const endpoints = useEndpoints(active && connected && sharedPlayback, true).filter(endpoint => !endpoint.friend);
   if (!endpoints.length) return null;
   return <>{endpoints.map(endpoint => <RemoteEndpointOutputs key={endpoint.id} endpoint={endpoint} />)}</>;
 }

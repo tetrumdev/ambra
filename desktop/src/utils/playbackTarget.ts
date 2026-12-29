@@ -1,14 +1,24 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { serverBaseUrl, serverConnectionSignal, subscribeServerConnection, getServerConnection } from "../api/serverConnection";
-import type { NativeAudioDevice } from "./audioSettings";
+import type { AudioSettings, NativeAudioDevice } from "./audioSettings";
+import type { CoreOutput } from "../api/core";
 
 /**
  * The computers using this server and their outputs. The server's core decides which output
  * plays (api/core.ts); these are for choosing one and setting it up, on any computer.
  */
-/** `syncs`: the app there can play in step with other outputs (a synced group). */
-export type RemoteEndpoint = { id: string; name: string; devices: NativeAudioDevice[]; availableDevices?: NativeAudioDevice[]; selectedDeviceId: string | null; syncs: boolean };
+/** `syncs`: the app there can play in step with other outputs (a synced group). `friend`: a friend's device, whose volume is theirs. */
+export type RemoteEndpoint = { id: string; name: string; devices: NativeAudioDevice[]; availableDevices?: NativeAudioDevice[]; selectedDeviceId: string | null; syncs: boolean; friend?: boolean };
 export type EndpointRef = { endpointId: string; endpointName: string };
+
+/** This computer's current output, once it has a server to name it to. */
+export function outputOnThisComputer(settings: AudioSettings | undefined): CoreOutput | null {
+  const connection = getServerConnection();
+  if (!connection) return null;
+  const deviceId = settings?.selectedOutputId ?? "";
+  const deviceName = settings?.outputs.find(output => output.id === deviceId)?.name ?? "System Output";
+  return { endpointId: connection.clientId, deviceId, endpointName: connection.clientName, deviceName };
+}
 
 /** Runs one of the setup commands another computer takes (`COMMANDS` in the server's endpoints.rs). */
 export async function invokeOn<T>(on: EndpointRef, command: string, args?: Record<string, unknown>): Promise<T> {
@@ -46,7 +56,7 @@ export function useEndpoints(active: boolean, othersOnly = false, live = true) {
         if (!response.ok) return;
         const list = await response.json() as (Omit<RemoteEndpoint, "syncs"> & { status?: { syncV1?: boolean } | null })[];
         const next: RemoteEndpoint[] = list.filter(endpoint => (endpoint.availableDevices ?? endpoint.devices).length > 0 && !(othersOnly && endpoint.id === connection.clientId))
-          .map(({ id, name, devices, availableDevices, selectedDeviceId, status }) => ({ id, name, devices, availableDevices, selectedDeviceId, syncs: status?.syncV1 === true }));
+          .map(({ id, name, devices, availableDevices, selectedDeviceId, status, friend }) => ({ id, name, devices, availableDevices, selectedDeviceId, syncs: status?.syncV1 === true, friend }));
         if (disposed) return;
         // A phone can miss a few polls while reconnecting. Explicit changes to a
         // present endpoint (including disabling an output) still apply immediately.

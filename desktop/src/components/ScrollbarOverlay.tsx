@@ -48,8 +48,11 @@ export function ScrollbarOverlay({ exclude }: { exclude: HTMLElement | null }) {
       drawThumb(thumb, scrolled * geometry.travel, height, overscrollOf(target, maximumScroll));
     };
 
+    // Follows an area that resizes, and goes with one that closes.
+    const resized = new ResizeObserver(place);
     const hide = () => {
       clearTimeout(idleTimer);
+      resized.disconnect();
       delete thumb.dataset.active;
       target = null;
     };
@@ -58,7 +61,11 @@ export function ScrollbarOverlay({ exclude }: { exclude: HTMLElement | null }) {
       idleTimer = setTimeout(() => { if (!hovered && !drag) delete thumb.dataset.active; }, IDLE_MS);
     };
     const show = (element: HTMLElement) => {
-      target = element;
+      if (target !== element) {
+        resized.disconnect();
+        resized.observe(element);
+        target = element;
+      }
       thumb.dataset.active = "true";
       place();
       idle();

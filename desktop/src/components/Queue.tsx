@@ -49,6 +49,7 @@ export type QueueProps = {
 type DisplayEntry = {
   id: string;
   track: Track;
+  addedBy?: string;
   queueId?: QueueId;
   historyId?: string;
 };
@@ -65,7 +66,7 @@ function queueEntries(entries: QueueEntry[]): DisplayEntry[] {
     const key = `queue:${entry.track.globalId}:${entry.source.kind}:${entry.source.id}:${entry.source.entryId}`;
     const repeat = seen.get(key) ?? 0;
     seen.set(key, repeat + 1);
-    return { id: `${key}:${repeat}`, track: entry.track, queueId: entry.queueId };
+    return { id: `${key}:${repeat}`, track: entry.track, queueId: entry.queueId, addedBy: entry.addedBy };
   });
 }
 
@@ -430,7 +431,7 @@ const QueueRow = memo(function QueueRow({ entry, index, selecting: selectionActi
       </div>
       <span className="trackName trackDescriptor" inert={!available}>
         <span className="trackTitleText">{entry.track.name}</span>
-        <small className="queueTrackArtist"><ArtistLinks track={entry.track} onOpenEntity={onOpenEntity} /></small>
+        <small className="queueTrackArtist"><ArtistLinks track={entry.track} onOpenEntity={onOpenEntity} />{entry.addedBy && ` · Added by ${entry.addedBy}`}</small>
       </span>
       <span className="artistName trackDescriptor" inert={!available}><ArtistLinks track={entry.track} onOpenEntity={onOpenEntity} /></span>
       <span className="albumName trackDescriptor" inert={!available}>

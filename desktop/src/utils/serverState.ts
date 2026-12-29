@@ -1,6 +1,6 @@
 import { flushPersistentState, getPersistentItem, setPersistentItem } from "./persistentStorage";
 import { subscribeLocalStorage } from "./storageEvents";
-import { serverBaseUrl, subscribeServerConnection } from "../api/serverConnection";
+import { isFriend, serverBaseUrl, subscribeServerConnection } from "../api/serverConnection";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -172,6 +172,8 @@ function applyChanges(changes: unknown, atRevision: unknown, patches?: unknown) 
 // Shared state is loaded only after optional connection succeeds. Only lyric timing and the
 // settings phones read go up from this device (shareLyricTiming).
 export function hydrateServerState(): Promise<void> {
+  // A friend's device shares nothing with the server it listens to.
+  if (isFriend()) return Promise.resolve();
   const session = stateSession.signal;
   hydration ??= (async () => {
     const saved = await load();

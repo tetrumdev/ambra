@@ -27,8 +27,9 @@
     overflow-x: hidden;
 }
 
-.menuFlyout[data-picker] {
-    width: 260px;
+/* Named with the menu, so its max-content width above gives way. */
+:is(#trackCollectionMenu, .menuFlyout)[data-picker] {
+    width: 220px;
 }
 
 /* The chooser insets its list separately from the header and form. */
@@ -176,6 +177,17 @@
 :is(#trackCollectionMenu, .menuFlyout) button:disabled {
     opacity: var(--disabled-opacity);
     cursor: default;
+}
+/* Beside its menu, the picker's list takes the height there is and scrolls past that. */
+:is(#trackCollectionMenu, .menuFlyout) > .playlistMenuList {
+    flex-shrink: 1;
+}
+.menuFlyout > .playlistMenuList {
+    max-height: none;
+}
+/* A group slides open (utils/detailsMotion.ts); its rows arriving one by one as well would flicker. */
+:root .uiMenu .playlistMenuGroup .menuItem.menuItem {
+    animation: none;
 }
 .menuBack {
     grid-template-columns: 10px 1fr;

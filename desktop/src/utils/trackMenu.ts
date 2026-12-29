@@ -1,3 +1,4 @@
+import { visitingFriend } from "../api/serverConnection";
 import { hasProviderWith } from "../hooks/useServiceAvailability";
 import type { Track } from "../types/music";
 import { showTrackCredits } from "./trackCredits";
@@ -5,9 +6,10 @@ import { useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 
 /**
  * The area a menu stays inside: the sidebar or screen it opened in, a pixel in from that
- * view's border, else the window. The player bar always bounds it from below.
+ * view's border, else the window. The player bar bounds it from below, unless the menu opens
+ * from within the bar, at fromY.
  */
-export function menuBounds(menu: Element | null) {
+export function menuBounds(menu: Element | null, fromY = 0) {
   const rect = menu?.closest(".playbackSidebar, .appScreen")?.getBoundingClientRect();
   // A view with no size isn't laid out, so it bounds nothing.
   const view = rect?.width && rect.height ? rect : undefined;
@@ -16,13 +18,13 @@ export function menuBounds(menu: Element | null) {
   return {
     left: (view?.left ?? 0) + inset,
     right: (view?.right ?? window.innerWidth) - inset,
-    bottom: Math.min(view?.bottom ?? Infinity, window.innerHeight, bar?.height ? bar.top : Infinity) - 4,
+    bottom: Math.min(view?.bottom ?? Infinity, window.innerHeight, bar?.height && fromY < bar.top ? bar.top : Infinity) - 4,
   };
 }
 
 /** Constrain the scrollable panel before measuring which side of the anchor fits. */
-export function sizeTrackMenu(element: HTMLElement) {
-  const bounds = menuBounds(element);
+export function sizeTrackMenu(element: HTMLElement, fromY?: number) {
+  const bounds = menuBounds(element, fromY);
   element.style.setProperty("--menu-available-width", Math.max(0, bounds.right - bounds.left) + "px");
   element.style.maxWidth = "var(--menu-available-width)";
   element.style.maxHeight = Math.max(0, bounds.bottom - 4) + "px";
@@ -75,11 +77,16 @@ type TrackPlaybackActions = {
 };
 
 export function trackPlaybackActions({ pause, play, playOnly, playNext, addToQueue }: TrackPlaybackActions) {
+  const queueing = [
+    { id: "playNext", label: "Play Next", icon: "/play-next.svg", onSelect: playNext },
+    { id: "addToQueue", label: "Add to Queue", icon: "/add-to-queue.svg", onSelect: addToQueue },
+  ];
+  // A friend adds to the queue; what plays now isn't theirs to replace.
+  if (visitingFriend()) return queueing;
   return [
     pause ? { label: "Pause", icon: "/pause.svg", onSelect: pause } : { label: "Play", icon: "/play.svg", onSelect: play ?? playOnly },
     ...(play ? [{ label: "Play Only This Song", icon: "/skip.svg", onSelect: playOnly }] : []),
-    { id: "playNext", label: "Play Next", icon: "/play-next.svg", onSelect: playNext },
-    { id: "addToQueue", label: "Add to Queue", icon: "/add-to-queue.svg", onSelect: addToQueue },
+    ...queueing,
   ];
 }
 

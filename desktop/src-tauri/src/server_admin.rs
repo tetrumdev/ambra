@@ -78,6 +78,14 @@ pub enum Action {
     Revoke {
         client: String,
     },
+    Friends,
+    InviteFriend {
+        name: String,
+        hours: Option<u64>,
+    },
+    RemoveFriend {
+        id: String,
+    },
     ServiceStatus,
     Providers,
     ManageProvider {
@@ -393,6 +401,19 @@ pub async fn local_server_action(action: Action) -> Result<Value, String> {
             Method::POST,
             "/api/local/pairing/revoke".into(),
             Some(json!({ "client": client })),
+            10,
+        ),
+        Friends => (Method::GET, "/api/local/friends".into(), None, 5),
+        InviteFriend { name, hours } => (
+            Method::POST,
+            "/api/local/friends/invite".into(),
+            Some(json!({ "name": name, "hours": hours })),
+            10,
+        ),
+        RemoveFriend { id } => (
+            Method::POST,
+            "/api/local/friends/remove".into(),
+            Some(json!({ "id": id })),
             10,
         ),
         ServiceStatus => (Method::GET, "/api/auth/status".into(), None, 10),

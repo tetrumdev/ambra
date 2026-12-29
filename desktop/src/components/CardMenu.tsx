@@ -52,7 +52,7 @@ export function CardMenuProvider({ knownTracks, onOpenEntity, children, ...menu 
     <CardMenuContext.Provider value={openMenu}>
       {children}
       {open && (
-        <AlbumMenu {...menu} {...open.at} playable title={cardTitle(open.card)} tracks={tracks} onClose={() => setOpen(null)}
+        <AlbumMenu {...menu} {...open.at} playable album={open.card.kind === "album"} title={cardTitle(open.card)} tracks={tracks} onClose={() => setOpen(null)}
           onVersions={open.card.kind === "album" && open.card.album.provider !== "local"
             ? () => { if (open.card.kind === "album") setVersions({ album: open.card.album, open: true }); } : undefined} />
       )}

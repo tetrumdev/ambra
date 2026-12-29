@@ -101,6 +101,8 @@ export type QueueItem = {
   shufflePackageId: ShufflePackageId | null;
   /** Position before playback-bar shuffle was turned on. */
   shuffleOrder?: number;
+  /** The friend who added it (`addedBy` in the server's queue). */
+  addedBy?: string;
 };
 
 export type QueueContext = {

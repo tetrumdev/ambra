@@ -19,12 +19,14 @@ type PlaybackActionsOptions = {
   searchProvider: SearchProvider;
   browseContextKey: string;
   rememberTracks: (tracks: Track[]) => void;
+  /** Listening along with someone else's music: a song picked joins their queue instead of replacing it. */
+  friend: boolean;
 };
 
 type QueueAction = "addToQueue" | "playNext";
 
 export function usePlaybackActions({
-  queue, player, activeCollectionContext, search, searchQuery, searchProvider, browseContextKey, rememberTracks,
+  queue, player, activeCollectionContext, search, searchQuery, searchProvider, browseContextKey, rememberTracks, friend,
 }: PlaybackActionsOptions) {
   // Songs added to an empty queue start playing at once, so there is nothing to take back quietly.
   const announceQueued = (entries: QueueItem[], next: boolean, started: boolean) =>
@@ -32,11 +34,13 @@ export function usePlaybackActions({
       : () => queue.change(state => withdrawQueued(state, entries, next)));
 
   const playFromCollection = useStableCallback((trackId: GlobalTrackId) => {
+    if (friend) return queueFromCollection(false, [trackId]);
     queue.playFromContext(activeCollectionContext(), trackId);
     player.playTrack(trackId);
   });
 
   const shuffleCollection = useStableCallback(() => {
+    if (friend) return queueCollection(false, true);
     const first = queue.shuffleContext(activeCollectionContext());
     if (first) player.playTrack(first.track.globalId);
   });
@@ -54,6 +58,7 @@ export function usePlaybackActions({
   });
 
   const playStandaloneFromCollection = useStableCallback((trackId: GlobalTrackId) => {
+    if (friend) return queueFromCollection(false, [trackId]);
     const entry = queueEntryForTrack(activeCollectionContext(), trackId);
     if (!entry) return;
     queue.playStandalone(entry);
@@ -98,6 +103,7 @@ export function usePlaybackActions({
     );
 
   const playStandaloneFromSearch = useStableCallback(async (trackId: GlobalTrackId) => {
+    if (friend) return queueFromSearch("addToQueue", trackId);
     const { context, track } = await resolvedSearchContext(trackId);
     const entry = queueEntryForTrack(context, trackId);
     if (!entry) return;
@@ -133,6 +139,15 @@ export function usePlaybackActions({
       const track = await resolveTrackPlayback(selected, AbortSignal.timeout(8000));
       rememberTracks([track]);
       const context = searchQueueContext(tracks, browseContextKey, track);
+      if (friend && action !== "next" && action !== "nextAll") {
+        // A song picked from a list goes in alone; a whole album or playlist goes in whole.
+        const picked = id ? queueEntryForTrack(context, track.globalId) : undefined;
+        const entries = picked ? [picked] : action === "shuffle" ? shuffledContextEntries(context.entries) : context.entries;
+        const start = !queue.currentEntry;
+        queue.addAllToQueue(entries);
+        announceQueued(entries, false, start);
+        return;
+      }
       if (action === "shuffle") {
         const first = queue.shuffleContext(context);
         if (first) player.playTrack(first.track.globalId, await resolveTrackPlayback(first.track, AbortSignal.timeout(8000)));

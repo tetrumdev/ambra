@@ -20,6 +20,16 @@ import { applyQueuePatch, queuePatchApplies, type QueuePatch } from "../utils/qu
  * changed the queue meanwhile, the change is made again on the newer queue.
  */
 export type CoreOutput = { endpointId: string; deviceId: string; endpointName: string; deviceName: string };
+export type ListeningAlong = {
+  host: string;
+  hostPlaying: boolean;
+  /** This device plays with them, or will once they press play. */
+  listening: boolean;
+  /** They'd like their music to play here. */
+  asked: boolean;
+  /** They may start it here without asking. */
+  always: boolean;
+};
 export type CoreView = {
   instanceId: string;
   revision: number;
@@ -48,6 +58,14 @@ export type CoreView = {
    * Missing from servers older than synced playback.
    */
   outputs?: CoreOutput[];
+  /** The device that controlled playback last, for a while after (`utils/handoff.ts`). Missing from older servers. */
+  steeredBy?: string | null;
+  /** A device that just came online and plays for no session. Missing from older servers. */
+  arrival?: { output: CoreOutput; atMs: number; friend?: boolean };
+  /** The friends' devices among `outputs`. Missing from older servers. */
+  friends?: string[];
+  /** On a friend's device: whose music it is, and whether this device plays it too. */
+  listeningAlong?: ListeningAlong;
   /** The session whose settings apply while following this one. Missing from older servers. */
   settingsProfile?: string;
   queueRevision: number;
@@ -364,15 +382,21 @@ function inOrder<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
 
 // A queue change that hasn't gone out yet. "Play this song" right after it travels with it,
 // so the server loads the song once, already playing.
-let unsentQueueChange: { playTrackId?: string; done: Promise<void> } | null = null;
+let unsentQueueChange: { playTrackId?: string; moveTo?: CoreOutput; done: Promise<void> } | null = null;
 
-/** Plays, pauses, seeks, skips or picks the output, on the server. */
-export function coreCommand(action: string, details: Record<string, unknown> = {}) {
+const sendCommand = async (action: string, details: Record<string, unknown>, signal: AbortSignal) => accept(await request<ArrivingView>(`/api/session/command?${knownQueue()}`, { action, ...details }, signal), signal);
+
+/** Plays, pauses, seeks, skips or picks the output, on the server; with `moveTo`, first moves the session there. */
+export function coreCommand(action: string, details: Record<string, unknown> = {}, moveTo?: CoreOutput) {
   if (action === "playTrack" && unsentQueueChange && typeof details.trackId === "string") {
     unsentQueueChange.playTrackId = details.trackId;
+    unsentQueueChange.moveTo = moveTo;
     return unsentQueueChange.done;
   }
-  return inOrder(async signal => accept(await request<ArrivingView>(`/api/session/command?${knownQueue()}`, { action, ...details }, signal), signal));
+  return inOrder(async signal => {
+    if (moveTo) await sendCommand("output", { output: moveTo }, signal);
+    await sendCommand(action, details, signal);
+  });
 }
 
 /**
@@ -409,10 +433,12 @@ export function coreQueue(tracks: Track[]): QueueState & { revision: number } {
  * `playTrackId`. Made again on the newer queue if another device got there first.
  */
 export function coreChangeQueue(tracks: () => Track[], change: (state: QueueState) => QueueState, playTrackId?: string) {
-  const job: { playTrackId?: string; done: Promise<void> } = { playTrackId, done: Promise.resolve() };
+  const job: { playTrackId?: string; moveTo?: CoreOutput; done: Promise<void> } = { playTrackId, done: Promise.resolve() };
   unsentQueueChange = job;
   job.done = inOrder(async signal => {
     if (unsentQueueChange === job) unsentQueueChange = null;
+    // Before the song starts, so it's never heard on the output being left.
+    if (job.moveTo) await sendCommand("output", { output: job.moveTo }, signal);
     for (let attempt = 0; attempt < 4; attempt += 1) {
       signal.throwIfAborted();
       const current = coreQueue(tracks());

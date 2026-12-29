@@ -4,7 +4,7 @@ import { act, useState } from "react";
 import { DspPanel } from "../src/components/settings/DspPanel";
 import { LocalSettings } from "../src/components/settings/LocalSettings";
 import { createRoot, type Root } from "react-dom/client";
-import { ExtraCtrls } from "../src/components/ExtraCtrls";
+import { ExtraCtrls, formatLevels } from "../src/components/ExtraCtrls";
 import { ConnectDevices } from "../src/components/ConnectDevices";
 import { NowPlayingBar } from "../src/components/NowPlayingBar";
 import type { ConnectCommand, RepeatMode } from "../src/api/connect";
@@ -99,6 +99,14 @@ test.each([100, 120, 144, 150, 160])("a %s-pixel mouse-wheel event changes volum
   expect(saved).toEqual([45]);
   await act(async () => { dispatchWheel(-delta); });
   expect(saved).toEqual([45, 50]);
+});
+
+test("the volume button shows every output's level", () => {
+  expect(formatLevels([40])).toBe("40%");
+  expect(formatLevels([40, 40, 40, 40])).toBe("40%");
+  expect(formatLevels([65, 40])).toBe("65 · 40%");
+  expect(formatLevels([65, 40, 80])).toBe("65 · 40 · 80%");
+  expect(formatLevels([65, 40, 80, 25])).toBe("25–80%");
 });
 
 test("line and page wheel events use the same five-point step", async () => {

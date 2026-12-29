@@ -54,21 +54,24 @@ function PlayPauseIcon({ playing, buffering, desktop }: { playing: boolean; buff
   useLayoutEffect(() => {
     if (!buffering) return;
     const paths = icon.current!.querySelectorAll("path");
-    const stop = () => gsap.killTweensOf(paths, "scaleY,opacity");
+    let pulse: gsap.core.Tween | undefined;
     const wait = () => {
-      stop();
+      // Killed itself, not by its targets: a path still waiting for its turn is missed that way, and
+      // the endless pulse then keeps GSAP asking for every display frame until the app restarts.
+      pulse?.kill();
+      gsap.killTweensOf(paths, "scaleY,opacity");
       gsap.set(paths, { svgOrigin: "12 12" });
       if (reducedMotion()) {
         gsap.set(paths, { scaleY: 1, opacity: 0.5 });
         return;
       }
-      gsap.to(paths, { scaleY: 0.7, opacity: 0.3, duration: 0.6, ease: "sine.inOut", stagger: { each: 0.6, repeat: -1, yoyo: true } });
+      pulse = gsap.to(paths, { scaleY: 0.7, opacity: 0.3, duration: 0.6, ease: "sine.inOut", stagger: { each: 0.6, repeat: -1, yoyo: true } });
     };
     wait();
     const unsubscribe = subscribeReducedMotion(wait);
     return () => {
       unsubscribe();
-      stop();
+      pulse?.kill();
       gsap.to(paths, { scaleY: 1, opacity: 1, duration: reducedMotion() ? 0 : 0.25, ease: "power3.out" });
     };
   }, [buffering]);

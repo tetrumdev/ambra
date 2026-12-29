@@ -5,7 +5,7 @@ import App from "./App";
 import { AudioSettingsProvider } from "./hooks/AudioSettingsContext";
 import { ClientConnectionContext, type NetworkStatus } from "./hooks/ClientConnectionContext";
 import { flushPersistentState, getPersistentItem, hydratePersistentStorage, setPersistentItem } from "./utils/persistentStorage";
-import { connectToServer, serverConnection, setServerOnline, subscribeServerConnection, getServerConnection, serverBaseUrl } from "./api/serverConnection";
+import { connectToServer, isFriend, serverConnection, setServerOnline, subscribeServerConnection, getServerConnection, serverBaseUrl } from "./api/serverConnection";
 import { flushServerState, hydrateServerState, installServerStateLifecycle, serverStateStatus, subscribeServerState, reloadServerState } from "./utils/serverState";
 import { mark } from "./utils/perf";
 import { useStartupWindow } from "./hooks/useStartupWindow";
@@ -75,9 +75,11 @@ export function Root() {
   // Keep the selected server's cached UI through outages. Requests still use the
   // actual reachability below, so unavailable remote tracks cannot start playing.
   const reachable = connected || settling;
-  const showServerLibrary = reachable || recoveringSharedPlayback;
+  // A friend reaches the server only by listening along; apart from that, this computer is on its own.
+  const alone = connection?.server?.friend === true && !sharedPlayback;
+  const showServerLibrary = !alone && (reachable || recoveringSharedPlayback);
   // After render: telling subscribed lists during it would update them mid-render.
-  useLayoutEffect(() => setServerOnline(reachable));
+  useLayoutEffect(() => setServerOnline(reachable && !alone));
   // Shown at once on the startup splash, which App's restored UI fades in under. Where the splash
   // can't show, the window waits for that UI, so it never opens on an empty player.
   useStartupWindow(useStartupReveal());
@@ -88,7 +90,7 @@ export function Root() {
       window.dispatchEvent(new Event("ambra:save-session"));
       // Playing here as the server comes back: the server takes on this song, rather than this
       // computer stopping for whatever the server last had (unless another output plays it now).
-      const local = shared ? takeLocalPlayback.current() : null;
+      const local = shared && !isFriend() ? takeLocalPlayback.current() : null;
       await releasePlayer.current();
       if (isTauri()) {
         // Stop the previous owner before mounting another controller of the same audio engine.

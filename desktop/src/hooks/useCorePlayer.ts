@@ -18,7 +18,7 @@ import {
   type CoreView,
 } from "../api/core";
 import { restoreGeneralOutputs } from "./useStages";
-import { serverConnection } from "../api/serverConnection";
+import { isFriend, serverConnection } from "../api/serverConnection";
 import { createPlaybackClock, holdSongForSkip } from "../utils/playbackClock";
 import { useAudioSettings } from "./AudioSettingsContext";
 import type { AudioDeckController, AudioPlayer } from "./useAudioPlayer";
@@ -29,10 +29,14 @@ import {
   acceptsPlaybackShortcut,
   acceptsPlayPauseShortcut,
 } from "../utils/keyboard";
-import { matchesShortcut } from "../utils/shortcuts";
+import { announceShortcut, matchesShortcut } from "../utils/shortcuts";
+import { playMovesHere } from "../utils/handoff";
+import { waitingForHost } from "../utils/listenAlong";
+import { outputOnThisComputer } from "../utils/playbackTarget";
 import {
   createOutputMediaControlHandler,
   ownsPlaybackOutput,
+  playsOnOutputs,
 } from "../utils/outputMediaControls";
 import { serverAudioSource } from "../utils/nativeAudioSource";
 import type { Track } from "../types/music";
@@ -80,9 +84,10 @@ function sameSource(
 
 /**
  * Whether this device's engine may act on its own, ahead of the server: only when it plays
- * alone. A synced group pauses, seeks and skips together, so the server is asked.
+ * alone. A synced group pauses, seeks and skips together, so the server is asked. So is a
+ * friend's, which sees only its own output of the group.
  */
-const playsAlone = () => coreOutputs(coreView()).length <= 1;
+const playsAlone = () => !isFriend() && coreOutputs(coreView()).length <= 1;
 
 /** Where the song is now, carrying `view`'s position forward while it plays. */
 function positionOf(view: CoreView) {
@@ -281,26 +286,17 @@ export function useCorePlayer(
 
   const latestAudio = useRef(audio);
   latestAudio.current = audio;
-  /** This computer's current output. */
-  const outputHere = useCallback((): CoreOutput | null => {
-    if (!serverConnection) return null;
-    const settings = latestAudio.current?.settings;
-    const deviceId = settings?.selectedOutputId ?? "";
-    const deviceName =
-      settings?.outputs.find((output) => output.id === deviceId)?.name ??
-      "System Output";
-    return {
-      endpointId: serverConnection.clientId,
-      deviceId,
-      endpointName: serverConnection.clientName,
-      deviceName,
-    };
-  }, []);
-  /** With no output chosen yet, playing starts on this computer's current one. */
-  const ensureOutput = useCallback(() => {
+  const outputHere = useCallback(() => outputOnThisComputer(latestAudio.current?.settings), []);
+  /** This computer's output, when play pressed here starts here (`utils/handoff.ts`); says so if that leaves another. */
+  const moveHere = useCallback((): CoreOutput | undefined => {
+    const current = coreView();
     const output = outputHere();
-    if (coreView()?.spotifyConnect || coreView()?.output || !output) return;
-    void coreCommand("output", { output }).catch(() => {});
+    if (!output || !playMovesHere(current, output.endpointId)) return undefined;
+    const left = coreOutputs(current);
+    if (left.length > 0 && current?.outputOnline)
+      announceShortcut(`Moved from ${left[0].endpointName}`, () =>
+        coreCommand("outputs", { outputs: left }));
+    return output;
   }, [outputHere]);
   // Once per connection (or session followed), after this computer's outputs are known.
   const restoreChecked = useRef(false);
@@ -337,8 +333,8 @@ export function useCorePlayer(
   );
 
   const currentTrack = queue.currentEntry?.track;
-  const localOutput = ownsPlaybackOutput(
-    view?.output,
+  const localOutput = playsOnOutputs(
+    coreOutputs(view),
     serverConnection?.clientId,
   );
   // A local skip can be audible before the server confirms it. The old song's duration
@@ -395,7 +391,7 @@ export function useCorePlayer(
    * or if the engine can't, the server is asked.
    */
   const control = useCallback(
-    async (action: "play" | "pause" | "seek", positionSeconds?: number) => {
+    async (action: "play" | "pause" | "seek", positionSeconds?: number, moveTo?: CoreOutput) => {
       if (followsEngine() && playsAlone()) {
         try {
           await invoke("shared_output_control", { action, positionSeconds });
@@ -404,7 +400,7 @@ export function useCorePlayer(
           /* No longer this device's to play: the server decides. */
         }
       }
-      await coreCommand(action, action === "seek" ? { positionSeconds } : {});
+      await coreCommand(action, action === "seek" ? { positionSeconds } : {}, moveTo);
     },
     [followsEngine],
   );
@@ -412,7 +408,12 @@ export function useCorePlayer(
     async (playing: boolean) => {
       const spotify = coreView()?.spotifyConnect;
       if (spotify?.disallowed.includes(playing ? "resuming" : "pausing")) return;
-      if (playing) ensureOutput();
+      const moveTo = playing ? moveHere() : undefined;
+      const waiting = playing ? waitingForHost(coreView()) : undefined;
+      if (waiting) {
+        announceShortcut(waiting);
+        return control("play", undefined, moveTo);
+      }
       setPendingPlaying({ playing, at: performance.now() });
       // The clock's listeners run before the next render and publish to Now Playing. A stale
       // "playing" right after a headset pause makes macOS drop it from the AirPods' auto-resume.
@@ -420,14 +421,14 @@ export function useCorePlayer(
       // Pause freezes the display immediately. Resume waits for the output
       // position so preparing audio cannot run the clock ahead of the sound.
       if (!playing) clock.setRunning(false);
-      return control(playing ? "play" : "pause");
+      return control(playing ? "play" : "pause", undefined, moveTo);
     },
-    [clock, control, ensureOutput],
+    [clock, control, moveHere],
   );
   const seekTo = useCallback(
     (positionSeconds: number) => {
       const current = coreView();
-      if (current?.spotifyConnect?.disallowed.includes("seeking")) return;
+      if (isFriend() || current?.spotifyConnect?.disallowed.includes("seeking")) return;
       clock.setRunning(false);
       clock.set(positionSeconds);
       const spotify = current?.spotifyConnect;
@@ -492,6 +493,12 @@ export function useCorePlayer(
           markSkipDirection?.(direction);
           void coreCommand(direction).catch(() => {});
         }
+        return;
+      }
+      if (direction === "previous" && isFriend()) {
+        // What played before isn't theirs to see, so the server alone knows where this goes.
+        markSkipDirection?.(direction);
+        void coreCommand(direction).catch(() => {});
         return;
       }
       if (direction === "previous" && clock.get() > RESTART_AFTER_SECONDS) {
@@ -610,7 +617,7 @@ export function useCorePlayer(
     // Headset and system controls go the same way as the app's own buttons.
     const mediaControl = createOutputMediaControlHandler(
       serverConnection?.clientId,
-      () => coreView()?.output,
+      () => coreOutputs(coreView()),
       async (action) => {
         if (action === "play" || action === "pause" || action === "toggle") {
           await transport.current.setPlaying(
@@ -706,18 +713,18 @@ export function useCorePlayer(
       // A new song (or a shuffle) starts like a skip: the old one stops here at once, and the
       // progress starts at 0 instead of showing the old song's position until the server loads it.
       if (followsEngine()) holdForSkip();
+      const moveTo = moveHere();
       skipping.current = {
         to: preparedTrack ? serverAudioSource(preparedTrack) : null,
         trackId,
-        outputId: coreView()?.output?.endpointId,
+        outputId: (moveTo ?? coreView()?.output)?.endpointId,
         at: performance.now(),
       };
       clock.setRunning(false);
       clock.set(0);
       // Shown as playing while it loads, not as a paused song at 0:00.
       setPendingPlaying({ playing: true, at: performance.now() });
-      void coreCommand("playTrack", { trackId }).catch(() => {});
-      ensureOutput();
+      void coreCommand("playTrack", { trackId }, moveTo).catch(() => {});
     },
     clear: () => {
       void coreCommand("stop").catch(() => {});

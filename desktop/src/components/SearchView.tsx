@@ -472,7 +472,7 @@ export function SearchView({
               <div className="searchEntityImage"><ArtworkImage src={album.imageUrl} alt={`${album.title} album cover`} loading="lazy" /></div>
               <div className="searchEntityInfo">
                 <button type="button" className="searchEntityTitle" onClick={(event) => { event.stopPropagation(); open(); }}><strong className="searchEntityName">{title}</strong></button>
-                <span><AlbumArtistLinks album={album} onOpenEntity={onOpenEntity} /></span>
+                <span>Album by <AlbumArtistLinks album={album} onOpenEntity={onOpenEntity} /></span>
                 <small><ProviderIcon provider={album.provider} />{quality ? ` · ${quality}` : ""}{album.releaseDate ? ` · ${album.releaseDate.slice(0, 4)}` : ""}</small>
               </div>
               <button type="button" className="searchResultMenuButton" aria-label={`More options for ${title}`} aria-haspopup="menu"

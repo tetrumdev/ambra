@@ -130,7 +130,10 @@
     color: var(--ink);
 }
 
+/* Leaves room for the percentage beside it. */
 .audioDeviceVolume .volumeSlider {
+    flex: 1;
+    min-width: 0;
     margin: -6px 0 -4px;
 }
 
@@ -624,6 +627,15 @@
 
 .connectSettings {
     padding-top: var(--space-1);
+}
+
+.uiMenuOption:has(.audioFriendAsked) {
+    grid-template-columns: 14px minmax(0, 1fr) auto;
+}
+
+.audioFriendAsked {
+    color: var(--ink-muted);
+    font-size: var(--text-caption);
 }
 
 .connectOutputName {

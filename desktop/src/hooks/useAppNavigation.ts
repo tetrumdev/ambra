@@ -207,12 +207,11 @@ export function useAppNavigation({
   });
 
   const toggleQueue = useStableCallback(() => {
-    // When the player controls are resting, the key wakes them and shows the queue.
-    const resting = isPlayerView && !minimalPlayer && document.documentElement.dataset.bigscreenIdle === "true";
-    if (resting) window.dispatchEvent(new Event(WAKE_PLAYER_EVENT));
     // Over the lyrics the key switches the sidebar to the queue; only an open queue closes.
-    if (sidebarView === "queue" && !resting) closePlaybackSidebar();
-    else setPlaybackSidebarView("queue");
+    if (sidebarView === "queue") return closePlaybackSidebar();
+    // Opening it wakes the player's resting controls. It stays on screen while they rest, so closing it doesn't.
+    if (isPlayerView && !minimalPlayer && document.documentElement.dataset.bigscreenIdle === "true") window.dispatchEvent(new Event(WAKE_PLAYER_EVENT));
+    setPlaybackSidebarView("queue");
   });
   const openQueue = useStableCallback(() => {
     if (isPlayerView && document.documentElement.dataset.bigscreenIdle === "true") window.dispatchEvent(new Event(WAKE_PLAYER_EVENT));

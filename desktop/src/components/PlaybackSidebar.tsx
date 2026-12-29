@@ -1,3 +1,4 @@
+import { visitingFriend } from "../api/serverConnection";
 import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { ListeningEntry } from "../hooks/useListeningHistory";
 import { useRangeSelection } from "../hooks/useRangeSelection";
@@ -112,7 +113,7 @@ const MAX_SIDEBAR_WIDTH = 520;
 const ROW_HEIGHT = 60;
 const VIRTUALIZE_AFTER_ROWS = 120;
 
-type SidebarEntry = { id: string; track: Track; queueId?: QueueId; historyId?: string; current?: boolean };
+type SidebarEntry = { id: string; track: Track; addedBy?: string; queueId?: QueueId; historyId?: string; current?: boolean };
 type SidebarMenu = { at: MenuPosition } & (
   | { kind: "song"; id: string }
   /** The song menu for every selected song at once. */
@@ -146,7 +147,7 @@ function SidebarTracks({
       const key = `queue:${entry.track.globalId}:${entry.source.kind}:${entry.source.id}:${entry.source.entryId}`;
       const repeat = seen.get(key) ?? 0;
       seen.set(key, repeat + 1);
-      return { id: `${key}:${repeat}`, track: entry.track, queueId: entry.queueId };
+      return { id: `${key}:${repeat}`, track: entry.track, queueId: entry.queueId, addedBy: entry.addedBy };
     });
   }, [upcomingEntries]);
   // A drop shows at once, and the next drag starts from it, while the queue edit is still on its way.
@@ -343,7 +344,7 @@ function SidebarTracks({
       {selection.isSelecting && <div className="selectionActionMenu playbackSidebarSelection uiMenu" role="group" aria-label="Selected songs">
         <button type="button" className="selectionRemoveAction" disabled={!removableSelected.length}
           onClick={() => removeEntries(removableSelected)}>Remove</button>
-        <button type="button" onClick={event => setMenu({ kind: "picker", at: songMenuPosition(event) })}>Add to Playlist</button>
+        {!visitingFriend() && <button type="button" onClick={event => setMenu({ kind: "picker", at: songMenuPosition(event) })}>Add to Playlist</button>}
         <button type="button" onClick={selection.clear}>Cancel</button>
       </div>}
 
@@ -486,7 +487,7 @@ const SidebarRow = memo(function SidebarRow({
       </div>
       <span className="trackName playbackSidebarTrackText" inert={!available}>
         <span className="trackTitleText" data-tooltip={track.name} data-tooltip-overflow="">{track.name}</span>
-        <small className="playbackSidebarArtists"><ArtistLinks track={track} onOpenEntity={onOpenEntity} /></small>
+        <small className="playbackSidebarArtists"><ArtistLinks track={track} onOpenEntity={onOpenEntity} />{entry.addedBy && ` · Added by ${entry.addedBy}`}</small>
       </span>
       <button type="button" className="trackCollectionMenuTrigger"
         disabled={!available && entry.queueId === undefined && entry.historyId === undefined}

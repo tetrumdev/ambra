@@ -13,7 +13,8 @@ import { withMediaAccess, withoutMediaAccess } from "../utils/serverApiVersion";
 export type ServerLinkMode = "host" | "join";
 export type WhenServerAway = "wait" | "fallback";
 export type ConnectionMethod = "Lan" | "Public" | "HyperDHT" | "TcpPunch" | "Pwnat" | "Tailcat";
-export type JoinedServer = { id: string; name: string; address: string; publicKey?: string | null };
+/** `friend`: joined with a friend's invite, so this device only listens along with its music. */
+export type JoinedServer = { id: string; name: string; address: string; publicKey?: string | null; friend?: boolean };
 export type ServerConnection = {
   mode: ServerLinkMode;
   baseUrl: string;
@@ -52,6 +53,10 @@ let reading = 0;
 let requests = new AbortController();
 const listeners = new Set<() => void>();
 export const getServerConnection = () => serverConnection;
+/** Whether this device is only a friend's on the selected server: no library, settings or shared state there. */
+export const isFriend = () => serverConnection?.server?.friend === true;
+/** Whether this app shows a friend's server now. Apart from it, the friend's own local music has its full menus. */
+export const visitingFriend = () => isFriend() && serverOnline;
 export function subscribeServerConnection(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };

@@ -32,6 +32,9 @@ export type LocalServerAction =
   | { type: "save-config"; change: ConfigChange }
   | { type: "approve" | "deny"; code: string }
   | { type: "revoke"; client: string }
+  | { type: "friends" }
+  | { type: "invite-friend"; name: string; hours: number | null }
+  | { type: "remove-friend"; id: string }
   | { type: "sign-in" | "sign-out"; provider: StreamingProvider }
   | { type: "complete-sign-in"; provider: StreamingProvider; callbackUrl: string; attemptId: string }
   | { type: "cancel-sign-in"; provider: StreamingProvider; attemptId: string }
@@ -60,6 +63,9 @@ function selectedRoute(action: LocalServerAction | SelectedOnlyAction): Route {
     case "save-config": return ["POST", "/api/local/config", action.change];
     case "approve": case "deny": return ["POST", `/api/local/pairing/${action.type}`, { code: action.code }];
     case "revoke": return ["POST", "/api/local/pairing/revoke", { client: action.client }];
+    case "friends": return ["GET", "/api/local/friends"];
+    case "invite-friend": return ["POST", "/api/local/friends/invite", { name: action.name, hours: action.hours }];
+    case "remove-friend": return ["POST", "/api/local/friends/remove", { id: action.id }];
     case "service-status": return ["GET", "/api/auth/status"];
     case "providers": return ["GET", "/api/providers"];
     case "manage-provider": {

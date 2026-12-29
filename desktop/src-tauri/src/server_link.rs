@@ -50,6 +50,9 @@ pub struct JoinedServer {
     pub public_endpoint: Option<SocketAddr>,
     #[serde(default)]
     pub public_tcp: Vec<SocketAddr>,
+    /// Joined with a friend's invite: this device listens along there and has no more access.
+    #[serde(default)]
+    pub friend: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -441,6 +444,14 @@ pub struct PairingStarted {
     server_name: String,
 }
 
+/// An invite is a pairing link followed by the secret that lets a friend in.
+fn split_invite(address: &str) -> (&str, Option<&str>) {
+    match address.trim().split_once("?invite=") {
+        Some((link, invite)) => (link, Some(invite)),
+        None => (address, None),
+    }
+}
+
 async fn pairing_target(address: &str) -> Result<ambra_net::pairing::PairingPayload, String> {
     let payload = if address.starts_with("ambra://pair/") {
         ambra_net::pairing::PairingPayload::decode(address).map_err(|e| e.to_string())?
@@ -464,13 +475,16 @@ async fn pairing_target(address: &str) -> Result<ambra_net::pairing::PairingPayl
 #[tauri::command]
 pub async fn start_pairing(link: tauri::State<'_, ServerLink>, address: String) -> Result<PairingStarted, String> {
     let generation = { let _transition = link.transition.lock().await; link.cancel_pairing()? };
-    let payload = pairing_target(&address).await?;
+    let (target, invite) = split_invite(&address);
+    let payload = pairing_target(target).await?;
     let identity = ambra_net::Identity::load_or_create(&link.directory.join("client-network-identity.key")).map_err(|e| e.to_string())?;
     let selected = ambra_net::SelectedServer { public_key: payload.public_key, local_addresses: payload.local_addresses.clone(), public_endpoint: payload.public_endpoint, public_tcp: payload.public_tcp.clone() };
     let manager = ambra_net::ConnectionManager::new(identity, selected, None);
     manager.use_endpoint_cache(endpoint_cache(&link.directory, &payload.public_key));
     let mut session = PairingSession { address: address.clone(), request_id: String::new(), payload: payload.clone(), manager: Some(manager.clone()), approved: None };
-    let started = manager.json("POST", "/api/pair/request", Some(json!({ "clientId": link.client_id(), "clientName": client_name() }))).await.map_err(|e| e.to_string())?;
+    let mut request = json!({ "clientId": link.client_id(), "clientName": client_name() });
+    if let Some(invite) = invite { request["invite"] = json!(invite); }
+    let started = manager.json("POST", "/api/pair/request", Some(request)).await.map_err(|e| e.to_string())?;
     let request_id = started["requestId"].as_str().ok_or("Missing pairing handle")?.to_owned();
     let result = PairingStarted { request_id: request_id.clone(), code: started["code"].as_str().ok_or("Missing pairing code")?.into(), address: address.clone(), server_name: payload.name.clone() };
     let mut pending = link.pairing.lock().map_err(|_| "Pairing unavailable")?;
@@ -496,6 +510,7 @@ pub async fn poll_pairing(link: tauri::State<'_, ServerLink>, address: String, r
             address: payload.local_addresses.first().map(|a| a.to_string()).unwrap_or_else(|| payload.public_key.to_string()),
             public_key: Some(payload.public_key), local_addresses: payload.local_addresses, public_endpoint: payload.public_endpoint,
             public_tcp: payload.public_tcp,
+            friend: reply["friend"].as_bool().unwrap_or(false),
         };
         let mut pending = link.pairing.lock().map_err(|_| "Pairing unavailable")?;
         if pending.generation != generation { return Err("Pairing cancelled".into()); }
@@ -587,6 +602,7 @@ pub async fn connect_local_desktop(
         local_addresses,
         public_endpoint: None,
         public_tcp: vec![],
+        friend: false,
     };
     let manager = ambra_net::ConnectionManager::new(identity, selected, Some(reply.token.clone()));
     let result = async {
@@ -714,7 +730,7 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("ambra-saved-servers-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let key = ambra_net::Identity::generate().unwrap().public_key();
-        let server = |name: &str| JoinedServer { id: name.into(), name: name.into(), address: "127.0.0.1:9".into(), public_key: Some(key), local_addresses: vec![], public_endpoint: None, public_tcp: vec![] };
+        let server = |name: &str| JoinedServer { id: name.into(), name: name.into(), address: "127.0.0.1:9".into(), public_key: Some(key), local_addresses: vec![], public_endpoint: None, public_tcp: vec![], friend: false };
         // Written before servers were saved: only the selected one, with no list.
         let mut legacy = serde_json::to_value(Settings::new()).unwrap();
         legacy["mode"] = json!("join");
@@ -763,7 +779,7 @@ mod tests {
                 let mut next = initial.clone();
                 if index % 3 != 2 {
                     next.mode = Mode::Join;
-                    next.server = Some(JoinedServer { id: index.to_string(), name: "Independent".into(), address: "127.0.0.1:9".into(), public_key: Some(keys[index % 2]), local_addresses: vec![], public_endpoint: None, public_tcp: vec![] });
+                    next.server = Some(JoinedServer { id: index.to_string(), name: "Independent".into(), address: "127.0.0.1:9".into(), public_key: Some(keys[index % 2]), local_addresses: vec![], public_endpoint: None, public_tcp: vec![], friend: false });
                     next.token = Some(format!("token-{index}"));
                     next.connection_method = Some(ambra_net::manager::Method::Lan);
                 }
@@ -804,7 +820,7 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let mut next = initial.clone();
             next.mode = Mode::Join;
-            next.server = Some(JoinedServer { id: "bad".into(), name: "Legacy".into(), address: "127.0.0.1:9".into(), public_key: None, local_addresses: vec![], public_endpoint: None, public_tcp: vec![] });
+            next.server = Some(JoinedServer { id: "bad".into(), name: "Legacy".into(), address: "127.0.0.1:9".into(), public_key: None, local_addresses: vec![], public_endpoint: None, public_tcp: vec![], friend: false });
             next.token = Some("secret".into());
             assert!(link.install(next.clone(), None, None).await.is_err());
             assert_eq!(link.connection().mode, Mode::Host);
@@ -817,6 +833,12 @@ mod tests {
             assert!(link.settings.lock().unwrap().token.is_none());
         });
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn an_invite_is_split_from_its_pairing_link() {
+        assert_eq!(split_invite(" ambra://pair/abc?invite=0f "), ("ambra://pair/abc", Some("0f")));
+        assert_eq!(split_invite("ambra://pair/abc"), ("ambra://pair/abc", None));
     }
 
     #[test]
@@ -844,7 +866,7 @@ mod tests {
         let mut settings = Settings::new();
         settings.mode = Mode::Join;
         settings.when_away = WhenAway::Fallback;
-        settings.server = Some(JoinedServer { id: "core".into(), name: "Music server".into(), address: "127.0.0.1:9".into(), public_key: None, local_addresses: vec![], public_endpoint: None, public_tcp: vec![] });
+        settings.server = Some(JoinedServer { id: "core".into(), name: "Music server".into(), address: "127.0.0.1:9".into(), public_key: None, local_addresses: vec![], public_endpoint: None, public_tcp: vec![], friend: false });
         settings.token = Some("paired-token".into());
         settings.save(&directory).unwrap();
         let connection = ServerLink::start(directory.clone()).unwrap().connection();
@@ -877,7 +899,7 @@ mod pairing_handoff_tests {
             let payload = ambra_net::pairing::PairingPayload { version: 1, public_key: server.public_key(), name: "Independent".into(), local_addresses: vec![address], public_endpoint: None, public_tcp: vec![] };
             let manager = ambra_net::ConnectionManager::new(ambra_net::Identity::generate().unwrap(), ambra_net::SelectedServer { public_key: payload.public_key, local_addresses: vec![address], public_endpoint: None, public_tcp: vec![] }, None);
             let connection = manager.connect().await.unwrap();
-            let joined = JoinedServer { id: "independent".into(), name: payload.name.clone(), address: address.to_string(), public_key: Some(payload.public_key), local_addresses: vec![address], public_endpoint: None, public_tcp: vec![] };
+            let joined = JoinedServer { id: "independent".into(), name: payload.name.clone(), address: address.to_string(), public_key: Some(payload.public_key), local_addresses: vec![address], public_endpoint: None, public_tcp: vec![], friend: false };
             link.pairing.lock().unwrap().session = Some(PairingSession { address: payload.encode().unwrap(), request_id: "approved".into(), payload, manager: Some(manager.clone()), approved: Some((joined, "paired-token".into())) });
             link.join("approved", None).await.unwrap();
             assert!(!manager.cancel.is_cancelled());

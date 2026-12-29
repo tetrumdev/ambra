@@ -8,7 +8,9 @@ import { useLocalServer } from "./LocalServerSettings";
 /** The server the Services, Devices and Configuration pages manage: the selected one, or the one on this computer. */
 export function useManagedServer(active: boolean) {
   const { connected } = useClientConnection();
-  const selected = useSyncExternalStore(subscribeServerConnection, getServerConnection)?.server;
+  const server = useSyncExternalStore(subscribeServerConnection, getServerConnection)?.server;
+  // A friend's server isn't theirs to manage.
+  const selected = server?.friend ? undefined : server;
   const local = useLocalServer(active);
   const [target, setTarget] = useState<"selected" | "local">("selected");
   const config = local.overview?.config;
@@ -18,11 +20,11 @@ export function useManagedServer(active: boolean) {
   const separate = Boolean(config && selected && !localSelected);
   const manageLocal = Boolean(config) && (!selected || localSelected || target === "local");
   return {
-    local, localRunning, selected, separate, manageLocal, setTarget,
+    local, localRunning, selected, separate, manageLocal, setTarget, friend: server?.friend ?? false,
     /** Changes when the pages move to another server, to start them afresh. */
     key: manageLocal ? "local" : selected?.id ?? "none",
     name: manageLocal ? config!.name : selected?.name,
-    available: manageLocal ? localRunning : connected,
+    available: manageLocal ? localRunning : connected && !server?.friend,
     admin: manageLocal ? localServerAction : selectedServerAction,
   };
 }
@@ -49,7 +51,7 @@ export function ServerUnavailable({ managed, purpose, onOpenConnection }: { mana
   </div>;
   return <div className="settingsGroup">
     <p className="settingsMuted">{managed.manageLocal ? `Start the server on this computer to ${purpose}.`
-      : managed.selected ? `${managed.selected.name} is offline. Reconnect to ${purpose}.` : `Connect to a server to ${purpose}.`}</p>
+      : managed.selected ? `${managed.selected.name} is offline. Reconnect to ${purpose}.` : managed.friend ? `Only the owner of the server you joined can ${purpose}.` : `Connect to a server to ${purpose}.`}</p>
     <button type="button" className="uiButton" onClick={onOpenConnection}>Open Connection</button>
   </div>;
 }
