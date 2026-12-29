@@ -46,4 +46,4 @@ jobs:
       - run: cargo test --locked --lib --manifest-path desktop/src-tauri/Cargo.toml
       - run: cargo test --locked --manifest-path crates/ambra-mobile-bridge/Cargo.toml
       - name: Client distribution checks
-        run: python3 scripts/tests/test_client_package.py && python3 scripts/tests/test_sensitive_files.py
+        run: python3 scripts/tests/test_client_package.py && python3 scripts/tests/test_sensitive_files.py && python3 scripts/tests/test_build_key.py
