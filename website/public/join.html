@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="dark light" />
+    <meta property="og:title" content="Listen along on Ambra" />
+    <meta property="og:description" content="Open this invite to hear the same music at the same time." />
+    <title>Listen along on Ambra</title>
+    <link rel="icon" type="image/svg+xml" href="ambra.svg" />
+    <style>
+      :root { --ground: #0a0a0a; --ink: #ebebeb; --inverse: #000; --muted: #a3a2a3; }
+      @media (prefers-color-scheme: light) { :root { --ground: #f9f9f9; --ink: #202020; --inverse: #fff; --muted: #565656; } }
+      * { box-sizing: border-box; margin: 0; }
+      body { min-height: 100svh; display: grid; place-items: center; padding: 32px 24px; background: var(--ground); color: var(--ink); font: 1rem/1.5 Inter, Avenir, system-ui, sans-serif; }
+      main { width: 100%; max-width: 340px; display: grid; justify-items: center; text-align: center; }
+      img { width: 72px; height: 72px; }
+      h1 { margin-top: 24px; font: 500 2rem/1.15 "Source Serif 4", "Iowan Old Style", Georgia, serif; text-wrap: balance; }
+      p { color: var(--muted); text-wrap: balance; }
+      h1 + p { margin-top: 10px; }
+      a { color: inherit; border-radius: 999px; }
+      a:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+      #open { width: 100%; margin-top: 28px; padding: 13px 20px; background: var(--ink); color: var(--inverse); font-weight: 600; text-decoration: none; }
+      #typed { margin-top: 28px; font-size: .875rem; }
+      #code { display: block; color: var(--ink); font-size: 1.625rem; font-weight: 600; letter-spacing: .08em; font-variant-numeric: tabular-nums; user-select: all; }
+      footer { margin-top: 36px; color: var(--muted); font-size: .875rem; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="ambra.svg" alt="" />
+      <h1>Listen along on Ambra</h1>
+      <p id="hint">This link is missing its invite. Ask your friend for a new one.</p>
+      <a id="open" hidden>Open Ambra</a>
+      <p id="typed" hidden>Or enter this code under Join a friend <span id="code"></span></p>
+      <footer>Don’t have it yet? <a href="https://github.com/tetrumdev/ambra/releases/latest">Get Ambra</a></footer>
+    </main>
+    <script>
+      // The apps make these links in desktop/src/utils/invites.ts. The invite follows the #, which a browser never sends here.
+      const invite = location.hash.slice(1);
+      const part = id => document.getElementById(id);
+      const code = /^[0-9A-Z]{4}-[0-9A-Z]{4}$/i.test(invite);
+      if (code || /^pair\/[\w-]+\?invite=\w+$/.test(invite)) {
+        const link = `ambra://${code ? "join/" : ""}${invite}`;
+        part("hint").textContent = "A friend invited you to hear their music with them.";
+        part("open").href = link;
+        part("open").hidden = false;
+        if (code) {
+          part("code").textContent = invite.toUpperCase();
+          part("typed").hidden = false;
+        }
+        // Once it has loaded, so the page stays up when nothing opens the link.
+        addEventListener("load", () => { location.href = link; });
+      }
+      // Another invite opened in the same tab only changes the #.
+      addEventListener("hashchange", () => location.reload());
+    </script>
+  </body>
+</html>
