@@ -186,9 +186,10 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
   const press = (key: string, code = key) => act(async () => {
     window.dispatchEvent(new dom.KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true }) as unknown as KeyboardEvent);
   });
-  const trackPlays = (label: string) => [...viewport.querySelectorAll(`[aria-label="${label}"] .trackPlayButton`)]
+  const upcoming = () => [...viewport.querySelectorAll('.playbackSidebarRows .playbackSidebarRow:not([data-played]):not([aria-current]) .trackPlayButton')]
     .map(button => button.getAttribute("aria-label"));
-  const upcoming = () => trackPlays("Upcoming songs");
+  const played = () => [...viewport.querySelectorAll(".playbackSidebarRows .playbackSidebarRow[data-played] .trackPlayButton")]
+    .map(button => button.getAttribute("aria-label"));
   const menu = () => viewport.querySelector("#trackMenuBackdrop");
   const menuAction = async (label: string) => {
     const button = [...document.querySelectorAll<HTMLButtonElement>("#trackMenuBackdrop button, .menuFlyout button")].find(button => button.textContent?.trim() === label);
@@ -222,9 +223,9 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     await menuAction("Sidebar song");
     expect(savedPlaylist("sidebar-song")).toEqual([next[1].globalId]);
 
-    await click('[aria-label="Upcoming songs"] .libraryItem:has([aria-label="Play Second"]) .trackName');
+    await click('.playbackSidebarRow:has([aria-label="Play Second"]) .trackName');
     expect(menu()).toBeNull();
-    expect(pane()?.querySelectorAll('.libraryItem[data-selected="true"]')).toHaveLength(1);
+    expect(pane()?.querySelectorAll('.playbackSidebarRows > [data-selected="true"]')).toHaveLength(1);
     await click('[aria-label="Actions for Second"].trackCollectionMenuTrigger');
     await menuAction("Move to Front");
     expect(upcoming()).toEqual(["Play Second", "Play First", "Play Third", "Play Fourth"]);
@@ -261,7 +262,7 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     await act(async () => {
       row("First").dispatchEvent(new dom.MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }) as unknown as MouseEvent);
     });
-    expect(pane()?.querySelectorAll('.libraryItem[data-selected="true"]')).toHaveLength(2);
+    expect(pane()?.querySelectorAll('.playbackSidebarRows > [data-selected="true"]')).toHaveLength(2);
     expect(pane()?.querySelector('[aria-label="Deselect Third"]')?.getAttribute("aria-pressed")).toBe("true");
     await click(".playbackSidebarSelection .selectionRemoveAction");
     expect(upcoming()).toEqual(["Play Second", "Play Fourth"]);
@@ -272,9 +273,9 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     await click('[role="tab"][aria-label="Lyrics"]');
     expect(pane()?.querySelector("button.lyricLine")?.textContent).toBe("An actual line");
     await click('[role="tab"][aria-label="Queue"]');
-    await click(".playbackSidebarHistoryToggle");
-    expect(trackPlays("Played songs")).toEqual(expect.arrayContaining(["Play Older", "Play Latest"]));
-    const latestRow = '[aria-label="Played songs"] .libraryItem:has([aria-label="Play Latest"])';
+    // What the queue played sits above the current song, older listening history above that.
+    expect(played()).toEqual(["Play Older", "Play Latest", "Play again Current"]);
+    const latestRow = '.playbackSidebarRow:has([aria-label="Play Latest"])';
     const rowMouse = (type: string, init = {}) => act(async () => {
       pane()!.querySelector(latestRow)!
         .dispatchEvent(new dom.MouseEvent(type, { bubbles: true, cancelable: true, ...init }) as unknown as MouseEvent);
@@ -283,12 +284,18 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     expect(menu()?.textContent).toContain("Add to Queue");
     await menuAction("Play Next");
     expect(upcoming()).toEqual(["Play Latest", "Play Fourth"]);
+    expect(played()).toEqual(["Play Older", "Play again Current"]);
+    // A song the queue played moves back to what's next rather than being copied there.
+    await click('[aria-label="Actions for Current"].trackCollectionMenuTrigger');
+    await menuAction("Add to Queue");
+    expect(upcoming()).toEqual(["Play Latest", "Play Fourth", "Play Current"]);
+    expect(played()).toEqual(["Play Older"]);
     await rowMouse("click");
     await act(async () => {
-      pane()!.querySelector('[aria-label="Played songs"] .libraryItem:has([aria-label="Play Older"])')!
+      pane()!.querySelector('.playbackSidebarRow:has([aria-label="Play Older"])')!
         .dispatchEvent(new dom.MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }) as unknown as MouseEvent);
     });
-    expect(pane()?.querySelectorAll('.libraryItem[data-selected="true"]')).toHaveLength(2);
+    expect(pane()?.querySelectorAll('.playbackSidebarRows > [data-selected="true"]')).toHaveLength(2);
     await click(".playbackSidebarSelection button:nth-child(2)");
     await menuAction("Sidebar history");
     expect(savedPlaylist("sidebar-history")?.toSorted()).toEqual(recent.map(track => track.globalId).toSorted());
@@ -308,7 +315,6 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
     expect(pane()).toBeNull();
     await press("q", "KeyQ");
     expect(pane()?.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute("aria-label")).toBe("Queue");
-    await click(".playbackSidebarHistoryToggle");
     await click(`${latestRow} .trackPlayButton`);
     expect(savedQueue().current.globalTrackId).toBe(recent[1].globalId);
 
@@ -323,42 +329,43 @@ test("the sidebar edits the live queue, displays lyrics and history, and restore
   }
 });
 
-test("the big-screen queue folds played songs above what's next", async () => {
+test("the big-screen queue shows played songs above the current one, and what's next below it", async () => {
   const { BigscreenQueue } = await import("../src/components/Queue");
   const viewport = document.createElement("div");
   document.body.append(viewport);
-  const root = createRoot(viewport);
+  let root = createRoot(viewport);
   const upcoming = [{ ...queueSong(song("Next song"), 2), queueId: 2 }];
   let history: QueueHistoryEntry[] = ["Older song", "Latest song"].map((name, index) => ({
     ...queueSong(song(name), index), historyId: String(index), playedAt: new Date(index * 1000).toISOString(),
   }));
   const replayed: string[] = [];
-  const cleared: string[] = [];
-  const render = () => root.render(<BigscreenQueue open upcomingEntries={upcoming} historyEntries={history}
+  const render = () => root.render(<BigscreenQueue open current={queueSong(song("Current song"), 5)} isPlaying onTogglePlayback={() => {}}
+    upcomingEntries={upcoming} historyEntries={history}
     jumpTo={() => {}} replayHistory={id => replayed.push(id)} reorderEntries={() => {}} deleteEntries={() => {}}
-    deleteHistoryEntries={ids => { cleared.push(...ids); history = []; render(); }} onOpenEntity={() => {}} />);
-  const tracks = (label: string) => [...viewport.querySelectorAll(`[aria-label="${label}"] .trackPlayButton`)]
-    .map(button => button.getAttribute("aria-label"));
+    deleteHistoryEntries={() => {}} onOpenEntity={() => {}} />);
+  const rows = () => [...viewport.querySelectorAll('[aria-label="Queue"] > .queueRow .trackPlayButton')].map(button => button.getAttribute("aria-label"));
 
   try {
     await act(async () => render());
-    const toggle = viewport.querySelector<HTMLButtonElement>(".queueHistoryToggle")!;
-    expect(viewport.querySelector("h1, [aria-label='Now playing']")).toBeNull();
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle.textContent).toContain("Played (2)");
-    expect(tracks("Upcoming queue")).toEqual(["Play Next song"]);
-    expect(tracks("Played songs")).toEqual([]);
-
-    await act(async () => toggle.click());
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(tracks("Played songs")).toEqual(["Play Older song", "Play Latest song"]);
-    expect(tracks("Upcoming queue")).toEqual(["Play Next song"]);
-    await act(async () => viewport.querySelector<HTMLButtonElement>('[aria-label="Play Latest song"]')!.click());
+    expect(rows()).toEqual(["Play again Older song", "Play again Latest song", "Pause Current song", "Play Next song"]);
+    await act(async () => viewport.querySelector<HTMLButtonElement>('[aria-label="Play again Latest song"]')!.click());
     expect(replayed).toEqual(["1"]);
-    await act(async () => viewport.querySelector<HTMLButtonElement>('[aria-label="Clear played songs"]')!.click());
-    expect(cleared).toEqual(["0", "1"]);
-    expect(viewport.querySelector(".queueHistoryToggle")).toBeNull();
-    expect(tracks("Upcoming queue")).toEqual(["Play Next song"]);
+    // A long history doesn't fill the list: the latest songs, then more on request.
+    history = Array.from({ length: 100 }, (_, index) => ({
+      ...queueSong(song(`Played ${index}`), index), historyId: `h${index}`, playedAt: new Date(index * 1000).toISOString(),
+    }));
+    await act(async () => root.unmount());
+    root = createRoot(viewport);
+    await act(async () => render());
+    expect(rows()).toHaveLength(25 + 2);
+    expect(rows()[0]).toBe("Play again Played 75");
+    await act(async () => viewport.querySelector<HTMLButtonElement>(".queueEarlier")!.click());
+    expect(viewport.querySelector(".queueEarlier")).toBeNull();
+    expect(rows()[0]).toBe("Play again Played 0");
+    history = [];
+    await act(async () => render());
+    expect(rows()).toEqual(["Pause Current song", "Play Next song"]);
+    expect(viewport.querySelector(".queueHeading")?.textContent).not.toContain("Played");
   } finally {
     await act(async () => root.unmount());
     viewport.remove();
@@ -656,7 +663,7 @@ test("a queued song's menu replaces an open playlist menu, and both start songs 
     expect(document.activeElement === dots).toBe(true);
 
     await click("#queueBtn");
-    const queued = () => find('#playbackSidebar [aria-label="Upcoming songs"] .libraryItem');
+    const queued = () => find('#playbackSidebar .playbackSidebarRows .libraryItem:not([data-played]):not([aria-current])');
     await mouse(row(second), "contextmenu", 0, 2, 35, 40);
     const wheel = new dom.Event("wheel", { bubbles: true, cancelable: true });
     row(second).dispatchEvent(wheel as unknown as Event);
@@ -673,7 +680,8 @@ test("a queued song's menu replaces an open playlist menu, and both start songs 
     const removed = queued();
     await mouse(removed, "contextmenu", 0, 2);
     await selectAction("Remove from Queue");
-    expect(removed.isConnected).toBe(false);
+    // Out of the list, though it may still be fading away.
+    expect(removed.closest(".playbackSidebarRows")).toBeNull();
   } finally {
     await act(async () => root.unmount());
     viewport.remove();

@@ -42,6 +42,7 @@
 
 .bigscreenQueue .queueView {
     --queue-row-inset: var(--space-3);
+    --queue-row-height: 64px;
     --queue-divider: rgb(255 255 255 / 0.16);
     position: relative;
     container: queue / inline-size;
@@ -61,13 +62,16 @@
     inset-block: max(var(--minimal-panel-inset), var(--minimal-cover-top)) var(--minimal-panel-inset);
 }
 
-:root[data-bigscreen-minimal] .bigscreenQueue :is(.columnInfo, .coverImgContainer, .artistName, .albumName, .extraCell, .queueSummary > span) {
+:root[data-bigscreen-minimal] .bigscreenQueue :is(.columnInfo, .coverImgContainer, .artistName, .albumName, .extraCell, .queueHeadingMeta) {
     display: none;
+}
+
+:root[data-bigscreen-minimal] .bigscreenQueue .queueView {
+    --queue-row-height: 50px;
 }
 
 :root[data-bigscreen-minimal] .bigscreenQueue .queueItem {
     --resized-library-columns: 28px minmax(0, 1fr) auto 32px;
-    height: 50px;
     gap: var(--space-2);
 }
 
@@ -86,39 +90,11 @@
     }
 }
 
-.queueHeader {
-    display: flex;
-    flex: none;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2) var(--space-3);
+.queueView .queueHeading {
     padding: 0 var(--queue-row-inset) var(--space-4);
 }
 
-.queueTitle {
-    margin: 0;
-    min-height: var(--control-compact);
-    display: flex;
-    align-items: center;
-    color: var(--ink);
-    font: inherit;
-    font-size: var(--text-control);
-    font-weight: var(--weight-semibold);
-}
-
-.queueSummary {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin-inline-start: auto;
-    color: var(--ink-muted);
-    font-size: var(--text-caption);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-
-.queueHeader .selectionActionMenu {
+.queueHeading .selectionActionMenu {
     margin-inline-start: auto;
     position: static;
     display: flex;
@@ -127,29 +103,12 @@
     overflow: visible;
 }
 
-.queueHeader .selectionActionMenu button {
+.queueHeading .selectionActionMenu button {
     width: auto;
     height: var(--control-compact);
     padding-inline: var(--space-3);
     border: 1px solid var(--border-control);
     border-radius: var(--radius-pill);
-}
-
-.queueTextButton {
-    min-height: var(--control-compact);
-    padding: 0 var(--space-1);
-    border: 0;
-    background: transparent;
-    color: var(--ink-secondary);
-    font: inherit;
-    font-weight: var(--weight-semibold);
-}
-
-.queueTextButton:hover,
-.queueTextButton:focus-visible {
-    color: var(--ink);
-    text-decoration: underline;
-    text-underline-offset: 3px;
 }
 
 .queueView #queueList {
@@ -175,6 +134,7 @@
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior-x: none;
+    overflow-anchor: none;
     padding-top: var(--space-1);
 }
 
@@ -185,93 +145,23 @@
     height: var(--space-6);
 }
 
-.queueScrollArea {
-    position: relative;
-    overflow: hidden;
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
-}
-
-/* Rows below the played bar (or the column header) fade in from where the rows under it are
-   masked away, on smoothstep stops; the fade grows in over the first scroll, so nothing at rest is dimmed. */
+/* Rows fade in from under the column header, on smoothstep stops; the fade grows in over the first
+   scroll, so nothing at the very top is dimmed. */
 .queueScroll {
     --queue-mask: linear-gradient(
         to bottom,
-        transparent var(--queue-cut, 0px),
-        rgb(0 0 0 / 0.043) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.125),
-        rgb(0 0 0 / 0.156) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.25),
-        rgb(0 0 0 / 0.316) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.375),
-        rgb(0 0 0 / 0.5) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.5),
-        rgb(0 0 0 / 0.684) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.625),
-        rgb(0 0 0 / 0.844) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.75),
-        rgb(0 0 0 / 0.957) calc(var(--queue-cut, 0px) + var(--queue-fade, 0px) * 0.875),
-        #000 calc(var(--queue-cut, 0px) + var(--queue-fade, 0px))
+        transparent 0,
+        rgb(0 0 0 / 0.043) calc(var(--queue-fade, 0px) * 0.125),
+        rgb(0 0 0 / 0.156) calc(var(--queue-fade, 0px) * 0.25),
+        rgb(0 0 0 / 0.316) calc(var(--queue-fade, 0px) * 0.375),
+        rgb(0 0 0 / 0.5) calc(var(--queue-fade, 0px) * 0.5),
+        rgb(0 0 0 / 0.684) calc(var(--queue-fade, 0px) * 0.625),
+        rgb(0 0 0 / 0.844) calc(var(--queue-fade, 0px) * 0.75),
+        rgb(0 0 0 / 0.957) calc(var(--queue-fade, 0px) * 0.875),
+        #000 var(--queue-fade, 0px)
     );
     -webkit-mask-image: var(--queue-mask);
     mask-image: var(--queue-mask);
-}
-
-/* Played songs fold into one line above the queue, as in the sidebar. It rides over the list
-   at the top of the plays (placeHistoryBar), with the rows under it masked away. */
-.queueHistoryBar {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    z-index: 2;
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    height: 40px;
-    padding-inline: var(--queue-row-inset);
-    transform: translateY(var(--queue-bar-top, 0px));
-}
-
-/* Its place in the list. */
-.queueHistorySpace {
-    height: 40px;
-}
-
-.queueHistoryToggle,
-.queueHistoryClear {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    letter-spacing: inherit;
-    text-transform: inherit;
-}
-
-.queueHistoryClear {
-    margin-inline-start: auto;
-    color: var(--ink-muted);
-}
-
-.queueHistoryToggle:hover,
-.queueHistoryToggle:focus-visible,
-.queueHistoryClear:hover,
-.queueHistoryClear:focus-visible {
-    color: var(--ink);
-}
-
-.queueHistoryToggle .dropdownChevron {
-    color: currentColor;
-}
-
-.queueHistoryToggle[aria-expanded="true"] .dropdownChevron {
-    transform: rotate(0);
-}
-
-/* The queue picks up under the plays with a divider of its own. */
-#queueHistory {
-    margin-bottom: var(--space-4);
-    border-bottom: 1px solid var(--queue-divider);
 }
 
 .queueView .columnInfo {
@@ -290,7 +180,7 @@
 /* Rows are see-through over the swirl; their shades are washes of white, not the library's greys. */
 .bigscreenQueue .queueItem {
     --queue-row-shade: transparent;
-    height: 64px;
+    height: var(--queue-row-height);
     padding-inline: var(--queue-row-inset);
     background: var(--queue-row-shade);
 }
@@ -372,13 +262,6 @@
     .queueTrackArtist {
         display: block;
     }
-}
-
-.queueGhost {
-    position: absolute;
-    left: 0;
-    right: 0;
-    pointer-events: none;
 }
 
 /* The queue's filter sits in the queue's own corner rather than the page's. */

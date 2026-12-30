@@ -3,6 +3,7 @@
     --sidebar-divider: var(--border-subtle);
     --sidebar-surface: var(--surface-raised);
     --sidebar-inset: var(--space-4);
+    --queue-row-height: 60px;
     position: absolute;
     inset: var(--library-titlebar-height) 0 var(--player-height) auto;
     width: var(--playback-sidebar-width);
@@ -122,11 +123,13 @@
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
-    /* No top padding: a sticky bar sticks inside it, and rows would show through the gap above. */
+    overflow-anchor: none;
+    /* Holds the rows fading out where they were (useQueueMotion). */
+    position: relative;
     padding-block: 0 var(--space-6);
 }
 
-/* Rows fade out under the edge (and under the open played bar) rather than cut off there,
+/* Rows fade out under the edge rather than cut off there,
    on smoothstep stops into the sidebar's own surface. */
 .playbackSidebar {
     --sidebar-fade: linear-gradient(
@@ -153,68 +156,12 @@
     height: 32px;
     margin-bottom: -32px;
     background: var(--sidebar-fade);
-    opacity: 0;
+    clip-path: inset(0 0 calc(32px - var(--queue-fade, 0px)));
     pointer-events: none;
-    transition: opacity var(--motion-feedback);
 }
 
-.playbackSidebarScroll[data-scrolled]::before {
-    opacity: 1;
-}
-
-.playbackSidebarPlayed > :first-child:not(.playbackSidebarHistoryBar) {
-    margin-top: var(--space-3);
-}
-
-.playbackSidebarPlayed + .playbackSidebarSection {
-    margin-top: var(--space-5);
-}
-
-/* Section titles: the full queue's (uppercase, under a divider the rows continue). */
-.playbackSidebarHeading {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-    margin: 0;
-    padding: 0 var(--sidebar-inset) var(--space-2);
-    border-bottom: 1px solid var(--sidebar-divider);
-}
-
-.playbackSidebarHeading h2 {
-    flex: none;
-    margin: 0;
-    font: inherit;
-}
-
-.playbackSidebarMeta {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    color: var(--ink-subtle);
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
-    letter-spacing: normal;
-    text-transform: none;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.playbackSidebarTextButton {
-    flex: none;
-    margin-left: auto;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--ink-muted);
-    font: inherit;
-    letter-spacing: inherit;
-    text-transform: inherit;
-}
-
-.playbackSidebarTextButton:hover,
-.playbackSidebarTextButton:focus-visible {
-    color: var(--ink);
+.playbackSidebar .queueHeading {
+    padding: var(--space-2) var(--sidebar-inset);
 }
 
 .playbackSidebarMessage {
@@ -222,75 +169,13 @@
     padding: var(--space-3) var(--sidebar-inset);
 }
 
-/* Played songs fold into the section title above now playing. */
-.playbackSidebarHistoryBar {
-    padding-top: calc(var(--space-3) + var(--space-1));
-}
-
-/* Folded, it is one quiet line with no divider of its own. */
-.playbackSidebarHistoryBar:has(.playbackSidebarHistoryToggle[aria-expanded="false"]) {
-    margin-bottom: var(--space-4);
-    padding-bottom: 0;
-    border-bottom-color: transparent;
-}
-
-/* Open, it sticks to the top, so the plays fold away from anywhere further down. */
-.playbackSidebarHistoryBar:has(.playbackSidebarHistoryToggle[aria-expanded="true"]) {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    background: var(--sidebar-surface);
-}
-
-.playbackSidebarScroll[data-scrolled] .playbackSidebarHistoryBar:has(.playbackSidebarHistoryToggle[aria-expanded="true"])::after {
-    content: "";
-    position: absolute;
-    top: 100%;
-    left: 0;
-    right: 0;
-    height: 32px;
-    margin-top: 1px;
-    background: var(--sidebar-fade);
-    pointer-events: none;
-}
-
-.playbackSidebarHistoryToggle {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    letter-spacing: inherit;
-    text-transform: inherit;
-}
-
-.playbackSidebarHistoryToggle:hover,
-.playbackSidebarHistoryToggle:focus-visible {
-    color: var(--ink);
-}
-
-.playbackSidebarHistoryToggle .dropdownChevron {
-    color: currentColor;
-}
-
-.playbackSidebarHistoryToggle[aria-expanded="true"] .dropdownChevron {
-    transform: rotate(0);
-}
-
-#playbackSidebarHistory {
-    margin-bottom: 24px;
-}
-
 /* Rows: the library's, at the sidebar's size. */
 
 .playbackSidebar .playbackSidebarRow {
     --library-columns: 78px minmax(0, 1fr) 32px;
-    height: 60px;
+    height: var(--queue-row-height);
     gap: var(--space-2);
-    padding-inline: var(--space-2);
+    padding-inline: var(--space-1);
     background-color: var(--sidebar-surface);
 }
 
@@ -346,11 +231,6 @@
 .playbackSidebar .entityLink:focus-visible {
     color: var(--ink);
     text-underline-offset: 3px;
-}
-
-/* Already played: still there to replay, but set back from what's coming. */
-.playbackSidebarRow[data-played]:not(:hover, [data-menu-open="true"], [data-selected="true"]) :is(.coverImgContainer, .trackName) {
-    opacity: 0.55;
 }
 
 .playbackSidebar .pageFilter.queueFilter {

@@ -24,11 +24,11 @@ function pixels(value: string) {
 
 /**
  * Where an element's top is on screen without its transform: rows moved or swelled for a moment
- * (a reorder making room, a set-down's ripple, a hover) must not change the list's geometry.
+ * (a reorder making room, a set-down's ripple, a glide to a new place) must not change the list's geometry.
  */
 function layoutTop(element: HTMLElement) {
-  const top = element.getBoundingClientRect().top;
   const style = getComputedStyle(element);
+  const top = element.getBoundingClientRect().top - pixels(style.translate?.split(" ")[1] ?? "0");
   if (!style.transform || style.transform === "none") return top;
   const matrix = new DOMMatrixReadOnly(style.transform);
   const originY = pixels(style.transformOrigin.split(" ")[1] ?? "0");

@@ -6,7 +6,7 @@
     .librarySectionButton, .artistTextAction, .uiDialogClose, .trackPlayButton,
     .homePlay, .sidebarSettingsButton img,
     .homeCardOptions, .searchResult, .searchResultMenuButton, .searchShowAll, .sidebarPlaylistRow, .statsOptions,
-    .queueTextButton, .queueHistoryToggle, .queueHistoryClear, .playbackSidebarTextButton, .playbackSidebarHistoryToggle,
+    .queueHeading button,
     .settingsLink, .dspPresetItem
 ) {
     transition: background-color 240ms var(--motion-enter-ease), border-color 240ms var(--motion-enter-ease),
@@ -19,7 +19,7 @@
     .sidebarPlaylistGroup > summary, #createPlaylistBtn, .homeRowControls button, .columnSortButton,
     .librarySectionButton, .artistTextAction, .uiDialogClose, .trackPlayButton,
     .homeCardOptions, .searchResult, .searchResultMenuButton, .searchShowAll, .sidebarPlaylistRow, .statsOptions,
-    .queueTextButton, .queueHistoryToggle, .queueHistoryClear, .playbackSidebarTextButton, .playbackSidebarHistoryToggle,
+    .queueHeading button,
     .settingsLink, .dspPresetItem
 ):hover,
 :where(:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]))

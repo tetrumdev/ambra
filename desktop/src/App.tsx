@@ -102,7 +102,7 @@ import {
   sharedPlaylistOrder,
 } from "./utils/playlistOrder";
 import { providerCan } from "./utils/providers";
-import type { GlobalTrackId, Playlist, Track } from "./types/music";
+import type { QueueItem, GlobalTrackId, Playlist, Track } from "./types/music";
 import {
   configuredSearchProviders,
   loadRecommendationMix,
@@ -1146,6 +1146,11 @@ function App({
         await library.addTrack(track.provider, track.providerTrackId);
   });
   // The now-playing title's library menu.
+  const loadedTrack = player.currentTrack;
+  const queueCurrent = queue.currentEntry;
+  // The song the queue's lists rest on; the loaded one when the queue has none.
+  const queuedNow = useMemo<QueueItem | undefined>(() => queueCurrent ?? (loadedTrack
+    && { track: loadedTrack, source: { kind: "library", id: "playing", entryId: 0 }, shufflePackageId: null }), [queueCurrent, loadedTrack]);
   const currentTrackId = player.currentTrack?.globalId;
   const currentInLibrary =
     currentTrackId !== undefined && libraryTrackIds.has(currentTrackId);
@@ -1801,6 +1806,9 @@ function App({
         {isPlayerView && (
           <BigscreenQueue
             open={sidebarView !== null}
+            current={queuedNow}
+            isPlaying={player.isPlaying}
+            onTogglePlayback={player.togglePlayback}
             upcomingEntries={queue.upcomingEntries}
             historyEntries={queue.historyEntries}
             jumpTo={jumpToQueueEntry}
@@ -1825,7 +1833,7 @@ function App({
             onResize={setSidebarWidth}
             onChangeView={setPlaybackSidebarView}
             onClose={closePlaybackSidebar}
-            currentTrack={player.currentTrack}
+            current={queuedNow}
             isPlaying={player.isPlaying}
             onTogglePlayback={player.togglePlayback}
             upcoming={queue.upcomingEntries}
@@ -1834,12 +1842,7 @@ function App({
             onReplayHistory={replayQueueHistoryEntry}
             onRemove={deleteQueueEntries}
             onRemoveHistory={queue.removeHistoryEntries}
-            onReorder={(ids) =>
-              queue.reorderEntries(
-                queue.historyEntries.map(({ historyId }) => ({ historyId })),
-                ids.map((queueId) => ({ queueId })),
-              )
-            }
+            reorderEntries={queue.reorderEntries}
             onOpenEntity={openEntity}
             filter={queueFilter}
             lyrics={

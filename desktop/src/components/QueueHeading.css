@@ -1,0 +1,88 @@
+.queueHeading {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+    min-height: var(--control-compact);
+    font-size: var(--text-control);
+}
+
+.queueHeading h2 {
+    flex: none;
+    margin: 0;
+    font: inherit;
+}
+
+.queueHeading button {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink-subtle);
+    font: inherit;
+    font-weight: var(--weight-semibold);
+}
+
+.queueHeading > h2 button[aria-pressed="true"],
+.queueHeading > button,
+.queueHeading > h2 button:is(:hover, :focus-visible) {
+    color: var(--ink);
+}
+
+.queueHeadingMeta {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink-muted);
+    font-size: var(--text-caption);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.queueHeading > .queueHeadingClear {
+    flex: none;
+    color: var(--ink-secondary);
+    font-size: var(--text-caption);
+}
+
+.queueHeading > .queueHeadingClear:is(:hover, :focus-visible) {
+    color: var(--ink);
+}
+
+/* Both queues' lists: played songs are still there to replay, but set back from what's coming. */
+.queueRow[data-played]:not(:hover, [data-menu-open="true"], [data-selected="true"], [data-dragging="true"])
+    :is(.coverImgContainer, .trackName, .artistName, .albumName, .extraCell, .trackDuration) {
+    opacity: 0.5;
+}
+
+.queueRow[data-played]:not(:hover, [data-menu-open="true"]) .trackPlayButton:not(:focus-visible) img {
+    opacity: 0;
+}
+
+/* Above the played songs listed so far; its height is EARLIER_PX in useQueueList. */
+.queueEarlier {
+    display: block;
+    width: 100%;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink-subtle);
+    font: inherit;
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+}
+
+.queueEarlier:is(:hover, :focus-visible) {
+    color: var(--ink);
+}
+
+/* A song that left, fading out where it was (useQueueMotion). */
+.queueGhost {
+    position: absolute;
+    left: 0;
+    right: 0;
+    pointer-events: none;
+}

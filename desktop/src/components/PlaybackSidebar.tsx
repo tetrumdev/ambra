@@ -3,23 +3,21 @@ import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useM
 import type { ListeningEntry } from "../hooks/useListeningHistory";
 import { useRangeSelection } from "../hooks/useRangeSelection";
 import { isTrackAvailable, unavailableReason, useServiceAvailability } from "../hooks/useServiceAvailability";
-import { useOptimisticOrder, useTrackReorder } from "../hooks/useTrackReorder";
+import { useQueueList, type QueueListEntry } from "../hooks/useQueueList";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
-import type { QueueEntry, QueueHistoryEntry, QueueId, Track } from "../types/music";
+import type { QueueEntry, QueueHistoryEntry, QueueId, QueueItem, Track } from "../types/music";
 import { albumForTrack, type BrowseEntity } from "../utils/browse";
-import { formatTotalDuration } from "../utils/totalDuration";
+import type { QueueEntryRef } from "../utils/queueNavigation";
 import { creditsAction, hasDirectSongAction, playSongOnDoubleClick, songMenuPosition, trackPlaybackActions, type MenuPosition } from "../utils/trackMenu";
 import { ArtistLinks } from "./ArtistLinks";
 import { SidebarResize } from "./SidebarResize";
-import { DropdownChevron } from "../design-system/DropdownChevron";
-import { useEntryFilter } from "../hooks/usePageFilter";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { revealListItem } from "../utils/revealListItem";
 import { PageFilterBar, type PageFilterBarProps } from "./PageFilterBar";
 import { TrackArtwork } from "./TrackArtwork";
 import { TrackCollectionMenu, type PlaylistMenuOptions, type TrackCollectionAction } from "./TrackCollectionMenu";
 import { VirtualSpacer } from "./VirtualSpacer";
-import { useQueueMotion } from "./Queue";
+import { QueueHeading } from "./QueueHeading";
 import "./LibraryView.css";
 import "./PlaybackSidebar.css";
 import { useLens } from "../hooks/useLens";
@@ -32,7 +30,7 @@ const views = [
 export type PlaybackSidebarView = typeof views[number]["id"];
 
 type SidebarTracksProps = {
-  currentTrack: Track | undefined;
+  current: QueueItem | undefined;
   isPlaying: boolean;
   onTogglePlayback: () => void;
   upcoming: QueueEntry[];
@@ -41,7 +39,7 @@ type SidebarTracksProps = {
   onReplayHistory: (historyId: string) => void;
   onRemove: (ids: QueueId[]) => void;
   onRemoveHistory: (historyIds: string[]) => void;
-  onReorder: (ids: QueueId[]) => void;
+  reorderEntries: (history: QueueEntryRef[], upcoming: QueueEntryRef[]) => void;
   recent: ListeningEntry[];
   recentError: string | null;
   onRecentAction: (action: "standalone" | "next" | "queue", track: Track) => void;
@@ -62,8 +60,6 @@ type PlaybackSidebarProps = SidebarTracksProps & {
   onClose: () => void;
   lyrics: ReactNode;
 };
-
-const entryId = (entry: SidebarEntry) => entry.id;
 
 export function PlaybackSidebar({
   view, preferredWidth, onResize, onChangeView, onClose, lyrics, ...tracks
@@ -113,7 +109,6 @@ const MAX_SIDEBAR_WIDTH = 520;
 const ROW_HEIGHT = 60;
 const VIRTUALIZE_AFTER_ROWS = 120;
 
-type SidebarEntry = { id: string; track: Track; addedBy?: string; queueId?: QueueId; historyId?: string; current?: boolean };
 type SidebarMenu = { at: MenuPosition } & (
   | { kind: "song"; id: string }
   /** The song menu for every selected song at once. */
@@ -122,93 +117,39 @@ type SidebarMenu = { at: MenuPosition } & (
   | { kind: "picker" }
 );
 type RowAction = "select" | "toggle" | "menu" | "play" | "start";
-type EntryAction = (action: RowAction, event: MouseEvent<HTMLElement>, entry: SidebarEntry) => void;
+type EntryAction = (action: RowAction, event: MouseEvent<HTMLElement>, entry: QueueListEntry) => void;
 
 function SidebarTracks({
-  currentTrack, isPlaying, onTogglePlayback, upcoming: upcomingEntries, history: historyEntries,
-  onJumpTo, onReplayHistory, onRemove, onRemoveHistory, onReorder,
+  current, isPlaying, onTogglePlayback, upcoming, history,
+  onJumpTo, onReplayHistory, onRemove, onRemoveHistory, reorderEntries,
   recent, recentError, onRecentAction, onOpenEntity, playlistOptions, savedTrackIds, addToLibrary, filter,
 }: SidebarTracksProps) {
   const connected = useServiceAvailability();
-  const scroller = useRef<HTMLDivElement>(null);
-  const nowPlayingRef = useRef<HTMLElement>(null);
   const [menu, setMenu] = useState<SidebarMenu | null>(null);
-  // Played songs start folded into one line above now playing, so the queue opens on what's playing.
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const older = useMemo(() => [...recent].sort((a, b) => a.lastPlayedAt - b.lastPlayedAt).map(({ track }) => track), [recent]);
+  const queue = useQueueList({
+    history, current, upcoming, recent: older, query: filter?.query ?? "", reorderEntries, onDragStart: () => setMenu(null),
+  });
+  const { shown, suppressClick } = queue;
 
-  const current = useMemo<SidebarEntry | undefined>(() => currentTrack
-    ? { id: `current:${currentTrack.globalId}`, track: currentTrack, current: true }
-    : undefined, [currentTrack]);
-  const queuedUpcoming = useMemo<SidebarEntry[]>(() => {
-    // A queue id is the song's position, so it changes with every song played; keyed by it, every
-    // row would be rebuilt (and its cover reloaded) each time. The song and where it came from stay.
-    const seen = new Map<string, number>();
-    return upcomingEntries.map(entry => {
-      const key = `queue:${entry.track.globalId}:${entry.source.kind}:${entry.source.id}:${entry.source.entryId}`;
-      const repeat = seen.get(key) ?? 0;
-      seen.set(key, repeat + 1);
-      return { id: `${key}:${repeat}`, track: entry.track, queueId: entry.queueId, addedBy: entry.addedBy };
-    });
-  }, [upcomingEntries]);
-  // A drop shows at once, and the next drag starts from it, while the queue edit is still on its way.
-  const [upcoming, reorderUpcoming] = useOptimisticOrder(queuedUpcoming, entryId, reorder);
-  const queueHistory = useMemo<SidebarEntry[]>(
-    () => historyEntries.map(entry => ({ id: `history:${entry.historyId}`, track: entry.track, historyId: entry.historyId })),
-    [historyEntries]);
-  // Played songs: older listening history, then this queue's own plays, the latest just above now playing.
-  // A song this queue played, or is playing, shows only there.
-  const history = useMemo<SidebarEntry[]>(() => {
-    const inQueue = new Set([...queueHistory.map(entry => entry.track.globalId), currentTrack?.globalId]);
-    const older = recent.filter(({ track }) => !inQueue.has(track.globalId))
-      .sort((a, b) => a.lastPlayedAt - b.lastPlayedAt)
-      .map(({ track }) => ({ id: `recent:${track.globalId}`, track }));
-    return [...older, ...queueHistory];
-  }, [queueHistory, recent, currentTrack?.globalId]);
-  const query = filter?.query ?? "";
-  const searchable = useMemo(() => historyOpen ? [...history, ...upcoming] : upcoming, [historyOpen, history, upcoming]);
-  const { shown: matched, count: matchCount, revealedId, revealKey } = useEntryFilter(searchable, query);
-  const shownHistory = useMemo(() => !historyOpen ? [] : matched ? history.filter(entry => matched.has(entry.id)) : history, [historyOpen, history, matched]);
-  const shownUpcoming = useMemo(() => matched ? upcoming.filter(entry => matched.has(entry.id)) : upcoming, [upcoming, matched]);
-  // A single match shows in context with the whole queue, so it can still be rearranged.
-  const filtering = matched !== null;
-  const allEntries = useMemo(() => [...shownHistory, ...(current ? [current] : []), ...shownUpcoming], [shownHistory, current, shownUpcoming]);
-
-  const upcomingIds = useMemo(() => upcoming.map(entry => entry.id), [upcoming]);
-  const selectableIds = useMemo(() => [...shownHistory, ...shownUpcoming]
-    .filter(({ track }) => isTrackAvailable(track, connected)).map(({ id }) => id), [shownHistory, shownUpcoming, connected]);
+  const selectableIds = useMemo(() => shown
+    .filter(entry => !entry.current && isTrackAvailable(entry.track, connected)).map(({ id }) => id), [shown, connected]);
   const selection = useRangeSelection(selectableIds);
   const selectionOrder = useMemo(() => selectableIds.join("|"), [selectableIds]);
   useEffect(() => { selection.clear(); }, [selectionOrder, selection.clear]);
 
   const menuId = menu?.kind === "song" ? menu.id : undefined;
-  const menuEntry = menuId === undefined ? undefined : allEntries.find(entry => entry.id === menuId);
+  const menuEntry = menuId === undefined ? undefined : shown.find(entry => entry.id === menuId);
   const menuAvailable = menuEntry !== undefined && isTrackAvailable(menuEntry.track, connected);
   const menuRemovable = menuEntry?.queueId !== undefined || menuEntry?.historyId !== undefined;
   const menuCanOpen = menuAvailable || menuRemovable;
   useEffect(() => { if (menuId && !menuCanOpen) setMenu(null); }, [menuId, menuCanOpen]);
-  const selected = selection.isSelecting ? allEntries.filter(entry => selection.selectedIds.has(entry.id)) : [];
+  const selected = selection.isSelecting ? shown.filter(entry => selection.selectedIds.has(entry.id)) : [];
   const removableSelected = selected.filter(entry => entry.queueId !== undefined || entry.historyId !== undefined);
 
   const closeMenu = () => setMenu(null);
 
-  function reorder(orderedIds: string[]) {
-    if (orderedIds.every((id, index) => id === upcomingIds[index])) return;
-    const queueIds = new Map(upcoming.map(entry => [entry.id, entry.queueId]));
-    const ordered = orderedIds.map(id => queueIds.get(id));
-    if (ordered.every(id => id !== undefined)) onReorder(ordered);
-  }
-  function moveToFront(entries: SidebarEntry[]) {
-    const ids = entries.map(({ id }) => id);
-    reorder([...ids, ...upcomingIds.filter(id => !ids.includes(id))]);
-  }
-
-  const { draggedTrackId, suppressClick, onPointerDown } = useTrackReorder(
-    upcomingIds, reorderUpcoming, () => setMenu(null), scroller,
-  );
-  // Songs added or moved ease into place, as in the big queue, instead of appearing in one frame.
-  useQueueMotion(scroller, allEntries.map(entryId).join("|"), draggedTrackId, false);
-
-  function removeEntries(entries: SidebarEntry[]) {
+  function removeEntries(entries: QueueListEntry[]) {
     const queueIds = entries.flatMap(({ queueId }) => queueId === undefined ? [] : [queueId]);
     const historyIds = entries.flatMap(({ historyId }) => historyId === undefined ? [] : [historyId]);
     if (queueIds.length) onRemove(queueIds);
@@ -217,24 +158,29 @@ function SidebarTracks({
     setMenu(null);
   }
 
-  function playEntry(entry: SidebarEntry) {
-    if (entry.current) onTogglePlayback();
-    else if (entry.queueId !== undefined) onJumpTo(entry.queueId);
+  function playEntry(entry: QueueListEntry) {
+    if (entry.current) { onTogglePlayback(); return; }
+    queue.followNext();
+    if (entry.queueId !== undefined) onJumpTo(entry.queueId);
     else if (entry.historyId !== undefined) onReplayHistory(entry.historyId);
     else onRecentAction("standalone", entry.track);
   }
 
-  function playbackActions(entry: SidebarEntry): TrackCollectionAction[] {
+  function playbackActions(entry: QueueListEntry): TrackCollectionAction[] {
     if (entry.current) return [isPlaying
       ? { label: "Pause", icon: "/pause.svg", onSelect: onTogglePlayback }
       : { label: "Play", icon: "/play.svg", onSelect: onTogglePlayback }];
     if (entry.queueId !== undefined) return [
       { label: "Play", icon: "/play.svg", onSelect: () => playEntry(entry) },
-      { label: "Move to Front", icon: "/play-next.svg", whenUnavailable: true, disabled: upcoming[0] === entry, onSelect: () => moveToFront([entry]) },
+      { label: "Move to Front", icon: "/play-next.svg", whenUnavailable: true, disabled: entry.queueId === upcoming[0]?.queueId, onSelect: () => queue.queueUp([entry], "next") },
       { label: "Remove from Queue", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => removeEntries([entry]) },
     ];
     if (entry.historyId !== undefined) return [
       { label: "Play Again", icon: "/play.svg", onSelect: () => playEntry(entry) },
+      ...(current ? [
+        { label: "Play Next", icon: "/play-next.svg", onSelect: () => queue.queueUp([entry], "next") },
+        { label: "Add to Queue", icon: "/add-to-queue.svg", onSelect: () => queue.queueUp([entry], "last") },
+      ] : []),
       { label: "Remove from History", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => removeEntries([entry]) },
     ];
     return trackPlaybackActions({
@@ -245,7 +191,7 @@ function SidebarTracks({
   }
 
   /** The song playing isn't part of the queue's selection, so it only clears it. */
-  function selectEntry(entry: SidebarEntry, modifiers?: MouseEvent) {
+  function selectEntry(entry: QueueListEntry, modifiers?: MouseEvent) {
     if (selectableIds.includes(entry.id)) selection.select(entry.id, modifiers);
     else selection.clear();
   }
@@ -281,40 +227,12 @@ function SidebarTracks({
   };
   const onAction = useCallback<EntryAction>((action, event, entry) => actions.current(action, event, entry), []);
 
-  // Unfolding shows the latest plays right above now playing, which moves down at most to the
-  // middle of the panel; older plays are further up.
-  const nowPlayingTopBeforeOpen = useRef<number | null>(null);
-  function toggleHistory() {
-    const open = !historyOpen;
-    const panel = scroller.current;
-    const anchor = nowPlayingRef.current;
-    nowPlayingTopBeforeOpen.current = open && panel && anchor
-      ? anchor.getBoundingClientRect().top - panel.getBoundingClientRect().top
-      : null;
-    setHistoryOpen(open);
-  }
-  const historyWasOpen = useRef(historyOpen);
-  useLayoutEffect(() => {
-    const before = nowPlayingTopBeforeOpen.current;
-    nowPlayingTopBeforeOpen.current = null;
-    const closed = historyWasOpen.current && !historyOpen;
-    historyWasOpen.current = historyOpen;
-    const panel = scroller.current;
-    const anchor = nowPlayingRef.current;
-    // Folding goes back to now playing, which then sits right under the folded bar.
-    if (closed && panel) panel.scrollTo({ top: 0, behavior: "instant" });
-    if (before === null || !panel || !anchor) return;
-    const grown = anchor.getBoundingClientRect().top - panel.getBoundingClientRect().top - before;
-    const shift = Math.min(grown, Math.max(0, panel.clientHeight / 2 - before));
-    panel.scrollTop += grown - shift;
-  }, [historyOpen]);
-  // Folding history away with nothing left to fold.
-  useEffect(() => { if (!history.length) setHistoryOpen(false); }, [history.length]);
-
   const rowProps = {
     selecting: selection.isSelecting, selectedIds: selection.selectedIds, menuId,
-    onAction, onOpenEntity, draggedId: draggedTrackId, revealedId, revealKey,
+    onAction, onOpenEntity, draggedId: queue.draggedId, revealedId: queue.revealedId, revealKey: queue.revealKey,
   };
+  const playedByQueue = queue.entries.filter(entry => entry.historyId !== undefined);
+  const upcomingEntries = queue.entries.filter(entry => entry.queueId !== undefined);
   const upcomingDuration = upcoming.reduce((total, entry) => total + entry.track.durationSeconds, 0);
 
   return (
@@ -335,8 +253,8 @@ function SidebarTracks({
         startWithPlaylistPicker={menu.kind === "picker"} playlistOptions={playlistOptions}
         {...menu.at} onClose={closeMenu}
         actions={[
-          ...(selected.every(entry => entry.queueId !== undefined)
-            ? [{ label: "Move to Front", icon: "/play-next.svg", onSelect: () => moveToFront(selected) }] : []),
+          ...(current ? [{ label: selected.every(entry => entry.queueId !== undefined) ? "Move to Front" : "Play Next",
+            icon: "/play-next.svg", onSelect: () => queue.queueUp(selected, "next") }] : []),
           ...(removableSelected.length ? [{ label: "Remove", icon: "/delete.svg", group: "remove" as const, onSelect: () => removeEntries(removableSelected) }] : []),
           { label: "Deselect All", icon: "/no-select.svg", onSelect: selection.clear },
         ]} />}
@@ -348,50 +266,23 @@ function SidebarTracks({
         <button type="button" onClick={selection.clear}>Cancel</button>
       </div>}
 
-      <div className="playbackSidebarScroll" ref={scroller} data-selecting={selection.isSelecting || undefined}
-        onScroll={event => event.currentTarget.toggleAttribute("data-scrolled", event.currentTarget.scrollTop > 0)}>
-        {/* Bounds the played bar's stickiness: it scrolls away with now playing. */}
-        <div className="playbackSidebarPlayed">
-          {history.length > 0 && <div className="playbackSidebarHeading playbackSidebarHistoryBar uiSectionLabel">
-            <button type="button" className="playbackSidebarHistoryToggle" aria-expanded={historyOpen}
-              aria-controls="playbackSidebarHistory" onClick={toggleHistory}>
-              <DropdownChevron />Played ({history.length})
-            </button>
-            {/* Listening history isn't the queue's to clear; this clears the queue's own plays. */}
-            {historyOpen && queueHistory.length > 0 && <button type="button" className="playbackSidebarTextButton"
-              onClick={() => removeEntries(queueHistory)}>Clear</button>}
-          </div>}
-          {historyOpen && recentError && <p className="playbackSidebarMessage uiMessage" role="alert">{recentError}</p>}
-          {historyOpen && <SidebarRows id="playbackSidebarHistory" label="Played songs" entries={shownHistory} {...rowProps} />}
-
-          <section className="playbackSidebarSection" ref={nowPlayingRef} aria-labelledby="playbackSidebarNowPlaying">
-            <h2 className="playbackSidebarHeading uiSectionLabel" id="playbackSidebarNowPlaying">Now Playing</h2>
-            {current
-              ? <div className="playbackSidebarRows" role="list" aria-label="Now playing">
-                  <SidebarRow entry={current} index={0} isPlaying={isPlaying} {...rowProps}
-                    selected={false} menuOpen={menuId === current.id} dragging={false} />
-                </div>
-              : <p className="playbackSidebarMessage uiMessage">Nothing is playing.</p>}
-          </section>
+      <QueueHeading section={queue.section} onShow={queue.show}
+        played={queue.entries.filter(entry => entry.historyId !== undefined || entry.recent).length}
+        upcoming={upcoming.length} durationSeconds={upcomingDuration}
+        // Listening history isn't the queue's to clear; this clears the queue's own plays.
+        onClearPlayed={playedByQueue.length ? () => removeEntries(playedByQueue) : undefined}
+        onClearUpcoming={() => removeEntries(upcomingEntries)} />
+      {recentError && queue.section === "played" && <p className="playbackSidebarMessage uiMessage" role="alert">{recentError}</p>}
+      <div className="playbackSidebarScroll" {...queue.scrollerProps} data-selecting={selection.isSelecting || undefined}>
+        <div style={queue.contentStyle}>
+          {queue.showEarlier && <button type="button" className="queueEarlier" onClick={queue.showEarlier}>Show earlier</button>}
+          <SidebarRows entries={shown} restIndex={queue.restIndex} isPlaying={isPlaying} listRef={queue.listRef}
+            onPointerDown={queue.onPointerDown} {...rowProps} />
+          {!current ? <p className="playbackSidebarMessage uiMessage">Nothing is playing.</p>
+            : upcoming.length === 0 && <p className="playbackSidebarMessage uiMessage">Nothing up next.</p>}
         </div>
-
-        <section className="playbackSidebarSection" aria-labelledby="playbackSidebarUpNext">
-          <div className="playbackSidebarHeading uiSectionLabel">
-            <h2 id="playbackSidebarUpNext">Up Next</h2>
-            {upcoming.length > 0 && <>
-              <span className="playbackSidebarMeta">
-                {upcoming.length.toLocaleString()} {upcoming.length === 1 ? "song" : "songs"} · {formatTotalDuration(upcomingDuration)}
-              </span>
-              <button type="button" className="playbackSidebarTextButton" onClick={() => removeEntries(upcoming)}>Clear</button>
-            </>}
-          </div>
-          {upcoming.length > 0
-            // A filtered list is only part of the order, so it can't be rearranged.
-            ? <SidebarRows label="Upcoming songs" entries={shownUpcoming} onPointerDown={filtering ? undefined : onPointerDown} {...rowProps} />
-            : <p className="playbackSidebarMessage uiMessage">Nothing up next.</p>}
-        </section>
       </div>
-      {filter && <PageFilterBar {...filter} matches={matchCount} label="Filter the queue" className="queueFilter" />}
+      {filter && <PageFilterBar {...filter} matches={queue.matchCount} label="Filter the queue" className="queueFilter" />}
     </>
   );
 }
@@ -409,15 +300,16 @@ type RowsProps = {
   revealKey?: string | null;
 };
 
-function SidebarRows({ id, label, entries, selectedIds, menuId, draggedId, revealedId, revealKey, ...props }: RowsProps & {
-  id?: string;
-  label: string;
-  entries: SidebarEntry[];
+function SidebarRows({ entries, restIndex, isPlaying, listRef: list, selectedIds, menuId, draggedId, revealedId, revealKey, ...props }: RowsProps & {
+  entries: QueueListEntry[];
+  /** Where what's playing sits; the songs after it are numbered from it. */
+  restIndex: number;
+  isPlaying: boolean;
+  listRef: React.RefObject<HTMLDivElement | null>;
 }) {
-  const list = useRef<HTMLDivElement>(null);
   const virtual = useVirtualWindow({
     count: entries.length, enabled: entries.length > VIRTUALIZE_AFTER_ROWS, probeRef: list, probeIsContainer: true,
-    fallback: { rowHeight: ROW_HEIGHT }, cacheKey: `playback-sidebar:${label}`, overscanRows: 10,
+    fallback: { rowHeight: ROW_HEIGHT }, cacheKey: "playback-sidebar", overscanRows: 10,
     pinnedIndex: draggedId ? entries.findIndex(entry => entry.id === draggedId) : null,
   });
   const scrollToRevealed = useStableCallback(() => {
@@ -430,10 +322,12 @@ function SidebarRows({ id, label, entries, selectedIds, menuId, draggedId, revea
     return () => cancelAnimationFrame(frame);
   }, [revealKey, scrollToRevealed]);
   return (
-    <div className="playbackSidebarRows" id={id} role="list" aria-label={label} ref={list}>
+    <div className="playbackSidebarRows" role="list" aria-label="Queue" ref={list}>
       {virtual.topSpace > 0 && <VirtualSpacer position="top" height={virtual.topSpace} />}
       {entries.slice(virtual.start, virtual.end).map((entry, offset) => <SidebarRow
         key={entry.id} entry={entry} index={virtual.start + offset} {...props}
+        number={entry.queueId === undefined ? undefined : virtual.start + offset - restIndex + (entries[restIndex]?.current ? 0 : 1)}
+        isPlaying={entry.current && isPlaying}
         selected={selectedIds.has(entry.id)} menuOpen={menuId === entry.id} dragging={entry.id === draggedId}
         revealed={entry.id === revealedId} />)}
       {virtual.bottomSpace > 0 && <VirtualSpacer position="bottom" height={virtual.bottomSpace} />}
@@ -443,12 +337,14 @@ function SidebarRows({ id, label, entries, selectedIds, menuId, draggedId, revea
 
 /** A song row with the same parts, classes and gestures as every other song list (TrackList.tsx). */
 const SidebarRow = memo(function SidebarRow({
-  entry, index, selecting: selectionActive, selected, menuOpen, isPlaying = false, onAction, onOpenEntity,
+  entry, index, number, selecting: selectionActive, selected, menuOpen, isPlaying = false, onAction, onOpenEntity,
   onPointerDown, dragging, revealed = false,
 }: Omit<RowsProps, "selectedIds" | "menuId" | "draggedId" | "revealedId" | "revealKey"> & {
   revealed?: boolean;
-  entry: SidebarEntry;
+  entry: QueueListEntry;
   index: number;
+  /** Its place in what's next. */
+  number?: number;
   selected: boolean;
   menuOpen: boolean;
   dragging: boolean;
@@ -460,14 +356,14 @@ const SidebarRow = memo(function SidebarRow({
   const selecting = selectionActive && available && !entry.current;
   const pausing = entry.current && isPlaying;
   return (
-    <div className="libraryItem playbackSidebarRow" role="listitem" data-track-id={entry.id} data-virtual-item=""
-      data-unavailable={!available ? "true" : undefined} data-tooltip={unavailableReason(track, connected)} data-played={entry.historyId !== undefined ? "true" : undefined}
+    <div className="libraryItem queueRow playbackSidebarRow" role="listitem" data-track-id={entry.id} data-virtual-item=""
+      data-unavailable={!available ? "true" : undefined} data-tooltip={unavailableReason(track, connected)} data-played={entry.historyId !== undefined || entry.recent ? "true" : undefined}
       data-now-playing={entry.current ? isPlaying ? "playing" : "paused" : undefined}
       aria-current={entry.current ? "true" : undefined}
       data-selecting={selecting ? "true" : undefined} data-selected={selected ? "true" : undefined}
-      data-revealed={revealed ? "true" : undefined} data-menu-open={menuOpen ? "true" : undefined} data-reorderable={onPointerDown && available ? "true" : undefined}
+      data-revealed={revealed ? "true" : undefined} data-menu-open={menuOpen ? "true" : undefined} data-reorderable={onPointerDown && available && !entry.current ? "true" : undefined}
       data-dragging={dragging ? "true" : undefined}
-      onPointerDown={onPointerDown && available ? event => onPointerDown(event, index) : undefined}
+      onPointerDown={onPointerDown && available && !entry.current ? event => onPointerDown(event, index) : undefined}
       onClick={event => onAction("select", event, entry)}
       onContextMenu={event => onAction("menu", event, entry)}
       onDoubleClick={event => playSongOnDoubleClick(event, () => onAction("start", event, entry))}
@@ -475,10 +371,10 @@ const SidebarRow = memo(function SidebarRow({
       <div className="trackLeading" inert={!available && !entry.current}>
         {/* Up next counts down the queue as a playlist counts its songs, until the row is hovered. */}
         <button type="button" className="trackPlayButton" disabled={!available && !entry.current}
-          data-numbered={entry.queueId !== undefined ? "" : undefined}
+          data-numbered={number !== undefined ? "" : undefined}
           aria-label={`${pausing ? "Pause" : entry.historyId !== undefined ? "Play again" : "Play"} ${track.name}`}
           onClick={event => onAction("play", event, entry)}>
-          {entry.queueId !== undefined && <span className="trackNumber" aria-hidden="true">{index + 1}</span>}
+          {number !== undefined && <span className="trackNumber" aria-hidden="true">{number}</span>}
           <img src={pausing ? "/pause.svg" : "/play.svg"} alt="" aria-hidden="true" />
         </button>
         <div className="coverImgContainer">

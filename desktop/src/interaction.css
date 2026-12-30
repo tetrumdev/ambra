@@ -32,11 +32,7 @@
     .searchShowAll,
     .sidebarPlaylistRow,
     .statsOptions,
-    .queueTextButton,
-    .queueHistoryToggle,
-    .queueHistoryClear,
-    .playbackSidebarTextButton,
-    .playbackSidebarHistoryToggle,
+    .queueHeading button,
     .settingsLink,
     .dspPresetItem
 ) {

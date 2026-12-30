@@ -176,13 +176,13 @@ export function replayQueueHistory(state: QueueState, historyId: string): QueueT
 
 const asItem = ({ historyId, playedAt, ...item }: QueueHistoryEntry): QueueItem => item;
 
-/** A played entry by its history ID, or an upcoming one by its queue position. */
-export type QueueEntryRef = { historyId: string } | { queueId: QueueId };
+/** A played entry by its history ID, an upcoming one by its queue position, or a song new to the queue. */
+export type QueueEntryRef = { historyId: string } | { queueId: QueueId } | { item: QueueItem };
 
 /**
  * Lays out history and upcoming anew around the current track. Entries may cross over:
  * an upcoming one moved behind the current track joins the history, and a played one
- * moved ahead of it is queued again.
+ * moved ahead of it is queued again. New songs can only be laid out as upcoming.
  */
 export function reorderQueue(
   state: QueueState,
@@ -190,17 +190,18 @@ export function reorderQueue(
   upcomingRefs: readonly QueueEntryRef[],
   archive: (item: QueueItem) => QueueHistoryEntry,
 ): QueueState {
-  const refs = [...historyRefs, ...upcomingRefs];
-  const keys = refs.map(ref => "historyId" in ref ? `h:${ref.historyId}` : `q:${ref.queueId}`);
+  const refs = [...historyRefs, ...upcomingRefs.filter(ref => !("item" in ref))];
+  const keys = refs.map(ref => "historyId" in ref ? `h:${ref.historyId}` : "queueId" in ref ? `q:${ref.queueId}` : "");
   if (refs.length !== state.history.length + state.upcoming.length || new Set(keys).size !== keys.length) return state;
   const played = new Map(state.history.map(entry => [entry.historyId, entry]));
-  const resolve = (ref: QueueEntryRef) => "historyId" in ref ? played.get(ref.historyId) : state.upcoming[ref.queueId - 2];
+  const resolve = (ref: QueueEntryRef) => "historyId" in ref ? played.get(ref.historyId) : "queueId" in ref ? state.upcoming[ref.queueId - 2] : undefined;
   if (refs.some(ref => !resolve(ref))) return state;
   const history = historyRefs.map(ref => "historyId" in ref ? played.get(ref.historyId)! : archive(resolve(ref)!));
-  const upcoming = upcomingRefs.map(ref => "queueId" in ref ? resolve(ref)! : asItem(played.get(ref.historyId)!));
+  const upcoming = upcomingRefs.map(ref => "item" in ref ? ref.item : "queueId" in ref ? resolve(ref)! : asItem(played.get(ref.historyId)!));
   if (
     history.length === state.history.length
     && history.every((entry, index) => entry === state.history[index])
+    && upcoming.length === state.upcoming.length
     && upcoming.every((entry, index) => entry === state.upcoming[index])
   ) return state;
   return { ...state, history, upcoming };
