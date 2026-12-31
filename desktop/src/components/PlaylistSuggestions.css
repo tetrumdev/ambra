@@ -1,0 +1,61 @@
+.playlistSuggestions {
+    padding-block-start: var(--space-8);
+}
+
+.playlistSuggestionsHeader {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding: 0 var(--workspace-gutter) var(--space-3);
+}
+
+.playlistSuggestionsHeader h2 {
+    margin: 0;
+}
+
+.playlistSuggestionsHeader button {
+    padding: var(--space-1) 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink-secondary);
+    font: inherit;
+    font-weight: var(--weight-semibold);
+}
+
+.playlistSuggestionsHeader button:enabled:is(:hover, :focus-visible) {
+    color: var(--ink);
+}
+
+.playlistSuggestionsHeader button:disabled {
+    opacity: 0.4;
+}
+
+.playlistSuggestionsMessage {
+    /* As tall as the rows on their way, so the page's end stays put. */
+    min-height: 330px;
+    margin: 0;
+    padding-inline: var(--workspace-gutter);
+    color: var(--ink-muted);
+}
+
+.playlistSuggestionAdd {
+    display: grid;
+    grid-column: -2;
+    place-items: center;
+    align-self: stretch;
+    width: 40px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.playlistSuggestionAdd img {
+    width: 18px;
+    height: 18px;
+    opacity: 0.6;
+}
+
+.playlistSuggestionAdd:is(:hover, :focus-visible) img {
+    opacity: 1;
+}

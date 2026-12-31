@@ -20,6 +20,7 @@ export function HandoffToast() {
   const view = useSyncExternalStore(subscribeCore, coreView);
   const audio = useAudioSettings();
   const [offer, setOffer] = useState<Offer | null>(null);
+  /** When each was last offered; one the listener closed isn't offered again until the app is next started. */
   const offeredAt = useRef(new Map<string, number>());
   const opening = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -40,13 +41,15 @@ export function HandoffToast() {
     const source = current?.loadedSource;
     if (source && !next.friend && !source.includes("/api/playback/live/")) void invokeOn(to, "warm_native_audio", { source }).catch(() => {});
   });
+  // This computer's outputs load on their own; until they have, there is nowhere to offer to play.
+  const ready = Boolean(outputOnThisComputer(audio?.settings));
   useEffect(() => {
-    if (!view) return;
+    if (!view || !ready) return;
     setOffer(shown => shown && offerStands(shown, view) ? shown : null);
     const opened = opening.current;
     opening.current = false;
     consider(opened);
-  }, [view, consider]);
+  }, [view, ready, consider]);
   useEffect(() => {
     const stop = onWindowResume(() => consider(true));
     return () => { stop(); clearTimeout(timer.current); };
@@ -56,16 +59,22 @@ export function HandoffToast() {
     void coreCommand(action, details).catch(error => announceShortcut(error instanceof Error ? error.message : String(error)));
   };
   const play = (outputs: CoreOutput[]) => send("outputs", { outputs });
+  const close = () => { if (offer) offeredAt.current.set(offer.key, Infinity); setOffer(null); };
   return <div className="shortcutToast" role="status" aria-live="polite">
-    {offer && <span className="shortcutToastBody uiFeedbackPill" data-undo="" key={offer.key}
+    {offer && <span className="shortcutToastBody uiFeedbackPill" data-offer="" key={offer.key}
       onPointerEnter={() => clearTimeout(timer.current)} onFocus={() => clearTimeout(timer.current)} onPointerLeave={hideLater} onBlur={hideLater}>
       <span className="shortcutToastText">{offer.kind === "here" ? `Playing on ${offer.name}` : `${offer.name} is online`}</span>
       {/* A friend can only join in: the music stays with its owner. */}
-      {!offer.friend && <button type="button" className="shortcutToastUndo" onClick={() => play([offer.to])}>{offer.kind === "here" ? "Play here" : "Hand off"}</button>}
-      <button type="button" className="shortcutToastUndo" onClick={() => offer.friend
+      {!offer.friend && <button type="button" className="toastAction" onClick={() => play([offer.to])}>{offer.kind === "here" ? "Play here" : "Hand off"}</button>}
+      <button type="button" className="toastAction" data-quiet={offer.friend ? undefined : ""} onClick={() => offer.friend
         ? send("friend", { endpointId: offer.to.endpointId, listening: true }) : play([...offer.playing, offer.to])}>Play together</button>
+      <CloseToast onClick={close} />
     </span>}
   </div>;
+}
+
+function CloseToast({ onClick }: { onClick: () => void }) {
+  return <button type="button" className="toastClose" aria-label="Dismiss" onClick={onClick}><img src="/x.svg" alt="" /></button>;
 }
 
 /** On a friend's device: the host would like their music to play here. */
@@ -77,11 +86,11 @@ export function InviteToast() {
   useEffect(() => { if (!asked) setAnswered(false); }, [asked]);
   const answer = (work?: () => Promise<unknown>) => { setAnswered(true); void work?.(); };
   return <div className="shortcutToast" role="status" aria-live="polite">
-    {along && asked && !answered && <span className="shortcutToastBody uiFeedbackPill" data-undo="">
+    {along && asked && !answered && <span className="shortcutToastBody uiFeedbackPill" data-offer="">
       <span className="shortcutToastText">{along.host} wants to play here</span>
-      <button type="button" className="shortcutToastUndo" onClick={() => answer(() => listenAlong(audio?.settings))}>Allow once</button>
-      <button type="button" className="shortcutToastUndo" onClick={() => answer(async () => { await allowHost(true); await listenAlong(audio?.settings); })}>Always allow</button>
-      <button type="button" className="shortcutToastUndo" onClick={() => answer()}>Not now</button>
+      <button type="button" className="toastAction" onClick={() => answer(() => listenAlong(audio?.settings))}>Allow once</button>
+      <button type="button" className="toastAction" data-quiet="" onClick={() => answer(async () => { await allowHost(true); await listenAlong(audio?.settings); })}>Always allow</button>
+      <CloseToast onClick={() => answer()} />
     </span>}
   </div>;
 }

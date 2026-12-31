@@ -41,11 +41,9 @@
 }
 
 .bigscreenQueue .queueView {
-    --queue-row-inset: var(--space-3);
-    --queue-row-height: 64px;
-    --queue-divider: rgb(255 255 255 / 0.16);
+    --queue-row-inset: var(--space-4);
+    --queue-row-height: 72px;
     position: relative;
-    container: queue / inline-size;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
@@ -56,38 +54,6 @@
     padding-inline: var(--space-4) var(--workspace-gutter);
     font: 400 0.9rem var(--font-sans);
     text-align: left;
-}
-
-:root[data-bigscreen-minimal] .bigscreenQueue {
-    inset-block: max(var(--minimal-panel-inset), var(--minimal-cover-top)) var(--minimal-panel-inset);
-}
-
-:root[data-bigscreen-minimal] .bigscreenQueue :is(.columnInfo, .coverImgContainer, .artistName, .albumName, .extraCell, .queueHeadingMeta) {
-    display: none;
-}
-
-:root[data-bigscreen-minimal] .bigscreenQueue .queueView {
-    --queue-row-height: 50px;
-}
-
-:root[data-bigscreen-minimal] .bigscreenQueue .queueItem {
-    --resized-library-columns: 28px minmax(0, 1fr) auto 32px;
-    gap: var(--space-2);
-}
-
-:root[data-bigscreen-minimal] .bigscreenQueue .queueTrackArtist {
-    display: block;
-}
-
-:root[data-bigscreen-minimal] .bigscreenQueue .trackCollectionMenuTrigger {
-    width: 32px;
-}
-
-@media (width < 800px) {
-    :root[data-bigscreen-minimal] .bigscreenQueue {
-        inset-inline-start: 0;
-        inset-block: var(--minimal-panel-inset) 104px;
-    }
 }
 
 .queueView .queueHeading {
@@ -107,8 +73,10 @@
     width: auto;
     height: var(--control-compact);
     padding-inline: var(--space-3);
-    border: 1px solid var(--border-control);
+    border: 0;
     border-radius: var(--radius-pill);
+    background: var(--pill);
+    box-shadow: var(--pill-edge);
 }
 
 .queueView #queueList {
@@ -138,15 +106,15 @@
     padding-top: var(--space-1);
 }
 
-/* Clear of the player bar (NowPlayingBar.css). */
+/* Lets the last row scroll clear of the fade at the bottom. */
 .queueScroll::after {
     content: "";
     display: block;
-    height: var(--space-6);
+    height: 48px;
 }
 
-/* Rows fade in from under the column header, on smoothstep stops; the fade grows in over the first
-   scroll, so nothing at the very top is dimmed. */
+/* Rows fade in from under the heading, on smoothstep stops; the fade grows in over the first
+   scroll, so nothing at the very top is dimmed. They fade out again above the player's controls. */
 .queueScroll {
     --queue-mask: linear-gradient(
         to bottom,
@@ -158,44 +126,80 @@
         rgb(0 0 0 / 0.684) calc(var(--queue-fade, 0px) * 0.625),
         rgb(0 0 0 / 0.844) calc(var(--queue-fade, 0px) * 0.75),
         rgb(0 0 0 / 0.957) calc(var(--queue-fade, 0px) * 0.875),
-        #000 var(--queue-fade, 0px)
+        #000 var(--queue-fade, 0px),
+        #000 calc(100% - 48px),
+        rgb(0 0 0 / 0.844) calc(100% - 36px),
+        rgb(0 0 0 / 0.5) calc(100% - 24px),
+        rgb(0 0 0 / 0.156) calc(100% - 12px),
+        transparent 100%
     );
     -webkit-mask-image: var(--queue-mask);
     mask-image: var(--queue-mask);
-}
-
-.queueView .columnInfo {
-    position: relative;
-    flex: none;
-    margin: 0;
-    padding: var(--space-1) var(--queue-row-inset) var(--space-2);
-    border-bottom: 1px solid var(--queue-divider);
-    background: transparent;
-}
-
-.queueView #queueList[data-empty] .columnInfo {
-    display: none;
 }
 
 /* Rows are see-through over the swirl; their shades are washes of white, not the library's greys. */
 .bigscreenQueue .queueItem {
     --queue-row-shade: transparent;
     height: var(--queue-row-height);
-    padding-inline: var(--queue-row-inset);
-    background: var(--queue-row-shade);
+    padding-inline: calc(var(--queue-row-inset) - var(--space-2));
+    background: var(--queue-row-shade) padding-box;
 }
 
-.queueItem .trackDuration {
-    grid-column: -3;
+/* Cover, title and artist, sized to be read from across the room. The cover is the play button. */
+:root .libraryItem.queueItem {
+    --resized-library-columns: 54px minmax(0, 1fr) 40px;
 }
 
-.queueItem .coverImgContainer {
-    width: 48px;
-    height: 48px;
+:root .libraryItem.queueItem .trackName {
+    gap: 3px;
+    font-size: 1.0625rem;
+}
+
+:root .queueItem .queueTrackArtist {
+    font-size: var(--text-small);
+}
+
+:root .libraryItem.queueItem .trackDuration {
+    display: none;
+}
+
+:root .libraryItem.queueItem .trackLeading {
+    display: grid;
+}
+
+:root .libraryItem.queueItem .trackLeading > * {
+    grid-area: 1 / 1;
+    width: 54px;
+    height: 54px;
+}
+
+:root .libraryItem.queueItem .trackPlayButton {
+    z-index: 1;
+    border-radius: var(--radius-sm);
+}
+
+:root .libraryItem.queueItem .trackPlayButton img {
+    width: 18px;
+    height: 18px;
+    opacity: 0;
+}
+
+:root .libraryItem.queueItem:is(:hover, [data-now-playing]) .trackPlayButton:enabled,
+:root .libraryItem.queueItem .trackPlayButton:focus-visible {
+    background: rgb(0 0 0 / 0.5);
+}
+
+:root .libraryItem.queueItem:is(:hover, [data-now-playing]) .trackPlayButton:enabled img,
+:root .libraryItem.queueItem .trackPlayButton:focus-visible img {
+    opacity: 1;
 }
 
 .bigscreenQueue .queueItem:is(:hover, [data-menu-open="true"]) {
-    --queue-row-shade: var(--surface-hover);
+    --queue-row-shade: var(--row-hover);
+}
+
+.bigscreenQueue .queueItem[data-now-playing] {
+    --queue-row-shade: var(--row-current);
 }
 
 /* The filter's single match, shown in place until the listener moves on (usePageFilter). */
@@ -204,7 +208,7 @@
 }
 
 .bigscreenQueue .queueItem[data-selected="true"] {
-    --queue-row-shade: var(--surface-selection);
+    --queue-row-shade: rgb(var(--ink-rgb) / 0.22);
 }
 
 .queueItem .trackName {
@@ -214,9 +218,8 @@
 }
 
 .queueTrackArtist {
-    display: none;
     overflow: hidden;
-    color: var(--ink-muted);
+    color: var(--ink-secondary);
     font-size: var(--text-caption);
     font-weight: 400;
     text-overflow: ellipsis;
@@ -224,44 +227,6 @@
 
 .queueEmpty {
     margin: var(--space-2) var(--queue-row-inset);
-}
-
-@container queue (width < 780px) {
-    .queueView #queueList {
-        --library-columns: var(--library-leading-width) minmax(0, 2fr) var(--library-artist-column)
-            var(--library-duration-fixed) 40px;
-    }
-
-    .queueView .albumColumn,
-    .queueItem .albumName,
-    .queueView .extraColumn,
-    .queueItem .extraCell {
-        display: none;
-    }
-}
-
-@container queue (width < 560px) {
-    .queueView #queueList {
-        --library-leading-width: 80px;
-        --library-columns: var(--library-leading-width) minmax(0, 1fr) var(--library-duration-fixed) 40px;
-    }
-
-    .queueView :is(.queueItem, .columnInfo) {
-        gap: var(--space-2);
-    }
-
-    .queueItem .trackLeading {
-        gap: var(--space-1);
-    }
-
-    .queueView .artistColumn,
-    .queueItem .artistName {
-        display: none;
-    }
-
-    .queueTrackArtist {
-        display: block;
-    }
 }
 
 /* The queue's filter sits in the queue's own corner rather than the page's. */

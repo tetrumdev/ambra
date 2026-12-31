@@ -18,6 +18,18 @@ export function removePlaylistTracks(playlists: Playlist[], playlistId: string, 
     : playlist);
 }
 
+/** Puts removed songs back into `now`, each after the nearest song still there that it followed in `before`; songs added since stay. */
+export function restoredOrder(now: readonly GlobalTrackId[], before: readonly GlobalTrackId[], removed: readonly GlobalTrackId[]): GlobalTrackId[] {
+  const missing = new Set(removed.filter(id => !now.includes(id)));
+  const order = [...now];
+  before.forEach((id, index) => {
+    if (!missing.has(id)) return;
+    const previous = before.slice(0, index).reverse().find(other => order.includes(other));
+    order.splice(previous === undefined ? 0 : order.indexOf(previous) + 1, 0, id);
+  });
+  return order;
+}
+
 export function bindPlaylistTracks(playlists: Playlist[], playlistId: string, trackIds: GlobalTrackId[]): Playlist[] {
   return playlists.map(playlist => playlist.id === playlistId
     ? withPackages(playlist, bindPackage(playlist.trackIds, playlist.packages ?? [], trackIds).packages)

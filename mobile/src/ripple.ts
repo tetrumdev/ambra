@@ -1,6 +1,6 @@
 // The set-down ripple shared by a drop (reorder.tsx) and a row its menu sets back down (ContextMenu.tsx).
 import { createContext } from "react";
-import type { SharedValue } from "react-native-reanimated";
+import type { DerivedValue, SharedValue } from "react-native-reanimated";
 
 /** The set-down ripple: how long it runs, and how far out (in rows) it reaches before it's gone. */
 export const RIPPLE_MS = 1200;
@@ -9,8 +9,15 @@ export const RIPPLE_ROWS = 6;
 export const LAND_MS = 200;
 /** How long a set-down row's bound wash takes to come back once it has landed, as its ripple runs. */
 export const WASH_RETURN_MS = 600;
-/** How much of a row's bound wash shows, 0 to 1: none while it's lifted, back as it settles. */
-export const SettleWash = createContext<SharedValue<number> | null>(null);
+/** Inputs for a bound song's connector, hidden while lifted and restored as it settles. */
+export const SettleWash = createContext<{
+  place: SharedValue<number>;
+  hidden: DerivedValue<0 | 1>;
+  from?: SharedValue<number>;
+  landing?: SharedValue<number>;
+  rippleAt?: SharedValue<number>;
+  rowClock: SharedValue<number>;
+} | null>(null);
 
 /** How far the dropped row sinks as it's set down, the ripple's depth at its centre. */
 const LAND_DIP = 0.02;

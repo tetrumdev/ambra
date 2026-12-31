@@ -67,8 +67,9 @@ pub trait AudioOutput {
     fn matches_device(&self, _device_id: Option<&str>) -> bool {
         false
     }
-    /// Whether the host changed the device or its format since the stream opened.
-    fn configuration_changed(&mut self) -> bool {
+    /// Whether the host changed the device or its format since the stream opened. `device_id` is
+    /// the selected device, None for the system default.
+    fn configuration_changed(&mut self, _device_id: Option<&str>) -> bool {
         false
     }
     fn set_gain(&mut self, _gain: f64) -> Result<(), String> {

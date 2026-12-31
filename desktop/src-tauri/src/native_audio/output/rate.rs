@@ -203,8 +203,8 @@ impl<O: AudioOutput> AudioOutput for RateMatched<O> {
     fn matches_device(&self, id: Option<&str>) -> bool {
         self.output.matches_device(id)
     }
-    fn configuration_changed(&mut self) -> bool {
-        self.output.configuration_changed()
+    fn configuration_changed(&mut self, device_id: Option<&str>) -> bool {
+        self.output.configuration_changed(device_id)
     }
     fn set_gain(&mut self, gain: f64) -> Result<(), String> {
         self.output.set_gain(gain)

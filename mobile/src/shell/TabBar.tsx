@@ -4,7 +4,7 @@ import { Platform, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, usePanGesture, useTapGesture, useExclusiveGestures } from "react-native-gesture-handler";
 import Animated, { useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import { colors, fonts, glass, haptic, springs, textSize } from "../theme";
+import { colors, fill, fonts, glass, haptic, springs, textSize } from "../theme";
 import { Icon, type IconName } from "../Icons";
 import { TAB_BAR_HEIGHT } from "../playerGeometry";
 import { morph, useFluid } from "./fluid";
@@ -219,7 +219,7 @@ function Label({ label, at, page, selected }: { label: string; at: number; page:
 
 const styles = StyleSheet.create({
   bar: { flexDirection: "row" },
-  body: { ...StyleSheet.absoluteFill, borderCurve: "continuous", backgroundColor: glass.dock, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border, overflow: "hidden" },
+  body: { ...StyleSheet.absoluteFill, borderCurve: "continuous", backgroundColor: glass.dock, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border, borderTopColor: fill.edge, overflow: "hidden" },
   // A carried row can pass under it.
   bodySolid: { backgroundColor: "#1a1a1a" },
   name: { fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600" },

@@ -18,12 +18,13 @@ export function pageNeedsFocusOnActivation(platform = desktopPlatform()) {
   return platform !== "windows";
 }
 
-/** Only macOS draws the window's title bar inside the page; Windows and Linux keep their native one. */
+/** macOS has the window's title bar inside the page, and so does Windows in the full-window player; elsewhere it's native. */
 export function canUseWindowDragRegion(
   platform: DesktopPlatform,
   isFullscreen: boolean | null,
+  isPlayerScreen: boolean,
 ) {
-  return platform === "other" && isFullscreen === false;
+  return isFullscreen === false && (platform === "other" || (platform === "windows" && isPlayerScreen));
 }
 
 type DragRegion = { x: number; y: number; width: number; height: number };
@@ -78,6 +79,8 @@ function exposedDragRegions() {
 /**
  * Moves the window from the title bar strips macOS draws in the page (`data-window-drag-region`),
  * and zooms it on a double click there, as its native title bar does.
+ *
+ * Windows moves it from the strips by itself (`app-region`, WindowControls.css).
  *
  * Where the window server starts the drag itself, it does so before the page sees the press,
  * so the page reports ahead of time which parts of the strips are free to drag by; see

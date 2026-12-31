@@ -18,29 +18,35 @@
     transition: transform var(--motion-feedback);
 }
 
+/* As wide as its value, like the buttons it sits among. */
 .dropdown {
+    display: flex;
     min-width: 0;
+    max-width: 100%;
 }
 
-.dropdownTrigger {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    width: 100%;
-    min-height: 42px;
-    padding-inline: var(--space-4);
-    border-radius: var(--radius-sm);
-    text-align: left;
+.uiButton.dropdownTrigger {
+    min-width: 0;
+    max-width: 100%;
+    padding-inline: 14px 12px;
+    font-weight: var(--weight-medium);
     cursor: default;
 }
 
-.dropdownTrigger .dropdownChevron {
-    transform: rotate(0);
+.uiButton.dropdownTrigger[aria-expanded="true"] {
+    background: var(--pill-hover);
 }
 
-.dropdownTrigger[aria-expanded="true"] .dropdownChevron {
-    transform: rotate(180deg);
+.dropdownArrows {
+    flex: none;
+    width: 8px;
+    height: 14px;
+    color: var(--ink-muted);
+    transition: color var(--motion-feedback);
+}
+
+.dropdownTrigger:is(:hover:enabled, [aria-expanded="true"]) .dropdownArrows {
+    color: var(--ink);
 }
 
 .dropdownValue {
@@ -64,7 +70,7 @@
 
 /* Match the popup over the page background even when lower rows overlap artwork. */
 .dropdownMenu.uiMenuPopup {
-    background: color-mix(in srgb, var(--glass-panel-steady) 78%, var(--surface-black));
+    --menu-glass: color-mix(in srgb, var(--glass-panel-steady) 78%, var(--surface-black));
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
 }
@@ -96,7 +102,6 @@
 
 .dropdownMenu:has(.dropdownMark) {
     border-radius: 22px;
-    min-width: 190px;
 }
 
 .uiMenuOption:has(.dropdownMark) {

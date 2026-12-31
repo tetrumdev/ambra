@@ -472,8 +472,26 @@ async fn pairing_target(address: &str) -> Result<ambra_net::pairing::PairingPayl
     Ok(payload)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteLink {
+    /// The full pairing link, for `start_pairing`.
+    address: String,
+    server_name: String,
+}
+
+/// What a link leads to, before anything is joined. A short invite link is looked up.
 #[tauri::command]
-pub async fn start_pairing(link: tauri::State<'_, ServerLink>, address: String) -> Result<PairingStarted, String> {
+pub async fn read_invite(link: String) -> Result<InviteLink, String> {
+    let address = if link.trim().to_ascii_lowercase().starts_with("ambra://pair/") { link.trim().to_owned() }
+        else { ambra_net::invite::resolve(&link).await.map_err(|e| e.to_string())? };
+    let server_name = ambra_net::pairing::PairingPayload::decode(split_invite(&address).0).map_err(|_| "This link is damaged. Ask for a new one.")?.name;
+    Ok(InviteLink { address, server_name })
+}
+
+/// `name` is what the server calls this device; the computer's own name if none.
+#[tauri::command]
+pub async fn start_pairing(link: tauri::State<'_, ServerLink>, address: String, name: Option<String>) -> Result<PairingStarted, String> {
     let generation = { let _transition = link.transition.lock().await; link.cancel_pairing()? };
     let (target, invite) = split_invite(&address);
     let payload = pairing_target(target).await?;
@@ -482,7 +500,7 @@ pub async fn start_pairing(link: tauri::State<'_, ServerLink>, address: String) 
     let manager = ambra_net::ConnectionManager::new(identity, selected, None);
     manager.use_endpoint_cache(endpoint_cache(&link.directory, &payload.public_key));
     let mut session = PairingSession { address: address.clone(), request_id: String::new(), payload: payload.clone(), manager: Some(manager.clone()), approved: None };
-    let mut request = json!({ "clientId": link.client_id(), "clientName": client_name() });
+    let mut request = json!({ "clientId": link.client_id(), "clientName": name.filter(|name| !name.trim().is_empty()).unwrap_or_else(client_name) });
     if let Some(invite) = invite { request["invite"] = json!(invite); }
     let started = manager.json("POST", "/api/pair/request", Some(request)).await.map_err(|e| e.to_string())?;
     let request_id = started["requestId"].as_str().ok_or("Missing pairing handle")?.to_owned();

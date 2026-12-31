@@ -51,8 +51,8 @@
 
 .pageHistoryControls {
     position: absolute;
-    top: 5px;
-    left: 24px;
+    top: calc(var(--library-titlebar-height) + 5px);
+    left: 14px;
     z-index: 12;
     display: flex;
     gap: 2px;
@@ -71,7 +71,7 @@
     height: 28px;
     padding: 0;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--radius-pill);
     color: var(--ink);
     background: transparent;
     transition: background-color var(--motion-hover);
@@ -82,7 +82,8 @@
 }
 
 .pageHistoryControls button:enabled:is(:hover, :focus-visible) {
-    background: rgb(var(--ink-rgb) / 16%);
+    background: var(--pill-hover);
+    box-shadow: var(--pill-edge);
 }
 
 .pageHistoryControls svg {
@@ -97,7 +98,20 @@
 /* With a native title bar, the arrows sit above the sidebar's first item. A sibling combinator, not
    .appViewport:has(> …): that :has() made every DOM change anywhere in the app restyle every span and img. */
 .appViewport > .pageHistoryControls:not([data-in-titlebar]) ~ * :is(#libraryContainer, .settingsSidebar) {
-    padding-top: 48px;
+    padding-top: 0;
+    scroll-padding-top: 48px;
+}
+
+/* The room for the arrows sticks over the list, so rows fade out before they reach them. */
+.appViewport > .pageHistoryControls:not([data-in-titlebar]) ~ * :is(#libraryContainer, .settingsSidebar)::before {
+    content: "";
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: block;
+    height: 48px;
+    margin-inline: calc(-1 * var(--space-4));
+    background: linear-gradient(to bottom, var(--surface-raised) 28px, transparent);
 }
 
 @media screen and (width <= 799px) {
@@ -133,14 +147,13 @@
 .bigscreenClose {
     box-sizing: border-box;
     height: calc(var(--bigscreen-control-size) + 2px);
-    border: none;
+    border: 1px solid var(--menu-edge);
     border-radius: var(--radius-pill);
-    background: var(--glass-control);
-    border: 1px solid rgba(100, 100, 100, 0.4);
+    background: var(--glass-pill);
     backdrop-filter: var(--glass-blur);
     -webkit-backdrop-filter: var(--glass-blur);
     align-items: center;
-    box-shadow: 0 0 25px 0 rgba(255, 255, 255, 0.1);
+    box-shadow: var(--pill-edge);
 }
 
 .bigscreenClose,

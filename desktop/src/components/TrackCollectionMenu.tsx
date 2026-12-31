@@ -1,3 +1,4 @@
+import { TextField } from "../design-system/TextField";
 import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import "./TrackMenus.css";
 import { ProviderIcon } from "./ProviderIcon";
@@ -12,8 +13,8 @@ import { showTrackVersions } from "../utils/trackVersions";
 import { sizeTrackMenu } from "../utils/trackMenu";
 import { slideDetails } from "../utils/detailsMotion";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
-import { downloadLabel, isDownloadable, isDownloadedOnServer, offlineSource, openDownloadDialog, removeLocalDownloads, removeServerDownloads } from "../utils/offlineDownloads";
-import { visitingFriend, serverOnline } from "../api/serverConnection";
+import { downloadActions } from "../utils/downloadActions";
+import { visitingFriend } from "../api/serverConnection";
 import type { PlaylistGroup } from "../utils/preferences";
 
 export type PlaylistMenuOptions = {
@@ -26,7 +27,10 @@ export type PlaylistMenuOptions = {
   /** Which groups show expanded, remembered between pickers. */
   groups: Partial<Record<PlaylistGroup, boolean>>;
   onToggleGroup: (group: PlaylistGroup, expanded: boolean) => void;
+  likes?: Likes;
 };
+/** The liked songs, and how songs join them, or leave them once all are liked. */
+export type Likes = { ids: ReadonlySet<string>; toggle: (tracks: Track[]) => void };
 
 export type TrackCollectionAction = {
   id?: string;
@@ -71,10 +75,29 @@ type TrackCollectionMenuProps = {
 const PLAYLISTS = "Add to Playlist";
 /** Resting on an item opens its submenu after this long. */
 const OPEN_MS = 80;
-/** An open submenu survives this long over other items, so the pointer can cut across them to reach it. */
-const LEAVE_MS = 220;
+/** An open submenu stays while the pointer heads for it across other items, until it rests on one this long. */
+const REST_MS = 100;
+/** Shorter moves than this many pixels don't tell where the pointer is heading. */
+const HEADING_PX = 4;
 /** The playlist picker moves up from its item only for this much height; past that it scrolls. */
 const PICKER_ROOM = 360;
+
+type Point = { x: number; y: number };
+
+/** Whether the pointer, carrying on the way it moved, would reach the open submenu. */
+function headsForFlyout(from: Point, to: Point) {
+  const flyout = document.querySelector<HTMLElement>(".menuFlyout:not([data-menu-ghost])");
+  if (!flyout) return false;
+  const box = flyout.getBoundingClientRect();
+  const left = (flyout.dataset.side === "left" ? box.right : box.left) - to.x;
+  const across = to.x - from.x;
+  if (across * left <= 0) return false;
+  const y = to.y + (to.y - from.y) / across * left;
+  return y >= box.top && y <= box.bottom;
+}
+
+/** Where the submenu that is closing was, for one opening in the same moment to move over from. */
+let closingFlyout: DOMRect | undefined;
 
 /** A submenu beside the item that opens it. On the page itself, so the view the menu opened in can't clip it. */
 function MenuFlyout({ trigger, picker, focusFirst, onEnter, onKeyDown, children }: {
@@ -88,6 +111,7 @@ function MenuFlyout({ trigger, picker, focusFirst, onEnter, onKeyDown, children 
   children: ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  useFadeOutOnUnmount(panel);
   useLayoutEffect(() => {
     const element = panel.current;
     const menu = trigger.closest<HTMLElement>("#trackCollectionMenu");
@@ -121,6 +145,21 @@ function MenuFlyout({ trigger, picker, focusFirst, onEnter, onKeyDown, children 
       window.removeEventListener("resize", place);
     };
   }, [trigger, picker]);
+  // After the effect that places it.
+  useLayoutEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    const to = element.getBoundingClientRect();
+    if (closingFlyout && to.width && to.height) {
+      element.dataset.follows = "";
+      element.style.setProperty("--flyout-from", `${closingFlyout.left - to.left}px ${closingFlyout.top - to.top}px`);
+      element.style.setProperty("--flyout-from-scale", `${closingFlyout.width / to.width} ${closingFlyout.height / to.height}`);
+    }
+    return () => {
+      closingFlyout = element.getBoundingClientRect();
+      queueMicrotask(() => { closingFlyout = undefined; });
+    };
+  }, []);
   useLayoutEffect(() => {
     if (focusFirst) panel.current?.querySelector<HTMLElement>(picker ? "summary, input" : ".menuItem:not(:disabled)")?.focus();
   }, [focusFirst, picker]);
@@ -155,20 +194,20 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
       onSelect: () => showTrackVersions({ track, onReplace: replaceTrack }),
     }, ...actions];
   }
-  // Every song's edit menu offers a download; collection menus (no song) bring their own.
-  if (downloads && available && trackId && isDownloadable(trackId)) {
-    actions = [...actions, { label: downloadLabel([trackId]), icon: "/download.svg", group: "download" as const, onSelect: () => openDownloadDialog([trackId], "this song") }];
+  const likes = playlistOptions?.likes;
+  const songs = track ? [track] : tracks ?? [];
+  if (likes && songs.length && !startWithPlaylistPicker) {
+    const unliked = songs.filter(song => !likes.ids.has(song.globalId)).length;
+    const count = songs.length > 1 ? ` ${unliked || songs.length} Song${unliked === 1 ? "" : "s"}` : "";
+    actions = [...actions, { label: `${unliked ? "Like" : "Unlike"}${count}`, icon: unliked ? "/heart.svg" : "/heart-fill.svg", onSelect: () => likes.toggle(songs) }];
   }
-  // The Downloaded page's own removal is this same action.
-  if (downloads && trackId && offlineSource(trackId) && !actions.some(action => action.label === "Remove Download")) {
-    actions = [...actions, { label: "Remove Download", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => void removeLocalDownloads([trackId]) }];
-  }
-  if (downloads && trackId && isDownloadedOnServer(trackId) && serverOnline) {
-    actions = [...actions, { label: "Remove from Server Downloads", icon: "/delete.svg", group: "remove" as const, whenUnavailable: true, onSelect: () => void removeServerDownloads([trackId]) }];
-  }
+  // Every song's edit menu manages its downloads; collection menus (no song) bring their own.
+  if (downloads && trackId) actions = [...actions, ...downloadActions([trackId], track?.name, available)];
   /** The open submenu, by its item's label. */
   const [flyout, setFlyout] = useState<{ label: string; focus: boolean } | null>(null);
   const aimed = useRef<Element | null>(null);
+  /** Where the pointer was when its heading was last judged. */
+  const aimedFrom = useRef<Point | null>(null);
   const aimTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(aimTimer.current), []);
   const [name, setName] = useState("");
@@ -179,14 +218,19 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
     clearTimeout(aimTimer.current);
     setFlyout({ label, focus });
   }
-  /** The pointer is over this item: its submenu opens, and any other closes, once it has rested there. */
-  function aim(item: HTMLElement) {
-    if (aimed.current === item) return;
+  /** The pointer is over this item: its submenu opens once it rests there, or at once in place of another it isn't heading for. */
+  function aim(item: HTMLElement, to: Point) {
+    const from = aimedFrom.current ?? to;
+    const moved = Math.hypot(to.x - from.x, to.y - from.y) >= HEADING_PX;
+    if (moved || !aimedFrom.current) aimedFrom.current = to;
+    if (aimed.current === item && !(flyout && moved)) return;
     aimed.current = item;
     clearTimeout(aimTimer.current);
     const label = item.dataset.submenu;
     if (label === flyout?.label) return;
-    aimTimer.current = setTimeout(() => setFlyout(label ? { label, focus: false } : null), flyout ? LEAVE_MS : OPEN_MS);
+    const show = () => setFlyout(label ? { label, focus: false } : null);
+    if (flyout && moved && !headsForFlyout(from, to)) show();
+    else aimTimer.current = setTimeout(show, flyout ? REST_MS : OPEN_MS);
   }
   const findTrigger = (label: string) =>
     [...panel.current?.querySelectorAll<HTMLElement>("[data-submenu]") ?? []].find(item => item.dataset.submenu === label);
@@ -301,13 +345,13 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
         if (!name.trim() || saving || (collection && !tracks?.length)) return;
         void save(() => collection ? playlistOptions.onCreateWithTracks(name, tracks ?? []) : playlistOptions.onCreate(name, trackId));
       }}>
-        <input className="uiField" spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off" aria-label="New AMBRA playlist name" placeholder="New playlist" value={name} onChange={event => { setName(event.target.value); setError(null); }} />
+        <TextField aria-label="New AMBRA playlist name" placeholder="New playlist" value={name} onChange={event => { setName(event.target.value); setError(null); }} />
         <button className="uiButton uiButtonPrimary" type="submit" disabled={!name.trim() || saving || (collection && !tracks?.length)}>{saving ? "Saving…" : "Create"}</button>
         {error && <span role="alert">{error}</span>}
       </form>
   </>;
   const submenu = flyout && actions.find(action => action.submenu && action.label === flyout.label)?.submenu;
-  const flyoutContent = !flyout ? null : submenu ? <div className="menuSubList">{renderActions(undefined, submenu)}</div>
+  const flyoutContent = !flyout ? null : submenu ? <div className="menuSubList">{renderActions(undefined, submenu)}{renderActions("remove", submenu)}</div>
     : flyout.label === PLAYLISTS ? picker : null;
   const flyoutTrigger = flyout && findTrigger(flyout.label);
   return (
@@ -323,7 +367,7 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
           const item = (event.target as Element).closest<HTMLElement>(".menuItem");
           if (!item) return;
           item.focus({ preventScroll: true });
-          aim(item);
+          aim(item, { x: event.clientX, y: event.clientY });
         }}
         onKeyDown={event => {
           const target = event.target as HTMLElement;
@@ -366,7 +410,7 @@ export function TrackCollectionMenu({ onClose, xPos, yPos, actions, trackId, pla
       </div>
       {flyout && flyoutTrigger && flyoutContent && (
         <MenuFlyout key={flyout.label} trigger={flyoutTrigger} picker={flyout.label === PLAYLISTS} focusFirst={flyout.focus}
-          onEnter={() => { clearTimeout(aimTimer.current); aimed.current = null; }} onKeyDown={handleFlyoutKey}>
+          onEnter={() => { clearTimeout(aimTimer.current); aimed.current = aimedFrom.current = null; }} onKeyDown={handleFlyoutKey}>
           {flyoutContent}
         </MenuFlyout>
       )}

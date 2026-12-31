@@ -49,3 +49,12 @@ test("the quality popup lists service, format, bitrate and the signal path", () 
     { label: "Output", value: "Processed in 64-bit, dithered" },
   ]);
 });
+
+test("the full indicator writes every detail once", () => {
+  const qobuz = { ...track, provider: "qobuz" } as Track;
+  expect(signalPathQuality(qobuz, { ...decoded, normalizationGainDb: -4.25 }).summary)
+    .toBe("Hi-Res Lossless · Qobuz · FLAC · 24-bit · 96 kHz · Stereo · 2,200 kbps · Leveled −4.3 dB · 64-bit, dithered");
+  expect(signalPathQuality(qobuz, { ...decoded, bitPerfect: true }).summary)
+    .toBe("Bit-perfect · Hi-Res Lossless · Qobuz · FLAC · 24-bit · 96 kHz · Stereo · 2,200 kbps");
+  expect(signalPathQuality({ provider: "qobuz" } as Track).summary).toBe("Quality unavailable · Qobuz");
+});

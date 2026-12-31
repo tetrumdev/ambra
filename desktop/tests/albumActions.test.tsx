@@ -82,7 +82,7 @@ test("the album menu adds the whole album to a playlist", async () => {
     });
   };
   await press("End");
-  expect(document.activeElement === menuItem("Download")).toBe(true);
+  expect(document.activeElement === menuItem("Manage Downloads")).toBe(true);
   await press("ArrowUp");
   expect(document.activeElement === menuItem("Add to Playlist")).toBe(true);
   await press("ArrowRight");
@@ -121,6 +121,35 @@ test("song menus put playlist and download actions before details and removals",
   ]);
   await act(async () => root.unmount());
   host.remove();
+});
+
+test("an open submenu gives way at once, unless the pointer is heading for it", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const submenu = [{ label: "Play Next", icon: "/play-next.svg" }];
+  await act(async () => root.render(<TrackCollectionMenu trackId="" xPos={0} yPos={0} onClose={() => {}} actions={[
+    { label: "First", icon: "/shuffle.svg", submenu }, { label: "Second", icon: "/shuffle.svg", submenu }, { label: "Plain", icon: "/shuffle.svg" },
+  ]} />));
+  const open = () => document.querySelector(".menuFlyout")?.getAttribute("aria-label");
+  const move = (label: string, clientX: number, clientY: number) => act(async () => {
+    [...host.querySelectorAll(".menuItem")].find(item => item.textContent === label)!
+      .dispatchEvent(new dom.MouseEvent("pointermove", { bubbles: true, clientX, clientY }) as unknown as MouseEvent);
+  });
+  const rest = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 150)); });
+  const placeFlyout = () => { document.querySelector(".menuFlyout")!.getBoundingClientRect = () => new dom.DOMRect(200, 0, 200, 200) as unknown as DOMRect; };
+  await move("First", 50, 10);
+  await rest();
+  expect(open()).toBe("First");
+  placeFlyout();
+  await move("Second", 50, 40);
+  expect(open()).toBe("Second");
+  placeFlyout();
+  // Across Plain toward the submenu, which stays until the pointer stops short of it.
+  await move("Plain", 80, 60);
+  expect(open()).toBe("Second");
+  await rest();
+  expect(open()).toBeUndefined();
+  await act(async () => root.unmount());
 });
 
 test("a menu item with a submenu opens it beside the menu, at rest or on a click, and closes it from the arrow keys", async () => {

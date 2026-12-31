@@ -683,7 +683,8 @@ struct PlaybackEngine<O: AudioOutput> {
     event_app: Option<AppHandle>,
     /// This output's part in a synced group, if it plays in one (`sync.rs`).
     sync: Option<SyncState>,
-    /// The device was opened and hasn't played a song sample yet, so it may need its resync delay.
+    /// The device was opened, or stopped for a skip, and hasn't played a song sample since, so it
+    /// may need its resync delay.
     fresh_output: bool,
     /// Zeros written ahead of a synced start.
     silence: Vec<f64>,
@@ -1325,7 +1326,8 @@ impl<O: AudioOutput> PlaybackEngine<O> {
     }
 
     // A new device stream needs time to lock. Reusing an already-open output
-    // (including gapless, same-format track advance) never calls this helper.
+    // (including gapless, same-format track advance) never calls this helper;
+    // a skip that stops the open stream asks for the delay itself.
     fn open_output(&mut self, spec: StreamSpec) -> Result<(), String> {
         self.output_retry = None;
         match O::open_device_with_mode(
@@ -1396,8 +1398,14 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         let latency_ms = self.device_latency.as_secs_f64() * 1000.0;
         update_status(&self.status, |status| status.diag_device_latency_ms = latency_ms);
         self.output = Some(output);
-        self.resync = ResyncDelay::new(self.audio_settings.selected().resync_delay_ms, spec);
         self.rendering = false;
+        self.await_resync(spec);
+    }
+
+    /// The device's stream starts anew, opened or stopped for a skip, so a receiver has to lock
+    /// on to it again before the song.
+    fn await_resync(&mut self, spec: StreamSpec) {
+        self.resync = ResyncDelay::new(self.audio_settings.selected().resync_delay_ms, spec);
         self.fresh_output = true;
     }
 
@@ -1605,7 +1613,7 @@ impl<O: AudioOutput> PlaybackEngine<O> {
             match O::open_device_with_mode(
                 spec,
                 self.selected_device_id.as_deref(),
-                true,
+                self.exclusive_mode,
                 processed,
             ) {
                 Ok(output) => {
@@ -1712,7 +1720,6 @@ impl<O: AudioOutput> PlaybackEngine<O> {
     ) -> Result<(), String> {
         let preparation_deadline = Instant::now() + if decoder::is_live_source(&source) { Duration::from_secs(40) } else { AUDIO_PREPARE_TIMEOUT };
         let previous_spec = self.spec;
-        let was_resyncing = self.resync.is_active();
         let splice = autoplay
             && self.rendering
             && !is_network_source(&source)
@@ -1793,9 +1800,9 @@ impl<O: AudioOutput> PlaybackEngine<O> {
             if splice {
                 self.finish_local_splice()?;
             }
-            if self.output.is_some() && was_resyncing {
-                self.resync =
-                    ResyncDelay::new(self.audio_settings.selected().resync_delay_ms, spec);
+            // A splice keeps the stream running; anything else stopped it.
+            if self.output.is_some() && !self.rendering {
+                self.await_resync(spec);
             }
         }
         // Release incompatible output formats before opening the replacement.
@@ -2007,12 +2014,20 @@ impl<O: AudioOutput> PlaybackEngine<O> {
         if self.retry_output()? {
             return Ok(());
         }
-        if self.output.as_mut().is_some_and(AudioOutput::configuration_changed) {
+        let selected = self.selected_device_id.as_deref();
+        if self.output.as_mut().is_some_and(|output| output.configuration_changed(selected)) {
             self.take_back_queued()?;
             self.output = None;
             // The decoder and its DSP keep their source-rate timeline. The
             // replacement output negotiates its own clock and resampler.
-            self.open_output(spec)?;
+            if self.open_output(spec).is_err() {
+                // The host can take a moment to settle on a new default after one is unplugged.
+                self.output_retry = Some(OutputRetry {
+                    spec,
+                    attempts: 1,
+                    next_attempt: Instant::now() + EXCLUSIVE_OPEN_RETRY_DELAY,
+                });
+            }
             update_status(&self.status, |status| {
                 status.is_playing = false;
                 status.buffering = true;
@@ -2266,6 +2281,8 @@ impl<O: AudioOutput> PlaybackEngine<O> {
                 }
                 self.rendered_frames = self.rendered_frames.saturating_add(frames as u64);
                 self.fresh_output = false;
+                // A synced start waited this out its own way; it must not interrupt the song later.
+                self.resync = ResyncDelay::default();
                 if let Some(sync) = self.sync.as_mut().filter(|sync| sync.aligned) {
                     sync.pending += sync.trim.frames(frames);
                 }
@@ -2416,6 +2433,9 @@ impl<O: AudioOutput> PlaybackEngine<O> {
             output.reset()?;
         }
         self.rendering = false;
+        if let Some(spec) = self.spec {
+            self.await_resync(spec);
+        }
         self.decoder = None;
         self.pcm.clear();
         self.reset_gain_buffer();
@@ -2837,6 +2857,7 @@ mod tests {
         channels: usize,
         frames_written: usize,
         released: Option<Sender<()>>,
+        changed: bool,
     }
 
     impl Drop for TestOutput {
@@ -2866,7 +2887,11 @@ mod tests {
             _exclusive_mode: bool,
             _processed: bool,
         ) -> Result<Self, String> {
+            if device_id == Some("unplugged") {
+                return Err("This output is disconnected".into());
+            }
             Ok(Self {
+                changed: false,
                 device_id: device_id.map(str::to_owned),
                 channels: spec.channels,
                 frames_written: 0,
@@ -2877,6 +2902,7 @@ mod tests {
         fn start(&mut self) -> Result<(), String> { Ok(()) }
         fn pause(&mut self) -> Result<(), String> { Ok(()) }
         fn reset(&mut self) -> Result<(), String> { Ok(()) }
+        fn configuration_changed(&mut self, _device_id: Option<&str>) -> bool { self.changed }
         fn sample_rate(&self) -> Option<u32> {
             Some(if self.device_id.is_some() { 44_100 } else { 48_000 })
         }
@@ -3095,6 +3121,66 @@ mod tests {
         assert!(output.frames_written > 0);
         assert!(lock_status(&worker.status).is_playing);
         assert!(lock_status(&worker.status).error.is_none());
+    }
+
+    #[test]
+    fn a_host_device_change_keeps_playing_even_if_the_new_device_is_not_ready_at_once() {
+        let mut worker = engine();
+        let song = Song::missing();
+        song.create();
+        worker.load(song.source(), None, 0.2, true).unwrap();
+        worker.output.as_mut().unwrap().changed = true;
+        worker.selected_device_id = Some("unplugged".into());
+        worker.pump().unwrap();
+        assert!(worker.output.is_none());
+        assert!(worker.desired_playing);
+        assert_eq!(lock_status(&worker.status).current_time, 0.2);
+
+        worker.selected_device_id = None;
+        worker.output_retry.as_mut().unwrap().next_attempt = Instant::now();
+        worker.pump().unwrap();
+        assert!(worker.output.as_ref().unwrap().frames_written > 0);
+        let status = lock_status(&worker.status);
+        assert!(status.is_playing);
+        assert!(status.error.is_none());
+    }
+
+    #[test]
+    fn a_skip_waits_out_the_resync_delay_on_an_already_open_output() {
+        let mut worker = engine();
+        for output in &mut worker.audio_settings.outputs {
+            output.resync_delay_ms = 100;
+        }
+        let (first, second, third) = (Song::missing(), Song::missing(), Song::missing());
+        for song in [&first, &second, &third] {
+            song.create();
+        }
+        let play_out_delay = |worker: &mut PlaybackEngine<TestOutput>| {
+            assert!(worker.resync.is_active());
+            let started = Instant::now();
+            while worker.rendered_frames == 0 {
+                assert!(started.elapsed() < Duration::from_secs(5), "the song never started");
+                worker.pump().unwrap();
+            }
+            assert!(started.elapsed() >= Duration::from_millis(100), "the song started before the delay ended");
+            assert!(!worker.resync.is_active());
+        };
+        worker.load(first.source(), None, 0.0, true).unwrap();
+        play_out_delay(&mut worker);
+        let (released, reopened) = unbounded();
+        worker.output.as_mut().unwrap().released = Some(released);
+
+        worker.load(second.source(), Some(third.source()), 0.0, true).unwrap();
+        play_out_delay(&mut worker);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !worker.skip_to_next().unwrap() {
+            assert!(Instant::now() < deadline, "the next song was never ready");
+            thread::sleep(Duration::from_millis(1));
+        }
+        play_out_delay(&mut worker);
+        assert_eq!(worker.current_source, Some(third.source()));
+        assert!(reopened.try_recv().is_err(), "the same format must keep the device open");
     }
 
     #[test]

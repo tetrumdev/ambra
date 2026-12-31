@@ -11,6 +11,18 @@ async function setWindowFullscreen(fullscreen: boolean) {
   await getCurrentWebview().setFocus();
 }
 
+/**
+ * The bar's glass loses its blur while the window changes size, leaving it see-through. Solid at once,
+ * it stays so until the window has settled, then eases back to glass. Resolves once that is on screen.
+ */
+async function holdPlayerBarSolid() {
+  const bar = document.querySelector('#bottomInfoBar:not([data-variant="expanded"]) .bottomInfoBarSurface');
+  if (!bar) return;
+  const backgroundColor = "var(--player-glass-low)";
+  bar.animate([{ backgroundColor }, { backgroundColor, offset: 0.75 }, {}], { duration: 1000, pseudoElement: "::before" });
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}
+
 /** How long playback may stop before the display is allowed to sleep again. */
 const DISPLAY_WAKE_RELEASE_DELAY_MS = 5_000;
 
@@ -103,7 +115,8 @@ export function useWindowFullscreen(isPlayerView: boolean, playing: boolean) {
       event.preventDefault();
 
       try {
-        const nextFullscreen = !(await getCurrentWindow().isFullscreen());
+        const [fullscreen] = await Promise.all([getCurrentWindow().isFullscreen(), holdPlayerBarSolid()]);
+        const nextFullscreen = !fullscreen;
         await setWindowFullscreen(nextFullscreen);
         setIsFullscreen(nextFullscreen);
       } catch (error) {

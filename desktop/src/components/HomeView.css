@@ -19,24 +19,6 @@
     margin: 0;
 }
 
-.homeSource .dropdownTrigger {
-    min-height: 32px;
-    gap: var(--space-2);
-    padding: 0 12px;
-    border: 0;
-    border-radius: var(--radius-pill);
-    background: var(--surface-hover);
-    font-weight: var(--weight-medium);
-}
-
-.homeSource .dropdownTrigger:is(:hover, [aria-expanded="true"]) {
-    background: var(--surface-selected);
-}
-
-.homeSource .dropdownChevron {
-    color: var(--ink-secondary);
-}
-
 .homeRetry {
     margin: 0 var(--workspace-gutter) var(--space-6);
 }
@@ -74,16 +56,17 @@
     width: 30px;
     height: 30px;
     padding: 0;
-    border: 1px solid var(--border-control);
+    border: 0;
     border-radius: 50%;
-    background: transparent;
+    background: var(--pill);
+    box-shadow: var(--pill-edge);
     color: var(--ink-secondary);
 }
 
 .homeRowControls button:enabled:hover,
 .homeRowControls button:focus-visible {
     color: var(--ink);
-    border-color: var(--ink);
+    background: var(--pill-hover);
 }
 
 .homeRowControls button:disabled {
@@ -162,15 +145,16 @@
     width: 40px;
     height: 40px;
     border-radius: 50%;
-    background: var(--ink);
-    box-shadow: 0 2px 10px rgb(0 0 0 / 0.4);
+    background: var(--glass-popup);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--menu-shadow);
     opacity: 0;
 }
 
 .homePlay img {
     width: 14px;
     height: 14px;
-    filter: invert(calc(1 - var(--icon-invert)));
 }
 
 .homeCard:is(:hover, [data-menu-open], [data-now-playing]) .homeCardButton:not(:disabled) .homePlay,
@@ -263,8 +247,10 @@
 /* Give empty shelves a quieter rhythm without reserving space for artwork. */
 .homeSection[data-empty] {
     margin: 0 var(--workspace-gutter) var(--space-6);
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--border-subtle);
+    padding: var(--space-4) var(--space-5);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    box-shadow: var(--row-edge);
 }
 
 .homeSection[data-empty] .homeSectionHeader {

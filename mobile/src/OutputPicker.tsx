@@ -15,7 +15,7 @@ import { RoutePicker, hideSystemVolumeOverlay, setSystemVolume } from "../module
 import { Sheet, SheetScrollView } from "./Sheet";
 import { VolumeSlider } from "./shell/Slider";
 import { outputKey as key, useOutputVolumes } from "./useOutputVolumes";
-import { colors, fonts, haptic, radius, space, springs, textSize } from "./theme";
+import { colors, fill, fonts, haptic, radius, raised, raisedStrong, space, springs, textSize } from "./theme";
 import { Touchable } from "./Touchable";
 import { Button, Field } from "./DesignControls";
 
@@ -187,7 +187,7 @@ export function OutputPicker({ view, routeName, onClose }: { view: SessionView |
                 onPress={() => { if (!(on && playing.length === 1)) void playGeneral([row.output]); }}
                 style={styles.row}
               >
-                <View style={[styles.deviceIcon, on && styles.deviceIconOn]}><Icon name="output" size={15} color={on ? colors.base : colors.secondary} /></View>
+                <View style={[styles.deviceIcon, on && styles.deviceIconOn]}><Icon name="output" size={15} color={on ? colors.text : colors.secondary} /></View>
                 <View style={styles.name}>
                   <Text numberOfLines={1} style={[styles.device, on && styles.deviceOn]}>{name}</Text>
                   {row.detail && <Text numberOfLines={1} style={styles.detail}>{row.detail}</Text>}
@@ -287,7 +287,7 @@ function Chips({ items, selected, busy, what, style, onSelect, onHold, onNew }: 
       return <Touchable key={item.id} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={item.label} accessibilityHint={`Hold to rename this ${what}`}
         haptic="tick" scale={0.92} onPress={() => { if (!on) onSelect(item.id); }} onLongPress={() => onHold(item.id)} style={[styles.chip, on && styles.chipOn]}>
         <Text numberOfLines={1} style={[styles.chipText, on && styles.chipTextOn]}>{item.label}</Text>
-        {busy === item.id ? <ActivityIndicator size="small" color={on ? colors.base : colors.text} /> : item.detail && <View style={[styles.dot, on && styles.dotOn]} />}
+        {busy === item.id ? <ActivityIndicator size="small" color={colors.text} /> : item.detail && <View style={styles.dot} />}
       </Touchable>;
     })}
     {onNew && <Touchable accessibilityRole="button" accessibilityLabel={`New ${what}`} haptic="tick" scale={0.9} onPress={onNew} style={[styles.chip, styles.chipNew]}>
@@ -319,20 +319,19 @@ const styles = StyleSheet.create({
   editorButtons: { flexDirection: "row", alignItems: "center", gap: space.sm },
   stages: { flexGrow: 0, marginBottom: space.md },
   chips: { gap: space.sm, paddingHorizontal: 4, paddingVertical: 4 },
-  chip: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 38, paddingHorizontal: 16, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, backgroundColor: colors.raised },
-  chipNew: { width: 38, paddingHorizontal: 0, justifyContent: "center", backgroundColor: "transparent" },
-  chipOn: { backgroundColor: colors.text, borderColor: colors.text },
+  chip: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 38, paddingHorizontal: 16, borderRadius: radius.pill, ...raised },
+  chipNew: { width: 38, paddingHorizontal: 0, justifyContent: "center" },
+  chipOn: raisedStrong,
   chipText: { fontFamily: fonts.sans, color: colors.secondary, fontSize: textSize.detail, fontWeight: "600", maxWidth: 160 },
-  chipTextOn: { color: colors.base },
+  chipTextOn: { color: colors.text },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent },
-  dotOn: { backgroundColor: colors.base },
   card: { borderRadius: radius.lg, borderCurve: "continuous", paddingHorizontal: 6, paddingBottom: 2 },
   // Same inset as the plain rows, so selecting an output does not shift its icon and name.
-  cardOn: { backgroundColor: colors.raised, paddingBottom: 6 },
+  cardOn: { backgroundColor: fill.card, paddingBottom: 6 },
   rowLine: { flexDirection: "row", alignItems: "center" },
   row: { flex: 1, minHeight: 60, flexDirection: "row", alignItems: "center", gap: space.md, borderRadius: radius.md },
-  deviceIcon: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: "#151515" },
-  deviceIconOn: { backgroundColor: colors.text },
+  deviceIcon: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: fill.card },
+  deviceIconOn: { backgroundColor: fill.strong },
   name: { flex: 1, gap: 2 },
   device: { fontFamily: fonts.sans, fontSize: textSize.body, color: colors.secondary },
   deviceOn: { color: colors.text, fontWeight: "600" },
@@ -348,7 +347,7 @@ const styles = StyleSheet.create({
   delay: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingTop: 4, paddingBottom: 6 },
   delayText: { flex: 1, gap: 2 },
   delayLabel: { fontFamily: fonts.sans, color: colors.text, fontSize: textSize.small, fontWeight: "600" },
-  delayButton: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: "#1a1a1a" },
+  delayButton: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", ...raised },
   delaySign: { fontFamily: fonts.sans, color: colors.text, fontSize: 18, fontWeight: "600" },
   delayValue: { minWidth: 58, textAlign: "center", fontFamily: fonts.sans, color: colors.text, fontSize: textSize.small, fontVariant: ["tabular-nums"] },
 });

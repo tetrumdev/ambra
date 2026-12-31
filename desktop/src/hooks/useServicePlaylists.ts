@@ -5,6 +5,7 @@ import { changeServicePlaylist, deleteServicePlaylist, servicePlaylistContents, 
 import type { Playlist, Track } from "../types/music";
 import { musicProviderName } from "../utils/musicProviderName";
 import { loadServicePlaylistCache, outdatedContents, saveServicePlaylistCache, TRACK_DETAILS_VERSION, type CachedPlaylistContents } from "../utils/servicePlaylistCache";
+import { restoredOrder } from "../utils/playlists";
 import { can, providerCan } from "../utils/providers";
 import { isTrackAvailable, useProviders, useServerOnline, useServiceAvailability } from "./useServiceAvailability";
 
@@ -116,8 +117,11 @@ export function useServicePlaylists(
       })
       .catch(reason => {
         if (!alive.current || controller.signal.aborted) return;
-        // A failed background check keeps showing the cached copy.
-        if (currentContents.current[playlist.id] && mode !== "force") return;
+        // A failed check keeps showing the cached copy, and the next refresh tries again.
+        if (currentContents.current[playlist.id]) {
+          console.warn(`Could not refresh ${playlist.name}:`, reason);
+          return;
+        }
         setErrors(current => ({ ...current, [playlist.id]: message(reason) }));
       })
       .finally(() => {
@@ -163,11 +167,13 @@ export function useServicePlaylists(
           }
         } catch (reason) {
           if (!alive.current || signal?.aborted || !isTrackAvailable(`${provider}:`)) return;
+          console.warn(`Could not refresh ${provider} playlists:`, reason);
           setGroups(current => {
             const old = current.find(group => group.provider === provider);
             const error = message(reason);
-            if (old?.error === error) return current;
-            const next = [...current.filter(group => group.provider !== provider), { provider, playlists: old?.playlists ?? [], error }];
+            // Only worth saying where it leaves nothing to show.
+            if (old?.playlists.length || old?.error === error) return current;
+            const next = [...current.filter(group => group.provider !== provider), { provider, playlists: [], error }];
             currentGroups.current = next;
             return next;
           });
@@ -176,7 +182,8 @@ export function useServicePlaylists(
       if (!alive.current || signal?.aborted) return;
       setError(null);
     } catch (reason) {
-      if (alive.current && !signal?.aborted) setError(`Could not refresh service playlists. ${message(reason)}`);
+      // Nobody asked for this check, and it runs again within a minute.
+      if (alive.current && !signal?.aborted) console.warn("Could not refresh service playlists:", reason);
     }
     // Another service, or one that gained playlists, is asked at once.
   }, [load, enabled, playlistProviders]);
@@ -407,6 +414,16 @@ export function useServicePlaylists(
     return change(id, { action: "remove", trackIds });
   }
 
+  /** Puts songs just removed back where they were in `before`. */
+  async function restoreTracks(id: string, before: string[], removed: Track[]) {
+    if (!addTracks(id, removed)) return false;
+    await sending.current.get(id);
+    const now = currentContents.current[id]?.tracks.map(track => track.globalId) ?? [];
+    const order = restoredOrder(now.filter(trackId => !removed.some(track => track.globalId === trackId)), before, removed.map(track => track.globalId))
+      .filter(trackId => now.includes(trackId));
+    return removed.some(track => now.includes(track.globalId)) && change(id, { action: "reorder", trackIds: order });
+  }
+
   async function change(id: string, request: { action: "remove" | "reorder"; trackIds: string[] }): Promise<boolean> {
     const playlist = playlists.find(item => item.id === id);
     if (!playlist?.provider || !playlist.remoteId || !playlist.editable || mutations.current.has(id)) return false;
@@ -508,5 +525,5 @@ export function useServicePlaylists(
     }
   }
 
-  return { setCover, groups: shownGroups, playlists, tracks, statsTracks, contents, loading, busy, errors, error, refresh, load, rename: (id: string, name: string) => edit(id, name), deletePlaylist: (id: string) => edit(id), addTracks, addTrack: (id: string, track: Track) => addTracks(id, [track]), undoAdd, removeTracks: (id: string, trackIds: string[]) => change(id, { action: "remove", trackIds }), reorderTracks: (id: string, trackIds: string[]) => change(id, { action: "reorder", trackIds }) };
+  return { setCover, restoreTracks, groups: shownGroups, playlists, tracks, statsTracks, contents, loading, busy, errors, error, refresh, load, rename: (id: string, name: string) => edit(id, name), deletePlaylist: (id: string) => edit(id), addTracks, addTrack: (id: string, track: Track) => addTracks(id, [track]), undoAdd, removeTracks: (id: string, trackIds: string[]) => change(id, { action: "remove", trackIds }), reorderTracks: (id: string, trackIds: string[]) => change(id, { action: "reorder", trackIds }) };
 }

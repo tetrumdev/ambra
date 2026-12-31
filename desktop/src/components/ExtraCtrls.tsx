@@ -40,6 +40,8 @@ import {
   type CoreStage,
 } from "../api/core";
 import { isFriend, serverConnection } from "../api/serverConnection";
+import { selectedServerAction } from "../api/localServer";
+import { openInvite } from "../utils/inviteDialogs";
 import {
   applyLoudnessTarget,
   GENERAL_STAGE,
@@ -1151,7 +1153,7 @@ export function ExtraCtrls({
                       );
                     })
                   )}
-                  {here && friends.length > 0 && (
+                  {here && core && !isFriend() && (
                     <>
                       <span className="uiMenuHeading" aria-hidden="true">
                         Friends
@@ -1176,6 +1178,10 @@ export function ExtraCtrls({
                           </button>
                         );
                       })}
+                      <button className="uiMenuOption" type="button" onClick={() => { closeAudioMenu(); openInvite(selectedServerAction); }}>
+                        <span className="audioInviteMark" aria-hidden="true" />
+                        <span className="audioDeviceName">Invite a friend…</span>
+                      </button>
                     </>
                   )}
                 </div>
@@ -1254,7 +1260,10 @@ export function ExtraCtrls({
         {linked?.deviceName ? (
           <span className="volumePercentage connectOutputName" title={linked.deviceName}>{linked.deviceName}</span>
         ) : (
-          <span className="volumePercentage" aria-live="polite" data-tooltip={levelsByName}>{volumeReadout}</span>
+          <span className="volumePercentage" aria-live="polite" data-tooltip={levelsByName}>
+            {/* Keyed by the level, so each change shows it again for a moment (ExtraCtrls.css). */}
+            <span key={volumeReadout} className="volumeReadout">{volumeReadout}</span>
+          </span>
         )}
       </div>
       <button

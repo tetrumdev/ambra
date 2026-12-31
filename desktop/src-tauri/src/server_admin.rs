@@ -80,8 +80,8 @@ pub enum Action {
     },
     Friends,
     InviteFriend {
-        name: String,
-        hours: Option<u64>,
+        /// Passed on as it is: leaving `hours` out and setting it to null differ.
+        invite: Value,
     },
     RemoveFriend {
         id: String,
@@ -404,11 +404,11 @@ pub async fn local_server_action(action: Action) -> Result<Value, String> {
             10,
         ),
         Friends => (Method::GET, "/api/local/friends".into(), None, 5),
-        InviteFriend { name, hours } => (
+        InviteFriend { invite } => (
             Method::POST,
             "/api/local/friends/invite".into(),
-            Some(json!({ "name": name, "hours": hours })),
-            10,
+            Some(invite),
+            30,
         ),
         RemoveFriend { id } => (
             Method::POST,

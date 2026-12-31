@@ -1,3 +1,4 @@
+import { TextField } from "../design-system/TextField";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useState, type MouseEvent } from "react";
@@ -5,7 +6,7 @@ import type { LocalServerAction, ServerAdmin } from "../api/localServer";
 import type { SoloistStatus } from "../api/spotifyPlayback";
 import { ServerActionDialog, type ServerConfirmation } from "./settings/ServerActionDialog";
 import { ServerDisclosure } from "./settings/ServerDisclosure";
-import { SettingRow } from "./settings/SettingsControls";
+import { SettingRow, Toggle } from "./settings/SettingsControls";
 
 const playbackStates: Record<SoloistStatus["state"], string> = {
   not_installed: "Soloist isn’t installed", downloading: "Downloading Soloist", unsupported_platform: "Soloist is unavailable on this platform",
@@ -96,12 +97,12 @@ export function SpotifyPlaybackSettings({ active, admin, spotifyConnected, windo
       {status && <>
         <form onSubmit={event => { event.preventDefault(); setup(); }}>
           <SettingRow label="Soloist API key" hint="The key is stored on this server.">
-            <input className="uiField serverSettingsField" type="password" aria-label="Soloist API key" autoComplete="off" spellCheck={false}
+            <TextField className="serverSettingsField" type="password" aria-label="Soloist API key"
               placeholder={status.apiKeyPresent ? "Saved key" : undefined} value={apiKey} disabled={Boolean(busy) || !spotifyConnected}
               onChange={event => setApiKey(event.currentTarget.value)} />
           </SettingRow>
           {!status.downloadConsent && <label className="serverConsent">
-            <input type="checkbox" checked={consent} disabled={Boolean(busy) || !spotifyConnected} onChange={event => setConsent(event.currentTarget.checked)} />
+            <Toggle label="Allow Ambra to download Soloist" checked={consent} disabled={Boolean(busy) || !spotifyConnected} onChange={setConsent} />
             <span>Allow Ambra to download Soloist and install automatic updates on this server.{" "}
               <a href="https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates" target="_blank" rel="noreferrer"
                 onClick={openBrowserLink}>Spotify’s download terms</a>
@@ -159,7 +160,7 @@ export function SpotifyPlaybackSettings({ active, admin, spotifyConnected, windo
           <a className="settingsLink" href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer"
             onClick={openBrowserLink}>Open the Spotify Developer Dashboard</a>
         </>}>
-          <input className="uiField serverSettingsField" aria-label="Spotify Developer client ID" value={clientId} spellCheck={false}
+          <TextField className="serverSettingsField" aria-label="Spotify Developer client ID" value={clientId}
             disabled={Boolean(busy) || !spotifyConnected} onChange={event => setClientId(event.currentTarget.value)} />
         </SettingRow>
         <button type="submit" className="uiButton uiButtonPrimary serverSettingsFooter" disabled={Boolean(busy) || !spotifyConnected || !clientId.trim()}>Authorize Spotify Connect</button>

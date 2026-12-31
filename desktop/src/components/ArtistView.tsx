@@ -154,7 +154,7 @@ export function ArtistView({ artist, ...props }: EntityViewProps<"artist"> & { a
     headerContent={<p className="entityByline">Artist{artist.provider !== "local" &&
       <button type="button" className="entityBylineAction" aria-haspopup="dialog" onClick={() => setShowAbout(true)}>About</button>}
     </p>}
-    playbackActions={<button type="button" className="libraryShuffleBtn" disabled={!playable.length} onClick={() => props.onAction("queue", playable)}><img src="/add-to-queue.svg" alt="" /><span>ADD TO QUEUE</span></button>}
+    playbackActions={<button type="button" className="libraryShuffleBtn" disabled={!playable.length} onClick={() => props.onAction("queue", playable)}><img src="/add-to-queue.svg" alt="" /><span>Add to Queue</span></button>}
     content={<>
       {profileLoading && <p className="artistStatus uiMessage" role="status">Loading artist…</p>}
       {profileError && <p className="artistStatus uiMessage" role="alert">{profileError} <button type="button" className="entityLink" onClick={retryProfile}>Retry</button></p>}

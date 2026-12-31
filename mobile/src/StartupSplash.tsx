@@ -1,7 +1,7 @@
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect, useRef, useState } from "react";
 import { Image, Platform, StyleSheet } from "react-native";
-import Animated, { Easing, ReduceMotion, interpolate, useAnimatedStyle, useFrameCallback, useReducedMotion, useSharedValue, withDelay, withRepeat, withTiming } from "react-native-reanimated";
+import Animated, { Easing, ReduceMotion, cancelAnimation, interpolate, useAnimatedStyle, useFrameCallback, useReducedMotion, useSharedValue, withDelay, withRepeat, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { coversLoading, openApp } from "./shell/arrival";
 import { holdWork } from "./shell/arrivalOrder";
@@ -95,10 +95,11 @@ export function StartupSplash({ ready }: { ready: boolean }) {
     leave.set(withTiming(1, { duration: LEAVE_MS, easing: Easing.linear, reduceMotion: ReduceMotion.Never }));
     const timers = [
       setTimeout(() => { haptic.tap(); openApp(); }, LEAVE_MS * DRAWN),
-      setTimeout(() => setGone(true), LEAVE_MS + 50),
+      // This stays mounted with nothing to draw, and the breathing would run every frame until the app is closed.
+      setTimeout(() => { cancelAnimation(breath); setGone(true); }, LEAVE_MS + 50),
     ];
     return () => timers.forEach(clearTimeout);
-  }, [calm, leave]);
+  }, [calm, leave, breath]);
   const ground = useAnimatedStyle(() => ({ opacity: 1 - Easing.inOut(Easing.quad)(interpolate(leave.get(), [DRAWN, 1], [0, 1], "clamp")) }));
   const mark = useAnimatedStyle(() => {
     const up = Easing.out(Easing.quad)(interpolate(leave.get(), [0, DRAWN], [0, 1], "clamp"));

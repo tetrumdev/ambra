@@ -368,7 +368,7 @@ impl AudioOutput for PlatformOutput {
         Some(self.sample_rate)
     }
 
-    fn configuration_changed(&mut self) -> bool {
+    fn configuration_changed(&mut self, _device_id: Option<&str>) -> bool {
         let now = Instant::now();
         if now < self.next_configuration_check {
             return false;

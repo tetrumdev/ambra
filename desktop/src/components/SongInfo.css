@@ -28,7 +28,8 @@
     margin-bottom: var(--space-2);
 }
 
-.songMenuButton {
+.songMenuButton,
+.songLikeButton {
     display: grid;
     flex: none;
     place-items: center;
@@ -49,7 +50,20 @@
     pointer-events: none;
 }
 
-.songNameRow:hover .songMenuButton,
+.songLikeButton img {
+    width: 20px;
+    height: 20px;
+    opacity: 0.6;
+    transition: opacity var(--motion-feedback);
+}
+
+.songLikeButton:is(:hover, :focus-visible, [aria-pressed="true"]) img {
+    opacity: 1;
+}
+
+/* A liked song keeps its heart; the rest shows while pointing at the title. */
+.songNameRow:hover :is(.songMenuButton, .songLikeButton),
+.songLikeButton:is(:focus-visible, [aria-pressed="true"]),
 .songMenuButton:focus-visible,
 .songMenuButton[aria-expanded="true"] {
     opacity: 1;
@@ -74,38 +88,48 @@
     -webkit-mask-image: linear-gradient(
         to right,
         black 0,
-        black calc(100% - 20px),
+        black calc(100% - var(--title-fade, 20px)),
         transparent 100%
     );
     mask-image: linear-gradient(
         to right,
         black 0,
-        black calc(100% - 20px),
+        black calc(100% - var(--title-fade, 20px)),
         transparent 100%
     );
 }
 
 #songInfo #songName {
     /* Shrinks to the title, and gives way to the menu button when the title is long.
-       The edge fade gets room of its own, so a title that fits keeps its last letters. */
+       Only then does its edge fade (SongInfo.tsx). */
     flex: 0 1 auto;
     width: auto;
-    box-sizing: border-box;
-    padding-right: 20px;
+    --title-fade: 12px;
 }
 
-/* Into the fade's room, so the button sits just after the text. Raised above the title,
-   whose filter would otherwise paint it over the button and take the overlapped clicks. */
-.songNameRow .songMenuButton {
+#songInfo #songName:not([data-truncated]) {
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+
+.songNameRow :is(.songMenuButton, .songLikeButton) {
     position: relative;
-    z-index: 1;
-    margin-left: -16px;
+    /* The title's letters sit below the middle of their line; the icons follow them. */
+    top: 0.5px;
+}
+
+.songNameRow .songLikeButton + .songMenuButton {
+    margin-left: calc(-1 * var(--space-2));
 }
 
 #bottomInfoBar[data-variant="expanded"] .songNameRow {
     /* End one gutter before the controls centered in the bar. */
     --transport-half-width: calc(1.5 * var(--control-touch) + var(--playback-control-gap));
     max-width: max(0px, calc(50vw - var(--transport-half-width) - var(--space-5) - var(--space-6)));
+}
+
+#bottomInfoBar[data-variant="expanded"] .songNameRow :is(.songMenuButton, .songLikeButton) {
+    top: 1.5px;
 }
 
 #bottomInfoBar[data-variant="expanded"]:has(.playbackShuffle) .songNameRow {

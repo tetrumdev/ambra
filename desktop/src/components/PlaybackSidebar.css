@@ -35,32 +35,39 @@
     display: flex;
     flex: none;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-3);
-    min-height: 56px;
-    padding: 0 var(--space-2);
+    min-height: 64px;
+    padding: 0 var(--sidebar-inset);
     border-bottom: 1px solid var(--sidebar-divider);
 }
 
-/* A pill like the player's view picker: one inset all round, a circle lens behind the chosen tab. */
+/* The close button and the switcher are one set, laid out like the player's (AppChrome.css). */
+.playbackSidebarTabs,
+.playbackSidebarClose {
+    box-sizing: border-box;
+    height: 36px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--pill);
+    box-shadow: var(--pill-edge);
+}
+
+/* Like the player's view picker: one inset all round, a circle lens behind the chosen tab. */
 .playbackSidebarTabs {
-    --tab-inset: 3px;
+    --tab-inset: 4px;
     display: flex;
     flex: none;
     align-items: center;
     gap: var(--tab-inset);
     padding: var(--tab-inset);
-    border: 1px solid var(--border-control);
-    border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 
 .playbackSidebarTabs button {
     display: grid;
     flex: none;
     place-items: center;
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
     padding: 0;
     border: 0;
     border-radius: 50%;
@@ -69,9 +76,9 @@
 
 .playbackSidebarTabs img {
     display: block;
-    width: 20px;
-    height: 20px;
-    opacity: 0.45;
+    width: 22px;
+    height: 22px;
+    opacity: 0.6;
     transition: opacity var(--motion-feedback);
 }
 
@@ -84,15 +91,19 @@
     display: grid;
     flex: none;
     place-items: center;
-    width: var(--control-compact);
-    height: var(--control-compact);
+    width: 36px;
     padding: 0;
-    border: 0;
-    background: transparent;
 }
 
 .playbackSidebarClose img {
-    opacity: 0.65;
+    width: 28px;
+    height: 28px;
+    margin: 0;
+    opacity: 0.8;
+}
+
+.playbackSidebarClose:hover {
+    background: var(--pill-hover);
 }
 
 .playbackSidebarClose:is(:hover, :focus-visible) img {
@@ -126,7 +137,8 @@
     overflow-anchor: none;
     /* Holds the rows fading out where they were (useQueueMotion). */
     position: relative;
-    padding-block: 0 var(--space-6);
+    /* The last song scrolls clear of the way back to the current one. */
+    padding-block: 0 58px;
 }
 
 /* Rows fade out under the edge rather than cut off there,
@@ -147,6 +159,11 @@
 }
 
 /* Sticks over the rows for the whole list; shown only once something has scrolled under it. */
+/* Room for the queue's filter as well as "Back to current". */
+.playbackSidebarScroll:has(~ .queueFilter) {
+    padding-bottom: 104px;
+}
+
 .playbackSidebarScroll::before {
     content: "";
     position: sticky;
@@ -179,8 +196,8 @@
     background-color: var(--sidebar-surface);
 }
 
-.playbackSidebar .playbackSidebarRow:is(:hover, [data-menu-open="true"], [data-now-playing]) {
-    background-color: var(--surface-hover);
+.playbackSidebar .playbackSidebarRow[data-now-playing] {
+    background-image: linear-gradient(var(--row-current), var(--row-current));
 }
 
 /* The filter's single match, shown in place until the listener moves on (usePageFilter). */

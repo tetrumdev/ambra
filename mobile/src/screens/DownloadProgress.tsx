@@ -13,7 +13,7 @@ import { playableTrack } from "../library";
 import { ListScrollbar, useScrollFrame } from "../ListScrollbar";
 import { CompactBar, FrontPageScroll, PageHeader, useNavigation } from "../navigation";
 import { askFirst } from "../shell/ContextMenu";
-import { colors, fonts, radius, space, springs, textSize } from "../theme";
+import { colors, fonts, radius, raised, space, springs, textSize } from "../theme";
 import { Touchable } from "../Touchable";
 
 /** Rows shown at once; the rest are counted below them. */
@@ -128,7 +128,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.base },
   // As a collection's Shuffle button (TrackListScreen).
   controls: { flexDirection: "row", gap: 10, paddingHorizontal: 20, paddingTop: space.xs, paddingBottom: space.lg },
-  control: { flex: 1, height: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, borderRadius: radius.pill, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.35)" },
+  control: { flex: 1, height: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, borderRadius: radius.pill, ...raised },
   controlLabel: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.row, fontWeight: "600" },
   row: { height: ROW, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, overflow: "hidden" },
   washClip: { ...StyleSheet.absoluteFill, overflow: "hidden" },

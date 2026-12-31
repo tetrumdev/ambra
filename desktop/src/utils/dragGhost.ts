@@ -106,7 +106,8 @@ export function liftRow(
   const rect = row.getBoundingClientRect();
   const width = rect.width;
   const height = rect.height;
-  const background = getComputedStyle(row).backgroundColor;
+  const { backgroundColor: background, borderTopLeftRadius } = getComputedStyle(row);
+  const rowRadius = parseFloat(borderTopLeftRadius) || 0;
   const root = row.cloneNode(false) as HTMLElement;
   const stack = stacked ? document.createElement("div") : null;
   if (stack) {
@@ -384,7 +385,7 @@ export function liftRow(
     const scaleY = pop * (1 + 0.16 * sy - 0.07 * sx);
     root.style.transform = `translate(${x}px, ${y}px) rotate(${tilt.at.toFixed(2)}deg) scale(${scaleX}, ${scaleY})`;
     // Corners bulge while the frame is still pouring in, elliptical and uneven, then settle round.
-    const base = 18 * e;
+    const base = lerp(rowRadius, 18, e);
     const pour = Math.min(h / 2, Math.max(0, bulge.at));
     const left = ax > 0 ? 1 - 0.5 * ax : 1;
     const right = ax < 0 ? 1 + 0.5 * ax : 1;

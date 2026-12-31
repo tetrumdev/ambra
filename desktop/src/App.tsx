@@ -1,14 +1,14 @@
 import { coverDataUrl } from "./utils/coverImage";
 import {
-  isDownloadedOnServer,
-  offlineSource,
   removeLocalDownloads,
   removeServerDownloads,
   useDownloadedTracks,
+  useDownloadPlace,
+  useShownDownloads,
 } from "./utils/offlineDownloads";
 import { isDeviceTrack } from "./utils/nativeAudioSource";
 import { DownloadDialog } from "./components/DownloadDialog";
-import { DownloadActivity } from "./components/DownloadActivity";
+import { FieldMenu } from "./components/FieldMenu";
 import "./App.css";
 import "./components/EntityView.css";
 import type { EntityPage } from "./components/EntityView";
@@ -22,7 +22,7 @@ import "./components/TrackColumnHeader.css";
 import "./components/ListeningStats.css";
 import "./components/Credits.css";
 import "./components/ArtistView.css";
-import { entityKey, type BrowseEntity } from "./utils/browse";
+import { entityKey, type BrowseEntity, type TrackReveal } from "./utils/browse";
 
 //Components
 import { LibraryView } from "./components/LibraryView";
@@ -88,6 +88,7 @@ import { useAppNavigation } from "./hooks/useAppNavigation";
 import { usePageLayout } from "./hooks/usePageLayout";
 import { usePlaybackActions } from "./hooks/usePlaybackActions";
 import { useWindowFullscreen } from "./hooks/useWindowFullscreen";
+import { useTitleBar } from "./hooks/useTitleBar";
 import {
   loadPreferences,
   savePlayback,
@@ -105,6 +106,7 @@ import { providerCan } from "./utils/providers";
 import type { QueueItem, GlobalTrackId, Playlist, Track } from "./types/music";
 import {
   configuredSearchProviders,
+  lastRecommendationMix,
   loadRecommendationMix,
   resolveTrackPlayback,
   thumbnailArtwork,
@@ -123,6 +125,7 @@ import { FriendHome } from "./components/FriendHome";
 import { outputOnThisComputer } from "./utils/playbackTarget";
 import { MusicDropZone } from "./components/MusicDropZone";
 import { PageFilterBar } from "./components/PageFilterBar";
+import { PageElementFilter } from "./components/PageElementFilter";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { useAutomaticUpdateChecks } from "./hooks/useAppUpdate";
 import { PageFilterProvider } from "./hooks/usePageFilter";
@@ -152,6 +155,8 @@ import {
 } from "./utils/trackCollectionOrder";
 
 import { usePlaylists } from "./hooks/usePlaylists";
+import { LIKED_PLAYLIST_ID } from "./utils/playlistStorage";
+import { PlaylistSuggestions } from "./components/PlaylistSuggestions";
 import { usePlaylistImprovement } from "./hooks/usePlaylistImprovement";
 import {
   isTrackAvailable,
@@ -166,6 +171,10 @@ import { useServicePlaylists } from "./hooks/useServicePlaylists";
 import { TrackCreditsDialog } from "./components/TrackCreditsDialog";
 import { TrackVersionsDialog } from "./components/TrackVersionsDialog";
 import { CardMenuProvider } from "./components/CardMenu";
+
+function announceRemoved(count: number, from: string, undo: Undo) {
+  announceShortcut(`Removed ${count === 1 ? "1 song" : `${count} songs`} from ${from}`, undo);
+}
 
 function announcePlaylistAdd(saved: boolean, playlist: string, undo?: Undo) {
   if (saved) announceShortcut(`Added to “${playlist}”`, undo);
@@ -243,6 +252,7 @@ function App({
   }, [expressive]);
   setMaxAnimationFps(preferences.ui.maxAnimationFps);
   const playlistStore = usePlaylists();
+  useEffect(() => { if (playlistStore.error) announceShortcut(playlistStore.error); }, [playlistStore.error]);
   const listeningHistory = useListeningHistory(sharedPlayback);
   useAutomaticUpdateChecks();
   const browseCache = useRef(new Map<string, EntityPage>());
@@ -272,10 +282,12 @@ function App({
     playlistStore.replaceTracks,
     !noLibrary,
   );
+  // Finding playlists by the songs in them needs every playlist's songs, from the first search on.
+  const [sidebarSearched, setSidebarSearched] = useState(false);
   const servicePlaylistStore = useServicePlaylists(
     selectedPlaylistId,
     !noLibrary,
-    preferences.ui.screen === "home",
+    preferences.ui.screen === "home" || sidebarSearched,
     preferences.ui.libraryStatsPlaylists,
     preferences.ui.librarySidebarStyle === "spotify"
       ? preferences.ui.servicePlaylistVisibility
@@ -394,6 +406,8 @@ function App({
   const library = useMusicLibrary(noLibrary, sharedPlayback);
   const search = useTrackSearch(localOnly ? "" : searchQuery, searchProvider);
   const downloadedTracks = useDownloadedTracks();
+  const shownDownloads = useShownDownloads().tracks;
+  const downloadPlace = useDownloadPlace();
   const availableTracks = useMemo(() => {
     const tracksById = new Map<string, Track>();
     for (const tracks of [
@@ -514,7 +528,7 @@ function App({
   useEffect(() => {
     if (starting || !player.playbackError) setStartupError(player.playbackError);
   }, [starting, player.playbackError]);
-  const playbackError = usePlaybackNotice(starting || player.playbackError === startupError ? null : player.playbackError);
+  const playbackError = usePlaybackNotice(starting || player.playbackError === startupError ? null : player.playbackError, player.isPlaying, player.clock);
   const repeatTrack = usingCore ? sharedRepeat : localRepeat;
   const toggleRepeatTrack = () => {
     if (!usingCore) {
@@ -597,6 +611,7 @@ function App({
     isPlayerScreen(preferences.ui.screen),
     player.isPlaying,
   );
+  useTitleBar(!isPlayerScreen(preferences.ui.screen), preferences.ui.theme === "light");
   const audioSettings = useAudioSettings();
   // The app opens on the restored player with its cover drawn, not on "Nothing Playing" or a placeholder.
   const playerRestored = queue.isRestored || awaitingSharedPlayback;
@@ -629,7 +644,6 @@ function App({
   const {
     screen,
     isPlayerView,
-    minimalPlayer,
     isSettingsView,
     isHomeView: homeOpen,
     isSearchView,
@@ -804,6 +818,18 @@ function App({
       ),
     [],
   );
+  const likedIds = useMemo(
+    () => new Set(playlistStore.playlists.find((playlist) => playlist.id === LIKED_PLAYLIST_ID)?.trackIds),
+    [playlistStore.playlists],
+  );
+  const toggleLiked = useStableCallback((tracks: Track[]) => {
+    const unliked = tracks.filter((track) => !likedIds.has(track.globalId));
+    const like = unliked.length > 0;
+    const changed = like ? unliked : tracks;
+    const songs = changed.length > 1 ? ` ${changed.length} songs` : "";
+    if (playlistStore.setLiked(changed, like))
+      announceShortcut(`${like ? "Added" : "Removed"}${songs} ${like ? "to" : "from"} Liked Songs`, () => playlistStore.setLiked(changed, !like));
+  });
   // Stable so playback-clock renders don't invalidate memoized track views.
   const playlistName = useStableCallback((id: string) =>
     playlists.find((playlist) => playlist.id === id)?.name ?? "playlist",
@@ -832,6 +858,7 @@ function App({
       },
       groups: preferences.ui.playlistPickerGroups,
       onToggleGroup: togglePickerGroup,
+      likes: { ids: likedIds, toggle: toggleLiked },
     }),
     [
       visiblePlaylists,
@@ -844,6 +871,8 @@ function App({
       playlistName,
       preferences.ui.playlistPickerGroups,
       togglePickerGroup,
+      likedIds,
+      toggleLiked,
     ],
   );
 
@@ -859,7 +888,7 @@ function App({
     value: mixTracks,
     error: mixError,
     retry: retryMix,
-  } = useRecommendationRequest(loadMix);
+  } = useRecommendationRequest(loadMix, undefined, () => mix ? lastRecommendationMix(mix.provider, mix.id) : undefined);
   useEffect(() => {
     if (mixTracks?.length) rememberTracks(mixTracks);
   }, [mixTracks, rememberTracks]);
@@ -918,7 +947,14 @@ function App({
             ? `playlist:${selectedPlaylistId}`
             : `library:${librarySection}`;
   const { mainRef, activeScrollElement, registerScrollElement, openPageFilter, pageFilter, queueFilter } =
-    usePageLayout(viewKey, isPlayerView, openQueue, sidebarView === "queue");
+    usePageLayout(viewKey, isPlayerView, openQueue, sidebarView === "queue", isSettingsView ? `settings:${settingsTab}` : viewKey);
+  // A song the sidebar's search found in a playlist or library page, shown in its place there until the page is left.
+  const [foundSong, setFoundSong] = useState<{ view: string; reveal: TrackReveal } | null>(null);
+  useEffect(() => setFoundSong((current) => (current?.view === viewKey ? current : null)), [viewKey]);
+  const showSongIn = (view: string, songId?: GlobalTrackId) => {
+    if (songId) pageFilter?.onClose();
+    setFoundSong(songId ? { view, reveal: { trackId: songId } } : null);
+  };
   const openEntity = useStableCallback((entity: BrowseEntity) => {
     if (entity.kind === "album" && entity.revealTrack) pageFilter?.onClose();
     openBrowseEntity(entity);
@@ -931,12 +967,12 @@ function App({
   const libraryTracks = useMemo(
     () =>
       librarySection === "downloaded"
-        ? downloadedTracks.map((track, index) => ({
+        ? shownDownloads.map((track, index) => ({
             ...track,
             libraryId: index + 1,
           }))
         : library.tracks,
-    [librarySection, downloadedTracks, library.tracks],
+    [librarySection, shownDownloads, library.tracks],
   );
   // Kept between renders: every list under it compares this array to skip its own work.
   const baseCollectionTracks = useMemo(
@@ -1027,21 +1063,28 @@ function App({
     return true;
   };
 
+  const restoreToPlaylist = useStableCallback((before: Playlist, removed: Track[]) =>
+    before.provider
+      ? servicePlaylistStore.restoreTracks(before.id, before.trackIds, removed)
+      : playlistStore.restoreTracks(before.id, before, removed),
+  );
   const removeFromCollection = useStableCallback(
     (trackIds: GlobalTrackId[]) => {
       if (selectedPlaylist) {
-        if (selectedPlaylist.provider)
+        const before = selectedPlaylist;
+        const removed = baseCollectionTracks.filter((track) => trackIds.includes(track.globalId));
+        const announce = () => announceRemoved(removed.length, `“${before.name}”`, () => restoreToPlaylist(before, removed));
+        if (before.provider)
           void servicePlaylistStore
-            .removeTracks(selectedPlaylist.id, trackIds)
+            .removeTracks(before.id, trackIds)
+            .then((done) => { if (done) announce(); })
             .catch(() => {});
-        else playlistStore.removeTracks(selectedPlaylist.id, trackIds);
+        else if (playlistStore.removeTracks(before.id, trackIds)) announce();
       } else if (librarySection === "downloaded") {
-        const local = trackIds.filter((id) => offlineSource(id));
-        const server = trackIds.filter(isDownloadedOnServer);
-        if (local.length) void removeLocalDownloads(local).catch(() => {});
-        if (server.length) void removeServerDownloads(server).catch(() => {});
+        const remove = downloadPlace === "here" ? removeLocalDownloads : removeServerDownloads;
+        void remove(trackIds).catch(() => announceShortcut("Couldn’t remove the download"));
       } else {
-        library.removeTracks(trackIds);
+        announceRemoved(trackIds.length, "your library", library.removeTracks(trackIds));
       }
     },
   );
@@ -1212,6 +1255,7 @@ function App({
   const collectionViewProps = {
     onOpenEntity: openEntity,
     tracks: collectionTracks,
+    revealTrack: foundSong?.view === viewKey ? foundSong.reveal : undefined,
     playlistOptions,
     playTrack: playFromCollection,
     playTracks: (tracks: Track[]) => void onEntityAction("play", tracks),
@@ -1305,7 +1349,6 @@ function App({
       >
         <PlayerStage
           screen={screen}
-          minimal={minimalPlayer}
           preferredView={preferences.ui.playerView}
           isFullscreen={isFullscreen}
           track={player.currentTrack}
@@ -1371,9 +1414,6 @@ function App({
                   onLeave={dismissSearch}
                 />
               )}
-              {!isSettingsView && playlistStore.error && (
-                <p role="alert">{playlistStore.error}</p>
-              )}
               {/* One handle for the library and settings sidebars, which share the column. */}
               <SidebarResize
                 edge="right"
@@ -1409,7 +1449,13 @@ function App({
                       ? (selectedPlaylist?.id ?? null)
                       : null
                   }
-                  onOpenLibrarySection={openLibrarySection}
+                  onOpenLibrarySection={(section, songId) => {
+                    showSongIn(`library:${section}`, songId);
+                    openLibrarySection(section);
+                  }}
+                  tracks={availableTracks}
+                  sectionTracks={{ tracks: library.tracks, downloaded: shownDownloads }}
+                  onSearch={() => setSidebarSearched(true)}
                   onCreatePlaylist={createPlaylist}
                   onRenamePlaylist={renamePlaylist}
                   onDuplicatePlaylist={duplicatePlaylist}
@@ -1464,7 +1510,10 @@ function App({
                           },
                     )
                   }
-                  onSelectPlaylist={selectPlaylist}
+                  onSelectPlaylist={(id, songId) => {
+                    showSongIn(`playlist:${id}`, songId);
+                    selectPlaylist(id);
+                  }}
                 />
               )}
               </Suspense>
@@ -1683,6 +1732,18 @@ function App({
                           )
                   }
                   onExit={playlistImprovement.clear}
+                  footer={
+                    mix ? undefined : (
+                      <PlaylistSuggestions
+                        playlistId={selectedPlaylist.id}
+                        tracks={baseCollectionTracks}
+                        onAdd={selectedPlaylist.editable === false ? undefined : (track) => playlistOptions.onAddTracks(selectedPlaylist.id, [track])}
+                        onAction={onEntityAction}
+                        onOpenEntity={openEntity}
+                        songMenu={homeSongMenu}
+                      />
+                    )
+                  }
                   {...collectionViewProps}
                 />
               ) : playlistPending ? (
@@ -1710,18 +1771,21 @@ function App({
                   onSongAction={onEntityAction}
                   songMenu={homeSongMenu}
                   section={librarySection}
+                  knownTracks={availableTracks}
                   onFilter={openPageFilter}
                 />
               )}
               </Suspense>
             </main>
+            <PageElementFilter page={activeScrollElement} />
             {pageFilter && <PageFilterBar {...pageFilter}
-              unit={viewKey === "library:artists" ? "artist" : viewKey === "library:albums" ? "album" : "song"} />}
+              unit={isSettingsView ? "setting" : isHomeView || isSearchView || viewKey === "library:stats" ? "item"
+                : viewKey === "library:artists" ? "artist" : viewKey === "library:albums" ? "album" : "song"} />}
           </PageFilterProvider>
         </TrackColumnsContext.Provider>
         {!isPlayerView && <UpdateNotice />}
         <DownloadDialog />
-        <DownloadActivity tracks={availableTracks} hidden={isPlayerView} />
+        <FieldMenu />
 
         <TrackCreditsDialog
           onOpenArtist={(artist) => openEntity({ kind: "artist", artist })}
@@ -1731,11 +1795,13 @@ function App({
           onOpenEntity={openEntity}
           songMenu={currentSongMenu}
           variant={isPlayerView ? "expanded" : "compact"}
-          minimal={minimalPlayer}
           compactStyle={preferences.ui.playbackBarStyle}
           track={player.currentTrack}
           audioQuality={player.audioQuality}
           showAudioQuality={preferences.ui.showAudioQuality}
+          qualityIndicator={isPlayerView ? preferences.ui.bigscreenQualityIndicator : preferences.ui.qualityIndicator}
+          onQualityIndicatorChange={type => updateUiPreferences(isPlayerView ? { bigscreenQualityIndicator: type } : { qualityIndicator: type })}
+          hideControls={preferences.ui.hideBigscreenControls}
           clock={player.clock}
           duration={player.duration}
           isPlaying={player.isPlaying}

@@ -1,0 +1,67 @@
+/* Windows' caption buttons in the full-window player, where the window has no title bar: at the
+   system's own size, with nothing behind them until pointed at. */
+.windowControls {
+    position: fixed;
+    top: 0;
+    right: 0;
+    z-index: 2147483001;
+    display: none;
+    /* The player is dark in every theme. */
+    color: #fff;
+    transition: opacity var(--motion-panel);
+}
+
+.windowControls button {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: 10px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets";
+}
+
+.windowControls button:hover {
+    background: rgb(from currentColor r g b / 0.09);
+}
+
+.windowControls button:active {
+    background: rgb(from currentColor r g b / 0.06);
+}
+
+/* The system's red. */
+.windowControls button[data-close]:hover {
+    background: #c42b1c;
+    color: #fff;
+}
+
+.windowControls button[data-close]:active {
+    background: #b22a1b;
+}
+
+:root[data-window-inactive] .windowControls button:not(:hover) {
+    opacity: 0.45;
+}
+
+:root:has(.bigscreenTitlebar) .windowControls {
+    display: flex;
+}
+
+/* They leave with the pointer, like the player's own controls. */
+:root[data-bigscreen-idle="true"] .windowControls {
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* The strip across the player's top moves the window, and what lies over it does not. */
+:root[data-platform="windows"] [data-window-drag-region] {
+    app-region: drag;
+}
+
+:root[data-platform="windows"] :is(
+    .windowControls, .bigscreenCtrls, .uiMenu, .uiMenuPopup, dialog
+) {
+    app-region: no-drag;
+}

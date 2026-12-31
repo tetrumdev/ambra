@@ -37,6 +37,7 @@ const COLLAPSE_PROPERTIES = [
   "--playlist-compact-reserve",
   "--playlist-title-size",
   "--playlist-body-drop",
+  "--playlist-headings-shift",
 ];
 /** The header and the column headings are all that read the collapse: set on the scrolling list
     instead, its values would restyle every row on every frame. */
@@ -76,6 +77,8 @@ type HeaderGeometry = {
   detailsHeight: number;
   /** Header content between the title and the buttons, like an album's byline. */
   extraHeight: number;
+  /** How far down the column headings stick, when `lead` holds them off the header. */
+  headingsStickAt: number | null;
   /** The title's font size before scaling, after shrinking a long one to fit. */
   titleSize: number;
   actions: HTMLElement | null;
@@ -95,6 +98,8 @@ export type TrackCollectionViewProps = TrackListProps & {
   content?: ReactNode;
   emptyMessage?: string;
   emptyAction?: { label: string; onClick: () => void };
+  /** Between the header and the tracks, scrolling with them. */
+  lead?: ReactNode;
   /** After the tracks, such as an album's description. */
   footer?: ReactNode;
   /** One more item after the track count and length, such as an album's audio quality. */
@@ -134,6 +139,7 @@ export function TrackCollectionView({
   content,
   emptyMessage,
   emptyAction,
+  lead,
   footer,
   showPlaybackActions = true,
   collapsibleHeader = false,
@@ -177,11 +183,12 @@ export function TrackCollectionView({
     // header follow the scroll exactly, and a lagging header drifts apart from them on a quick flick.
     const rawProgress = Math.min(1, Math.max(0, element.scrollTop / COLLAPSE_DISTANCE));
     // Past the collapse nothing here changes, and writing it again would restyle the header every frame.
-    if (rawProgress === 1 && collapsedRef.current === geometry && !element.hasAttribute("data-playlist-actions-settled")) {
+    const settled = rawProgress === 1 && element.scrollTop >= (geometry.headingsStickAt ?? 0) + geometry.expandedHeight;
+    if (settled && collapsedRef.current === geometry && !element.hasAttribute("data-playlist-actions-settled")) {
       lastScrollTopRef.current = element.scrollTop;
       return;
     }
-    collapsedRef.current = rawProgress === 1 ? geometry : null;
+    collapsedRef.current = settled ? geometry : null;
     const { titleProgress, actionsProgress, detailsProgress, artworkSize, titleScale, titleShift } = headerCollapse(rawProgress);
     const actionsShift =
       geometry.titleHeight * (1 - titleScale) + 8 * titleProgress + 6 * detailsProgress;
@@ -206,6 +213,9 @@ export function TrackCollectionView({
     setCollapse(element, "--playlist-actions-shift", `${actionsShift}px`);
     setCollapse(element, "--playlist-details-shift", `${detailsShift}px`);
     setCollapse(element, "--playlist-current-header-height", `${currentHeight}px`);
+    // The headings only follow the header up once they have met it, past what stands between them.
+    if (geometry.headingsStickAt !== null) setCollapse(element, "--playlist-headings-shift",
+      `${Math.max(currentHeight - geometry.expandedHeight, Math.min(0, geometry.headingsStickAt - element.scrollTop))}px`);
     setCollapse(element, 
       "--playlist-background-scale",
       String(
@@ -282,6 +292,7 @@ export function TrackCollectionView({
     const titleLabel = titleText?.querySelector<HTMLElement>(".libraryTitleLabel");
     const details = body.querySelector<HTMLElement>(".libraryInfo");
     const extra = body.querySelector<HTMLElement>(".libraryHeaderExtra");
+    const leadElement = element.querySelector<HTMLElement>(":scope > .collectionLead");
     let measureFrame: number | null = null;
 
     // The logo keeps its width when the label is clipped, so add back the hidden title text.
@@ -321,6 +332,9 @@ export function TrackCollectionView({
       // Contents retain their intrinsic dimensions; transforms never trigger this observer.
       const bodyHeight = body.getBoundingClientRect().height;
       const expandedHeight = Math.max(145, bodyHeight);
+      const headings = leadElement && element.querySelector<HTMLElement>(".columnInfo");
+      const headingsStickAt = headings ? leadElement.getBoundingClientRect().bottom - element.getBoundingClientRect().top + element.scrollTop
+        + parseFloat(getComputedStyle(headings).marginTop) - (expandedHeight + 16) : null;
       headerGeometryRef.current = {
         expandedHeight,
         bodyHeight,
@@ -328,6 +342,7 @@ export function TrackCollectionView({
         actionsHeight: actions?.offsetHeight ?? 0,
         detailsHeight: details?.offsetHeight ?? 0,
         extraHeight: extra?.offsetHeight ?? 0,
+        headingsStickAt,
         titleSize: fullSize * fit,
         actions,
         compactActions,
@@ -346,6 +361,7 @@ export function TrackCollectionView({
     const resizeObserver = new ResizeObserver(scheduleMeasure);
     resizeObserver.observe(element);
     resizeObserver.observe(body);
+    if (leadElement) resizeObserver.observe(leadElement);
     if (compactActions) resizeObserver.observe(compactActions);
     // The search bar widens over the stuck header as it opens.
     const search = document.getElementById("searchBar");
@@ -376,7 +392,7 @@ export function TrackCollectionView({
       if (actions) actions.inert = false;
       if (compactActions) { compactActions.inert = false; compactActions.removeAttribute("data-without-info"); }
     };
-  }, [collapsibleHeader, updateCollapsibleHeader, title, titleProvider, showPlaybackActions, summary === null]);
+  }, [collapsibleHeader, updateCollapsibleHeader, title, titleProvider, showPlaybackActions, summary === null, !lead]);
 
   function handlePlay() {
     if (firstTrack) playTrack(firstTrack.globalId);
@@ -473,7 +489,7 @@ export function TrackCollectionView({
                 disabled={isEmpty}
               >
                 <img src="/play.svg" alt="" aria-hidden="true" />
-                <span>PLAY</span>
+                <span>Play</span>
               </button>
               {showShuffle && <button
                 type="button"
@@ -482,7 +498,7 @@ export function TrackCollectionView({
                 disabled={isEmpty}
               >
                 <img src="/shuffle.svg" alt="" aria-hidden="true" />
-                <span>SHUFFLE</span>
+                <span>Shuffle</span>
               </button>}
               {playbackActions}
             </div>
@@ -498,6 +514,7 @@ export function TrackCollectionView({
           </div>}
         </div>
       </div>
+      {lead && <div className="collectionLead">{lead}</div>}
       {content ?? (isEmpty && emptyMessage
         ? <EmptyCollection message={emptyMessage} action={emptyAction} />
         : <TrackList {...trackListProps} />)}

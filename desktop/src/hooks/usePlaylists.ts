@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { Track } from "../types/music";
-import { bindPlaylistTracks, removePlaylistTracks, reorderPlaylistTracks, unbindPlaylistTracks } from "../utils/playlists";
-import { addPlaylistTrack, emptyPlaylists, parsePlaylistSnapshot, PLAYLIST_STORAGE_KEY, savePlaylistSnapshot, withPackages, type PlaylistSnapshot } from "../utils/playlistStorage";
+import type { Playlist, Track } from "../types/music";
+import { bindPlaylistTracks, removePlaylistTracks, reorderPlaylistTracks, restoredOrder, unbindPlaylistTracks } from "../utils/playlists";
+import { addPlaylistTrack, emptyPlaylists, parsePlaylistSnapshot, PLAYLIST_STORAGE_KEY, savePlaylistSnapshot, setLikedTracks, withPackages, type PlaylistSnapshot } from "../utils/playlistStorage";
 import { getPersistentItem } from "../utils/persistentStorage";
 import { getServerItem, setServerItem, subscribeServerState } from "../utils/serverState";
 
@@ -98,6 +98,7 @@ function usePlaylistStore(remote: boolean) {
       playlists: current.current.playlists.filter(playlist => playlist.id !== id),
     }),
     addTrack: (id: string, track: Track) => current.current.playlists.some(playlist => playlist.id === id) && commit(addPlaylistTrack(current.current, id, track)),
+    setLiked: (tracks: Track[], like: boolean) => commit(setLikedTracks(current.current, tracks, like)),
     updateTrack: (track: Track) => {
       if (!current.current.tracks.some(item => item.globalId === track.globalId)) return false;
       return commit({
@@ -106,6 +107,19 @@ function usePlaylistStore(remote: boolean) {
       });
     },
     removeTracks: (id: string, ids: string[]) => commit({ ...current.current, playlists: removePlaylistTracks(current.current.playlists, id, ids) }),
+    /** Puts removed songs back where `before` had them, among whatever the playlist holds by now. */
+    restoreTracks: (id: string, before: Playlist, removed: Track[]) => {
+      const now = current.current.playlists.find(playlist => playlist.id === id);
+      if (!now) return false;
+      const trackIds = restoredOrder(now.trackIds, before.trackIds, removed.map(track => track.globalId));
+      const same = trackIds.join("\n") === before.trackIds.join("\n");
+      const saved = new Set(current.current.tracks.map(track => track.globalId));
+      return commit({
+        ...current.current,
+        tracks: [...current.current.tracks, ...removed.filter(track => !saved.has(track.globalId))],
+        playlists: current.current.playlists.map(playlist => playlist === now ? withPackages({ ...now, trackIds }, same ? before.packages : now.packages) : playlist),
+      });
+    },
     bindTracks: (id: string, ids: string[]) => ids.length >= 2 && commit({ ...current.current, playlists: bindPlaylistTracks(current.current.playlists, id, ids) }),
     unbindTracks: (id: string, ids: string[]) => commit({ ...current.current, playlists: unbindPlaylistTracks(current.current.playlists, id, ids) }),
     /** A cover for the playlist (a data URL from coverDataUrl), or `null` to go back to its songs' covers. */

@@ -12,7 +12,7 @@ import { ListScrollbar, useScrollFrame } from "./ListScrollbar";
 import { CompactBar, FrontPageScroll, PageHeader, useNavigation } from "./navigation";
 import { CardArt } from "./screens/Cards";
 import { Segmented } from "./shell/Segmented";
-import { colors, fill, fonts, haptic, radius, space, textSize } from "./theme";
+import { colors, fill, fonts, haptic, radius, raised, space, textSize } from "./theme";
 
 /** Fades the spotlight's glow into the card, eased so it has no edge. */
 const GLOW_FADE = ["rgba(18,18,18,0.05)", "rgba(18,18,18,0.2)", "rgba(18,18,18,0.45)", "rgba(18,18,18,0.7)", "rgba(18,18,18,0.86)", "rgba(18,18,18,0.92)"] as const;
@@ -186,7 +186,7 @@ const styles = StyleSheet.create({
   readout: { flexShrink: 1, color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail, fontVariant: ["tabular-nums"], textAlign: "right" },
   readoutWhen: { color: colors.secondary },
   readoutValue: { color: colors.text, fontWeight: "600" },
-  card: { backgroundColor: colors.raised, borderColor: colors.line, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg, borderCurve: "continuous", padding: space.lg, overflow: "hidden" },
+  card: { ...raised, borderRadius: radius.lg, borderCurve: "continuous", padding: space.lg, overflow: "hidden" },
   chart: { flexDirection: "row", alignItems: "stretch", gap: 2, height: 132, borderBottomColor: colors.line, borderBottomWidth: StyleSheet.hairlineWidth },
   slot: { flex: 1, justifyContent: "flex-end", alignItems: "center" },
   column: { width: "100%", maxWidth: 14, minHeight: 2, borderTopLeftRadius: 4, borderTopRightRadius: 4, backgroundColor: "rgba(235, 235, 235, 0.42)" },

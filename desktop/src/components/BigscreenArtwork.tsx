@@ -14,7 +14,6 @@ import {
 } from "../utils/artworkImages";
 import type { Track } from "../types/music";
 import { RIM_ANGLES, coverRim, rimMask, swirlPalette, type CoverRim } from "../utils/artworkPalette";
-import { luminance, parseColor } from "../utils/backgroundPalette";
 import { whiteArtwork } from "../utils/artworkPlaceholder";
 import { FluidGradientBackground } from "./FluidGradientBackground";
 import "./BigscreenArtwork.css";
@@ -50,9 +49,8 @@ const albumKey = (track: Track) => JSON.stringify([track.provider, track.albumId
 /** How long a song's cover may load before a smaller copy stands in for it. */
 const COVER_WAIT_MS = 500;
 
-export function AlbumArtwork({ track, active, layout = "center", resting = false, direction, paused = false, minimal = false }: ArtworkProps & {
+export function AlbumArtwork({ track, active, layout = "center", resting = false, direction, paused = false }: ArtworkProps & {
   active: boolean;
-  minimal?: boolean;
   /** Shrinks the cover a little, as the phone does. */
   paused?: boolean;
   layout?: CoverLayout;
@@ -155,10 +153,10 @@ export function AlbumArtwork({ track, active, layout = "center", resting = false
     const element = cover.current;
     const previous = before.current;
     before.current = null;
-    if (!element || (!previous && active && !reduced && !minimal)) return;
+    if (!element || (!previous && active && !reduced)) return;
     if (glide.current) cancelMotion(glide.current);
     glide.current = null;
-    if (!previous || !active || minimal || reduced || lowGraphics()) return;
+    if (!previous || !active || reduced || lowGraphics()) return;
     const from = previous.bounds;
     const to = element.getBoundingClientRect();
     if (!to.width || !from.width) return;
@@ -175,7 +173,7 @@ export function AlbumArtwork({ track, active, layout = "center", resting = false
       { transform: `translate(${dx}px, ${dy}px) translate(-50%, -50%) scale(${scale})` },
       { transform: "translate(0px, 0px) translate(-50%, -50%) scale(1)" },
     ], timing);
-  }, [layout, active, reduced, minimal]);
+  }, [layout, active, reduced]);
 
   useEffect(() => {
     if (!track) return;
@@ -288,11 +286,8 @@ export function BackgroundArtwork({ track, active, animate, playing }: Backgroun
     track?.upc,
   ]);
 
-  // The minimal readout sits directly on the swirl, so soften bright palettes behind it.
-  const peakLightness = Math.max(0.32, ...palette.colors.map(color => luminance(parseColor(color))));
   return (
-    <div id="backgroundFX" aria-hidden="true" data-active={active} data-empty={!track}
-      style={{ "--minimal-background-shade": 1 - 0.32 / peakLightness } as CSSProperties}>
+    <div id="backgroundFX" aria-hidden="true" data-active={active} data-empty={!track}>
       <FluidGradientBackground
         colors={palette.colors}
         weights={palette.weights}

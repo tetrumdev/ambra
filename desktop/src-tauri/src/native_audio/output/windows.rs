@@ -24,6 +24,8 @@ const SPLICE_MILLISECONDS: usize = 4;
 /// The longest the writer sleeps while the buffer is full, so commands such as pause stay prompt
 /// even with the deeper shared buffer.
 const MAX_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const DEFAULT_DEVICE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
+const AUDCLNT_E_DEVICE_INVALIDATED: u32 = 0x8889_0004;
 
 /// Registers the calling thread with the Multimedia Class Scheduler Service, which keeps an
 /// audio thread scheduled ahead of ordinary work, including a game's, so the output buffer is
@@ -107,6 +109,9 @@ impl DeviceSampleFormat {
 
 pub struct PlatformOutput {
     device_id: Option<String>,
+    /// The device was unplugged, disabled or reconfigured: this stream can never play again.
+    lost: bool,
+    next_default_check: Instant,
     audio_client: AudioClient,
     render_client: AudioRenderClient,
     spec: StreamSpec,
@@ -168,7 +173,8 @@ impl AudioOutput for PlatformOutput {
 
     fn start(&mut self) -> Result<(), String> {
         if !self.started {
-            self.audio_client.start_stream().map_err(wasapi_error)?;
+            let started = self.audio_client.start_stream();
+            self.unless_lost(started)?;
             self.started = true;
         }
         Ok(())
@@ -176,7 +182,8 @@ impl AudioOutput for PlatformOutput {
 
     fn pause(&mut self) -> Result<(), String> {
         if self.started {
-            self.audio_client.stop_stream().map_err(wasapi_error)?;
+            let stopped = self.audio_client.stop_stream();
+            self.unless_lost(stopped)?;
             self.started = false;
         }
         Ok(())
@@ -184,7 +191,8 @@ impl AudioOutput for PlatformOutput {
 
     fn reset(&mut self) -> Result<(), String> {
         self.pause()?;
-        self.audio_client.reset_stream().map_err(wasapi_error)?;
+        let reset = self.audio_client.reset_stream();
+        self.unless_lost(reset)?;
         self.written_frames = 0;
         self.splice_remaining = 0;
         self.last_write = None;
@@ -220,11 +228,20 @@ impl AudioOutput for PlatformOutput {
         };
         match device_id {
             Some(requested) => requested == opened,
-            None => DeviceEnumerator::new()
-                .and_then(|enumerator| enumerator.get_default_device(&Direction::Render))
-                .and_then(|device| device.get_id())
-                .is_ok_and(|default| default == opened),
+            None => default_device_id().is_some_and(|default| default == opened),
         }
+    }
+
+    fn configuration_changed(&mut self, device_id: Option<&str>) -> bool {
+        if self.lost {
+            return true;
+        }
+        let now = Instant::now();
+        if device_id.is_some() || self.device_id.is_none() || now < self.next_default_check {
+            return false;
+        }
+        self.next_default_check = now + DEFAULT_DEVICE_CHECK_INTERVAL;
+        default_device_id().is_some_and(|default| Some(default) != self.device_id)
     }
 
     fn write(&mut self, first: &[f64], second: &[f64]) -> Result<usize, String> {
@@ -234,10 +251,8 @@ impl AudioOutput for PlatformOutput {
         if !self.started {
             return Ok(0);
         }
-        let available_frames = self
-            .audio_client
-            .get_available_space_in_frames()
-            .map_err(wasapi_error)? as usize;
+        let available_frames = self.audio_client.get_available_space_in_frames();
+        let available_frames = self.unless_lost(available_frames)? as usize;
         if self.splice_remaining == self.splice_frames
             && available_frames == self.buffer_frames
             && self.interactive_frames.is_some_and(|period| {
@@ -282,9 +297,10 @@ impl AudioOutput for PlatformOutput {
                 self.splice_frames,
             );
         }
-        self.render_client
-            .write_to_device(frames, &self.conversion_buffer, None)
-            .map_err(wasapi_error)?;
+        let written = self
+            .render_client
+            .write_to_device(frames, &self.conversion_buffer, None);
+        self.unless_lost(written)?;
         self.last_write = Some(Instant::now());
         self.splice_remaining = self.splice_remaining.saturating_sub(frames);
         self.written_frames += frames as u64;
@@ -303,10 +319,8 @@ impl AudioOutput for PlatformOutput {
     }
 
     fn queued_frames(&mut self) -> Result<usize, String> {
-        self.audio_client
-            .get_current_padding()
-            .map(|frames| frames as usize)
-            .map_err(wasapi_error)
+        let padding = self.audio_client.get_current_padding();
+        self.unless_lost(padding).map(|frames| frames as usize)
     }
 
     fn presentation_latency(&self) -> Duration {
@@ -326,11 +340,7 @@ impl AudioOutput for PlatformOutput {
     }
 
     fn is_drained(&mut self) -> Result<bool, String> {
-        let padding = self
-            .audio_client
-            .get_current_padding()
-            .map_err(wasapi_error)?;
-        if padding == 0 {
+        if self.queued_frames()? == 0 {
             Ok(true)
         } else {
             thread::sleep(self.poll_interval);
@@ -340,6 +350,18 @@ impl AudioOutput for PlatformOutput {
 }
 
 impl PlatformOutput {
+    /// A lost device takes and holds nothing instead of failing playback, until
+    /// `configuration_changed` has the stream reopened.
+    fn unless_lost<T: Default>(&mut self, result: Result<T, WasapiError>) -> Result<T, String> {
+        match result {
+            Err(error) if wasapi_hresult(&error) == Some(AUDCLNT_E_DEVICE_INVALIDATED) => {
+                self.lost = true;
+                Ok(T::default())
+            }
+            result => result.map_err(wasapi_error),
+        }
+    }
+
     fn open_initialized(
         mut spec: StreamSpec,
         device_id: Option<&str>,
@@ -448,6 +470,8 @@ impl PlatformOutput {
             .and_then(|clock| clock.get_frequency().ok().filter(|frequency| *frequency > 0).map(|frequency| (clock, frequency)));
         Ok(Self {
             device_id,
+            lost: false,
+            next_default_check: Instant::now() + DEFAULT_DEVICE_CHECK_INTERVAL,
             buffer_frames,
             interactive_frames,
             interactive: false,
@@ -469,6 +493,13 @@ impl PlatformOutput {
             presentation_latency,
         })
     }
+}
+
+fn default_device_id() -> Option<String> {
+    DeviceEnumerator::new()
+        .and_then(|enumerator| enumerator.get_default_device(&Direction::Render))
+        .and_then(|device| device.get_id())
+        .ok()
 }
 
 fn list_initialized_devices() -> Result<Vec<NativeAudioDevice>, String> {
@@ -632,7 +663,29 @@ fn append_samples(samples: &[f64], format: DeviceSampleFormat, output: &mut Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::{DeviceSampleFormat, blend_splice, encode_sample_slices};
+    use super::super::{AudioOutput, StreamSpec};
+    use super::{DEFAULT_DEVICE_CHECK_INTERVAL, DeviceSampleFormat, PlatformOutput, blend_splice, encode_sample_slices};
+
+    #[test]
+    #[ignore = "needs two real output devices; plays silence on the one that is not the default"]
+    fn a_stream_off_the_default_device_asks_to_be_reopened() {
+        let devices = PlatformOutput::list_devices().unwrap();
+        let other = devices.iter().find(|device| !device.is_default).expect("a second output device");
+        let spec = StreamSpec { sample_rate: 48_000, channels: 2, bits_per_sample: 16, requantize: false };
+        let mut output = PlatformOutput::open_device_with_mode(spec, Some(&other.id), false, false).unwrap();
+        output.start().unwrap();
+        output.write(&[0.0; 960], &[]).unwrap();
+        std::thread::sleep(DEFAULT_DEVICE_CHECK_INTERVAL);
+        assert!(!output.configuration_changed(Some(&other.id)));
+        let started = std::time::Instant::now();
+        assert!(output.configuration_changed(None));
+        eprintln!("default device check: {:?}", started.elapsed());
+        output.reset().unwrap();
+        drop(output);
+        let mut output = PlatformOutput::open_device_with_mode(spec, None, false, false).unwrap();
+        std::thread::sleep(DEFAULT_DEVICE_CHECK_INTERVAL);
+        assert!(!output.configuration_changed(None));
+    }
 
     #[test]
     fn splice_starts_at_the_old_frame_and_leaves_samples_after_the_ramp_untouched() {
@@ -671,7 +724,7 @@ fn exclusive_mode_error(error: WasapiError) -> String {
         }
         Some(0x8889_000E) => "Exclusive mode is disabled for the selected Windows audio device",
         Some(0x8889_0008) => "The selected Windows audio device rejected the stream format",
-        Some(0x8889_0004) => "The selected Windows audio device was disconnected",
+        Some(AUDCLNT_E_DEVICE_INVALIDATED) => "The selected Windows audio device was disconnected",
         Some(0x8889_000F) => "Windows could not create the selected audio endpoint",
         _ => return format!("Could not open the audio device in WASAPI exclusive mode: {error}"),
     };

@@ -1,3 +1,5 @@
+import { desktopPlatform } from "./windowChrome";
+
 /**
  * What this device's graphics can afford. Nothing here is a setting: a capable machine keeps
  * every effect, and a weak one (an old Chromebook, a Raspberry Pi, a machine drawing without
@@ -15,9 +17,16 @@ export function setLowGraphics() {
   document.documentElement.setAttribute("data-graphics", "low");
 }
 
+/** Well past the title bar's blip (about 8 ms), too short to notice when really switching apps. */
+const BLUR_SETTLE_MS = 120;
+
 /**
  * Marks the root `data-window-inactive` while another app has focus, so the glass turns
  * to the low tier's plain surfaces (lowGraphics.css) until the window is active again.
+ * WebKit stops backdrop blur there anyway, leaving glass see-through.
+ *
+ * On Windows, taking hold of the title bar moves focus off the page and back within a few
+ * milliseconds, so there a loss of focus only counts once it has lasted.
  *
  * `data-window-waking` also goes on with it but outlasts the focus change: the click that
  * activates a macOS window is not delivered as a click, so its press must not animate
@@ -25,7 +34,9 @@ export function setLowGraphics() {
  */
 export function followWindowFocus() {
   const root = document.documentElement;
+  let settling = 0;
   const update = () => {
+    clearTimeout(settling);
     const active = document.hasFocus();
     root.toggleAttribute("data-window-inactive", !active);
     if (!active) root.setAttribute("data-window-waking", "");
@@ -35,7 +46,9 @@ export function followWindowFocus() {
     root.removeAttribute("data-window-waking");
   };
   window.addEventListener("focus", update);
-  window.addEventListener("blur", update);
+  window.addEventListener("blur", desktopPlatform() === "windows"
+    ? () => { clearTimeout(settling); settling = window.setTimeout(update, BLUR_SETTLE_MS); }
+    : update);
   // Capture runs before the press is styled, so a real press after waking still animates.
   for (const type of ["pointerdown", "pointermove", "keydown"]) window.addEventListener(type, wake, true);
   update();

@@ -15,7 +15,7 @@ import { ArtistLinks } from "./ArtistLinks";
 import { Dropdown } from "../design-system/Dropdown";
 import { MenuDotsIcon } from "./MenuDotsIcon";
 import {
-  loadProviderRecommendations, loadRecommendationArtwork, type MixSource, type RecommendationMix, type StreamingProvider,
+  lastProviderRecommendations, loadProviderRecommendations, loadRecommendationArtwork, type MixSource, type RecommendationMix, type StreamingProvider,
 } from "../api/server";
 import type { Playlist, Track } from "../types/music";
 import type { ListeningEntry } from "../hooks/useListeningHistory";
@@ -316,7 +316,7 @@ function ProviderHome({ provider, onOpenEntity }: {
   provider: StreamingProvider; onOpenEntity: (entity: BrowseEntity) => void;
 }) {
   const load = useCallback((signal: AbortSignal) => loadProviderRecommendations(provider, signal), [provider]);
-  const { value, error, retry } = useRecommendationRequest(load, recommendationRefreshMs);
+  const { value, error, retry } = useRecommendationRequest(load, recommendationRefreshMs, () => lastProviderRecommendations(provider));
   const openCardMenu = useCardMenu();
   const display = useProviders().find(({ id }) => id === provider)?.display;
   const defaultSection = display?.mixesTitle ?? "Made for you";
@@ -388,7 +388,7 @@ export function HomeView({ registerScrollElement, onOpenEntity, selectedSource, 
     <div className="libraryView homeView smoothScroll" ref={registerScrollElement}>
       <header className="homeHeader">
         <h1 className="libraryTitle uiPageTitle">Home</h1>
-        <Dropdown label="Recommendation source" className="homeSource" value={source} onChange={onSelectSource}
+        <Dropdown label="Recommendation source" value={source} onChange={onSelectSource}
           options={[{ value: "ambra", label: "Ambra", icon: "/ambraIcon.svg" },
             ...sources.map(({ id, name }) => ({ value: id, label: name, icon: providerIcon(id) }))]} />
       </header>

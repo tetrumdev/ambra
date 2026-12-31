@@ -34,12 +34,12 @@ export const shortcutDefinitions = {
   shuffleCollection: { label: "Shuffle playlist or library", category: "Playback", defaults: [key("KeyS")], hint: "Whatever list of songs is open" },
 
   search: { label: "Search", category: "Screens", defaults: [key("KeyF", { mod: true })] },
-  filterPage: { label: "Filter songs on the page", category: "Screens", defaults: [key("Slash")] },
+  filterPage: { label: "Filter on page", category: "Screens", defaults: [key("Slash")], hint: "Songs, albums, cards or settings, whatever the page lists" },
+  searchQueue: { label: "Search in queue", category: "Screens", defaults: [key("KeyQ", { shift: true })], hint: "Opens the queue if it’s closed" },
   togglePlayer: { label: "Open or close the player", category: "Screens", defaults: [key("KeyF")] },
   toggleQueue: { label: "Open or close the queue", category: "Screens", defaults: [key("KeyQ")] },
   toggleLyrics: { label: "Open or close lyrics", category: "Screens", defaults: [key("KeyL")], hint: "Full-screen lyrics in the player, sidebar lyrics elsewhere" },
   switchPlayerView: { label: "Switch player view", category: "Screens", defaults: [key("KeyV")], hint: "Between album art and lyrics" },
-  toggleMinimalPlayer: { label: "Toggle minimal player", category: "Screens", defaults: [key("KeyH")], hint: "While Big Screen is open" },
   openSettings: { label: "Open settings", category: "Screens", defaults: [key("Comma", { mod: true })] },
   closeScreen: { label: "Close player, queue or settings", category: "Screens", defaults: [key("Escape")] },
   back: {
@@ -59,10 +59,14 @@ export const shortcutDefinitions = {
   playSelected: { label: "Play selected song", category: "Lists", defaults: [key("Enter")], hint: "Opens an album, artist or card" },
   addSelectedToQueue: { label: "Add selected song to queue", category: "Lists", defaults: [key("Enter", { shift: true })] },
   playSelectedNext: { label: "Play selected song next", category: "Lists", defaults: [key("Enter", { mod: true })] },
+  deleteSelected: {
+    label: "Delete selected", category: "Lists", defaults: [key("Delete"), ...(isMac ? [key("Backspace")] : [])],
+    hint: "Takes the selected songs out of the playlist, library, downloads or queue",
+  },
   undo: { label: "Undo", category: "Lists", defaults: [key("KeyZ", { mod: true })], hint: "A queue or playlist change, while its message shows" },
   clearSelection: { label: "Stop selecting songs", category: "Lists", defaults: [key("Escape")], hint: "Clears the selection" },
 
-  filterSidebar: { label: "Filter sidebar", category: "Sidebar", defaults: [key("KeyK", { mod: true })], hint: "Find a playlist or service" },
+  filterSidebar: { label: "Search sidebar", category: "Sidebar", defaults: [key("KeyK", { mod: true })], hint: "Playlists and the songs in them, or every setting while Settings is open" },
   sidebarNext: { label: "Next item in sidebar", category: "Sidebar", defaults: [key("ArrowDown", { alt: true })], hint: "Including the playlist dropdowns" },
   sidebarPrevious: { label: "Previous item in sidebar", category: "Sidebar", defaults: [key("ArrowUp", { alt: true })] },
 } satisfies Record<string, ShortcutDefinition>;

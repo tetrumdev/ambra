@@ -9,8 +9,6 @@ import type { QueueEntryRef } from "../utils/queueNavigation";
 import { TrackArtwork } from "./TrackArtwork";
 import { TrackCollectionMenu, type PlaylistMenuOptions, type TrackCollectionAction } from "./TrackCollectionMenu";
 import { isTrackAvailable, unavailableReason, useServiceAvailability } from "../hooks/useServiceAvailability";
-import { TrackColumnHeader } from "./TrackColumnHeader";
-import { TrackExtraCells } from "./TrackExtraCells";
 import { PerfProfiler } from "./PerfProfiler";
 import { reducedMotion } from "../utils/reducedMotion";
 import { lowGraphics } from "../utils/graphicsTier";
@@ -20,7 +18,7 @@ import { albumForTrack, type BrowseEntity } from "../utils/browse";
 import { ArtistLinks } from "./ArtistLinks";
 import { hasDirectSongAction, playSongOnDoubleClick, songMenuPosition, type MenuPosition } from "../utils/trackMenu";
 import { PageFilterBar, type PageFilterBarProps } from "./PageFilterBar";
-import { QueueHeading } from "./QueueHeading";
+import { BackToCurrent, QueueHeading } from "./QueueHeading";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { revealListItem } from "../utils/revealListItem";
 import "./LibraryView.css";
@@ -42,7 +40,7 @@ export type QueueProps = {
   savedTrackIds?: ReadonlySet<string>;
   addToLibrary?: (track: Track) => void;
   onOpenEntity: (entity: BrowseEntity) => void;
-  /** Narrows the rows shown, from the filter shortcut pressed twice. */
+  /** Narrows the rows shown, from the queue’s search shortcut. */
   filter?: PageFilterBarProps | null;
 };
 
@@ -61,9 +59,11 @@ function Queue({ open, ...props }: QueueProps & { open: boolean }) {
   const history = queue.entries.filter(entry => entry.historyId !== undefined);
   const upcoming = queue.entries.filter(entry => entry.queueId !== undefined);
   const selectableIds = useMemo(() => shown.filter(entry => !entry.current && isTrackAvailable(entry.track, connectedServices)).map(({ id }) => id), [shown, connectedServices]);
-  const selection = useRangeSelection(selectableIds);
+  const selection = useRangeSelection(selectableIds, ids => {
+    if (open) removeEntries(shown.filter(entry => ids.has(entry.id)));
+    return open;
+  });
   useEffect(() => { if (!open) setMenu(null); }, [open]);
-  const columnHeaderRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     selection.clear();
     setMenu(null);
@@ -159,7 +159,6 @@ function Queue({ open, ...props }: QueueProps & { open: boolean }) {
         </QueueHeading>
         <div id="queueList" className="libraryView" data-empty={!shown.length || undefined}
           data-selecting={selection.isSelecting || undefined}>
-          {shown.length > 0 && <TrackColumnHeader headerRef={columnHeaderRef} />}
           <div className="queueScroll smoothScroll" {...queue.scrollerProps}>
             <div style={queue.contentStyle}>
               {queue.showEarlier && <button type="button" className="queueEarlier" onClick={queue.showEarlier}>Show earlier</button>}
@@ -169,6 +168,7 @@ function Queue({ open, ...props }: QueueProps & { open: boolean }) {
             </div>
           </div>
         </div>
+        <BackToCurrent away={queue.away} onShow={queue.show} />
         {props.filter && <PageFilterBar {...props.filter} matches={queue.matchCount} label="Filter the queue" className="queueFilter" />}
       </div>
     </PerfProfiler>
@@ -228,7 +228,6 @@ function formatDuration(durationSeconds: number) {
   return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
 }
 
-// Mirrors TrackList's rows so the queue reads like any other collection.
 const QueueRow = memo(function QueueRow({ entry, index, selecting: selectionActive, selected, menuOpen, isPlaying = false, onAction, onOpenEntity, onPointerDown, dragging, revealed }: Omit<RowProps, "selectedIds" | "menuEntryId" | "revealedId" | "revealKey"> & {
   entry: QueueListEntry;
   index: number;
@@ -267,11 +266,6 @@ const QueueRow = memo(function QueueRow({ entry, index, selecting: selectionActi
         <span className="trackTitleText">{entry.track.name}</span>
         <small className="queueTrackArtist"><ArtistLinks track={entry.track} onOpenEntity={onOpenEntity} />{entry.addedBy && ` · Added by ${entry.addedBy}`}</small>
       </span>
-      <span className="artistName trackDescriptor" inert={!available}><ArtistLinks track={entry.track} onOpenEntity={onOpenEntity} /></span>
-      <span className="albumName trackDescriptor" inert={!available}>
-        <button type="button" className="entityLink" onClick={event => { event.stopPropagation(); onOpenEntity({ kind: "album", album: albumForTrack(entry.track) }); }}>{entry.track.album}</button>
-      </span>
-      <TrackExtraCells track={entry.track} />
       <span className="trackDuration trackDescriptor">{formatDuration(entry.track.durationSeconds)}</span>
       <button type="button" className="trackCollectionMenuTrigger"
         aria-label={`${selecting ? selected ? "Deselect" : "Select" : "Actions for"} ${entry.track.name}`}

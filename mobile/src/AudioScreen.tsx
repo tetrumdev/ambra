@@ -10,7 +10,7 @@ import { phoneEndpointInfo, subscribePhoneEndpoint } from "./phoneEndpoint";
 import { Toggle } from "./SettingsScreen";
 import { Segmented } from "./shell/Segmented";
 import { settingsGroup } from "./DesignControls";
-import { colors, fonts, haptic, space, textSize } from "./theme";
+import { colors, fonts, haptic, raised, space, textSize } from "./theme";
 import { Touchable } from "./Touchable";
 
 /**
@@ -126,7 +126,7 @@ const styles = StyleSheet.create({
   note: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 20, marginTop: 12 },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.small, marginBottom: 8 },
   loading: { marginTop: 16 },
-  stepButton: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: "#1a1a1a" },
+  stepButton: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", ...raised },
   stepSign: { fontFamily: fonts.sans, color: colors.text, fontSize: 18, fontWeight: "600" },
   stepValue: { minWidth: 76, textAlign: "center", fontFamily: fonts.sans, color: colors.text, fontSize: textSize.small, fontVariant: ["tabular-nums"] },
 });

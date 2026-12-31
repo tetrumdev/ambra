@@ -16,7 +16,7 @@ import { PageGestureContext } from "./shell/gestures";
 import { SettledContext, handedOff } from "./shell/chrome";
 import { holdDockBar, useHasDockBar } from "./shell/dockBar";
 import { DOCK_FIELD_ROOM } from "./shell/DockField";
-import { colors, fonts, glass, haptic, radius, rubberBand, space, springs, textSize } from "./theme";
+import { colors, fill, fonts, glass, haptic, radius, rubberBand, space, springs, textSize } from "./theme";
 import { Touchable } from "./Touchable";
 import { rememberPlace, restoredPlace } from "./place";
 
@@ -660,6 +660,6 @@ const styles = StyleSheet.create({
   compactFill: { position: "absolute", left: 0, right: 0, top: 0 },
   maskFill: { position: "absolute", left: 0, right: 0, top: 0, backgroundColor: "#000" },
   compactTitle: { position: "absolute", left: 60, right: 60, textAlign: "center", color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, lineHeight: 22, fontWeight: "600" },
-  toast: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: glass.panel, borderColor: glass.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 10, maxWidth: "90%", overflow: "hidden" },
+  toast: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: glass.panel, borderColor: glass.border, borderTopColor: fill.edge, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 10, maxWidth: "90%", overflow: "hidden" },
   toastText: { flexShrink: 1, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", textAlign: "center" },
 });

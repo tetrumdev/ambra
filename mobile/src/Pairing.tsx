@@ -79,7 +79,7 @@ export function Pairing({ savedAddress, onPaired, onCancel, initialError = null 
           {error && <Text style={styles.error}>{error}</Text>}
           <Button title={busy ? "Connecting" : "Connect"} variant="primary" haptic="firm"
             onPress={() => void start()} disabled={busy || !address.trim()}>
-            {busy ? <ActivityIndicator color={colors.base} /> : undefined}
+            {busy ? <ActivityIndicator color={colors.text} /> : undefined}
           </Button>
         </>}
       </KeyboardAvoidingView>

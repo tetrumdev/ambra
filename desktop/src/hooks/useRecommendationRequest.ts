@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
-export function useRecommendationRequest<T>(load: ((signal: AbortSignal) => Promise<T>) | null, refreshMs?: number) {
+/** `last` gives the value to show until `load` answers. */
+export function useRecommendationRequest<T>(load: ((signal: AbortSignal) => Promise<T>) | null, refreshMs?: number, last?: () => T | undefined) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ load: typeof load; attempt: number; value?: T; error?: boolean }>();
   useEffect(() => {
@@ -33,5 +34,5 @@ export function useRecommendationRequest<T>(load: ((signal: AbortSignal) => Prom
     };
   }, [load, attempt, refreshMs]);
   const current = result && result.load === load && result.attempt === attempt ? result : undefined;
-  return { value: current?.value, error: current?.error, retry: () => setAttempt(attempt => attempt + 1) };
+  return { value: current?.value ?? (load ? last?.() : undefined), error: current?.error, retry: () => setAttempt(attempt => attempt + 1) };
 }

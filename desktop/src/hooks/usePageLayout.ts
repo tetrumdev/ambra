@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { acceptsPlaybackShortcut, SIDEBAR_ROOT } from "../utils/keyboard";
+import { hasOwnFieldMenu } from "../components/FieldMenu";
+import { FILTERABLE } from "../components/PageElementFilter";
+import { acceptsPlaybackShortcut, isTypingTarget, SIDEBAR_ROOT } from "../utils/keyboard";
 import { actOnCursor, flashItem, installPointerCursor, moveCursor, moveSidebar } from "../utils/keyboardNav";
 import { announceShortcut, matchesShortcut, matchingShortcut } from "../utils/shortcuts";
 import { enterView } from "../utils/viewMotion";
 import { useStableCallback } from "./useStableCallback";
 
 /** Restores scroll and owns the interactions shared by the mounted workspace pages. */
-export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue: () => void, queueShown: boolean) {
+export function usePageLayout(
+  viewKey: string, isPlayerView: boolean, openQueue: () => void, queueShown: boolean,
+  /** What the filter belongs to, where one view has several pages. */
+  filterKey = viewKey,
+) {
   const mainRef = useRef<HTMLElement>(null);
   const [activeScrollElement, setActiveScrollElement] =
     useState<HTMLDivElement | null>(null);
@@ -60,7 +66,8 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue:
 
   useEffect(() => {
     const disableContextMenu = (event: MouseEvent) => {
-      event.preventDefault();
+      // A field keeps the system's own Cut, Copy and Paste where the app has none (FieldMenu.tsx).
+      if (hasOwnFieldMenu() || !isTypingTarget(event.target)) event.preventDefault();
     };
 
     const disableNativeDrag = (event: DragEvent) => {
@@ -144,11 +151,11 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue:
     if (!isPlayerView) enterView(mainRef.current?.lastElementChild);
   }, [viewKey, isPlayerView]);
 
-  // / filters the songs on the page; each page starts unfiltered.
+  // / filters what the page lists; each page starts unfiltered.
   const [pageFilter, setPageFilter] = useState<{ view: string; query: string; focus: number } | null>(null);
-  useEffect(() => setPageFilter(current => current && current.view !== viewKey ? null : current), [viewKey]);
-  const activePageFilter = pageFilter?.view === viewKey && !isPlayerView ? pageFilter : null;
-  // Pressed twice, it filters the queue instead, opening it if need be.
+  useEffect(() => setPageFilter(current => current && current.view !== filterKey ? null : current), [filterKey]);
+  const activePageFilter = pageFilter?.view === filterKey && !isPlayerView ? pageFilter : null;
+  // Pressed twice, or by a shortcut of its own, the queue is filtered instead, opening if need be.
   const [queueFilter, setQueueFilter] = useState<{ query: string; focus: number } | null>(null);
   useEffect(() => { if (!queueShown) setQueueFilter(null); }, [queueShown]);
   const filterQueue = useStableCallback(() => {
@@ -158,6 +165,11 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue:
   });
   const lastSlash = useRef(0);
   const handlePageFilterShortcut = useStableCallback((event: KeyboardEvent) => {
+    if (matchesShortcut(event, "searchQueue") && acceptsPlaybackShortcut(event)) {
+      event.preventDefault();
+      if (!event.repeat) filterQueue();
+      return;
+    }
     if (!matchesShortcut(event, "filterPage") || !acceptsPlaybackShortcut(event) || event.repeat) return;
     const now = performance.now();
     const again = now - lastSlash.current < 500;
@@ -167,15 +179,14 @@ export function usePageLayout(viewKey: string, isPlayerView: boolean, openQueue:
       filterQueue();
       return;
     }
-    if (isPlayerView || ["search", "home", "settings"].includes(viewKey)) return;
-    if (!mainRef.current?.querySelector(".columnInfo, .libraryTools")) return;
+    if (isPlayerView || !mainRef.current?.querySelector(FILTERABLE)) return;
     event.preventDefault();
     openPageFilter();
   });
   const openPageFilter = useStableCallback(() => {
     setPageFilter(current => ({
-      view: viewKey,
-      query: current?.view === viewKey ? current.query : "",
+      view: filterKey,
+      query: current?.view === filterKey ? current.query : "",
       focus: (current?.focus ?? 0) + 1,
     }));
   });

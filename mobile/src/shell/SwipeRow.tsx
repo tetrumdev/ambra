@@ -1,4 +1,4 @@
-import { createContext, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { createContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Dimensions, PixelRatio, Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { BlendColor, Blur, Canvas, ColorMatrix, Group, ImageSVG, LinearGradient, Paint, Path, RoundedRect, Skia, rect, rrect, useSVG, vec } from "@shopify/react-native-skia";
@@ -127,7 +127,6 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
   const rowHeight = useSharedValue(restHeight);
   const edges = useSharedValue<Edges>({ left: 0, right: 0, width: 0 });
   const [bleed, setBleed] = useState<Edges>({ left: 0, right: 0, width: 0 });
-  const frameRef = useRef<ComponentRef<typeof View>>(null);
   /** Arming or disarming the full swipe gives the pill a squash it wobbles out of. */
   const pop = useSharedValue(0);
   /** The side whose buttons are all out of the edge, 0 for neither. */
@@ -151,7 +150,8 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
   /** Marks the removal under way, so a late answer for an earlier one can't undo a later one. */
   const removedAs = useRef<object | null>(null);
 
-  // The buttons are built as the finger lands, frames before a swipe can start, so none pops in.
+  // A fast swipe needs its thresholds immediately. A vertical scroll needs neither
+  // a layout measurement nor the canvas and animated shapes behind the row.
   const prepare = () => {
     if (openRow && openRow.token !== token) openRow.close();
     if (current.current) return;
@@ -159,15 +159,15 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
     current.current = sides;
     counts.set({ start: sides.start?.length ?? 0, end: sides.end?.length ?? 0, startRemoves: sides.start?.[0]?.tone === "remove", endRemoves: sides.end?.[0]?.tone === "remove",
       startFull: sides.start?.[0]?.tone !== "secondary", endFull: sides.end?.[0]?.tone !== "secondary" });
-    const show = (left: number, width: number) => {
-      const screen = Dimensions.get("window").width;
-      const at = { left, right: Math.max(0, screen - left - width), width: screen };
-      edges.set(at);
-      setBleed(at);
-      setActions(sides);
-    };
-    if (frameRef.current) frameRef.current.measureInWindow((left, _top, width) => show(left, width));
-    else show(0, Dimensions.get("window").width);
+  };
+  const showActions = (left: number, width: number) => {
+    const sides = current.current;
+    if (!sides || sides === actions) return;
+    const screen = Dimensions.get("window").width;
+    const at = { left, right: Math.max(0, screen - left - width), width: screen };
+    edges.set(at);
+    setBleed(at);
+    setActions(sides);
   };
   // Only once the row is back at rest with no finger on it, so nothing vanishes in view.
   const hide = () => {
@@ -300,8 +300,11 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
       scheduleOnRN(claimFinger, event.absoluteX, event.absoluteY);
       scheduleOnRN(prepare);
     },
-    onActivate: () => {
+    onActivate: event => {
       "worklet";
+      // The detector is on the stationary frame, so its local x gives us the
+      // gutter immediately, even if the song inside is already sliding.
+      scheduleOnRN(showActions, event.absoluteX - event.x, rowWidth.get());
       base.set(x.get());
       // Caught closed, the buttons will come out fresh and land with their wobble again.
       if (Math.abs(x.get()) < 1) outSide.set(0);
@@ -371,7 +374,7 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
       touching.set(false);
       scheduleOnRN(releaseFinger);
       if (armedSide.get()) { armedSide.set(0); armed.set(withSpring(0, springs.snappy)); }
-      // A touch that never became a swipe takes its unseen buttons away again.
+      // A touch that never became a swipe discards its prepared actions.
       if (x.get() === 0) scheduleOnRN(hide);
     },
   });
@@ -384,9 +387,9 @@ export function SwipeRow({ swipes, children, enabled = true, leaveRef, enter = f
   // long list is what makes pages stutter.
   const frame = (
       // Clipped only while folding open or shut in place; otherwise the row and its buttons reach the phone's edges.
-      <Animated.View ref={frameRef} collapsable={false} style={[folding && !away && styles.clip, folding && frameStyle]} onLayout={event => {
+      <Animated.View collapsable={false} style={[folding && !away && styles.clip, folding && frameStyle]} onLayout={event => {
         rowWidth.set(event.nativeEvent.layout.width);
-        if (fold.get() === 0) rowHeight.set(event.nativeEvent.layout.height);
+        if (!restHeight && fold.get() === 0) rowHeight.set(event.nativeEvent.layout.height);
       }}>
         {actions && <View pointerEvents="box-none" style={[styles.bleed, { left: -bleed.left, width: bleed.width }]}>
           <Sides actions={actions} x={x} armed={armed} rowWidth={rowWidth} rowHeight={rowHeight} edges={edges} pop={pop} leaving={leaving} snap={snap} impact={impact} run={run} />

@@ -11,7 +11,7 @@ import { CompactBar, DockBar, PageHeader, FrontPageScroll, useNavigation, useNow
 import { enqueueEntries, playEntries, playlistEntries, shuffledEntries } from "../queueModel";
 import { serviceAllowed, servicePreferences, subscribeServicePreferences } from "../servicePreferences";
 import { openMenu, type MenuAction } from "../shell/ContextMenu";
-import { colors, fonts, haptic, radius, space, textSize } from "../theme";
+import { colors, fonts, haptic, radius, raised, raisedStrong, space, textSize } from "../theme";
 import { Touchable, type Frame } from "../Touchable";
 import { ROW_HEIGHT, TrackRow } from "../TrackRow";
 import { ListScrollbar } from "../ListScrollbar";
@@ -257,7 +257,7 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
       </View>}
       <View style={styles.actions}>
         <Touchable accessibilityRole="button" accessibilityLabel={`Play ${title}`} disabled={!shown.length} haptic="firm" scale={0.93} onPress={() => play(false)} style={styles.play}>
-          <Icon name="play" size={14} color={colors.base} /><Text style={styles.playLabel}>Play</Text>
+          <Icon name="play" size={14} /><Text style={styles.playLabel}>Play</Text>
         </Touchable>
         <Touchable accessibilityRole="button" accessibilityLabel={`Shuffle ${title}`} disabled={!shown.length} haptic="firm" scale={0.93} onPress={() => play(true)} style={styles.shuffle}>
           <Icon name="shuffle" size={18} /><Text style={styles.shuffleLabel}>Shuffle</Text>
@@ -295,13 +295,11 @@ export function TrackListScreen({ title, subtitle, art, tracks, albumLayout, def
         getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: frame.header + ROW_HEIGHT * index, index })}
         extraData={`${nowId}:${playing}:${revealed}`}
         initialNumToRender={FIRST_ROWS}
-        // Small batches every frame rather than a screenful at once: each row sets up its gestures
-        // and animated styles on the UI thread as it mounts, and 16 at a time dropped a frame or two
-        // every ~120 ms of a fling. Six a frame still outruns a scrub (8 every 50 ms didn't).
-        maxToRenderPerBatch={6}
+        // Spread gesture setup across frames. Two screens either side leave room
+        // for fast flings without keeping four screens of idle animations per side.
+        maxToRenderPerBatch={3}
         updateCellsBatchingPeriod={16}
-        // A screenful while the page slides in, then a few ahead: building many rows at once stalls touches.
-        windowSize={settled ? 9 : 1}
+        windowSize={settled ? 5 : 1}
         removeClippedSubviews={Platform.OS === "android"}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => { haptic.tap(); setRefreshing(true); Promise.resolve(onRefresh()).finally(() => setRefreshing(false)); }} tintColor={colors.text} colors={[colors.text]} progressBackgroundColor={colors.raised} /> : undefined}
         ListHeaderComponent={listHeader}
@@ -327,13 +325,12 @@ const styles = StyleSheet.create({
   subtitle: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.small, textAlign: "center" },
   summary: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.caption },
   actions: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 8, marginBottom: 10 },
-  play: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: colors.text, borderRadius: radius.pill, height: 48 },
-  shuffle: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, borderColor: "rgba(255, 255, 255, 0.35)", borderWidth: 1, borderRadius: radius.pill, height: 48 },
-  // Outlined as Shuffle beside it, so the two read as one set.
+  play: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, ...raisedStrong, borderRadius: radius.pill, height: 48 },
+  shuffle: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, ...raised, borderRadius: radius.pill, height: 48 },
   dots: { flexDirection: "row", gap: 3 },
   dot: { width: 4, height: 4, borderRadius: 2, backgroundColor: colors.text },
-  more: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.35)", alignItems: "center", justifyContent: "center" },
-  playLabel: { color: colors.base, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.row },
+  more: { width: 48, height: 48, borderRadius: 24, ...raised, alignItems: "center", justifyContent: "center" },
+  playLabel: { color: colors.text, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.row },
   shuffleLabel: { color: colors.text, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.row },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 20, paddingHorizontal: 8, paddingVertical: 6 },
   loading: { paddingVertical: 32 },

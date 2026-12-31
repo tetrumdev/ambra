@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { StyleSheet, Text, TextInput, type TextInputProps, type ViewStyle } from "react-native";
 import { Touchable } from "./Touchable";
-import { colors, fonts, radius, sizes, space, textSize } from "./theme";
+import { colors, fill, fonts, radius, raised, raisedStrong, sizes, space, textSize } from "./theme";
 
 type ButtonProps = Omit<React.ComponentProps<typeof Touchable>, "children"> & {
   title: string;
@@ -13,7 +13,7 @@ export function Button({ title, children, variant = "secondary", style, ...props
   return (
     <Touchable {...props} accessibilityRole="button" accessibilityLabel={props.accessibilityLabel ?? title}
       style={[styles.button, styles[variant], style]}>
-      {children ?? <Text style={[styles.buttonLabel, variant === "primary" && styles.inverseLabel]}>{title}</Text>}
+      {children ?? <Text style={styles.buttonLabel}>{title}</Text>}
     </Touchable>
   );
 }
@@ -52,9 +52,7 @@ export const settingsGroup = StyleSheet.create({
 export const fieldFrame = {
   minHeight: sizes.field,
   borderRadius: radius.field,
-  borderWidth: 1,
-  borderColor: colors.input,
-  backgroundColor: colors.field,
+  ...raised,
 } satisfies ViewStyle;
 
 const styles = StyleSheet.create({
@@ -65,14 +63,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
     paddingVertical: space.sm,
     borderRadius: radius.pill,
-    borderWidth: 1,
   },
-  secondary: { borderColor: colors.control, backgroundColor: colors.raised },
-  primary: { borderColor: colors.text, backgroundColor: colors.text },
-  destructive: { borderColor: "transparent", backgroundColor: colors.destructive },
+  secondary: raised,
+  primary: raisedStrong,
+  destructive: { ...raised, backgroundColor: colors.destructive },
   buttonLabel: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.small, fontWeight: "600", textAlign: "center" },
-  inverseLabel: { color: colors.base },
   inputText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body },
   field: { ...fieldFrame, paddingHorizontal: space.md, paddingVertical: space.sm },
-  focus: { borderColor: colors.inputFocus },
+  focus: { backgroundColor: fill.pressed, borderColor: fill.edge },
 });

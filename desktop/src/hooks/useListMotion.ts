@@ -9,10 +9,12 @@ const MAX_CHANGED = 30;
 /** A drop animates itself (useTrackReorder), so order changes this soon after one stay still. */
 const DROP_QUIET_MS = 500;
 
+export const glideTiming = () => expressiveMotion() ? motion.glide : motion.panel;
+
 /** A row slides from `from` pixels away to its place. Slides add up, so one can interrupt another without a jump. */
 export function glideRow(row: HTMLElement, from: number) {
   row.animate([{ translate: `0 ${from}px` }, { translate: "0 0" }],
-    { ...(expressiveMotion() ? motion.glide : motion.panel), composite: "add" });
+    { ...glideTiming(), composite: "add" });
 }
 
 /** A new row is set down as a dragged one is; on its own, it ripples through its neighbours. */

@@ -7,7 +7,7 @@ import { providers } from "./providers";
 const icons = [
   "pause", "play", "skip", "shuffle", "volume-high", "volume-mid", "volume-muted", "queue", "lyrics", "lyrics-fill",
   "add-to-queue", "add", "album-fill", "album", "artist", "back", "bind", "check", "chevron", "credits",
-  "delete", "download", "duplicate", "edit", "menu", "no-select", "play-next", "playlist-add",
+  "delete", "download", "duplicate", "edit", "heart", "heart-fill", "menu", "no-select", "play-next", "playlist-add",
   "resync", "routed-search", "search", "select", "settings", "sparkle", "unbind", "versions", "x",
 ];
 const held: HTMLImageElement[] = [];

@@ -53,9 +53,9 @@
 }
 
 .navigationSwipe[data-ready="true"] {
-    border-color: var(--ink);
-    background: var(--ink);
-    color: #111;
+    border-color: rgb(255 255 255 / 0.24);
+    background: rgb(74 74 74);
+    color: var(--ink);
 }
 
 .navigationSwipe[data-ready="true"] svg {

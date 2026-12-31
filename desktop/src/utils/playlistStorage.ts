@@ -1,9 +1,12 @@
 import type { Playlist, Track } from "../types/music";
 import { setPersistentItem } from "./persistentStorage";
 import { normalizePackages } from "./playlistPackages";
+import { removePlaylistTracks } from "./playlists";
 import { isProviderId } from "./providers";
 
 export const PLAYLIST_STORAGE_KEY = "ambra.playlists.v1";
+/** Liked songs are an AMBRA playlist with this ID on every device; the server's mixes read it too (discover.rs). */
+export const LIKED_PLAYLIST_ID = "liked";
 export type PlaylistSnapshot = { version: 1; playlists: Playlist[]; tracks: Track[] };
 export const emptyPlaylists = (): PlaylistSnapshot => ({ version: 1, playlists: [], tracks: [] });
 
@@ -54,16 +57,25 @@ export function withPackages(playlist: Playlist, packages = playlist.packages ??
     : { ...rest, trackIds: normalized.trackIds };
 }
 
-export function addPlaylistTrack(snapshot: PlaylistSnapshot, playlistId: string, track: Track): PlaylistSnapshot {
+export const addPlaylistTrack = (snapshot: PlaylistSnapshot, playlistId: string, track: Track) => addPlaylistTracks(snapshot, playlistId, [track]);
+
+function addPlaylistTracks(snapshot: PlaylistSnapshot, playlistId: string, added: Track[]): PlaylistSnapshot {
   if (!snapshot.playlists.some(playlist => playlist.id === playlistId)) return snapshot;
   const tracks = new Map(snapshot.tracks.map(item => [item.globalId, item]));
-  tracks.set(track.globalId, track);
+  for (const track of added) tracks.set(track.globalId, track);
   return {
     ...snapshot,
     tracks: [...tracks.values()],
-    playlists: snapshot.playlists.map(playlist => playlist.id === playlistId && !playlist.trackIds.includes(track.globalId)
-      ? { ...playlist, trackIds: [...playlist.trackIds, track.globalId] } : playlist),
+    playlists: snapshot.playlists.map(playlist => playlist.id === playlistId
+      ? { ...playlist, trackIds: [...new Set([...playlist.trackIds, ...added.map(track => track.globalId)])] } : playlist),
   };
+}
+
+/** Likes the songs, or takes their likes back. The playlist is made with the first like. */
+export function setLikedTracks(snapshot: PlaylistSnapshot, tracks: Track[], like: boolean): PlaylistSnapshot {
+  if (!like) return { ...snapshot, playlists: removePlaylistTracks(snapshot.playlists, LIKED_PLAYLIST_ID, tracks.map(track => track.globalId)) };
+  const liked = snapshot.playlists.some(playlist => playlist.id === LIKED_PLAYLIST_ID);
+  return addPlaylistTracks(liked ? snapshot : { ...snapshot, playlists: [{ id: LIKED_PLAYLIST_ID, name: "Liked Songs", trackIds: [] }, ...snapshot.playlists] }, LIKED_PLAYLIST_ID, tracks);
 }
 
 export function savePlaylistSnapshot(snapshot: PlaylistSnapshot, write = setPersistentItem): PlaylistSnapshot {

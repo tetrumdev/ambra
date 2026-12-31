@@ -75,9 +75,12 @@ export function AudioControlsMenu({
     observer.observe(panelElement);
     observer.observe(anchorElement);
     window.addEventListener("resize", reposition);
+    // Opened while the anchor was still sliding into place, as Big Screen's progress bar does.
+    document.addEventListener("transitionend", reposition);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", reposition);
+      document.removeEventListener("transitionend", reposition);
     };
   }, [anchor, align]);
 
@@ -104,7 +107,7 @@ export function AudioControlsMenu({
       className="clickMenuBackdrop"
       data-click-menu-backdrop
     >
-      <div className="clickMenuDismiss" style={{ clipPath: layout?.backdropClip }} onClick={onClose} />
+      <div className="clickMenuDismiss" style={{ clipPath: layout?.backdropClip }} onClick={onClose} onContextMenu={onClose} />
       <div
         ref={panel}
         className={className ? `devAudioControls uiMenu uiMenuPopup ${className}` : "devAudioControls uiMenu uiMenuPopup"}

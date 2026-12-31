@@ -1,8 +1,10 @@
+import { TextField } from "../../design-system/TextField";
 import { useEffect, useState } from "react";
 import type { LocalServerAction } from "../../api/localServer";
 import { getServerConnection } from "../../api/serverConnection";
 import { ManagedServerHeader, ServerUnavailable, type ManagedServer } from "./ManagedServer";
-import { Dropdown } from "../../design-system/Dropdown";
+import { openInvite } from "../../utils/inviteDialogs";
+import { typedCode, type Friends } from "../../utils/invites";
 import { ServerActionDialog } from "./ServerActionDialog";
 import { SettingRow } from "./SettingsControls";
 
@@ -10,17 +12,7 @@ type PairingLink = { payload: string; svg: string | null };
 type Request = { code: string; clientName: string; address: string };
 type Device = { id: string; name: string; pairedAtMs: number };
 type Pairing = { pending: Request[]; paired: Device[] };
-type Friend = { id: string; name: string; expiresAtMs: number | null; listening: boolean };
-type Invite = { id: string; name: string; hours: number | null; expiresAtMs: number };
-type Friends = { friends: Friend[]; invites: Invite[] };
 
-/** How long a friend may stay, in hours; "" until removed. */
-const STAYS = [
-  { value: "24", label: "For a day" },
-  { value: "168", label: "For a week" },
-  { value: "720", label: "For a month" },
-  { value: "", label: "Until I remove them" },
-];
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /** Who can use the server: devices asking to pair, and those already paired. */
@@ -40,7 +32,7 @@ function PairingCode({ link, id, label }: { link: PairingLink; id: string; label
     <div className="serverPairLink">
       <label htmlFor={id}>{label}</label>
       <div className="settingsActions">
-        <input id={id} className="uiField serverPairInput" readOnly value={link.payload} onFocus={event => event.currentTarget.select()} />
+        <TextField id={id} className="serverPairInput" readOnly value={link.payload} onFocus={event => event.currentTarget.select()} />
         <button type="button" className="uiButton" onClick={() => {
           void navigator.clipboard.writeText(link.payload).then(() => setCopied("copied"), () => setCopied("failed"));
         }}>{copied === "copied" ? "Copied" : "Copy link"}</button>
@@ -53,9 +45,6 @@ function PairingCode({ link, id, label }: { link: PairingLink; id: string; label
 /** Friends listen along on their own devices and add songs; they reach nothing else on the server. */
 function FriendSettings({ active, admin }: { active: boolean; admin: ManagedServer["admin"] }) {
   const [list, setList] = useState<Friends | null>(null);
-  const [name, setName] = useState("");
-  const [stay, setStay] = useState("24");
-  const [created, setCreated] = useState<(PairingLink & { id: string; name: string }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -70,44 +59,27 @@ function FriendSettings({ active, admin }: { active: boolean; admin: ManagedServ
     void refresh();
     return () => { disposed = true; clearTimeout(timer); };
   }, [active, busy, admin]);
-  // Used or removed: its link no longer lets anyone in.
-  useEffect(() => { if (list && !busy) setCreated(current => current && list.invites.some(invite => invite.id === current.id) ? current : null); }, [list, busy]);
   if (!list) return null;
-  const act = async (work: () => Promise<void>) => {
+  const remove = async (id: string) => {
     setBusy(true);
     setError("");
-    try { await work(); setList(await admin<Friends>({ type: "friends" })); }
+    try { await admin({ type: "remove-friend", id }); setList(await admin<Friends>({ type: "friends" })); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
   };
-  const invite = () => void act(async () => {
-    const friend = name.trim();
-    const link = await admin<PairingLink & { id: string }>({ type: "invite-friend", name: friend, hours: stay ? Number(stay) : null });
-    setCreated({ ...link, name: friend });
-    setName("");
-  });
-  const remove = (id: string) => void act(() => admin({ type: "remove-friend", id }));
   return <div className="settingsGroup">
     <h2 className="uiSectionLabel">Friends{list.friends.length > 0 && ` · ${list.friends.length}`}</h2>
     <SettingRow label="Invite a friend" hint="They can listen along on their own devices and change the queue."
       help="Friends can't open your library, playlists or settings, and can't play on your devices. You can add their devices to the music, but only they set the volume there.">
-      <form className="settingsActions" onSubmit={event => { event.preventDefault(); invite(); }}>
-        <input className="uiField" aria-label="Friend's name" placeholder="Name" maxLength={40} value={name} onChange={event => setName(event.currentTarget.value)} />
-        <Dropdown label="How long they can stay" value={stay} options={STAYS} onChange={setStay} />
-        <button type="submit" className="uiButton uiButtonPrimary" disabled={busy || !name.trim()}>Create invite</button>
-      </form>
+      <button type="button" className="uiButton uiButtonPrimary" onClick={() => openInvite(admin)}>Invite</button>
     </SettingRow>
-    {created && <>
-      <PairingCode key={created.id} link={created} id="server-friend-link" label="Invite link" />
-      <p className="settingsMuted" role="status">Send this to {created.name} within 24 hours. The link lets one device in.</p>
-    </>}
     {error && <p className="settingsError" role="alert">{error}</p>}
     {list.friends.map(friend => <SettingRow key={friend.id} label={friend.name}
       hint={[friend.listening && "Listening", friend.expiresAtMs === null ? "Until you remove them" : `Until ${when(friend.expiresAtMs)}`].filter(Boolean).join(" · ")}>
-      <button type="button" className="settingsLink" disabled={busy} aria-label={`Remove ${friend.name}`} onClick={() => remove(friend.id)}>Remove</button>
+      <button type="button" className="settingsLink" disabled={busy} aria-label={`Remove ${friend.name}`} onClick={() => void remove(friend.id)}>Remove</button>
     </SettingRow>)}
-    {list.invites.map(invite => <SettingRow key={invite.id} label={invite.name} hint={`Invited · Link works until ${when(invite.expiresAtMs)}`}>
-      <button type="button" className="settingsLink" disabled={busy} aria-label={`Cancel the invite for ${invite.name}`} onClick={() => remove(invite.id)}>Cancel invite</button>
+    {list.invites.map(invite => <SettingRow key={invite.id} label={invite.name || (invite.code ? `Invite ${typedCode(invite.code)}` : "Invite")} hint={`Not used yet · Works until ${when(invite.expiresAtMs)}`}>
+      <button type="button" className="settingsLink" disabled={busy} aria-label={`Cancel ${invite.name ? `the invite for ${invite.name}` : `invite ${invite.code ?? ""}`}`} onClick={() => void remove(invite.id)}>Cancel invite</button>
     </SettingRow>)}
   </div>;
 }

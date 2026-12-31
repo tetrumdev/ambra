@@ -120,12 +120,23 @@ export function signalPathQuality(track: Track, decoded?: AudioQuality | null) {
       value: decoded.bitPerfect ? "Bit-perfect" : capture ? "64-bit processing" : "Processed in 64-bit, dithered",
     });
   }
+  const label = capture || tier === "lossless" ? quality.name : tierLabels[tier];
+  const value = (name: string) => rows.find(row => row.label === name)?.value;
+  const summary = [
+    label,
+    tier === "bitPerfect" ? quality.name : null,
+    ...rows.filter(row => row.value !== "Unknown" && row.label !== "Volume leveling" && row.label !== "Output").map(row => row.value),
+    value("Volume leveling") === "Off" ? null : value("Volume leveling") && `Leveled ${value("Volume leveling")!.replace(", transparent", "")}`,
+    tier === "bitPerfect" ? null : value("Output")?.replace("Processed in ", ""),
+  ];
   return {
     tier,
-    label: capture || tier === "lossless" ? quality.name : tierLabels[tier],
+    label,
     /** The source's own class, which stays visible when the output is bit-perfect. */
     name: quality.name,
     rows,
+    /** Every detail in one line, for the full indicator. */
+    summary: summary.filter(Boolean).join(" · "),
     note: capture ? quality.description : decoded ? null : "Reported quality. Decoded details unavailable.",
   };
 }

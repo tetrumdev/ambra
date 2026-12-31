@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { albumForTrack, type BrowseEntity } from "../utils/browse";
 import { ArtistLinks } from "./ArtistLinks";
 import { MenuDotsIcon } from "./MenuDotsIcon";
 import { TrackCollectionMenu, type PlaylistMenuOptions, type TrackCollectionAction } from "./TrackCollectionMenu";
 import type { Track } from "../types/music";
+import { visitingFriend } from "../api/serverConnection";
 import "./SongInfo.css";
 import { isTrackAvailable, useServiceAvailability } from "../hooks/useServiceAvailability";
 import { creditsAction, isKeyboardMenuClick, songMenuPosition, type MenuPosition } from "../utils/trackMenu";
@@ -25,9 +26,19 @@ type SongInfoProps = {
 export function SongInfo({ track, onOpenEntity, menu }: SongInfoProps) {
   const connected = useServiceAvailability();
   const available = !track || isTrackAvailable(track, connected);
+  const likes = menu?.playlistOptions.likes;
+  const liked = Boolean(track && likes?.ids.has(track.globalId));
   const [position, setPosition] = useState<Partial<MenuPosition> & Pick<MenuPosition, "xPos" | "yPos"> & { placement?: "above" } | null>(null);
   // The menu belongs to the song it was opened for.
   useEffect(() => setPosition(null), [track?.globalId]);
+  // Only a title cut short fades out, so one that fits keeps its last letters and its heart close by.
+  const title = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([{ target }]) => target.toggleAttribute("data-truncated", target.scrollWidth > target.clientWidth));
+    observer.observe(title.current!);
+    return () => observer.disconnect();
+  }, [track?.name]);
   // The compact bar hides the album name, so the menu offers it; the expanded bar shows
   // both album and artist links, so it needs neither.
   const actions: TrackCollectionAction[] = track && menu ? [
@@ -41,7 +52,12 @@ export function SongInfo({ track, onOpenEntity, menu }: SongInfoProps) {
     <div id="songInfo" inert={!available} data-unavailable={!available ? "true" : undefined}>
       {/* Only as wide as the title and its menu button, so hovering the title is what shows the button. */}
       <div className="songNameRow" onContextMenu={available && track && menu ? event => setPosition(songMenuPosition(event)) : undefined}>
-        <span id="songName" data-tooltip={track?.name} data-tooltip-overflow="">{track?.name ?? "Nothing Playing"}</span>
+        <span id="songName" ref={title} data-tooltip={track?.name} data-tooltip-overflow="">{track?.name ?? "Nothing Playing"}</span>
+        {available && track && likes && !visitingFriend() && (
+          <button type="button" className="songLikeButton" aria-label={`Like ${track.name}`} aria-pressed={liked} onClick={() => likes.toggle([track])}>
+            <img src={liked ? "/heart-fill.svg" : "/heart.svg"} alt="" aria-hidden="true" />
+          </button>
+        )}
         {available && track && menu && (
           <button
             type="button"

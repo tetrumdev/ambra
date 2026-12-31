@@ -87,12 +87,11 @@
     box-sizing: border-box;
     width: 12px;
     height: 12px;
-    border: 1.5px solid var(--ink-muted);
-    border-radius: 3px;
+    border-radius: 4px;
+    background: rgb(var(--ink-rgb) / 0.16);
 }
 
 .audioDeviceToggle[aria-checked="true"] .audioDeviceBox {
-    border-color: transparent;
     background: url("/check.svg") center / contain no-repeat;
     filter: invert(var(--icon-invert));
 }
@@ -115,7 +114,7 @@
     height: 24px;
     margin: -6px 0 0 8px;
     padding: 0 4px;
-    border: 1px solid transparent;
+    border: 0;
     border-radius: var(--radius-xs);
     background: transparent;
     color: var(--ink-secondary);
@@ -126,7 +125,7 @@
 }
 
 .audioVolumeField:is(:hover, :focus) {
-    border-color: var(--border-input);
+    background: var(--field-active);
     color: var(--ink);
 }
 
@@ -147,7 +146,7 @@
     background: transparent;
 }
 
-/* Stages: pills like the app's other choices, the one playing filled in ink. */
+/* Stages: pills like the app's other choices, the one playing filled in brighter. */
 .audioStageGrid {
     display: flex;
     flex-wrap: wrap;
@@ -160,10 +159,11 @@
 .audioStageAdd {
     box-sizing: border-box;
     height: 30px;
-    border: 1px solid var(--border-control);
+    border: 0;
     border-radius: var(--radius-pill);
     color: var(--ink-secondary);
-    background: transparent;
+    background: var(--pill);
+    box-shadow: var(--pill-edge);
     font-family: var(--font-sans);
     font-size: 0.8rem;
     font-weight: 600;
@@ -181,15 +181,14 @@
 .audioStageChip:focus-visible,
 .audioStageAdd:hover,
 .audioStageAdd:focus-visible {
-    border-color: rgb(140, 140, 140);
+    background: var(--pill-hover);
     color: var(--ink);
 }
 
 .audioStageTile[data-selected],
 .audioStageChip[aria-pressed="true"] {
-    border-color: transparent;
-    color: black;
-    background: var(--ink);
+    color: var(--ink);
+    background: var(--pill-strong-hover);
 }
 
 .audioStagePick {
@@ -230,11 +229,6 @@
 
 .audioStageTile .audioStageIconButton {
     margin-right: 3px;
-}
-
-/* The icons are white; on the ink pill they turn dark. */
-.audioStageTile[data-selected] .audioStageIconButton img {
-    filter: invert(calc(1 - var(--icon-invert)));
 }
 
 .audioStageAdd {
@@ -389,6 +383,23 @@
     color: var(--ink);
 }
 
+/* The level shows while it changes and for a moment after, while the pointer or keyboard is on the
+   control, and while paused; the rest of the time the bar is only icons. */
+.volumeReadout {
+    display: block;
+    animation: volumeReadoutLinger 1.6s ease both;
+}
+
+.volumeControlContainer:is(:hover, :has(:focus-visible)) .volumeReadout,
+#bottomInfoBar[data-paused] .volumeReadout {
+    animation: none;
+}
+
+@keyframes volumeReadoutLinger {
+    0%, 80% { opacity: 1; }
+    100% { opacity: 0; }
+}
+
 #volumeBtn,
 #queueBtn {
     display: grid;
@@ -474,11 +485,12 @@
 
 .devAudioModeToggle {
     min-width: 92px;
-    padding: 5px 8px;
-    border: 1px solid var(--ink);
+    padding: 6px 9px;
+    border: 0;
     border-radius: var(--radius-pill);
     color: var(--ink);
-    background: transparent;
+    background: var(--pill);
+    box-shadow: var(--pill-edge);
     font-family: var(--font-sans);
     font-size: 10px;
     font-weight: 650;
@@ -631,6 +643,13 @@
 
 .uiMenuOption:has(.audioFriendAsked) {
     grid-template-columns: 14px minmax(0, 1fr) auto;
+}
+
+.audioInviteMark {
+    width: var(--icon-sm);
+    height: var(--icon-sm);
+    background: url("/add.svg") center / contain no-repeat;
+    filter: invert(var(--icon-invert));
 }
 
 .audioFriendAsked {

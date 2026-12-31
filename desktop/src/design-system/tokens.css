@@ -9,6 +9,23 @@
     --surface-raised: #121212;
     --surface-field: #151515;
     --surface-selected: #303030;
+    /* A field is a shallow well in whatever it sits on, and lights up while it is typed in. */
+    --field: rgb(var(--ink-rgb) / 0.08);
+    --field-hover: rgb(var(--ink-rgb) / 0.11);
+    --field-active: rgb(var(--ink-rgb) / 0.14);
+    /* Buttons are a soft tint of the ink with a lit top edge, never an outline. The strong one leads its group. */
+    --pill: rgb(var(--ink-rgb) / 0.09);
+    --pill-hover: rgb(var(--ink-rgb) / 0.14);
+    --pill-strong: rgb(var(--ink-rgb) / 0.2);
+    --pill-strong-hover: rgb(var(--ink-rgb) / 0.26);
+    --pill-edge: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 1px 2px rgb(0 0 0 / 0.25);
+    /* A panel holding a group of settings or figures: the same material, a breath quieter. */
+    --panel: rgb(var(--ink-rgb) / 0.05);
+    /* A row lit in a list: the pointer's, the one playing, one picked. The button's material again, laid flat. */
+    --row-hover: rgb(var(--ink-rgb) / 0.065);
+    --row-current: rgb(var(--ink-rgb) / 0.1);
+    --row-pressed: rgb(var(--ink-rgb) / 0.13);
+    --row-edge: inset 0 1px 0 rgb(255 255 255 / 0.045);
     --surface-hover: rgb(var(--ink-rgb) / 0.07);
     --surface-selection: #272727;
     --ink-rgb: 255 255 255;
@@ -29,12 +46,13 @@
     --disabled-opacity: 0.5;
 
     --border-width: 1px;
-    --border-subtle: #2f2f2f;
+    --border-subtle: rgb(var(--ink-rgb) / 0.09);
     --border-control: #535353;
     --border-input: #666;
     --border-hover: #8a8a8a;
 
     --glass-control: rgb(22 22 22 / 0.4);
+    --glass-pill: rgb(44 44 44 / 0.6);
     --glass-menu: rgb(29 29 29 / 0.6);
     --glass-popup: rgb(26 26 26 / 0.78);
     --menu-edge: rgb(var(--ink-rgb) / 0.07);
@@ -42,6 +60,7 @@
     --menu-separator: rgb(var(--ink-rgb) / 0.06);
     --glass-feedback: rgb(22 22 22 / 0.6);
     --glass-control-steady: rgb(22 22 22 / 0.86);
+    --glass-pill-steady: #222;
     --glass-panel-steady: #1a1a1a;
     --glass-feedback-steady: rgb(22 22 22 / 0.92);
     --glass-tooltip-steady: rgb(26 26 26 / 0.96);
@@ -52,12 +71,6 @@
     --glass-blur: blur(20px);
     --dialog-backdrop: rgb(0 0 0 / 0.55);
     --dialog-shadow: 0 20px 64px rgb(0 0 0 / 0.45);
-}
-
-:root[data-theme="ambra"] {
-    --surface-selection: #352000;
-    --accent-warm: #e6d3b1;
-    --warning-indicator: rgb(232 176 104 / 70%);
 }
 
 :root[data-theme="light"] {
@@ -84,12 +97,13 @@
     --icon-invert: 1;
     --slider-rail-rgb: 25 25 25;
 
-    --border-subtle: #d2d2d2;
+    --border-subtle: rgb(var(--ink-rgb) / 0.1);
     --border-control: #929292;
     --border-input: #808080;
     --border-hover: #626262;
 
     --glass-control: rgb(247 247 247 / 0.75);
+    --glass-pill: rgb(232 232 232 / 0.72);
     --glass-menu: rgb(252 252 252 / 0.6);
     --glass-popup: rgb(252 252 252 / 0.78);
     --menu-edge: rgb(var(--ink-rgb) / 0.09);
@@ -97,6 +111,17 @@
     --menu-separator: rgb(var(--ink-rgb) / 0.08);
     --glass-feedback: rgb(252 252 252 / 0.93);
     --glass-control-steady: #f4f4f4;
+    --glass-pill-steady: #ececec;
+    --pill: rgb(var(--ink-rgb) / 0.06);
+    --row-hover: rgb(var(--ink-rgb) / 0.045);
+    --row-current: rgb(var(--ink-rgb) / 0.075);
+    --row-pressed: rgb(var(--ink-rgb) / 0.1);
+    --row-edge: inset 0 -1px 0 rgb(0 0 0 / 0.03);
+    --panel: rgb(var(--ink-rgb) / 0.035);
+    --pill-hover: rgb(var(--ink-rgb) / 0.1);
+    --pill-strong: rgb(var(--ink-rgb) / 0.13);
+    --pill-strong-hover: rgb(var(--ink-rgb) / 0.18);
+    --pill-edge: inset 0 -1px 0 rgb(0 0 0 / 0.04);
     --glass-panel-steady: #fafafa;
     --glass-feedback-steady: #f8f8f8;
     --glass-tooltip-steady: #fafafa;
@@ -152,6 +177,7 @@
 :root:is([data-graphics="low"], [data-window-inactive]),
 :root[data-theme="light"]:is([data-graphics="low"], [data-window-inactive]) :where(.playerStage, .bigscreenCtrls, .bigscreenQueue, #albumCover, #bottomInfoBar[data-variant="expanded"]) {
     --glass-control: var(--glass-control-steady);
+    --glass-pill: var(--glass-pill-steady);
     --glass-menu: var(--glass-panel-steady);
     --glass-popup: var(--glass-panel-steady);
     --glass-feedback: var(--glass-panel-steady);

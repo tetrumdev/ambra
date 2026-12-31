@@ -21,13 +21,9 @@
     inset: 0;
     z-index: -1;
     border-radius: inherit;
-    background: var(--glass-control);
+    background: var(--glass-pill);
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
-}
-
-#searchBar:focus-within::before {
-    background: var(--glass-menu);
 }
 
 /* Keep a summoned search available without revealing the surrounding page. */

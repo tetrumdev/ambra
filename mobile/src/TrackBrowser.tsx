@@ -15,7 +15,7 @@ import { openMenu } from "./shell/ContextMenu";
 import { useRun, type Route } from "./navigation";
 import { editActions, playbackActions } from "./TrackMenus";
 import { Sheet, SheetFlatList } from "./Sheet";
-import { colors, fonts, glass, haptic, radius, space, springs, textSize } from "./theme";
+import { colors, fonts, glass, haptic, radius, raised, space, springs, textSize } from "./theme";
 import { Touchable, type Frame, type RowLeave } from "./Touchable";
 import { SLIM_TAB_BAR_HEIGHT, TabBar } from "./shell/TabBar";
 import { LeavingRows, TrackRow, ROW_HEIGHT, rowAt, type Bound, type LivePlace, type RowIndex } from "./TrackRow";
@@ -551,7 +551,7 @@ const styles = StyleSheet.create({
   headingText: { flex: 1, gap: 2 },
   title: { color: colors.text, fontFamily: fonts.serif, fontSize: 32, fontWeight: "500" },
   subtitle: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.caption },
-  clear: { minHeight: 36, justifyContent: "center", paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+  clear: { minHeight: 36, justifyContent: "center", paddingHorizontal: 14, borderRadius: radius.pill, ...raised },
   clearLabel: { color: colors.secondary, fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.detail },
   list: { flex: 1, overflow: "hidden" },
   // Out past the sheet's side padding to the phone's edges, so a lifted row and its shadow have the

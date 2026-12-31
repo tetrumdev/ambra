@@ -29,6 +29,13 @@ test("a song that loads quickly leaves no endless animation behind", async () =>
   expect(endless()).toBeGreaterThan(0);
   // Sooner than the second bar's turn, which starts after 0.6 s.
   await new Promise(resolve => setTimeout(resolve, 100));
+  const bars = host.querySelectorAll("#playBtn path");
+  expect(bars.length).toBe(2);
+  expect(Number.parseFloat(bars[0].style.opacity)).toBeLessThan(1);
+  for (const bar of bars) {
+    expect(bar.hasAttribute("transform")).toBe(false);
+    expect(bar.style.transform).toBe("");
+  }
   await show(false);
   expect(endless()).toBe(0);
   await act(async () => root.unmount());

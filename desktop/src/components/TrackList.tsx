@@ -11,11 +11,13 @@ import { useOptimisticOrder, useTrackReorder, type ReorderRules } from "../hooks
 import { movePackaged, packageDrop, packageIndex } from "../utils/playlistPackages";
 import { TrackCollectionMenu, type PlaylistMenuOptions } from "./TrackCollectionMenu";
 import { creditsAction, hasDirectSongAction, playSongOnDoubleClick, songMenuPosition, trackPlaybackActions, type MenuPosition } from "../utils/trackMenu";
-import { downloadLabel, isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
+import { downloadActions } from "../utils/downloadActions";
+import { useLocalDownloads } from "../utils/offlineDownloads";
 import { TrackArtwork } from "./TrackArtwork";
 import { VirtualSpacer } from "./VirtualSpacer";
 import { ArtistLinks } from "./ArtistLinks";
 import { trackArtistNames } from "../utils/trackArtists";
+import { visitingFriend } from "../api/serverConnection";
 import { PerfProfiler } from "./PerfProfiler";
 import { TrackColumnHeader } from "./TrackColumnHeader";
 import { TrackExtraCells } from "./TrackExtraCells";
@@ -40,6 +42,8 @@ export type TrackListProps = {
   /** Album names open the album as it is, rather than showing the song on it. */
   plainAlbumLinks?: boolean;
   savedTrackIds?: ReadonlySet<string>;
+  /** Marks the songs downloaded to this device; off where every song is. */
+  markDownloads?: boolean;
   showTrackNumbers?: boolean;
   showArtwork?: boolean;
   showRank?: boolean;
@@ -70,7 +74,7 @@ export type TrackListProps = {
 // ones (most playlists and albums) render in full, exactly as before.
 const VIRTUALIZE_AFTER_ROWS = 120;
 
-function formatTime(time: number) {
+export function formatTime(time: number) {
   const totalSeconds = Math.max(0, Math.floor(time));
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
@@ -87,7 +91,7 @@ export function TrackList({
   tracks: givenTracks,
   revealTrack,
   plainAlbumLinks = false,
-  onOpenEntity, savedTrackIds, showTrackNumbers = false, showRank = false, showArtwork = true,
+  onOpenEntity, savedTrackIds, markDownloads = true, showTrackNumbers = false, showRank = false, showArtwork = true,
   playTrack,
   playTracks,
   playStandalone,
@@ -109,6 +113,8 @@ export function TrackList({
   // A drop shows at once, and the next drag starts from it, while the edit is still being saved.
   const [allTracks, reorderAllTracks] = useOptimisticOrder(givenTracks, trackId, reorderGivenTracks);
   const connected = useServiceAvailability();
+  const likes = visitingFriend() ? undefined : playlistOptions?.likes;
+  const downloads = useLocalDownloads();
   const { hidden: hiddenColumns, excluded: excludedColumns } = useTrackColumns();
   const { shown: tracks, filtering, reveal } = usePageFilteredTracks(allTracks, revealTrack);
   const nowPlaying = useNowPlaying();
@@ -130,7 +136,11 @@ export function TrackList({
     [tracks],
   );
   const selectableIds = useMemo(() => tracks.filter(track => isTrackAvailable(track, connected)).map(track => track.globalId), [tracks, connected]);
-  const selection = useRangeSelection(selectableIds);
+  const selection = useRangeSelection(selectableIds, () => {
+    if (!removeTracks || columnHeaderRef.current?.closest("[inert]")) return false;
+    removeSelection();
+    return true;
+  });
   useEffect(() => { selection.clear(); setOpenMenu(null); }, [connected]);
   // Only the packaged songs this list shows; a song missing from it can't hold a package open.
   const shownPackages = useMemo(() => {
@@ -276,6 +286,7 @@ export function TrackList({
     switch (action) {
       case "select": if (!hasDirectSongAction(event.target)) selection.select(track.globalId, event); break;
       case "toggle": event.stopPropagation(); selection.toggle(track.globalId); break;
+      case "like": event.stopPropagation(); likes?.toggle([track]); break;
       case "menu": showMenu(event, track.globalId); break;
       case "play":
       case "start":
@@ -316,7 +327,7 @@ export function TrackList({
             }] : []),
             ...(bindTracks && selectedIds.length >= 2 ? [{ label: "Bind", icon: "/bind.svg", onSelect: bindSelection }] : []),
             ...(unbindTracks && selectionPackaged ? [{ label: "Unbind", icon: "/unbind.svg", onSelect: unbindSelection }] : []),
-            ...(selectedIds.some(isDownloadable) ? [{ label: downloadLabel(selectedIds), icon: "/download.svg", group: "download" as const, onSelect: () => openDownloadDialog(selectedIds, `${selectedIds.length} songs`) }] : []),
+            ...downloadActions(selectedIds, `${selectedIds.length} songs`),
             { label: "Deselect All", icon: "/no-select.svg", onSelect: selection.clear },
           ]}
         />
@@ -369,8 +380,9 @@ export function TrackList({
         return (
           <TrackRow key={track.globalId} track={track} index={index} position={positions?.get(track.globalId) ?? index}
             available={isTrackAvailable(track, connected)} unavailable={unavailableReason(track, connected)} removable={Boolean(removeTracks)}
-            onOpenEntity={onOpenEntity && isTrackAvailable(track, connected) ? openEntity : undefined} saved={savedTrackIds?.has(track.globalId)} showTrackNumbers={showTrackNumbers} showRank={showRank} showDiscNumbers={showDiscNumbers} showArtwork={showArtwork}
+            onOpenEntity={onOpenEntity && isTrackAvailable(track, connected) ? openEntity : undefined} saved={savedTrackIds?.has(track.globalId)} downloaded={markDownloads && downloads.has(track.globalId)} showTrackNumbers={showTrackNumbers} showRank={showRank} showDiscNumbers={showDiscNumbers} showArtwork={showArtwork}
             plainAlbumLinks={plainAlbumLinks}
+            liked={likes?.ids.has(track.globalId)}
             selected={selection.selectedIds.has(track.globalId)}
             selecting={selection.isSelecting && isTrackAvailable(track, connected)}
             menuOpen={openMenu?.kind === "song" && openMenu.trackId === track.globalId}
@@ -405,8 +417,8 @@ function bindTiming(step: number) {
   } as React.CSSProperties;
 }
 
-type RowAction = "select" | "toggle" | "menu" | "play" | "start" | "warm" | "cancelWarm";
-const TrackRow = memo(function TrackRow({ track, index, position, available, unavailable, removable, onOpenEntity, plainAlbumLinks, saved, showTrackNumbers, showRank, showDiscNumbers, showArtwork, selected, selecting, menuOpen, showProviderIcon, reorderable, dragging, packagePosition, packageCarried, bindStep, withinDrag, revealed, nowPlaying, onAction, onPointerDown }: {
+type RowAction = "select" | "toggle" | "like" | "menu" | "play" | "start" | "warm" | "cancelWarm";
+const TrackRow = memo(function TrackRow({ track, index, position, available, unavailable, removable, onOpenEntity, plainAlbumLinks, saved, downloaded, showTrackNumbers, showRank, showDiscNumbers, showArtwork, liked, selected, selecting, menuOpen, showProviderIcon, reorderable, dragging, packagePosition, packageCarried, bindStep, withinDrag, revealed, nowPlaying, onAction, onPointerDown }: {
   track: Track;
   available: boolean;
   /** Why it isn't available. */
@@ -418,10 +430,13 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, una
   onOpenEntity?: (entity: BrowseEntity) => void;
   plainAlbumLinks: boolean;
   saved?: boolean;
+  downloaded: boolean;
   showTrackNumbers: boolean;
   showRank: boolean;
   showDiscNumbers: boolean;
   showArtwork: boolean;
+  /** Unset where songs can't be liked. */
+  liked?: boolean;
   selected: boolean;
   selecting: boolean;
   menuOpen: boolean;
@@ -497,6 +512,13 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, una
               <path d="M4.9 8.2l2.1 2.1 4.1-4.4" />
             </svg>
           )}
+          {downloaded && (
+            <svg className="savedTrackBadge" viewBox="0 0 16 16" role="img" aria-label="Downloaded">
+              <title>Downloaded</title>
+              <circle cx="8" cy="8" r="7" />
+              <path d="M8 4.4v7M5.1 8.6L8 11.5l2.9-2.9" />
+            </svg>
+          )}
         </span>
         {showProviderIcon && (
           <ProviderIcon provider={track.provider} />
@@ -513,6 +535,13 @@ const TrackRow = memo(function TrackRow({ track, index, position, available, una
       <span className="trackDuration trackDescriptor">{formatTime(track.durationSeconds)}</span>
       {packagePosition && <span className="trackBinding" role="img"
         aria-label={packagePosition === "first" ? "First bound song" : packagePosition === "last" ? "Last bound song" : "Bound song"} />}
+      {/* In the slot of the button below, which only the keyboard and a selection show. */}
+      {liked !== undefined && !selecting && (
+        <button type="button" className="trackLikeButton" disabled={!available} aria-label={`Like ${track.name}`} aria-pressed={liked}
+          onClick={event => onAction("like", event, index)}>
+          <img src={liked ? "/heart-fill.svg" : "/heart.svg"} alt="" aria-hidden="true" />
+        </button>
+      )}
       <button
         type="button"
         className="trackCollectionMenuTrigger"

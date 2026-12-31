@@ -20,9 +20,9 @@
 .statsPanel {
     min-width: 0;
     padding: var(--space-5);
-    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
-    background: var(--surface-raised);
+    background: var(--panel);
+    box-shadow: var(--pill-edge);
 }
 
 .statsPanel h2 {
@@ -95,7 +95,7 @@
 }
 
 .statsChange[data-trend="up"] {
-    color: var(--accent-warm, var(--ink));
+    color: var(--ink);
 }
 
 .statsFigures {
@@ -238,9 +238,9 @@
     gap: var(--space-5);
     min-width: 0;
     padding: var(--space-5);
-    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
-    background: var(--surface-raised);
+    background: var(--panel);
+    box-shadow: var(--pill-edge);
     overflow: hidden;
 }
 
@@ -557,7 +557,7 @@
     display: block;
     height: 100%;
     border-radius: inherit;
-    background: var(--accent-warm, var(--ink-secondary));
+    background: var(--ink-secondary);
 }
 
 @media (width < 900px) {

@@ -1,85 +1,81 @@
+.downloadDialog .uiDialogContent {
+    margin-bottom: var(--space-6);
+}
+
+/* One card of rows, as a group of settings is. */
+.downloadPlaceList {
+    max-height: 290px;
+    margin-top: var(--space-2);
+    overflow: auto;
+    border-radius: var(--radius-md);
+    background: var(--panel);
+    box-shadow: var(--row-edge);
+}
+
+.downloadPlaceList button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    width: 100%;
+    min-height: 60px;
+    padding: 10px 14px;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    font-size: var(--text-small);
+    font-weight: var(--weight-semibold);
+    text-align: left;
+}
+
+.downloadPlaceList button + button {
+    border-top: 1px solid var(--menu-separator);
+}
+
+.downloadPlaceList button:is(:hover, :focus-visible):enabled {
+    background: var(--row-hover);
+}
+
+.downloadPlaceList small {
+    display: block;
+    margin-top: 3px;
+    color: var(--ink-secondary);
+    font-size: var(--text-caption);
+    font-weight: normal;
+}
+
+.downloadPlaceCheck {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: rgb(var(--ink-rgb) / 0.28);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.downloadPlaceCheck path {
+    stroke: none;
+}
+
+[aria-checked="true"] > .downloadPlaceCheck circle {
+    fill: var(--ink);
+    stroke: none;
+}
+
+[aria-checked="true"] > .downloadPlaceCheck path {
+    stroke: var(--ink-inverse);
+    stroke-width: 1.8;
+}
+
 .downloadQuality {
     display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: var(--text-caption);
-    color: var(--ink-secondary);
-}
-
-.downloadTargets {
-    align-self: stretch;
-    margin-top: 4px;
-}
-
-.downloadTargets button {
-    display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 10px;
-    height: auto;
-    min-height: 40px;
-    padding: 10px 16px;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding-inline-start: 14px;
     font-size: var(--text-small);
-}
-
-.downloadTargets img {
-    width: 26px;
-    height: 26px;
-    filter: invert(calc(1 - var(--icon-invert)));
-}
-
-.downloadTargets .downloadClientTarget {
-    color: var(--ink);
-    background: transparent;
-    border-color: var(--border-control);
-}
-
-.downloadTargets .downloadClientTarget:hover:not(:disabled) {
-    background: var(--surface-hover);
-    border-color: var(--ink-subtle);
-}
-
-.downloadClientTarget img {
-    filter: invert(var(--icon-invert));
-}
-
-.downloadClients {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    margin: 0;
-    padding: 0;
-    border: 0;
-    max-height: 240px;
-    overflow: auto;
-}
-
-.downloadClients legend {
-    margin-bottom: 6px;
-    padding: 0;
-    font-size: var(--text-caption);
-    color: var(--ink-secondary);
-}
-
-.downloadClients label {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: var(--text-small);
-}
-
-.downloadClients input[type="checkbox"] {
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    accent-color: var(--ink);
-}
-
-.downloadStart button {
-    min-height: var(--control-regular);
-}
-
-.downloadStart {
-    align-self: flex-end;
-    width: 120px;
+    font-weight: var(--weight-semibold);
 }

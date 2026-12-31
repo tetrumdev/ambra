@@ -27,6 +27,8 @@ import { AlbumCreditsDialog, AlbumVersionsDialog } from "./AlbumDialogs";
 import { hasProviderWith } from "../hooks/useServiceAvailability";
 import { albumAudioQuality } from "../utils/albumVersions";
 import { AlbumActions } from "./AlbumActions";
+import { DownloadButton } from "./DownloadButton";
+import { isDownloadable } from "../utils/offlineDownloads";
 import "./EntityView.css";
 
 export type EntityPage = {
@@ -222,7 +224,8 @@ function AlbumView({
         </>
       }
       showShuffle={false}
-      playbackActions={
+      playbackActions={<>
+        {isDownloadable(album.id) && <DownloadButton tracks={tracks} title={album.title} disabled={!settled} />}
         <AlbumActions
           title={album.title}
           tracks={tracks}
@@ -232,8 +235,9 @@ function AlbumView({
           playlistOptions={props.playlistOptions}
           onVersions={streamed ? () => setDialog("versions") : undefined}
         />
-      }
-      compactActions={
+      </>}
+      compactActions={<>
+        {isDownloadable(album.id) && <DownloadButton tracks={tracks} title={album.title} disabled={!settled} className="libraryCompactBtn" />}
         <AlbumActions
           title={album.title}
           tracks={tracks}
@@ -244,7 +248,7 @@ function AlbumView({
           onVersions={streamed ? () => setDialog("versions") : undefined}
           className="libraryCompactBtn"
         />
-      }
+      </>}
       playTrack={(id) => props.onAction("play", tracks, id)}
       playTracks={(selected) => props.onAction("play", selected)}
       playStandalone={(id) => props.onAction("standalone", tracks, id)}

@@ -3,7 +3,7 @@ import { visitingFriend } from "../api/serverConnection";
 import type { Track } from "../types/music";
 import { TrackCollectionMenu, type PlaylistMenuOptions, type TrackCollectionAction } from "./TrackCollectionMenu";
 import type { EntityAction } from "./EntityView";
-import { isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
+import { downloadActions } from "../utils/downloadActions";
 
 export type AlbumMenuProps = {
   title: string;
@@ -31,7 +31,7 @@ export type AlbumMenuProps = {
 export function AlbumMenu({ title, tracks, savedTrackIds, onAction, onAddTracks, playlistOptions, xPos, yPos, flipY, alignEnd, onClose, playable, album, returnFocusTo, onVersions }: AlbumMenuProps) {
   const songs = tracks ?? [];
   const unsaved = songs.filter(track => !savedTrackIds.has(track.globalId) && track.provider !== "local");
-  const downloads = songs.map(track => track.globalId).filter(isDownloadable);
+  const ids = songs.map(track => track.globalId);
   const loading = tracks === null;
   const actions: TrackCollectionAction[] = [
     ...(playable && !visitingFriend() ? [
@@ -47,7 +47,7 @@ export function AlbumMenu({ title, tracks, savedTrackIds, onAction, onAddTracks,
       onSelect: () => onAddTracks(unsaved),
     }]),
     ...(onVersions ? [{ label: "Versions", icon: "/versions.svg", group: "details" as const, onSelect: onVersions }] : []),
-    ...(downloads.length ? [{ label: "Download", icon: "/download.svg", group: "download" as const, onSelect: () => openDownloadDialog(downloads, title) }] : []),
+    ...downloadActions(ids, title),
   ];
   // Portaled, so a clipped header or a scrolling grid can't trap the fixed menu.
   return createPortal(

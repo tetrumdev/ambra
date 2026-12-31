@@ -10,11 +10,12 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Root } from "./Root";
-import { WAKE_PLAYER_EVENT } from "./components/PlayerStage";
+import { WindowControls } from "./components/WindowControls";
 import "./interaction.css";
 import "./scrollbars.css";
 import { installTooltips } from "./utils/tooltips";
 import { blockBrowserDefault, clearTabFocus, isBrowserFindShortcut, isBrowserShortcut, isTypingTarget, moveTabFocus } from "./utils/keyboard";
+import { pointerMoved } from "./utils/pointerMoved";
 import { matchingShortcut, shortcutIds } from "./utils/shortcuts";
 import { mark, perfEnabled, setProcessOffset, startPerfTracing } from "./utils/perf";
 import { desktopPlatform, installWindowDragRegions } from "./utils/windowChrome";
@@ -39,11 +40,6 @@ document.documentElement.dataset.platform = desktopPlatform();
 document.documentElement.dataset.theme = loadTheme();
 // Before the first render, so the startup splash already follows it.
 setReducedMotion(loadReduceMotion());
-// WebKit stops backdrop blur in a background window, leaving glass see-through; CSS firms it up meanwhile.
-const syncWindowFocus = () => document.documentElement.toggleAttribute("data-window-inactive", !document.hasFocus());
-window.addEventListener("focus", syncWindowFocus);
-window.addEventListener("blur", syncWindowFocus);
-syncWindowFocus();
 installWindowDragRegions();
 
 installTooltips();
@@ -52,7 +48,7 @@ detectGraphicsTier();
 followWindowFocus();
 window.addEventListener("pointerdown", clearTabFocus, true);
 window.addEventListener("pointermove", (event) => {
-  if (event.movementX || event.movementY) clearTabFocus();
+  if (pointerMoved(event)) clearTabFocus();
 }, true);
 window.addEventListener("keydown", (event) => {
   if (isBrowserFindShortcut(event)) blockBrowserDefault(event);
@@ -61,10 +57,6 @@ window.addEventListener("keydown", (event) => {
   if (event.key !== "Tab" && document.activeElement?.hasAttribute("data-tab-focus")
     && (!isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey)
     && matchingShortcut(event, shortcutIds)) clearTabFocus();
-  if (event.key === "Tab" && !event.altKey && !event.metaKey && !event.ctrlKey
-    && document.documentElement.hasAttribute("data-bigscreen-idle")) {
-    window.dispatchEvent(new Event(WAKE_PLAYER_EVENT));
-  }
   moveTabFocus(event);
 }, true);
 // Development blocks them too; code changes still reload through Vite.
@@ -76,5 +68,6 @@ mark("first-render");
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <Root />
+    <WindowControls />
   </React.StrictMode>,
 );

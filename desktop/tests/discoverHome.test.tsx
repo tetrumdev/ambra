@@ -119,6 +119,48 @@ test("an Ambra mix opens as a read-only playlist", async () => {
   } finally { globalThis.fetch = serverFetch; }
 });
 
+test("Home, provider shelves and mixes come back filled while they load again, so their scroll can return", async () => {
+  const serverFetch = globalThis.fetch;
+  let hang = false;
+  globalThis.fetch = ((url, init) => {
+    const path = String(url).split("/api/")[1];
+    if (hang && path.includes("recommendations")) return new Promise<Response>(() => {});
+    if (path === "recommendations/mixes/artist-1") return Promise.resolve(Response.json([track]));
+    if (path === "providers/tidal/recommendations") return Promise.resolve(Response.json({
+      mixes: [{ id: "daily", title: "My Mix 1", imageUrl: null, section: "Daily mixes" }], albums: [] }));
+    return serverFetch(url, init);
+  }) as typeof fetch;
+  updateServiceAvailability({ tidal: true, qobuz: false, spotify: false });
+  try {
+    savePreferences({ ...defaultPreferences, ui: { ...defaultPreferences.ui, reduceMotion: true } });
+    await render(<App localOnly />);
+    const click = (selector: string) => act(async () => { container.querySelector<HTMLButtonElement>(selector)!.click(); });
+    const mixCard = 'section[aria-label="Made for you"] .homeCardButton';
+    await click(mixCard);
+    hang = true;
+    await click('.pageHistoryControls [aria-label="Back"]');
+    expect(container.querySelector(mixCard)?.textContent).toContain("Main Artist Mix");
+    await click(mixCard);
+    expect(container.querySelector(".playlistView")!.textContent).toContain("Discovery Song");
+    await act(async () => { root.unmount(); });
+    container.remove();
+
+    const shelf = () => render(<HomeView entries={[]} tracks={[]} libraryTracks={[]} playlists={[]} error={null}
+      onAction={() => {}} onSelectPlaylist={() => {}} onOpenEntity={() => {}} songMenu={{ playlistOptions: undefined as never, savedTrackIds: new Set<string>(), addToLibrary: () => {} }}
+      selectedSource="tidal" onSelectSource={() => {}} registerScrollElement={() => {}} />);
+    hang = false;
+    await shelf();
+    await act(async () => { root.unmount(); });
+    container.remove();
+    hang = true;
+    await shelf();
+    expect(container.querySelector('section[aria-label="Daily mixes"]')?.textContent).toContain("My Mix 1");
+  } finally {
+    globalThis.fetch = serverFetch;
+    await act(async () => { updateServiceAvailability({ tidal: false, qobuz: false, spotify: false }); });
+  }
+});
+
 test("mix loading and insufficient-history states stay within their row", async () => {
   next = { ...next, mixes: [], status: "loading" };
   await mount();
@@ -393,8 +435,8 @@ test("Provider shelves open mixes as playlists and releases as albums, then retu
   try {
     savePreferences({ ...defaultPreferences, ui: { ...defaultPreferences.ui, reduceMotion: true } });
     await render(<App localOnly />);
-    const trigger = () => container.querySelector<HTMLButtonElement>('.homeSource button[aria-haspopup="menu"]')!;
-    const options = () => [...container.querySelectorAll<HTMLButtonElement>('.homeSource [role="menuitemradio"]')];
+    const trigger = () => container.querySelector<HTMLButtonElement>('.homeHeader button[aria-haspopup="menu"]')!;
+    const options = () => [...container.querySelectorAll<HTMLButtonElement>('.homeHeader [role="menuitemradio"]')];
     const key = (target: Element, value: string) => act(async () => {
       target.dispatchEvent(new dom.KeyboardEvent("keydown", { key: value, code: value, bubbles: true, cancelable: true }) as unknown as KeyboardEvent);
     });

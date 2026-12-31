@@ -7,7 +7,8 @@ import { expressiveMotion } from "./motion";
  */
 
 import { useEffect, useRef } from "react";
-import { isTypingTarget, SIDEBAR_ROOT } from "./keyboard";
+import { isTypingTarget, SIDEBAR_ROOT, wasKeyHandled } from "./keyboard";
+import { pointerMoved } from "./pointerMoved";
 import { matchingShortcut, shortcutDefinition, shortcutIds } from "./shortcuts";
 
 /** Everything a list cursor can rest on. */
@@ -124,6 +125,24 @@ function showKeyboardCursor(shown: boolean) {
 /** Hides the pointer until it next moves, as opening the full-screen player does. */
 export function hidePointer() {
   showKeyboardCursor(true);
+}
+
+/**
+ * Calls `act` once a key press has done something in the app: a shortcut, with no other modifiers held, that was
+ * answered. Tab, Alt+Tab and keys with nothing to do here don't count.
+ */
+export function onShortcutUsed(act: () => void) {
+  let stopped = false;
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.repeat || !matchingShortcut(event, shortcutIds)) return;
+    // Whatever answers the key may hear it after this, and may be what stops this, as closing the player does.
+    setTimeout(() => { if (!stopped && wasKeyHandled(event)) act(); });
+  };
+  window.addEventListener("keydown", onKeyDown, true);
+  return () => {
+    stopped = true;
+    window.removeEventListener("keydown", onKeyDown, true);
+  };
 }
 
 // Shortcuts that mean the keyboard is driving. Playback and opening settings are as often pressed
@@ -248,7 +267,7 @@ export function installPointerCursor() {
     if (holding && event.buttons && event.target !== pressed) html.toggleAttribute("data-pointer-held", true);
   };
   const onPointerMove = (event: PointerEvent) => {
-    if (event.movementX || event.movementY) showKeyboardCursor(false);
+    if (pointerMoved(event)) showKeyboardCursor(false);
     if (event.buttons && event.target !== pressed) wandered = true;
   };
   // WebKit leaves `:hover` stuck on whatever a press passed over, until the pointer enters it
@@ -283,7 +302,8 @@ export function installPointerCursor() {
   const onWindowBlur = () => {
     holding = false;
     html.removeAttribute("data-pointer-held");
-    showKeyboardCursor(true);
+    // Dragging the window by its title bar takes the page's focus too, with the pointer off the page.
+    if (html.matches(":hover")) showKeyboardCursor(true);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     pointerInput = false;

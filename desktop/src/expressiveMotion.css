@@ -108,7 +108,7 @@
 }
 
 :root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .sidebarFilterInput {
-    transition: filter var(--motion-enter), border-color var(--motion-enter);
+    transition: background-color var(--motion-enter), box-shadow var(--motion-enter);
 }
 
 :root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .qualityLightDot {

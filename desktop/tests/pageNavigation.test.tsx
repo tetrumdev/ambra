@@ -146,7 +146,7 @@ test("L toggles full-screen lyrics in the player and sidebar lyrics outside it",
   }
 });
 
-test("minimal Big Screen keeps the queue and lyrics shortcuts available", async () => {
+test("Big Screen closes an open queue on the first press, also while its controls rest", async () => {
   let navigation!: ReturnType<typeof useAppNavigation>;
   function Harness() {
     const [preferences, setPreferences] = useState(defaultPreferences);
@@ -164,37 +164,12 @@ test("minimal Big Screen keeps the queue and lyrics shortcuts available", async 
   });
   try {
     await act(async () => root.render(<Harness />));
-    await press("KeyH");
-    expect(navigation.minimalPlayer).toBe(false);
     await act(async () => navigation.openPlayer());
-    await press("KeyH");
-    expect(navigation.minimalPlayer).toBe(true);
-    await press("KeyH", true);
-    expect(navigation.minimalPlayer).toBe(true);
-
-    await press("KeyL");
-    expect(navigation.screen).toBe("lyrics");
-    dom.document.documentElement.dataset.bigscreenIdle = "true";
-    await press("KeyQ");
-    expect(navigation.sidebarView).toBe("queue");
-    await press("KeyQ");
-    expect(navigation.sidebarView).toBeNull();
-    expect(navigation.screen).toBe("lyrics");
-    expect(navigation.minimalPlayer).toBe(true);
-
-    await press("KeyH");
-    expect(navigation.minimalPlayer).toBe(false);
-    // An open queue closes on the first press, also while the controls rest.
-    dom.document.documentElement.removeAttribute("data-bigscreen-idle");
     await press("KeyQ");
     expect(navigation.sidebarView).toBe("queue");
     dom.document.documentElement.dataset.bigscreenIdle = "true";
     await press("KeyQ");
     expect(navigation.sidebarView).toBeNull();
-    await press("KeyH");
-    await act(async () => navigation.closeCurrentScreen());
-    await act(async () => navigation.openPlayer());
-    expect(navigation.minimalPlayer).toBe(false);
   } finally {
     dom.document.documentElement.removeAttribute("data-bigscreen-idle");
     await act(async () => root.unmount());

@@ -29,7 +29,7 @@
     }
 }
 
-.playerToasts .shortcutToastBody[data-undo] {
+.playerToasts .shortcutToastBody:is([data-undo], [data-offer]) {
     pointer-events: auto;
 }
 
@@ -56,6 +56,59 @@
 
 .shortcutToastUndo:hover {
     text-decoration-color: currentColor;
+}
+
+/* An offer from another device: what it's about, one or two things to do, and a way to close it. */
+.shortcutToastBody[data-offer] {
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+}
+
+.shortcutToastBody[data-offer] .shortcutToastText {
+    margin-inline-end: var(--space-2);
+}
+
+.toastAction {
+    flex: none;
+    height: 28px;
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--surface-selected);
+    color: var(--ink);
+    font: inherit;
+}
+
+.toastAction[data-quiet] {
+    background: transparent;
+    color: var(--ink-secondary);
+}
+
+.toastAction:hover {
+    background: var(--surface-hover);
+    color: var(--ink);
+}
+
+.toastClose {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+}
+
+.toastClose img {
+    width: 0.75rem;
+    height: 0.75rem;
+    opacity: 0.7;
+}
+
+.toastClose:is(:hover, :focus-visible) img {
+    opacity: 1;
 }
 
 .shortcutToastText {

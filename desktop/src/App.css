@@ -85,8 +85,8 @@ body,
    when clicked. Not shown over the player, where those buttons aren't either. */
 .statusNotice {
     position: fixed;
-    top: 5px;
-    left: 100px;
+    top: calc(var(--library-titlebar-height) + 5px);
+    left: 90px;
     z-index: 52;
 }
 :root:has(.pageHistoryControls[data-in-titlebar]) .statusNotice {
@@ -163,6 +163,12 @@ body,
     --library-titlebar-height: 32px;
 }
 
+/* The native title bar lies over the page's top (window_frame.rs). The full-window player, which has
+   none, leaves the same strip, so nothing moves or resizes between the two. */
+:root[data-platform="windows"]:not([data-window-fullscreen]) {
+    --library-titlebar-height: var(--native-title-bar, 0px);
+}
+
 :root[data-window-fullscreen] {
     --library-titlebar-height: 0px;
     --content-top-spacer: 0px;
@@ -173,7 +179,7 @@ body,
     display: none;
 }
 
-:root[data-platform="windows"] [data-window-drag-region],
+:root[data-platform="windows"] .startupSplash,
 :root[data-platform="linux"] [data-window-drag-region],
 :root[data-window-fullscreen] [data-window-drag-region] {
     display: none !important;
@@ -297,7 +303,8 @@ button img {
     padding: 3px;
     border: 0;
     border-radius: 24px;
-    background: var(--border-control);
+    background: rgb(var(--ink-rgb) / 0.22);
+    transition: background-color var(--motion-feedback);
 }
 
 .settingsToggle::before {
@@ -305,8 +312,14 @@ button img {
     display: block;
     width: 18px;
     height: 18px;
-    border-radius: 50%;
+    border-radius: 9px;
     background: var(--ink);
+    transition: translate var(--motion-liquid), width var(--motion-liquid), background-color var(--motion-feedback);
+}
+
+/* The knob leans the way it is about to go while held. */
+:root:not([data-reduce-motion]) .settingsToggle:enabled:active::before {
+    width: 23px;
 }
 
 .settingsToggle:checked {
@@ -314,8 +327,16 @@ button img {
 }
 
 .settingsToggle:checked::before {
-    transform: translateX(20px);
+    translate: 20px;
     background: var(--surface-black);
+}
+
+:root:not([data-reduce-motion]) .settingsToggle:checked:enabled:active::before {
+    translate: 15px;
+}
+
+:root[data-reduce-motion] :is(.settingsToggle, .settingsToggle::before) {
+    transition: none;
 }
 
 .libraryView,

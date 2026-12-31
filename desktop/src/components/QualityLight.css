@@ -28,13 +28,88 @@
     box-shadow: 0 0 10px 2px color-mix(in srgb, var(--tint) 45%, transparent);
 }
 
+/* In full: hangs under the progress bar, outside the layout, so the bar stays where it is. */
+.qualityLight[data-type="full"] {
+    position: absolute;
+    top: calc(100% + var(--space-1));
+    inset-inline: 0;
+}
+
+.qualityDetails {
+    max-width: 100%;
+    max-height: 2lh;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    background: transparent;
+    color: var(--ink-secondary);
+    font: 400 0.7rem/1.35 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    text-wrap: balance;
+    cursor: default;
+}
+
+.qualityDetails:is(:hover, [aria-expanded="true"]) {
+    color: var(--ink);
+}
+
+/* In Big Screen it is centred between the progress bar's lower edge and the window's. */
+#bottomInfoBar[data-variant="expanded"] .qualityLight[data-type="full"] {
+    top: calc(25% + 29px);
+    transform: translateY(-50%);
+}
+
+#bottomInfoBar[data-hides-controls] .qualityLight[data-type="full"] {
+    transition: transform var(--motion-smooth);
+}
+
+/* Lifted with the progress bar, it draws in close beneath it. */
+:root[data-bigscreen-idle="true"] #bottomInfoBar[data-hides-controls] .qualityLight[data-type="full"] {
+    transform: translateY(-12.5px);
+}
+
+:root:is([data-bigscreen-snap], [data-reduce-motion]) #bottomInfoBar[data-hides-controls] .qualityLight[data-type="full"] {
+    transition: none;
+}
+
+/* Below its progress bar, the Familiar bar has room for a single line. */
+#bottomInfoBar[data-compact-style="familiar"] .qualityLight[data-type="full"] {
+    top: 100%;
+    /* Into the gaps between the columns. */
+    inset-inline: calc(-1 * var(--space-6));
+}
+
+#bottomInfoBar[data-compact-style="familiar"] .qualityDetails {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+/* A narrow window has less still, so the line sits between the two times. */
+@media (width <= 799px) {
+    #bottomInfoBar[data-variant="compact"] .qualityLight[data-type="full"] {
+        top: calc(100% - 4px);
+        inset-inline: 48px;
+    }
+
+    #bottomInfoBar[data-variant="compact"] .qualityDetails {
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+}
+
+.qualityTypeMenu .uiMenuOption {
+    width: 100%;
+}
+
 .qualityLightDot {
     --tier: var(--tier-unknown);
     /* A slightly tinted light rather than a colored disc: a soft white core that
        fades into its tint, with no hard edge. */
     --tint: color-mix(in srgb, var(--tier) 45%, var(--ink));
-    width: 9px;
-    height: 9px;
+    /* Even, like its button and the progress bar, so all three centre on the same whole pixel. */
+    width: 10px;
+    height: 10px;
     border-radius: var(--radius-pill);
     background: radial-gradient(circle,
         color-mix(in srgb, var(--tint) 70%, var(--ink)) 0%,

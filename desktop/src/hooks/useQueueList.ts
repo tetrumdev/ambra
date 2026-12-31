@@ -4,7 +4,7 @@ import { lowGraphics } from "../utils/graphicsTier";
 import type { QueueEntryRef } from "../utils/queueNavigation";
 import { reducedMotion } from "../utils/reducedMotion";
 import { moveTrackId } from "../utils/trackCollectionOrder";
-import { glideRow, liftAway, settleRow } from "./useListMotion";
+import { glideRow, glideTiming, liftAway, settleRow } from "./useListMotion";
 import { useEntryFilter } from "./usePageFilter";
 import { useTrackReorder, type ReorderRules } from "./useTrackReorder";
 
@@ -32,6 +32,7 @@ const AFTER_DROP_MS = 450;
 
 const NO_RECENT: Track[] = [];
 const idOf = (entry: QueueListEntry) => entry.id;
+const currentIdOf = (shown: QueueListEntry[], restIndex: number) => shown[restIndex]?.current ? shown[restIndex].id : undefined;
 
 /**
  * The queue as one list: what was played, what's playing, what's next. Rows are keyed by the song
@@ -156,13 +157,17 @@ export function useQueueList({ history, current, upcoming, recent, query, reorde
   );
 
   const [section, setSection] = useState<QueueSection>("next");
+  /** Which way the current song is, once scrolled out of view. */
+  const [away, setAway] = useState<"up" | "down" | null>(null);
   /** Whether the list stays on the current song as it changes; scrolling away lets go. */
   const following = useRef(true);
-  /** A scroll of ours is on its way, so its positions aren't the listener's. */
-  const gliding = useRef(false);
-  const place = useRef({ ids, matched, restIndex, currentId: undefined as string | undefined, drawn: false });
+  /** The scroll as last seen: when the list gets shorter, the browser moves it before we can read it. */
+  const view = useRef(0);
+  const place = useRef({ ids, matched, restIndex, currentId: currentIdOf(shown, restIndex), drawn: false });
   /** How far content above the view grew in this commit, which the scroll made up for. */
   const held = useRef(0);
+  /** How far the list slides in this commit, for the rows that left to slide with it. */
+  const slid = useRef(0);
   const dropped = useRef<number | undefined>(undefined);
 
   /** Scroll positions: resting on the current song, and with what was played above it. */
@@ -170,15 +175,14 @@ export function useQueueList({ history, current, upcoming, recent, query, reorde
     const panel = scroller.current;
     const rowHeight = list.current?.querySelector<HTMLElement>(":scope > [data-virtual-item]")?.offsetHeight;
     if (!panel || !list.current || !rowHeight) return null;
-    const top = list.current.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop
-      + place.current.restIndex * rowHeight;
+    const top = listTop(panel, list.current) + place.current.restIndex * rowHeight;
     // Only played songs match the filter: their end is all there is to rest on.
     if (place.current.matched && place.current.restIndex === place.current.ids.length) {
       const end = Math.max(0, top - panel.clientHeight);
-      return { panel, rowHeight, next: end, played: end };
+      return { panel, rowHeight, top, next: end, played: end };
     }
     return {
-      panel, rowHeight,
+      panel, rowHeight, top,
       next: place.current.restIndex ? Math.max(0, top - PEEK_PX) : 0,
       played: Math.max(0, top + rowHeight - panel.clientHeight),
     };
@@ -188,8 +192,9 @@ export function useQueueList({ history, current, upcoming, recent, query, reorde
     if (!at) return;
     const { panel, next, played, rowHeight } = at;
     const top = panel.scrollTop;
-    if (gliding.current && Math.abs(top - next) < 1) gliding.current = false;
-    if (!gliding.current) following.current = Math.abs(top - next) < rowHeight / 2;
+    view.current = top;
+    setAway(!place.current.currentId ? null : top > at.top + rowHeight / 2 ? "up" : top + panel.clientHeight < at.top + rowHeight / 2 ? "down" : null);
+    following.current = Math.abs(top - next) < rowHeight / 2;
     setSection(top < (next + played) / 2 || (place.current.matched && next === played && place.current.restIndex > 0) ? "played" : "next");
     panel.style.setProperty("--queue-fade", `${Math.min(32, top)}px`);
   }, [stops]);
@@ -197,28 +202,37 @@ export function useQueueList({ history, current, upcoming, recent, query, reorde
     const at = stops();
     if (!at) return;
     const { panel, next } = at;
-    const far = Math.abs(next - panel.scrollTop) > panel.clientHeight;
+    const from = view.current;
     following.current = true;
-    gliding.current = smooth && !far && !reducedMotion() && !lowGraphics() && Math.abs(next - panel.scrollTop) >= 1;
-    panel.scrollTo({ top: next, behavior: gliding.current ? "smooth" : "instant" });
+    panel.scrollTo({ top: next, behavior: "instant" });
+    view.current = panel.scrollTop;
+    const moved = view.current - from;
+    if (!smooth || Math.abs(moved) < 1 || Math.abs(moved) > panel.clientHeight || reducedMotion() || lowGraphics()) return;
+    // The scroll is there at once and the list slides after it: unlike a smooth scroll, that stays
+    // smooth while the page is busy changing songs. Its parts slide, not their container, whose
+    // height is what the scroll rests on.
+    for (const part of list.current!.parentElement!.children) glideRow(part as HTMLElement, moved);
+    slid.current = moved;
+    const fade = (top: number) => ({ "--queue-fade": `${Math.min(32, top)}px` });
+    if (Math.min(from, view.current) < 32) panel.animate([fade(from), fade(view.current)], glideTiming());
   }, [stops]);
   const show = useCallback((target: QueueSection) => {
     if (target === "next") { follow(true); return; }
     const at = stops();
     if (!at) return;
-    gliding.current = following.current = false;
+    following.current = false;
     at.panel.scrollTo({ top: at.played, behavior: reducedMotion() || lowGraphics() ? "instant" : "smooth" });
   }, [follow, stops]);
 
-  const currentId = shown[restIndex]?.current ? shown[restIndex].id : undefined;
+  const currentId = currentIdOf(shown, restIndex);
   const wasDragging = useRef(false);
   useLayoutEffect(() => {
     const before = place.current;
     const drop = wasDragging.current && !draggedId;
     wasDragging.current = draggedId !== null;
-    held.current = 0;
+    held.current = slid.current = 0;
     // The filter's single match is scrolled to instead (scrollToRevealed).
-    if (revealedId) gliding.current = following.current = false;
+    if (revealedId) following.current = false;
     if (before.drawn && before.ids === ids && before.restIndex === restIndex && !drop) return;
     place.current = { ids, matched, restIndex, currentId, drawn: true };
     const at = stops();
@@ -232,29 +246,29 @@ export function useQueueList({ history, current, upcoming, recent, query, reorde
       // Songs that came or went above the view: what the listener sees stays where it is.
       if (before.ids.length !== ids.length || before.ids[0] !== ids[0]) {
         const now = new Map(ids.map((id, index) => [id, index]));
-        for (let index = Math.floor(at.panel.scrollTop / at.rowHeight); index < before.ids.length; index += 1) {
+        for (let index = Math.floor(view.current / at.rowHeight); index < before.ids.length; index += 1) {
           const moved = now.get(before.ids[index]);
           if (moved === undefined) continue;
           held.current = (moved - index) * at.rowHeight;
           break;
         }
-        if (held.current) at.panel.scrollTo({ top: at.panel.scrollTop + held.current, behavior: "instant" });
+        if (held.current) at.panel.scrollTo({ top: view.current += held.current, behavior: "instant" });
       }
-      if (following.current) follow(gliding.current || before.currentId !== currentId);
+      if (following.current) follow(before.currentId !== currentId);
     }
     update();
   }, [ids, matched, restIndex, currentId, draggedId, revealedId, stops, follow, update]);
-  useQueueMotion(scroller, ids, matched, draggedId, held);
+  useQueueMotion(scroller, list, ids, matched, draggedId, held, slid);
 
   useEffect(() => {
     const panel = scroller.current;
     if (!panel) return;
     // The listener's own scrolling takes over from ours.
-    const take = () => { gliding.current = false; window.clearTimeout(dropped.current); };
+    const take = () => window.clearTimeout(dropped.current);
     const inputs = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
     for (const input of inputs) panel.addEventListener(input, take, { passive: true });
     // Rows change height with the player's layout.
-    const resized = new ResizeObserver(() => { if (following.current && !gliding.current) follow(false); });
+    const resized = new ResizeObserver(() => { if (following.current) follow(false); });
     if (list.current) resized.observe(list.current);
     return () => {
       for (const input of inputs) panel.removeEventListener(input, take);
@@ -264,7 +278,7 @@ export function useQueueList({ history, current, upcoming, recent, query, reorde
   }, [follow]);
 
   return {
-    entries, shown, restIndex, matchCount, revealedId, revealKey, section, show, queueUp, draggedId, suppressClick,
+    entries, shown, restIndex, matchCount, revealedId, revealKey, section, away, show, queueUp, draggedId, suppressClick,
     onPointerDown: movable ? onPointerDown : undefined,
     /** Playing a song from the list brings the list back to it. */
     followNext: useCallback(() => { following.current = true; }, []),
@@ -277,6 +291,12 @@ export function useQueueList({ history, current, upcoming, recent, query, reorde
   };
 }
 
+/** Where the list starts within the scrolled content, leaving out any slide under way. */
+const listTop = (panel: HTMLElement, list: HTMLElement) => {
+  const content = list.parentElement!;
+  return content.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop + list.offsetTop - content.offsetTop;
+};
+
 type Placed = { top: number; element: HTMLElement };
 
 /**
@@ -284,10 +304,12 @@ type Placed = { top: number; element: HTMLElement };
  * glide from where they were to where they are, a song that left lifts away and fades from its
  * place, and a new one is set down. Positions are kept in the list's own coordinates, so scrolling
  * in between doesn't count as moving, nor does `held`, content above the view that the scroll made
- * up for. A drag's drop animates itself (useTrackReorder), and a filter redraws the list still.
+ * up for; `slid` is the slide the whole list makes, which rows that left join. A drag's drop
+ * animates itself (useTrackReorder), and a filter redraws the list still.
  */
 function useQueueMotion(
-  scrollRef: React.RefObject<HTMLDivElement | null>, ids: string[], matched: unknown, draggedId: string | null, held: React.RefObject<number>,
+  scrollRef: React.RefObject<HTMLDivElement | null>, listRef: React.RefObject<HTMLDivElement | null>, ids: string[], matched: unknown,
+  draggedId: string | null, held: React.RefObject<number>, slid: React.RefObject<number>,
 ) {
   const placed = useRef<Map<string, Placed> | null>(null);
   const shown = useRef({ ids, matched });
@@ -297,12 +319,13 @@ function useQueueMotion(
     if (wasDragging.current && !draggedId) dragEnded.current = performance.now();
     wasDragging.current = !!draggedId;
     const scroller = scrollRef.current;
-    if (!scroller || reducedMotion() || lowGraphics()) {
+    const list = listRef.current;
+    if (!scroller || !list || reducedMotion() || lowGraphics()) {
       placed.current = null;
       shown.current = { ids, matched };
       return;
     }
-    const origin = scroller.getBoundingClientRect().top - scroller.scrollTop;
+    const origin = list.getBoundingClientRect().top - listTop(scroller, list);
     const now = new Map<string, Placed>();
     for (const element of scroller.querySelectorAll<HTMLElement>("[data-track-id]")) {
       if (element.dataset.queueGhost) continue;
@@ -343,6 +366,7 @@ function useQueueMotion(
       element.dataset.queueGhost = "true";
       ghost.append(element);
       scroller.append(ghost);
+      if (slid.current) glideRow(ghost, slid.current);
       liftAway(ghost);
     }
   });

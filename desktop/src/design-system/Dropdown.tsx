@@ -2,8 +2,8 @@ import { useFadeOutOnUnmount } from "../hooks/useFadeOutOnUnmount";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useEscapeToClose } from "../hooks/useEscapeToClose";
 import { moveTabFocus } from "../utils/keyboard";
-import { DropdownChevron } from "./DropdownChevron";
 import { moveMenuFocus } from "./menuNavigation";
+import "./DropdownChevron.css";
 import "./controls.css";
 
 export type DropdownOption<Value extends string> = { value: Value; label: string; icon?: string };
@@ -21,13 +21,15 @@ function positionMenu(trigger: HTMLButtonElement, menu: HTMLDivElement) {
   const gap = 6;
   const edge = 12;
   const bounds = trigger.getBoundingClientRect();
-  menu.style.minWidth = `${Math.min(bounds.width, window.innerWidth - 2 * edge)}px`;
+  menu.style.minWidth = `${Math.min(Math.max(bounds.width, 160), window.innerWidth - 2 * edge)}px`;
   const above = bounds.top - gap - edge;
   const below = window.innerHeight - bounds.bottom - gap - edge;
   const height = menu.scrollHeight + menu.offsetHeight - menu.clientHeight;
   const opensBelow = height <= below || below >= above;
   menu.style.maxHeight = `${Math.max(0, opensBelow ? below : above)}px`;
-  menu.style.left = `${Math.max(edge, Math.min(bounds.right, window.innerWidth - edge) - menu.offsetWidth)}px`;
+  // Opens toward the middle of the window, so it never hangs back over what the button follows.
+  const left = bounds.left + bounds.right < window.innerWidth ? bounds.left : bounds.right - menu.offsetWidth;
+  menu.style.left = `${Math.max(edge, Math.min(left, window.innerWidth - edge - menu.offsetWidth))}px`;
   menu.style.top = `${opensBelow ? bounds.bottom + gap : bounds.top - gap - menu.offsetHeight}px`;
   menu.toggleAttribute("data-above", !opensBelow);
 }
@@ -140,7 +142,7 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
         }
         moveMenuFocus(event, ".uiMenuOption");
       }}>
-      <button ref={trigger} type="button" className="uiField dropdownTrigger" disabled={disabled}
+      <button ref={trigger} type="button" className="uiButton dropdownTrigger" disabled={disabled}
         aria-label={`${label}: ${selectedLabel}`} aria-haspopup="menu" aria-expanded={expanded}
         aria-controls={expanded ? id : undefined}
         onMouseDown={event => {
@@ -155,7 +157,10 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
         }}>
         {selected?.icon && <img className="dropdownMark" src={selected.icon} alt="" />}
         <span className="dropdownValue">{selectedLabel}</span>
-        <DropdownChevron />
+        <svg className="dropdownArrows" viewBox="0 0 8 14" fill="none" stroke="currentColor" strokeWidth="1.4"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M1 5 4 2l3 3M1 9l3 3 3-3" />
+        </svg>
       </button>
       {expanded && (
         <DropdownMenu menu={menu} trigger={trigger} id={id} label={label} instant={instant.current}>

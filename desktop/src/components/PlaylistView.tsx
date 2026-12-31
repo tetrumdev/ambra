@@ -5,6 +5,7 @@ import { isTrackAvailable, useServerOnline, useServiceAvailability } from "../ho
 import { TrackCollectionView, type TrackCollectionViewProps } from "./TrackCollectionView";
 import { TrackArtwork } from "./TrackArtwork";
 import { PlaylistActions } from "./PlaylistActions";
+import { DownloadButton } from "./DownloadButton";
 import { exportPlaylist } from "../utils/playlistExport";
 import { AlbumArtwork } from "./AlbumArtwork";
 import { playlistArtworkUrl } from "../api/playlists";
@@ -131,7 +132,8 @@ export function PlaylistView({
       showRank
       removalLabel="Remove from Playlist"
       collapsibleHeader
-      compactActions={
+      compactActions={<>
+        <DownloadButton tracks={artworkTracks} title={playlist.name} className="libraryCompactBtn" />
         <PlaylistActions
           playlist={playlist}
           className="libraryCompactBtn"
@@ -143,9 +145,10 @@ export function PlaylistView({
         >
           <img src="/menu.svg" alt="" aria-hidden="true" />
         </PlaylistActions>
-      }
+      </>}
       playbackActions={
         <>
+          <DownloadButton tracks={artworkTracks} title={playlist.name} />
           <PlaylistActions
             playlist={playlist}
             className="libraryMoreBtn"

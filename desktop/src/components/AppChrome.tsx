@@ -39,10 +39,10 @@ export function AppChrome({
   onExit,
   onSelectPlayerView,
 }: AppChromeProps) {
-  const canDragWindow = canUseWindowDragRegion(desktopPlatform(), isFullscreen);
   const { group, lens } = useLens<HTMLDivElement>('[aria-pressed="true"]');
   const isPlayerScreen =
     currentScreen === "bigscreen" || currentScreen === "lyrics";
+  const canDragWindow = canUseWindowDragRegion(desktopPlatform(), isFullscreen, isPlayerScreen);
   const lyricsUnavailable = lyricsAvailability === "none" ? "No lyrics for this song" : undefined;
   const lyricsTooltip = lyricsUnavailable
     ?? (lyricsAvailability === "unsynced" ? "No synced lyrics for this song"

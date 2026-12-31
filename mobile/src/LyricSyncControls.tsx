@@ -7,7 +7,7 @@ import { lyricsSources, type LyricsSource } from "../../desktop/src/utils/lyrics
 
 import { Touchable } from "./Touchable";
 import { Icon } from "./Icons";
-import { colors, fonts, radius, space, textSize } from "./theme";
+import { colors, fill, fonts, radius, raised, raisedStrong, space, textSize } from "./theme";
 
 const sourceNames: Record<LyricsSource, string> = { amll: "AMLL TTML DB", "lrc.red": "lrc.red", lrclib: "LRCLIB" };
 
@@ -84,19 +84,19 @@ export function LyricSyncControls({ timed, source, using, onSource, value, loade
 
 const styles = StyleSheet.create({
   resumeSlot: { position: "absolute", bottom: 8, alignSelf: "center" },
-  resume: { minHeight: 40, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: space.sm, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.14)", backgroundColor: Platform.OS === "ios" ? "rgba(30,30,30,0.35)" : "rgba(30,30,30,0.92)", overflow: "hidden" },
+  resume: { minHeight: 40, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: space.sm, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge, backgroundColor: Platform.OS === "ios" ? "rgba(30,30,30,0.35)" : "rgba(30,30,30,0.92)", overflow: "hidden" },
   sync: { position: "absolute", bottom: 12, right: 18 },
-  control: { minHeight: 28, paddingHorizontal: 11, justifyContent: "center", borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.14)", backgroundColor: "rgba(30,30,30,0.6)" },
+  control: { minHeight: 28, paddingHorizontal: 11, justifyContent: "center", borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge, backgroundColor: "rgba(30,30,30,0.6)" },
   small: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "500" },
-  panel: { position: "absolute", bottom: 52, right: 14, width: 280, maxWidth: "94%", backgroundColor: "#181818", borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: "#484848", overflow: "hidden" },
+  panel: { position: "absolute", bottom: 52, right: 14, width: 280, maxWidth: "94%", backgroundColor: "#181818", borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge, overflow: "hidden" },
   panelContent: { padding: 16, gap: space.md },
   title: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.title, fontWeight: "600" },
   detail: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 17 },
   label: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "500" },
-  action: { minHeight: 44, justifyContent: "center", paddingHorizontal: 12, borderRadius: radius.field, backgroundColor: "#272727" },
+  action: { minHeight: 44, justifyContent: "center", paddingHorizontal: 12, borderRadius: radius.field, ...raised },
   choice: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  chosen: { borderWidth: 1, borderColor: colors.accent },
+  chosen: raisedStrong,
   nudges: { flexDirection: "row", gap: 6 },
-  nudge: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 9, backgroundColor: colors.selected },
+  nudge: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 9, ...raised },
   failure: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 17 },
 });

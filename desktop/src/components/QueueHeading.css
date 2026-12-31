@@ -1,3 +1,10 @@
+/* Registered so it can animate as the list slides (useQueueList). */
+@property --queue-fade {
+    syntax: "<length>";
+    inherits: true;
+    initial-value: 0px;
+}
+
 .queueHeading {
     display: flex;
     flex: none;
@@ -85,4 +92,51 @@
     left: 0;
     right: 0;
     pointer-events: none;
+}
+
+.queueBack {
+    position: absolute;
+    bottom: var(--space-4);
+    left: 50%;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: 34px;
+    padding-inline: var(--space-3) var(--space-4);
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--glass-popup);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--menu-shadow);
+    color: var(--ink);
+    font-size: var(--text-control);
+    font-weight: var(--weight-semibold);
+    white-space: nowrap;
+    opacity: 0;
+    transform: translate(-50%, 6px);
+    transition: opacity var(--motion-enter), transform var(--motion-enter);
+}
+
+.queueBack[data-away] {
+    opacity: 1;
+    transform: translate(-50%, 0);
+}
+
+:root:is([data-reduce-motion], [data-graphics="low"]) .queueBack {
+    transition: none;
+}
+
+/* Above the queue's filter while that is open. */
+.queueBack:has(~ .queueFilter) {
+    bottom: calc(42px + var(--space-6));
+}
+
+.queueBack .dropdownChevron {
+    transform: none;
+}
+
+.queueBack[data-away="up"] .dropdownChevron {
+    transform: rotate(180deg);
 }

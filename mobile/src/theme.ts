@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { Platform } from "react-native";
+import { Platform, StyleSheet } from "react-native";
 import { interactionTiming } from "../../desktop/src/utils/interactionTiming";
 
 /**
@@ -16,9 +16,6 @@ export const colors = {
   selected: "#232323",
   line: "#262626",
   control: "#4a4a4a",
-  /** A typing box's edge, and its edge while typing in it: desktop's --border-input and --border-hover. */
-  input: "#666666",
-  inputFocus: "#8a8a8a",
   text: "#ebebeb",
   secondary: "#b3b3b3",
   muted: "#9a999a",
@@ -47,7 +44,15 @@ export const fill = {
   pressed: "rgba(255, 255, 255, 0.12)",
   hairline: "rgba(255, 255, 255, 0.09)",
   edge: "rgba(255, 255, 255, 0.14)",
+  strong: "rgba(255, 255, 255, 0.2)",
 };
+/**
+ * What every button, tile and card is made of: a tone above what it sits on, with a hairline
+ * edge catching the light along the top. Never an outline, and never solid white.
+ */
+export const raised = { backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge };
+/** The one that matters most in its place: the main action, or the choice that is on. */
+export const raisedStrong = { ...raised, backgroundColor: fill.strong, borderTopColor: "rgba(255, 255, 255, 0.26)" };
 export const sizes = { touch: 44, field: 48, icon: 20, menuIcon: 18 };
 export const disabledOpacity = 0.5;
 export const motion = {

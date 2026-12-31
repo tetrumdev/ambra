@@ -1,3 +1,4 @@
+import { TextField } from "../../design-system/TextField";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAudioSettings } from "../../hooks/AudioSettingsContext";
@@ -135,7 +136,7 @@ export function DspPanel({ active, presetId, onPresetChange }: Props) {
 
       {draft ? <div className="dspEditor">
         <div className="dspEditorHeader">
-          <input className="uiField dspPresetName" aria-label="Preset name" maxLength={120} value={draft.name} onChange={e => edit({ name: e.currentTarget.value })} />
+          <TextField className="dspPresetName" aria-label="Preset name" maxLength={120} value={draft.name} onChange={e => edit({ name: e.currentTarget.value })} />
           <Toggle label="DSP enabled" checked={draft.enabled} onChange={enabled => edit({ enabled })} />
           <button type="button" className="settingsLink" disabled={audio.saving} onClick={() => void create(true)}>Duplicate</button>
           <button type="button" className="settingsLink" disabled={audio.saving} onClick={() => void remove()}>Delete</button>
@@ -231,7 +232,7 @@ function NumberField({ label, unit, ariaLabel, value, min, max, step, onChange }
   return <label className="dspNumber">
     <span>{label}</span>
     <span className="dspNumberInput">
-      <input className="uiField" type="number" aria-label={ariaLabel} min={min} max={max} step={step} value={Number.isFinite(value) ? value : ""}
+      <TextField type="number" aria-label={ariaLabel} min={min} max={max} step={step} value={Number.isFinite(value) ? value : ""}
         onChange={e => onChange(e.currentTarget.valueAsNumber)} />
       {unit && <small>{unit}</small>}
     </span>

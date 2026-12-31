@@ -30,7 +30,7 @@ import { albumLayout } from "../albumLayout";
 import { Segmented } from "../shell/Segmented";
 import { openAlbumCredits, openDownloadSheet, openPrompt } from "../Sheets";
 import { artistBiography } from "../../../desktop/src/utils/artistBiography";
-import { colors, fonts, radius, space, textSize } from "../theme";
+import { colors, fonts, radius, raised, space, textSize } from "../theme";
 import { ReorderRow, moved, useLivePlaces, useOptimisticOrder, useReorder, type RowReorder } from "../reorder";
 import { PressShown, TrackRow, type LivePlace } from "../TrackRow";
 import { Touchable, type Frame } from "../Touchable";
@@ -811,10 +811,10 @@ const styles = StyleSheet.create({
   awayReason: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.detail, marginHorizontal: 20, marginBottom: 8 },
   headerButtons: { flexDirection: "row", gap: 8, paddingBottom: 6 },
   homeHeaderButtons: { flexDirection: "row", gap: 8 },
-  roundButton: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+  roundButton: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", ...raised },
   overview: { flexDirection: "row", gap: 10, paddingHorizontal: 20, marginBottom: 14 },
   overviewSlot: { flex: 1 },
-  overviewCard: { borderRadius: radius.lg, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, backgroundColor: colors.raised, padding: 14, gap: 2 },
+  overviewCard: { borderRadius: radius.lg, borderCurve: "continuous", ...raised, padding: 14, gap: 2 },
   overviewTitle: { color: colors.secondary, fontFamily: fonts.sans, fontSize: textSize.detail },
   overviewCount: { color: colors.text, fontFamily: fonts.serif, fontSize: 30, fontVariant: ["tabular-nums"] },
   // Held rows' frame sits in from the phone's sides, as a song's does, so the lift looks the same.
@@ -824,7 +824,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 64, paddingHorizontal: 20, paddingVertical: 8 },
   statsGlyph: { flexDirection: "row", alignItems: "flex-end", gap: 2, height: 14 },
   statsGlyphBar: { width: 3, borderRadius: 1, backgroundColor: colors.secondary },
-  rowIcon: { width: 48, height: 48, borderRadius: radius.md, borderCurve: "continuous", alignItems: "center", justifyContent: "center", backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+  rowIcon: { width: 48, height: 48, borderRadius: radius.md, borderCurve: "continuous", alignItems: "center", justifyContent: "center", ...raised },
   rowText: { flex: 1, gap: 3 },
   rowTitle: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.row },
   rowDetail: { color: colors.muted, fontFamily: fonts.sans, fontSize: textSize.caption },

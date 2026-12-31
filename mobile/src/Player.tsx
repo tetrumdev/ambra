@@ -15,7 +15,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from "react-native";
+import { AppState, BackHandler, Keyboard, PixelRatio, Platform, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from "react-native";
 import { BlurTargetView, BlurView } from "expo-blur";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { LinearGradient } from "expo-linear-gradient";
@@ -81,7 +81,7 @@ import { VolumeSlider } from "./shell/Slider";
 import { useOutputVolumes } from "./useOutputVolumes";
 import { PHONE_DEVICE_ID } from "./phonePlayback";
 import { hideSystemVolumeOverlay, subscribeSystemOutput, systemOutputName } from "../modules/ambra-activity/src";
-import { colors, fonts, haptic, radius, rubberBand, space, springs, textSize, fill, glass } from "./theme";
+import { colors, fonts, haptic, radius, rubberBand, space, springs, textSize, fill, glass, raised } from "./theme";
 import { HOLD_MS, Touchable } from "./Touchable";
 import { MINI_ART_SIZE, MINI_HEIGHT, PLAYER_HANDLE_HEIGHT, playerFrame, playerLayout, screenCorner, swirlOpacity, TITLE_GAP } from "./playerGeometry";
 import { SearchScreen } from "./SearchScreen";
@@ -296,10 +296,11 @@ function MiniProgress({ view, duration, shown, width, pos }: { view: SessionView
     const at = () => Math.min(1, (view.positionSeconds + (playing ? sessionViewAge() : 0)) / duration);
     fill.set(at());
     if (!playing || !shown || !onScreen) return;
-    // Glides between readings rather than stepping: the wash is wide enough for a step to show.
-    const timer = setInterval(() => fill.set(withTiming(at(), { duration: 500, easing: Easing.linear })), 500);
+    // One pixel at a time, too small a step to see. Gliding instead kept the display redrawing every
+    // frame for the whole song, whatever page was open.
+    const timer = setInterval(() => fill.set(at()), Math.max(16, duration * 1000 / PixelRatio.getPixelSizeForLayoutSize(width)));
     return () => clearInterval(timer);
-  }, [view, duration, fill, shown, onScreen]);
+  }, [view, duration, fill, shown, onScreen, width]);
   // The wash belongs to the song: a swipe carries it with the song, and it fades as the song gives
   // way to the next. It keeps playing on while held, and holds only once the skip is let go.
   useAnimatedReaction(() => Math.abs(pos.get()) < 0.001, rest => { if (rest) holding.set(false); });
@@ -1687,7 +1688,7 @@ const styles = StyleSheet.create({
   grabHandle: { width: 36, height: 5, borderRadius: 3, backgroundColor: "rgba(235, 235, 235, 0.4)" },
   footer: { position: "absolute", left: 20, right: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md },
   footerText: { flex: 1, alignItems: "flex-start" },
-  outputButton: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36, maxWidth: "100%", paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: fill.card },
+  outputButton: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36, maxWidth: "100%", paddingHorizontal: 12, borderRadius: radius.pill, ...raised },
   footerButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   output: { flexShrink: 1, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.caption, fontWeight: "600" },
   error: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 18, marginTop: 4, paddingHorizontal: 4 },

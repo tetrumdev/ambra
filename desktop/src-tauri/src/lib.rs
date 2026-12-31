@@ -45,6 +45,8 @@ mod server_admin;
 mod service_login;
 mod spotify_discovery;
 mod window_drag;
+#[cfg(windows)]
+mod window_frame;
 mod window_size;
 
 use ambra_shared::{live_pcm, server_paths};
@@ -1071,6 +1073,39 @@ static PROCESS_STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new(
 mod network_test;
 
 /// Milliseconds since the Rust entry point began, for startup tracing.
+/// The text on the clipboard, for a field's own Paste: the page may only read it by asking in a
+/// browser prompt. Other systems give fields a menu of their own.
+#[tauri::command]
+fn clipboard_text() -> Option<String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::{
+            DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard},
+            Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+        };
+        const CF_UNICODETEXT: u32 = 13;
+        // SAFETY: the clipboard owns the memory, which stays valid until it is closed, and only
+        // its own size of it is read.
+        unsafe {
+            if OpenClipboard(std::ptr::null_mut()) == 0 {
+                return None;
+            }
+            let handle = GetClipboardData(CF_UNICODETEXT);
+            let data = if handle.is_null() { std::ptr::null_mut() } else { GlobalLock(handle) };
+            let text = (!data.is_null()).then(|| {
+                let units = std::slice::from_raw_parts(data.cast::<u16>(), GlobalSize(handle) / 2);
+                let text = String::from_utf16_lossy(units.split(|unit| *unit == 0).next().unwrap_or_default());
+                GlobalUnlock(handle);
+                text
+            });
+            CloseClipboard();
+            text
+        }
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 #[tauri::command]
 fn startup_elapsed_ms() -> u64 {
     PROCESS_STARTED
@@ -1097,7 +1132,19 @@ pub fn run() {
         }
         context
     };
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // First of the plugins, so a second start ends before it opens anything. A copy with its own data is its own app.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let builder = if env::var_os("AMBRA_DATA_DIR").is_some_and(|path| !path.is_empty()) { builder } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+    };
+    let app = builder
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_update::PendingUpdate::default())
@@ -1106,6 +1153,8 @@ pub fn run() {
         .setup(|app| {
             // The client never starts a server. Its optional bridge is separate from local playback.
             let _ = separate_client_data(app.handle());
+            #[cfg(windows)]
+            window_frame::setup(app)?;
             if let Err(error) = window_size::setup(app) {
                 eprintln!("Could not restore window size: {error}");
             }
@@ -1116,6 +1165,9 @@ pub fn run() {
             keyboard::setup(app)?;
             #[cfg(target_os = "macos")]
             window_drag::setup(app)?;
+            // Installers register `ambra://` everywhere else; an AppImage has none.
+            #[cfg(target_os = "linux")]
+            if let Err(error) = tauri_plugin_deep_link::DeepLinkExt::deep_link(app).register_all() { eprintln!("Could not register ambra:// links: {error}"); }
             media_controls::setup(app)?;
             native_audio::setup(app);
             downloads::setup(app);
@@ -1143,6 +1195,8 @@ pub fn run() {
             keyboard::trackpad_haptic,
             window_drag::set_window_drag_regions,
             window_drag::start_window_drag,
+            #[cfg(windows)]
+            window_frame::set_title_bar,
             native_audio::load_native_audio,
             native_audio::warm_native_audio,
             native_audio::queue_native_audio,
@@ -1175,6 +1229,7 @@ pub fn run() {
             server_link::network_connection_status,
             server_link::set_connection_method,
             server_link::discover_servers,
+            server_link::read_invite,
             server_link::start_pairing,
             server_link::poll_pairing,
             server_link::leave_server,
@@ -1192,8 +1247,10 @@ pub fn run() {
             service_login::submit_service_login,
             local_import::import_local_music,
             local_import::import_dropped_music,
+            clipboard_text,
             downloads::offline_downloads,
             downloads::remove_offline_downloads,
+            downloads::stop_offline_download,
         ])
         .build(context)
         .expect("error while building tauri application");

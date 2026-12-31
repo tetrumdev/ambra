@@ -5,6 +5,8 @@ import type { Track } from "../types/music";
 import { cachedLyrics, loadLyrics, subscribeLyrics } from "../utils/lyricsCache";
 import { detectLyricOffset, MAX_LINE_MS, type DetectedOffset } from "../utils/lyricsOffset";
 import { lyricSyncOverride } from "../utils/lyricsSyncOverrides";
+import { onShortcutUsed } from "../utils/keyboardNav";
+import { isPlayerMenuOpen } from "../utils/playerMenus";
 import { usePlaybackTime, type PlaybackClock } from "../utils/playbackClock";
 import { motion } from "../utils/motion";
 import { useSongEnding } from "../utils/songEnding";
@@ -18,7 +20,7 @@ const VOCAL_END_BEFORE_MS = 2_000;
 const VOCAL_END_AFTER_MS = 5_000;
 /** The lyrics rest only if at least this much of the song is still left when they would leave. */
 const MIN_REST_LEFT_MS = 30_000;
-/** Pointer activity on the stage, or a key, brings the lyrics back for this long before they rest again. */
+/** Pointer activity on the stage, or a shortcut, brings the lyrics back for this long before they rest again. */
 const WAKE_MS = 5_000;
 /** Woken this close to the song's end, the lyrics stay: resting again would still be moving when the next song arrives. */
 const NO_REST_AGAIN_SECONDS = 10;
@@ -55,7 +57,7 @@ function restingFrom(track: Track | undefined, lyrics: TrackLyrics | undefined, 
 
 /**
  * `resting` is true while a long instrumental ending plays with nobody touching the app, so
- * the player can hand the stage to the cover. Any pointer or key activity brings the lyrics
+ * the player can hand the stage to the cover. Any pointer activity or shortcut brings the lyrics
  * back, and they rest again once it stops. `gentle` also covers the rest ending on its own,
  * when the next song starts, so the lyrics drift back as slowly as they left; being woken by
  * the listener stays quick.
@@ -102,7 +104,10 @@ export function useLyricsRest(track: Track | undefined, clock: PlaybackClock, en
     let timer: ReturnType<typeof setTimeout> | undefined;
     const sleepIn = (milliseconds: number) => {
       clearTimeout(timer);
-      timer = setTimeout(() => setAwake(false), milliseconds);
+      timer = setTimeout(() => {
+        if (isPlayerMenuOpen()) sleepIn(WAKE_MS);
+        else setAwake(false);
+      }, milliseconds);
     };
     // Measured only when sizes change: reading it on every pointer move forced a style pass over
     // every lyric letter, which made scrolling the lyrics stutter.
@@ -111,7 +116,7 @@ export function useLyricsRest(track: Track | undefined, clock: PlaybackClock, en
     const measureBar = new ResizeObserver(() => { barTop = bar?.getBoundingClientRect().top ?? Infinity; });
     measureBar.observe(document.documentElement);
     if (bar) measureBar.observe(bar);
-    const wake = (event: Event) => {
+    const wake = (event?: Event) => {
       // The pointer over the now playing bar is not looking at the stage; the lyrics keep resting.
       // By position: the stage paints over the bar's own box, so the event's target can be the stage.
       if (event instanceof MouseEvent && event.clientY >= barTop) return;
@@ -121,16 +126,18 @@ export function useLyricsRest(track: Track | undefined, clock: PlaybackClock, en
       sleepIn(WAKE_MS);
     };
     if (outro) {
-      const idle = performance.now() - lastActivity.current;
+      const idle = isPlayerMenuOpen() ? 0 : performance.now() - lastActivity.current;
       setAwake(idle < WAKE_MS);
       if (idle < WAKE_MS) sleepIn(WAKE_MS - idle);
     }
-    const events = ["pointermove", "pointerdown", "wheel", "keydown"] as const;
+    const events = ["pointermove", "pointerdown", "click", "wheel"] as const;
     for (const event of events) window.addEventListener(event, wake, { passive: true });
+    const stopShortcuts = onShortcutUsed(wake);
     return () => {
       clearTimeout(timer);
       measureBar.disconnect();
       for (const event of events) window.removeEventListener(event, wake);
+      stopShortcuts();
     };
   }, [enabled, outro]);
 

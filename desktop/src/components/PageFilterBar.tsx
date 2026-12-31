@@ -16,12 +16,12 @@ export type PageFilterBarProps = {
   /** Songs shown, for a list that counts its own rather than reporting to the page. */
   matches?: number;
   /** What the page lists. */
-  unit?: "song" | "artist" | "album";
+  unit?: "song" | "artist" | "album" | "setting" | "item";
   label?: string;
   className?: string;
 };
 
-/** Narrows the songs on the current page; the app-wide search stays separate. */
+/** Narrows what the current page lists; the app-wide search stays separate. */
 export function PageFilterBar({
   query, onQueryChange, onClose, focusRequest, onShortcutAgain, unit = "song", label = `Filter ${unit}s on this page`, className = "", ...props
 }: PageFilterBarProps) {

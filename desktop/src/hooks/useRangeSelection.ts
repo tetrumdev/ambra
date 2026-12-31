@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { acceptsPlaybackShortcut, SIDEBAR_ROOT } from "../utils/keyboard";
 import { matchesShortcut } from "../utils/shortcuts";
+import { useStableCallback } from "./useStableCallback";
 
 type SelectionState = { ids: ReadonlySet<string>; anchor: string };
 type SelectModifiers = { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean };
@@ -9,8 +11,9 @@ const none: ReadonlySet<string> = new Set();
 const LIST_PAGES = ".libraryView, .searchView, .queueView, .playbackSidebarPanel";
 const CONTROLS = "button, a, input, label, summary, .uiMenu";
 
-/** Selecting songs as a file list does: a click takes one, Ctrl or Command adds or drops one, Shift takes a range. */
-export function useRangeSelection(ids: readonly string[]) {
+/** Selecting songs as a file list does: a click takes one, Ctrl or Command adds or drops one, Shift takes a range.
+ *  `onDelete` answers the delete shortcut; it returns false when the list is out of sight and leaves the key alone. */
+export function useRangeSelection(ids: readonly string[], onDelete?: (ids: ReadonlySet<string>) => boolean) {
   const [state, setState] = useState<SelectionState | null>(null);
   const present = useMemo(() => new Set(ids), [ids]);
   // Songs removed or filtered out of the list leave the selection with it.
@@ -41,9 +44,16 @@ export function useRangeSelection(ids: readonly string[]) {
   /** Several songs selected: rows show checkboxes, and menus act on them all. */
   const isSelecting = selectedIds.size > 1;
 
+  const deleteSelected = useStableCallback((event: KeyboardEvent) => {
+    if (!onDelete || !matchesShortcut(event, "deleteSelected") || !acceptsPlaybackShortcut(event)) return;
+    if (event.repeat || document.activeElement?.closest(SIDEBAR_ROOT)) return;
+    if (onDelete(selectedIds)) event.preventDefault();
+  });
+
   useEffect(() => {
     if (!active) return;
     const handleKeyDown = (event: KeyboardEvent) => {
+      deleteSelected(event);
       // An open menu takes Escape first.
       if (!matchesShortcut(event, "clearSelection") || document.getElementById("trackMenuBackdrop")) return;
       // Escape drops a selection of several and nothing else, so it doesn't also close the screen (such as the queue).
@@ -61,7 +71,7 @@ export function useRangeSelection(ids: readonly string[]) {
       window.removeEventListener("keydown", handleKeyDown, true);
       document.removeEventListener("click", handleClick);
     };
-  }, [active, isSelecting, present, clear]);
+  }, [active, isSelecting, present, clear, deleteSelected]);
 
   return { isSelecting, selectedIds, select, toggle, clear };
 }

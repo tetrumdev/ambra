@@ -9,7 +9,7 @@ import { Icon } from "./Icons";
 import { Touchable } from "./Touchable";
 import { TAB_BAR_HEIGHT } from "./playerGeometry";
 import { morph, useFluid } from "./shell/fluid";
-import { colors, glass, springs } from "./theme";
+import { colors, fill, glass, springs } from "./theme";
 
 /** As tall as the tab bar beside it, a gap apart, so the two read as one row of glass. */
 export const DOWNLOAD_BUTTON = TAB_BAR_HEIGHT;
@@ -101,6 +101,6 @@ export const DownloadButton = memo(function DownloadButton({ reserve, edge, onOp
 
 const styles = StyleSheet.create({
   // The tab bar's own body (shell/TabBar.tsx), as a circle.
-  button: { position: "absolute", width: DOWNLOAD_BUTTON, height: DOWNLOAD_BUTTON, borderRadius: DOWNLOAD_BUTTON / 2, borderCurve: "continuous", backgroundColor: glass.dock, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border, overflow: "hidden" },
+  button: { position: "absolute", width: DOWNLOAD_BUTTON, height: DOWNLOAD_BUTTON, borderRadius: DOWNLOAD_BUTTON / 2, borderCurve: "continuous", backgroundColor: glass.dock, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border, borderTopColor: fill.edge, overflow: "hidden" },
   press: { width: DOWNLOAD_BUTTON, height: DOWNLOAD_BUTTON, alignItems: "center", justifyContent: "center" },
 });

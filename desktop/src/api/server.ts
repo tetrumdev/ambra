@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { enrichCatalogPage } from "../utils/catalogSearch";
+import { suggestionSeeds, type SuggestionPage } from "../utils/playlistSuggestions";
 import type {
   GlobalTrackId,
   MusicProvider,
@@ -772,9 +773,9 @@ const trackReference = (track: Track) => ({
   provider: track.provider, trackId: track.providerTrackId, isrc: track.isrc, title: track.name, artist: track.artist,
 });
 
-async function postJson<T>(path: string, body: unknown): Promise<T> {
+async function postJson<T>(path: string, body: unknown, timeoutMs = 30_000): Promise<T> {
   const response = await fetch(`${serverBaseUrl}${path}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) throw new Error(await responseError(response));
   return response.json() as Promise<T>;
@@ -843,10 +844,39 @@ export type DiscoverResponse = {
   refreshAfterMs: number | null;
 };
 
+/** The last answer to each recommendation request, however old. A page returned to shows it while a
+ * fresh one loads, so it has the height its scroll position needs. */
+let lastAnswers = new Map<string, unknown>();
+
+async function remembered<T>(key: string, signal: AbortSignal, request: () => Promise<T>): Promise<T> {
+  // A reset while this loads leaves the answer in the old map.
+  const answers = lastAnswers;
+  const value = await request();
+  signal.throwIfAborted();
+  answers.set(key, value);
+  return value;
+}
+
+export const lastDiscover = () => lastAnswers.get("ambra") as DiscoverResponse | undefined;
+export const lastProviderRecommendations = (provider: StreamingProvider) => lastAnswers.get(provider) as ProviderRecommendations | undefined;
+export const lastRecommendationMix = (provider: MixSource, id: string) => lastAnswers.get(`${provider}:${id}`) as Track[] | undefined;
+
 /** The server owns taste, ranking, rotation, caching, and provider matching. */
-export async function loadDiscover(signal: AbortSignal): Promise<DiscoverResponse> {
-  const value = await mixesResponse("/api/recommendations/mixes", signal, 15_000) as DiscoverResponse;
-  return { ...value, mixes: value.mixes.map(mix => ({ ...mix, albumImageUrls: mix.albumImageUrls.map(serverUrl) })) };
+export function loadDiscover(signal: AbortSignal): Promise<DiscoverResponse> {
+  return remembered("ambra", signal, async () => {
+    const value = await mixesResponse("/api/recommendations/mixes", signal, 15_000) as DiscoverResponse;
+    return { ...value, mixes: value.mixes.map(mix => ({ ...mix, albumImageUrls: mix.albumImageUrls.map(serverUrl) })) };
+  });
+}
+
+/** Songs from listening history and imports are already the app's own tracks; new ones come from a catalog. */
+const recommendedTrack = (track: RemoteTrack | Track) =>
+  "globalId" in track ? JSON.parse(fromStorage(JSON.stringify(track))) as Track : playableTrack(track);
+
+/** New songs that suit a playlist holding these, a page at a time (see `PlaylistSuggestions`). */
+export async function loadPlaylistSuggestions(songs: Track[], page: number): Promise<SuggestionPage<Track>> {
+  const found = await postJson<SuggestionPage<RemoteTrack | Track>>("/api/recommendations/playlist", { songs: suggestionSeeds(songs), page }, 55_000);
+  return { songs: found.songs.map(recommendedTrack), more: found.more };
 }
 
 /** Who made a mix. */
@@ -873,6 +903,7 @@ function resetServiceCaches() {
   playbackMetadata = new SearchCache<TrackPlayback>(60_000, 100);
   catalogResponses = new SearchCache<SearchPage>();
   recommendations = new SearchCache<ProviderRecommendations>(60_000, 3);
+  lastAnswers = new Map();
 }
 
 export async function loadProviderRecommendations(provider: StreamingProvider, signal: AbortSignal): Promise<ProviderRecommendations> {
@@ -881,8 +912,7 @@ export async function loadProviderRecommendations(provider: StreamingProvider, s
   const key = `${serverBaseUrl}:${provider}`;
   const cached = hasServerConnection() && cache.get(key);
   if (cached) return cached;
-  const value: ProviderRecommendations = await recommendationResponse(provider, signal);
-  signal.throwIfAborted();
+  const value = await remembered<ProviderRecommendations>(provider, signal, () => recommendationResponse(provider, signal));
   if (hasServerConnection() && (value.mixes.length || value.albums.length)) cache.set(key, value);
   return value;
 }
@@ -891,14 +921,15 @@ export function loadRecommendationArtwork(provider: StreamingProvider, id: strin
   return recommendationResponse(provider, signal, `/${encodeURIComponent(id)}/artwork`);
 }
 
-export async function loadRecommendationMix(provider: MixSource, id: string, signal: AbortSignal): Promise<Track[]> {
-  if (provider === "ambra") {
-    // Songs from listening history are already the app's own tracks; new ones come from a catalog.
-    const tracks: (RemoteTrack | Track)[] = await mixesResponse(`/api/recommendations/mixes/${encodeURIComponent(id)}`, signal);
-    return tracks.map(track => "globalId" in track ? JSON.parse(fromStorage(JSON.stringify(track))) as Track : playableTrack(track));
-  }
-  const tracks: RemoteTrack[] = await recommendationResponse(provider, signal, `/${encodeURIComponent(id)}`);
-  return tracks.filter(track => track.provider === provider).map(playableTrack);
+export function loadRecommendationMix(provider: MixSource, id: string, signal: AbortSignal): Promise<Track[]> {
+  return remembered(`${provider}:${id}`, signal, async () => {
+    if (provider === "ambra") {
+      const tracks: (RemoteTrack | Track)[] = await mixesResponse(`/api/recommendations/mixes/${encodeURIComponent(id)}`, signal);
+      return tracks.map(recommendedTrack);
+    }
+    const tracks: RemoteTrack[] = await recommendationResponse(provider, signal, `/${encodeURIComponent(id)}`);
+    return tracks.filter(track => track.provider === provider).map(playableTrack);
+  });
 }
 
 subscribeServerConnection(() => {

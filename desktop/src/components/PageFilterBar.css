@@ -13,6 +13,10 @@
     padding: 0 6px 0 16px;
 }
 
+[data-filtered-out] {
+    display: none !important;
+}
+
 .pageFilterInput {
     flex: 1;
     min-width: 0;

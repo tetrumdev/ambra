@@ -4,14 +4,16 @@ import { createPortal } from "react-dom";
 import { useEscapeToClose } from "../../hooks/useEscapeToClose";
 import { IconButton } from "../../design-system/IconButton";
 import { useLens } from "../../hooks/useLens";
+import { announceShortcut } from "../../utils/shortcuts";
 
 /**
  * One setting: its name on the left, its control on the right. `hint` is a short status shown
  * under the name (a version, an address); `help` explains the setting, behind a question mark.
+ * Settings search reads all of it, and `keywords`: other names people know the setting by.
  */
-export function SettingRow({ label, hint, help, children }: { label: string; hint?: ReactNode; help?: ReactNode; children: ReactNode }) {
+export function SettingRow({ label, hint, help, keywords, children }: { label: string; hint?: ReactNode; help?: ReactNode; keywords?: string; children: ReactNode }) {
   const hintId = useId();
-  return <div className="settingRow">
+  return <div className="settingRow" data-help={typeof help === "string" ? help : undefined} data-keywords={keywords}>
     <div className="settingRowText">
       <span className="settingRowLabel">
         <span>{label}</span>{help && <Help topic={label}>{help}</Help>}
@@ -85,6 +87,14 @@ function HelpPopover({ id, anchor, topic, instant, onClose, children }: { id: st
 export function Toggle({ label, checked, disabled, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
   return <input type="checkbox" role="switch" className="settingsToggle" aria-label={label} checked={checked} disabled={disabled}
     onChange={event => onChange(event.currentTarget.checked)} />;
+}
+
+/** Whether a number field holds a number it accepts; if not, says what it does. */
+export function acceptsNumber(input: HTMLInputElement) {
+  if (input.checkValidity()) return true;
+  announceShortcut(input.validity.rangeUnderflow || input.validity.rangeOverflow || input.validity.valueMissing
+    ? `Enter a number from ${input.min} to ${input.max}` : `Enter a multiple of ${input.step}`);
+  return false;
 }
 
 /** A few mutually exclusive choices, shown side by side like the player's own pills. */

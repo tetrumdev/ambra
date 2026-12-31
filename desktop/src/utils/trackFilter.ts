@@ -1,8 +1,8 @@
 import type { Track } from "../types/music";
 
-/** Case and accent insensitive, so "beyonce" finds "Beyoncé". */
-function fold(text: string) {
-  return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase();
+/** Case, accent and apostrophe insensitive, so "beyonce" finds "Beyoncé" and "don't" finds "Don’t". */
+export function fold(text: string) {
+  return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[‘’]/g, "'").toLocaleLowerCase();
 }
 
 // Built once per track object; filtering a large library on every keystroke reuses it.
@@ -26,7 +26,7 @@ export function filterTerms(query: string) {
 }
 
 /** Whether `term` starts a word of `text`, so "h" finds "Hole" but not every word with an h in it. */
-function startsWord(text: string, term: string) {
+export function startsWord(text: string, term: string) {
   for (let index = text.indexOf(term); index >= 0; index = text.indexOf(term, index + 1)) {
     if (index === 0 || !/[\p{L}\p{N}]/u.test(text[index - 1])) return true;
   }

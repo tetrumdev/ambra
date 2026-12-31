@@ -1,3 +1,4 @@
+import { TextField } from "../design-system/TextField";
 import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { localServerAction, selectedServerAction } from "../api/localServer";
@@ -177,7 +178,7 @@ export function ServiceSettings({ active, managed, onServiceConnected, onOpenCon
         }).finally(() => { if (pending.current === controller) setSubmitting(false); });
       }}>
         <p className="settingsMuted">If sign-in doesn’t finish automatically, paste the final URL from your browser’s address bar.</p>
-        <input className="uiField" type="password" aria-label={`${nameOf(busy)} callback URL`}
+        <TextField type="password" aria-label={`${nameOf(busy)} callback URL`}
           value={callbackUrl} onChange={event => setCallbackUrl(event.currentTarget.value)} autoComplete="off" spellCheck={false} />
         <button type="submit" className="uiButton uiButtonPrimary" disabled={submitting || !callbackUrl.trim()}>Finish sign-in</button>
       </form>}

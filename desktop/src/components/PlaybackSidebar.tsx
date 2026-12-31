@@ -17,14 +17,14 @@ import { PageFilterBar, type PageFilterBarProps } from "./PageFilterBar";
 import { TrackArtwork } from "./TrackArtwork";
 import { TrackCollectionMenu, type PlaylistMenuOptions, type TrackCollectionAction } from "./TrackCollectionMenu";
 import { VirtualSpacer } from "./VirtualSpacer";
-import { QueueHeading } from "./QueueHeading";
+import { BackToCurrent, QueueHeading } from "./QueueHeading";
 import "./LibraryView.css";
 import "./PlaybackSidebar.css";
 import { useLens } from "../hooks/useLens";
 
 const views = [
   { id: "queue", label: "Queue", icon: "/queue.svg" },
-  { id: "lyrics", label: "Lyrics", icon: "/lyrics.svg" },
+  { id: "lyrics", label: "Lyrics", icon: "/lyrics-fill.svg" },
 ] as const;
 
 export type PlaybackSidebarView = typeof views[number]["id"];
@@ -47,7 +47,7 @@ type SidebarTracksProps = {
   playlistOptions: PlaylistMenuOptions;
   savedTrackIds: ReadonlySet<string>;
   addToLibrary: (track: Track) => void;
-  /** Narrows the rows shown, from the filter shortcut pressed twice. */
+  /** Narrows the rows shown, from the queue’s search shortcut. */
   filter?: PageFilterBarProps | null;
 };
 
@@ -84,6 +84,10 @@ export function PlaybackSidebar({
         min={MIN_SIDEBAR_WIDTH} max={MAX_SIDEBAR_WIDTH} defaultWidth={windowWidth => Math.min(380, windowWidth * 0.28)}
         preferredWidth={preferredWidth} onResize={onResize} />
       <header className="playbackSidebarHeader">
+        <button type="button" className="xContainer playbackSidebarClose" aria-label="Close playback sidebar"
+          onClick={onClose}>
+          <img className="closeBtn" src="/x.svg" alt="" />
+        </button>
         <div ref={tabs.group} className="playbackSidebarTabs uiLensGroup" role="tablist" aria-label="Playback sidebar view">
           <span ref={tabs.lens} className="uiLens" aria-hidden="true" />
           {views.map(({ id, label, icon }) => (
@@ -91,10 +95,6 @@ export function PlaybackSidebar({
               aria-label={label} data-tooltip={label} onClick={() => onChangeView(id)}><img src={icon} alt="" /></button>
           ))}
         </div>
-        <button type="button" className="xContainer playbackSidebarClose" aria-label="Close playback sidebar"
-          onClick={onClose}>
-          <img className="closeBtn" src="/x.svg" alt="" />
-        </button>
       </header>
       <div className="playbackSidebarPanel" id="playbackSidebarPanel" role="tabpanel" aria-labelledby={`playbackSidebarTab-${view}`}>
         {view === "lyrics" ? lyrics : <SidebarTracks {...tracks} />}
@@ -134,7 +134,12 @@ function SidebarTracks({
 
   const selectableIds = useMemo(() => shown
     .filter(entry => !entry.current && isTrackAvailable(entry.track, connected)).map(({ id }) => id), [shown, connected]);
-  const selection = useRangeSelection(selectableIds);
+  const selection = useRangeSelection(selectableIds, ids => {
+    // Older listening history isn't the queue's to remove.
+    const removable = shown.filter(entry => ids.has(entry.id) && !entry.recent);
+    if (removable.length) removeEntries(removable);
+    return removable.length > 0;
+  });
   const selectionOrder = useMemo(() => selectableIds.join("|"), [selectableIds]);
   useEffect(() => { selection.clear(); }, [selectionOrder, selection.clear]);
 
@@ -282,6 +287,7 @@ function SidebarTracks({
             : upcoming.length === 0 && <p className="playbackSidebarMessage uiMessage">Nothing up next.</p>}
         </div>
       </div>
+      <BackToCurrent away={queue.away} onShow={queue.show} />
       {filter && <PageFilterBar {...filter} matches={queue.matchCount} label="Filter the queue" className="queueFilter" />}
     </>
   );

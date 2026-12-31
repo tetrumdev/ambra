@@ -1,7 +1,7 @@
 import { colors, haptic, textSize } from "./theme";
 import { feelGrab, feelMove, type SliderFeel } from "./shell/sliderFeel";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { PixelRatio, Pressable, StyleSheet, Text, View } from "react-native";
 import { GestureDetector, usePanGesture, type PanGestureConfig } from "react-native-gesture-handler";
 import Animated, {
   Easing,
@@ -162,8 +162,23 @@ export function Progress({
     // Skips and seeks glide on desktop's curve, finishing a glide already under way; otherwise
     // it eases over the gap between position reports.
     const gliding = song.current.glideUntil > now;
-    fill.set(withTiming(fraction, gliding ? { ...glide, duration: song.current.glideUntil - now } : { duration: 250 }));
-  }, [fraction, scrubbing, fill, songKey, step, duration, reduced, wipes, heldFrom, heldBy]);
+    const from = fill.get();
+    if (gliding || jump || fraction < from) {
+      fill.set(withTiming(fraction, gliding ? { ...glide, duration: song.current.glideUntil - now } : { duration: 250 }));
+      return;
+    }
+    // Following the song, it moves a pixel at a time, too small a step to see: easing between
+    // reports kept the display redrawing every frame for the whole song.
+    const steps = Math.max(1, Math.round((fraction - from) * PixelRatio.getPixelSizeForLayoutSize(width.get())));
+    let taken = 1;
+    fill.set(from + (fraction - from) / steps);
+    if (steps === 1) return;
+    const timer = setInterval(() => {
+      fill.set(from + (fraction - from) * ++taken / steps);
+      if (taken >= steps) clearInterval(timer);
+    }, 250 / steps);
+    return () => clearInterval(timer);
+  }, [fraction, scrubbing, fill, width, songKey, step, duration, reduced, wipes, heldFrom, heldBy]);
 
   // Kept between renders (it re-renders as the song plays): a new object sent the gesture's settings to
   // the native side again each time. It runs on the UI thread, so the bar follows the finger and the
@@ -237,25 +252,31 @@ export function Progress({
     transform: [{ translateY: 4 * pressed.value }],
   }));
 
+  // Kept between renders: only the times change as the song plays, and the bar and its gesture were
+  // drawn again with them, four times a second.
+  const bar = useMemo(() => (
+    <GestureDetector gesture={pan}>
+      <View
+        style={styles.hit}
+        onLayout={(event) => {
+          width.set(Math.max(1, event.nativeEvent.layout.width));
+        }}
+      >
+        <View style={styles.barSlot}>
+          <Animated.View style={[styles.bar, barStyle]}>
+            <Animated.View style={[styles.wipe, heldStyle]} />
+            <Animated.View style={[styles.fill, fillStyle]} />
+            {wipes.map((wipe, index) => <Wipe key={index} at={wipe} barWidth={barWidth} />)}
+          </Animated.View>
+        </View>
+      </View>
+    </GestureDetector>
+  ), [pan, width, barStyle, heldStyle, fillStyle, wipes, barWidth]);
+
   const shown = fraction * duration;
   return (
     <View>
-      <GestureDetector gesture={pan}>
-        <View
-          style={styles.hit}
-          onLayout={(event) => {
-            width.set(Math.max(1, event.nativeEvent.layout.width));
-          }}
-        >
-          <View style={styles.barSlot}>
-            <Animated.View style={[styles.bar, barStyle]}>
-              <Animated.View style={[styles.wipe, heldStyle]} />
-              <Animated.View style={[styles.fill, fillStyle]} />
-              {wipes.map((wipe, index) => <Wipe key={index} at={wipe} barWidth={barWidth} />)}
-            </Animated.View>
-          </View>
-        </View>
-      </GestureDetector>
+      {bar}
       <Animated.View style={[styles.times, timesStyle]}>
         <Text style={styles.time}>{clock(shown)}</Text>
         <Pressable

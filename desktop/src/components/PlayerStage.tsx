@@ -2,7 +2,9 @@ import { memo, useEffect, useInsertionEffect, useRef, useState, type RefObject }
 import { useLyricsAvailability } from "../hooks/useLyricsAvailability";
 import { useLyricsRest } from "../hooks/useLyricsRest";
 import type { Track } from "../types/music";
-import { hidePointer } from "../utils/keyboardNav";
+import { hidePointer, onShortcutUsed } from "../utils/keyboardNav";
+import { isPlayerMenuOpen } from "../utils/playerMenus";
+import { pointerMoved } from "../utils/pointerMoved";
 import type { PlaybackClock } from "../utils/playbackClock";
 import { isPlayerScreen, type AppScreen, type LyricMotion, type PlayerView } from "../utils/preferences";
 import { isSongEnding } from "../utils/songEnding";
@@ -15,7 +17,6 @@ export const WAKE_PLAYER_EVENT = "ambra:wake-player";
 
 type PlayerStageProps = {
   screen: AppScreen;
-  minimal: boolean;
   preferredView: PlayerView;
   isFullscreen: boolean | null;
   track: Track | undefined;
@@ -39,7 +40,7 @@ type PlayerStageProps = {
 };
 
 export const PlayerStage = memo(function PlayerStage({
-  screen, minimal, preferredView, isFullscreen, track, clock, duration, playing, onSeek,
+  screen, preferredView, isFullscreen, track, clock, duration, playing, onSeek,
   motion, autoSync, globalOffsetMs, animateSwirl, queueOpen, skipDirection, openedByKey, onExit, onSelectView,
   lyricsOpenedFor, canGoBack, canGoForward, onNavigate,
 }: PlayerStageProps) {
@@ -66,12 +67,6 @@ export const PlayerStage = memo(function PlayerStage({
   const { resting: lyricsResting, gentle: lyricsDrift } = useLyricsRest(track, clock, screen === "lyrics" && showLyrics, autoSync);
   const lyricsOnStage = showLyrics && !lyricsResting && !queueOpen;
   const coverLayout = queueOpen ? "queue" : lyricsOnStage ? "lyrics" : "center";
-  useInsertionEffect(() => {
-    if (!isPlayerView || !minimal) return;
-    const root = document.documentElement;
-    root.dataset.bigscreenMinimal = coverLayout;
-    return () => root.removeAttribute("data-bigscreen-minimal");
-  }, [isPlayerView, minimal, coverLayout]);
   // Opening the player shows its lyrics at once; switching between them and the cover fades (LyricsView.css).
   const [lyricsShown, setLyricsShown] = useState(lyricsOnStage && isPlayerView);
   const playerWasOpen = useRef(isPlayerView);
@@ -121,7 +116,8 @@ export const PlayerStage = memo(function PlayerStage({
     let idleTimer: ReturnType<typeof setTimeout>;
     // The controls fade out after a song's change, never into it.
     const becomeIdle = () => {
-      if (isSongEnding(clock.get(), playerDurationRef.current)) idleTimer = setTimeout(becomeIdle, 500);
+      if (isPlayerMenuOpen()) markActive();
+      else if (isSongEnding(clock.get(), playerDurationRef.current)) idleTimer = setTimeout(becomeIdle, 500);
       else root.setAttribute("data-bigscreen-idle", "true");
     };
     const markActive = () => {
@@ -132,7 +128,7 @@ export const PlayerStage = memo(function PlayerStage({
 
     // Only a real move wakes the controls, not the page shifting under a still pointer.
     const onPointerMove = (event: PointerEvent) => {
-      if (event.movementX || event.movementY) markActive();
+      if (pointerMoved(event)) markActive();
     };
 
     let snapFrame = 0;
@@ -150,15 +146,21 @@ export const PlayerStage = memo(function PlayerStage({
     // The player is for watching, so the pointer gets out of the way until it moves.
     hidePointer();
     window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerdown", markActive);
+    // Captured, since a press that only closes a menu goes no further.
+    window.addEventListener("pointerdown", markActive, true);
+    // Also a focused control pressed from the keyboard, which may open a menu.
+    window.addEventListener("click", markActive, true);
     window.addEventListener(WAKE_PLAYER_EVENT, markActive);
+    const stopShortcuts = onShortcutUsed(markActive);
 
     return () => {
       clearTimeout(idleTimer);
       cancelAnimationFrame(snapFrame);
       root.removeAttribute("data-bigscreen-snap");
       window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerdown", markActive);
+      window.removeEventListener("pointerdown", markActive, true);
+      window.removeEventListener("click", markActive, true);
+      stopShortcuts();
       window.removeEventListener(WAKE_PLAYER_EVENT, markActive);
       root.removeAttribute("data-bigscreen-idle");
     };
@@ -197,7 +199,6 @@ export const PlayerStage = memo(function PlayerStage({
           track={track}
           active={isPlayerView}
           layout={coverLayout}
-          minimal={minimal}
           resting={lyricsDrift}
           direction={skipDirection}
           paused={!playing}

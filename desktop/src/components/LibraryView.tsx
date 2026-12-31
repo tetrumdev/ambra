@@ -4,7 +4,11 @@ import { entityProvider, type BrowseEntity } from "../utils/browse";
 import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { TrackCollectionMenu } from "./TrackCollectionMenu";
-import { isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
+import { chooseDownloadPlace, formatSize, isDownloadable, openDownloadDialog, useDownloadJobs, useDownloadPlace, useShownDownloads, type DownloadPlace } from "../utils/offlineDownloads";
+import { getServerConnection } from "../api/serverConnection";
+import { isTauri } from "@tauri-apps/api/core";
+import { Segmented } from "./settings/SettingsControls";
+import { DownloadJobs } from "./DownloadJobs";
 import type { Track } from "../types/music";
 import { ArtistPortrait } from "./ArtistPortrait";
 import { prefetchArtistPage } from "../utils/artistPage";
@@ -44,6 +48,8 @@ type LibraryViewProps = Omit<
   listeningEntries: readonly ListeningEntry[];
   onSongAction: OnAction;
   songMenu: SongMenuOptions;
+  /** Every song the app has heard of, to show the one being downloaded. */
+  knownTracks: readonly Track[];
   /** Opens the page's filter bar, as its shortcut does. */
   onFilter: () => void;
 };
@@ -186,7 +192,7 @@ function AlbumSection({ albums, onOpenEntity }: { albums: LibraryAlbum[]; onOpen
 }
 
 /** The library's own menu, beside Play and Shuffle. */
-function LibraryActions({ tracks, onFilter, className = "libraryMoreBtn" }: { tracks: Track[]; onFilter?: () => void; className?: string }) {
+function LibraryActions({ tracks, downloads, onFilter, className = "libraryMoreBtn" }: { tracks: Track[]; downloads?: boolean; onFilter?: () => void; className?: string }) {
   const [menu, setMenu] = useState<{ x: number; y: number; flipY: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const ids = tracks.map(track => track.globalId);
@@ -195,7 +201,7 @@ function LibraryActions({ tracks, onFilter, className = "libraryMoreBtn" }: { tr
       {onFilter && <button type="button" className={`${className} libraryFilterBtn`} aria-label="Filter songs" data-tooltip="Filter" onClick={onFilter}>
         <img src="/search.svg" alt="" aria-hidden="true" />
       </button>}
-      <button
+      {!downloads && <button
         ref={trigger}
         type="button"
         className={className}
@@ -208,7 +214,7 @@ function LibraryActions({ tracks, onFilter, className = "libraryMoreBtn" }: { tr
         }}
       >
         <img src="/menu.svg" alt="" aria-hidden="true" />
-      </button>
+      </button>}
       {menu && createPortal(
         <TrackCollectionMenu
           trackId=""
@@ -220,7 +226,7 @@ function LibraryActions({ tracks, onFilter, className = "libraryMoreBtn" }: { tr
             label: "Download Library",
             icon: "/download.svg",
             disabled: !ids.some(isDownloadable),
-            onSelect: () => openDownloadDialog(ids, "your library"),
+            onSelect: () => openDownloadDialog(ids, "Library"),
           }]}
         />,
         document.body,
@@ -236,6 +242,7 @@ export const LibraryView = memo(function LibraryView({
   listeningEntries,
   onSongAction,
   songMenu,
+  knownTracks,
   onFilter,
   ...props
 }: LibraryViewProps) {
@@ -247,6 +254,10 @@ export const LibraryView = memo(function LibraryView({
   const grid = section === "artists" || section === "albums" ? section : null;
   const [sort, setSort] = useState<GridSort>(grid ? chosenSorts[grid] : "name");
   const { terms } = usePageFilter();
+  const downloads = section === "downloaded";
+  const place = useDownloadPlace();
+  const { sizeBytes } = useShownDownloads();
+  const downloading = useDownloadJobs().some(job => !job.finished);
   const allArtists = useMemo(() => libraryArtists(statsTracks), [statsTracks]);
   const allAlbums = useMemo(() => libraryAlbums(statsTracks), [statsTracks]);
   const artists = useMemo(() => {
@@ -265,14 +276,16 @@ export const LibraryView = memo(function LibraryView({
   if (section === "stats") return <ListeningStats entries={listeningEntries} registerScrollElement={props.registerScrollElement}
     songs={{ onAction: onSongAction, onOpenEntity: props.onOpenEntity!, songMenu }} />;
   const empty = section === "artists" ? !allArtists.length : section === "albums" ? !allAlbums.length : !props.tracks.length;
-  const guidance = section === "downloaded"
-    ? "To listen offline, open a song’s options and choose Download."
+  const guidance = downloads
+    ? downloading ? "Songs appear here as they finish."
+      : place === "here" ? "Press the arrow on an album or playlist, or choose Download in a song’s menu, to keep it on this computer. It then plays without a connection."
+      : "Songs saved on the server play on all your devices, even when their service is signed out."
     : props.emptyAction
       ? "Drop audio files here or scan your music folder to build your library."
       : "Save songs from a connected service or import music in the desktop app.";
   const content =
     empty ? (
-      <EmptyCollection message={loading ? "Loading your library…" : guidance} action={loading ? undefined : props.emptyAction} />
+      <EmptyCollection message={loading ? "Loading your library…" : guidance} action={loading || downloading && downloads ? undefined : props.emptyAction} />
     ) : grid && !(grid === "artists" ? artists : albums).length ? (
       <EmptyCollection message={`No ${grid} match the filter.`} />
     ) : section === "artists" ? (
@@ -285,7 +298,17 @@ export const LibraryView = memo(function LibraryView({
     <TrackCollectionView
       {...props}
       title={librarySections.find(item => item.id === section)!.label}
-      removalLabel={section === "downloaded" ? "Remove Download" : "Remove from Library"}
+      removalLabel={!downloads ? "Remove from Library" : place === "here" ? "Remove Download" : "Remove from Server"}
+      markDownloads={!downloads || place === "server"}
+      summaryDetail={downloads && sizeBytes > 0 && !terms.length ? formatSize(sizeBytes) : null}
+      lead={downloads && <>
+        <DownloadJobs tracks={knownTracks} />
+        {/* A browser keeps no songs itself, and without a server there is only this computer. */}
+        {isTauri() && (getServerConnection()?.server || place === "server") && <div className="downloadPlaces">
+          <Segmented<DownloadPlace> label="Downloads on" value={place} onChange={chooseDownloadPlace}
+            options={[{ value: "here", label: "This Computer" }, { value: "server", label: "Server" }]} />
+        </div>}
+      </>}
       showPlaybackActions={!empty && section !== "artists"}
       // Song lists behave like a playlist: the header shrinks into a bar that keeps Play and Shuffle.
       collapsibleHeader={!content}
@@ -301,8 +324,8 @@ export const LibraryView = memo(function LibraryView({
         <button type="button" className="uiButton" onClick={onFilter}><img src="/search.svg" alt="" aria-hidden="true" />Filter {grid}</button>
         <Dropdown<GridSort> label={`Sort ${grid} by`} value={sort} options={gridSorts[grid]} onChange={value => { chosenSorts[grid] = value; setSort(value); }} />
       </div>}
-      playbackActions={<LibraryActions tracks={props.tracks} onFilter={grid ? undefined : onFilter} />}
-      compactActions={<LibraryActions tracks={props.tracks} className="libraryCompactBtn" />}
+      playbackActions={<LibraryActions tracks={props.tracks} downloads={downloads} onFilter={grid ? undefined : onFilter} />}
+      compactActions={<LibraryActions tracks={props.tracks} downloads={downloads} className="libraryCompactBtn" />}
       summary={
         empty ? null : section === "artists"
           ? { count: artists.length, unit: "artist", showDuration: false }

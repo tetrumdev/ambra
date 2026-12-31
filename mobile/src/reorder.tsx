@@ -2,13 +2,13 @@ import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, use
 import { Canvas } from "@shopify/react-native-skia";
 import { StyleSheet, View, type FlatList, type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { GestureDetector, GestureStateManager, usePanGesture, type PanGesture } from "react-native-gesture-handler";
-import Animated, { cancelAnimation, Easing, interpolate, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { cancelAnimation, Easing, interpolate, makeMutable, useAnimatedReaction, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { colors, fill, haptic, radius, springs } from "./theme";
 import { HOLD_MS, MENU_HOLD_MS, PRESS_DELAY_MS, type Frame, type RowLeave } from "./Touchable";
 import { CARRY_GIVE, morphY, squash, squish, useFluid } from "./shell/fluid";
 import { listMoving, onListScroll } from "./shell/scrolling";
-import { LAND_MS, RIPPLE_MS, RIPPLE_ROWS, rippleScale, SettleWash, WASH_RETURN_MS } from "./ripple";
+import { LAND_MS, RIPPLE_MS, RIPPLE_ROWS, rippleScale, SettleWash } from "./ripple";
 import { closeMenu, floatingToken, LiftMark, liftedTop, menuLifts, noteRowTouch, RowRemoval, useLiftSource } from "./shell/ContextMenu";
 import { PressShown, ROW_HEIGHT, RowLift, rowAt, type LivePlace, type RowIndex } from "./TrackRow";
 import { swipeWarmup } from "./shell/SwipeRow";
@@ -785,29 +785,11 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
   onHold?: (index: number, frame: Frame) => void;
   children: ReactNode;
 }) {
-  const unused = useSharedValue(-1);
-  const from = reorder?.from ?? unused;
-  const to = reorder?.to ?? unused;
-  // Read as plain shared values, so the row's style follows them.
-  const rippleAt = reorder?.ripple.at ?? unused;
-  const resting = useSharedValue(0);
-  const still = useSharedValue({ from: -1, to: -1 });
-  const settle = reorder?.settle ?? resting;
-  const shiftMoved = reorder?.shift?.moved ?? still;
-  const shiftLeft = reorder?.shift?.left ?? resting;
-  const rippleClock = reorder?.ripple.clock ?? unused;
-  const rippleEpoch = reorder?.ripple.epoch ?? resting;
-  const landing = reorder?.ripple.landing ?? unused;
-  const give = reorder?.ripple.give ?? resting;
-  const nothing = useSharedValue<Picked[]>([]);
-  const none = useSharedValue({ first: -1, last: -1 });
-  const closed = useSharedValue<number[]>([]);
-  const picks = reorder?.carry?.picks ?? nothing;
-  const gather = reorder?.carry?.gather ?? unused;
-  const within = reorder?.carry?.within ?? none;
-  const dim = reorder?.carry?.dim ?? resting;
-  const unfold = reorder?.carry?.unfold ?? closed;
-  const unfoldClock = reorder?.carry?.clock ?? resting;
+  // Capture only the shared values the list supplies. Creating idle substitutes
+  // for missing features adds UI-thread setup and cleanup to every row scrolled past.
+  const { from, to, settle, shift: queueShift } = reorder ?? {};
+  const { at: rippleAt, clock: rippleClock, epoch: rippleEpoch, landing } = reorder?.ripple ?? {};
+  const { picks, gather, within, dim, unfold, clock: unfoldClock } = reorder?.carry ?? {};
   const size = useRef({ width: 0, height: ROW_HEIGHT });
   const touch = useRef({ x: 0, y: 0, grab: 0, frame: { x: 0, y: 0, width: 0, height: ROW_HEIGHT } as Frame, held: false, dragging: false, waiting: false, bare: false });
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -824,31 +806,27 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
   // A list can keep it current itself (see `LivePlace`), so the row isn't redrawn when only its place changes.
   const own = useSharedValue(rowAt(index));
   const place = typeof index === "number" ? own : index.shared;
-  const lead = typeof index === "number" ? resting : index.lead;
+  const lead = typeof index === "number" ? undefined : index.lead;
   useLayoutEffect(() => { if (typeof index === "number") own.set(index); }, [index, own]);
   // Set back down by its menu, the row ripples its list as a drop does (started on the UI thread, with the copy's sink).
   const mark = useCallback((frame: Frame) => ({
     ...liftMark(frame),
     leave: removal.current ?? undefined,
-    ripple: reorder ? { at: rippleAt, clock: rippleClock, epoch: rippleEpoch, index: place, give } : undefined,
-  }), [liftMark, reorder, rippleAt, rippleClock, rippleEpoch, place, give]);
+    ripple: reorder ? { ...reorder.ripple, index: place } : undefined,
+  }), [liftMark, reorder, place]);
   // The row's own copy of the ripple's clock, run only when a ripple reaches it: a style reading the
   // list's clock re-ran on every mounted row every frame of the ripple, lagging scrolls until it ended.
   const rowClock = useSharedValue(RIPPLE_MS);
-  useAnimatedReaction(() => rippleEpoch.get(), (epoch, before) => {
-    if (before === null || epoch === before) return;
+  useAnimatedReaction(() => rippleEpoch?.get(), (epoch, before) => {
+    if (before === null || epoch === before || !rippleAt || !rippleClock) return;
     // Mid-drop the rows still stand in the old order, up to the carried songs away from their new place.
-    if (Math.abs(place.get() - rippleAt.get()) > RIPPLE_ROWS + picks.get().length + 1) return;
+    if (Math.abs(place.get() - rippleAt.get()) > RIPPLE_ROWS + (picks?.get().length ?? 0) + 1) return;
     rowClock.set(rippleClock.get());
     rowClock.set(withTiming(RIPPLE_MS, { duration: Math.max(0, RIPPLE_MS - rippleClock.get()), easing: Easing.linear }));
   });
-  // Set down here, the row's wash stays off until it has landed, then comes back with the ripple.
-  const wash = useDerivedValue(() => {
-    // The list row owns the binding through both the drag and the menu handoff.
-    const index = place.get();
-    if (lifting.hidden.get() || index === from.get() || index === landing.get()) return 0;
-    return index === rippleAt.get() ? interpolate(rowClock.get(), [LAND_MS, LAND_MS + WASH_RETURN_MS], [0, 1], "clamp") : 1;
-  });
+  // Only a bound song needs to animate its connector as the row lands.
+  const wash = useMemo(() => ({ place, hidden: lifting.hidden, from, landing, rippleAt, rowClock }),
+    [place, lifting.hidden, from, landing, rippleAt, rowClock]);
   /** Progress of the highlight under the finger. */
   const charge = useSharedValue(0);
   const activationMs = reorder ? HOLD_MS : MENU_HOLD_MS;
@@ -994,20 +972,23 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
   });
   const style = useAnimatedStyle(() => {
     const index = place.get();
-    const start = from.get();
-    const end = to.get();
+    const start = from?.get() ?? -1;
+    const end = to?.get() ?? -1;
+    const ahead = lead?.get() ?? 0;
+    const atRipple = rippleAt?.get() ?? -1;
     // Never fully transparent: iOS drops a fully hidden image's drawing, and it comes back black
     // for a frame when the row shows again. At 2% it's invisible against the page.
     const hidden = lifting.hidden.get() * 0.98;
     // Outside the binding a song moves within, the row steps back.
-    const { first, last } = within.get();
-    const shown = (first >= 0 && (index < first || index > last) ? 1 - 0.7 * dim.get() : 1) * (1 - hidden);
+    const range = within?.get();
+    const outside = range && range.first >= 0 && (index < range.first || index > range.last);
+    const shown = (outside && dim ? 1 - 0.7 * dim.get() : 1) * (1 - hidden);
     if (start < 0) {
       // Set down, the picked-up songs unfold one after another, and the rows below make room as they do.
-      const rows = unfold.get();
+      const rows = unfold?.get();
       let open = 0;
       let reveal = 1;
-      if (rows.length) {
+      if (rows?.length && unfoldClock) {
         const clock = unfoldClock.get();
         for (let k = 0; k < rows.length; k++) {
           const out = unfoldEase(progress((clock - unfoldAt(k)) / UNFOLD_MS));
@@ -1015,18 +996,19 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
           else if (rows[k] === index) { reveal = out; open -= (1 - out) * ROW_HEIGHT / 2; }
         }
       }
+      const slide = queueShift ? glide(index, queueShift.moved.get(), queueShift.left.get()) : 0;
       return {
-        opacity: index === landing.get() ? 0 : shown * reveal,
-        transform: [{ translateY: withTiming(settle.get() + glide(index, shiftMoved.get(), shiftLeft.get()), { duration: 0 }) }, { translateY: open + lead.get() * ROW_HEIGHT }, { scale: rippleScale(index, rippleAt.get(), rowClock.get()) }, { scaleY: 0.4 + 0.6 * reveal }],
+        opacity: index === landing?.get() ? 0 : shown * reveal,
+        transform: [{ translateY: (settle?.get() ?? 0) + slide }, { translateY: open + ahead * ROW_HEIGHT }, { scale: rippleScale(index, atRipple, rowClock.get()) }, { scaleY: 0.4 + 0.6 * reveal }],
       };
     }
     // The picked-up rows' slots close behind the card; the rest count places without them.
-    const clock = gather.get();
+    const clock = gather?.get() ?? -1;
     let closedAbove = 0;
     let above = 0;
     let carriedAbove = 0;
     let mine: Picked | null = null;
-    for (const pick of picks.get()) {
+    for (const pick of picks?.get() ?? []) {
       if (pick.index === index) mine = pick;
       else if (pick.index < index) {
         closedAbove += closeEase(progress((clock - pick.at - CLOSE_DELAY_MS) / CLOSE_MS));
@@ -1040,7 +1022,7 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
       const drawn = drawEase(t);
       return {
         opacity: interpolate(t, [0.15, 0.7], [1, 0], "clamp") * (1 - hidden),
-        transform: [{ translateY: mine.aside }, { translateY: (lead.get() - closedAbove) * ROW_HEIGHT + mine.toward * drawn }, { scale: 1 - 0.65 * drawn }, { scaleY: 1 }],
+        transform: [{ translateY: mine.aside }, { translateY: (ahead - closedAbove) * ROW_HEIGHT + mine.toward * drawn }, { scale: 1 - 0.65 * drawn }, { scaleY: 1 }],
       };
     }
     const at = index - above;
@@ -1049,9 +1031,9 @@ export function ReorderRow({ index, held = 0, reorder, enabled = true, drag = tr
       : startAt < end && at > startAt && at <= end ? -ROW_HEIGHT
       : startAt > end && at >= end && at < startAt ? ROW_HEIGHT : 0;
     // A drop's ripple goes by where rows stand now, before the list has taken the new order.
-    const swell = rippleScale(index === start ? end : at + shift / ROW_HEIGHT, rippleAt.get(), rowClock.get());
+    const swell = rippleScale(index === start ? end : at + shift / ROW_HEIGHT, atRipple, rowClock.get());
     // Rows part like water around the carried one: a spring, so a quick sweep never queues up steps.
-    return { opacity: index === start ? 0 : shown, transform: [{ translateY: withSpring(shift, springs.snappy) }, { translateY: (lead.get() - closedAbove) * ROW_HEIGHT }, { scale: swell }, { scaleY: 1 }] };
+    return { opacity: index === start ? 0 : shown, transform: [{ translateY: withSpring(shift, springs.snappy) }, { translateY: (ahead - closedAbove) * ROW_HEIGHT }, { scale: swell }, { scaleY: 1 }] };
   });
   return (
     <GestureDetector gesture={pan}>

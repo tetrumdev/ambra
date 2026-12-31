@@ -10,8 +10,8 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
     path::PathBuf,
-    sync::{Arc, OnceLock},
-    time::Duration,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use ambra_vault::{Entry, Quality, Reader, Store, file_stem, now_seconds};
@@ -27,11 +27,19 @@ const CHANGED_EVENT: &str = "offline-downloads-changed";
 const PROGRESS_EVENT: &str = "offline-download-progress";
 const POLL_WAIT_SECONDS: u64 = 25;
 const RETRY_AFTER: Duration = Duration::from_secs(5);
+/// How often a song's own progress reaches the screen.
+const SHOW_EVERY: Duration = Duration::from_millis(250);
 /// The address a linked-but-unconfigured app reports; nothing listens there.
 const NO_SERVER: &str = "http://127.0.0.1:9";
 
 static STORE: OnceLock<Arc<Store>> = OnceLock::new();
 static COVERS: OnceLock<PathBuf> = OnceLock::new();
+/// Jobs the listener stopped here; the one under way gives up within the song it's on.
+static STOPPED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+fn is_stopped(job: u64) -> bool {
+    STOPPED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(&job)
+}
 
 pub fn store() -> Option<&'static Arc<Store>> {
     STORE.get()
@@ -187,6 +195,12 @@ pub fn remove_offline_downloads(app: AppHandle, ids: Vec<String>) -> Result<(), 
     Ok(())
 }
 
+/// Stops one of this device's downloads at once. Songs it already saved stay.
+#[tauri::command]
+pub fn stop_offline_download(job_id: u64) {
+    STOPPED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(job_id);
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TrackRef {
@@ -285,54 +299,89 @@ fn encode(value: &str) -> String {
         .collect()
 }
 
+/// How far a job has come.
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Progress {
+    job_id: u64,
+    done: usize,
+    failed: usize,
+    /// The song being downloaded now.
+    current: Option<String>,
+    error: Option<String>,
+    finished: bool,
+}
+
+impl Progress {
+    /// Shows it in this app, with how much of the current song has arrived (0 to 1).
+    fn show(&self, app: &AppHandle, song: f64) {
+        let mut progress = json!(self);
+        progress["song"] = json!(song);
+        let _ = app.emit(PROGRESS_EVENT, progress);
+    }
+
+    /// Tells the server. False when the job was stopped from another device.
+    async fn report(&self, client: &reqwest::Client, server: &Server) -> bool {
+        let path = format!("/api/downloads/clients/{}/progress", server.client_id);
+        let sent = server.request(client, reqwest::Method::POST, &path).timeout(Duration::from_secs(10)).json(self).send().await;
+        !sent.is_ok_and(|response| response.status() == reqwest::StatusCode::GONE)
+    }
+}
+
 async fn work(app: AppHandle, mut jobs: tokio::sync::mpsc::UnboundedReceiver<(Server, Job)>) {
     let client = http_client();
     while let Some((server, job)) = jobs.recv().await {
-        let (mut done, mut failed, mut last_error) = (0, 0, None::<String>);
+        let mut progress = Progress { job_id: job.id, ..Default::default() };
         for track in &job.tracks {
             let id = format!("{}:{}", track.provider, track.provider_track_id);
-            report(&app, &client, &server, &job, done, failed, Some(&id), last_error.as_deref(), false).await;
-            match download(&client, &server, track, job.quality).await {
-                Ok(()) => done += 1,
+            progress.current = Some(id.clone());
+            if is_stopped(job.id) || !progress.report(&client, &server).await {
+                break;
+            }
+            progress.show(&app, 0.0);
+            let mut shown = Instant::now();
+            let result = download(&client, &server, track, job.quality, |song| {
+                if shown.elapsed() >= SHOW_EVERY {
+                    shown = Instant::now();
+                    progress.show(&app, song);
+                }
+                !is_stopped(job.id)
+            });
+            match result.await {
+                Ok(true) => progress.done += 1,
+                Ok(false) => break,
                 Err(error) => {
                     eprintln!("Could not download {id}: {error}");
-                    failed += 1;
-                    last_error = Some(error);
+                    progress.failed += 1;
+                    progress.error = Some(error);
                 }
             }
             let _ = app.emit(CHANGED_EVENT, ());
         }
-        report(&app, &client, &server, &job, done, failed, None, last_error.as_deref(), true).await;
+        progress.current = None;
+        progress.finished = true;
+        progress.show(&app, 0.0);
+        progress.report(&client, &server).await;
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn report(
-    app: &AppHandle,
-    client: &reqwest::Client,
-    server: &Server,
-    job: &Job,
-    done: usize,
-    failed: usize,
-    current: Option<&str>,
-    error: Option<&str>,
-    finished: bool,
-) {
-    let body = json!({ "jobId": job.id, "done": done, "failed": failed, "current": current, "error": error, "finished": finished });
-    let _ = app.emit(PROGRESS_EVENT, json!({ "total": job.tracks.len(), "done": done, "failed": failed, "current": current, "error": error, "finished": finished }));
-    let path = format!("/api/downloads/clients/{}/progress", server.client_id);
-    let _ = server.request(client, reqwest::Method::POST, &path).timeout(Duration::from_secs(10)).json(&body).send().await;
 }
 
 fn header(response: &reqwest::Response, name: &str) -> Option<String> {
     response.headers().get(name)?.to_str().ok().map(str::to_owned)
 }
 
-async fn download(client: &reqwest::Client, server: &Server, track: &TrackRef, quality: Quality) -> Result<(), String> {
+/// Saves one song. `arrived` hears how much of it has come (0 to 1) and answers whether to
+/// go on; false is returned when it said to stop.
+async fn download(
+    client: &reqwest::Client,
+    server: &Server,
+    track: &TrackRef,
+    quality: Quality,
+    mut arrived: impl FnMut(f64) -> bool,
+) -> Result<bool, String> {
     let store = store().ok_or("Downloads are unavailable on this device")?;
     let id = format!("{}:{}", track.provider, track.provider_track_id);
     if store.get(&id).is_some_and(|entry| entry.requested_quality == quality) {
-        return Ok(());
+        return Ok(true);
     }
     let provider = encode(&track.provider);
     let track_id = encode(&track.provider_track_id);
@@ -370,6 +419,10 @@ async fn download(client: &reqwest::Client, server: &Server, track: &TrackRef, q
     let mut pending = store.begin(&file).map_err(|error| error.to_string())?;
     while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
         pending.writer().write_all(&chunk).map_err(|error| error.to_string())?;
+        let song = expected.filter(|expected| *expected > 0).map_or(0.0, |expected| pending.writer().len() as f64 / expected as f64);
+        if !arrived(song) {
+            return Ok(false);
+        }
     }
     if expected.is_some_and(|expected| expected != pending.writer().len()) {
         return Err("The download was cut short".into());
@@ -393,7 +446,8 @@ async fn download(client: &reqwest::Client, server: &Server, track: &TrackRef, q
             metadata,
             cover_file: None,
         })
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    Ok(true)
 }
 
 async fn server_error(response: reqwest::Response) -> String {

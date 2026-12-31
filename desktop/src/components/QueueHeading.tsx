@@ -1,9 +1,18 @@
+import { DropdownChevron } from "../design-system/DropdownChevron";
 import type { ReactNode } from "react";
 import type { QueueSection } from "../hooks/useQueueList";
 import { formatTotalDuration } from "../utils/totalDuration";
 import "./QueueHeading.css";
 
 const count = (songs: number) => `${songs.toLocaleString()} ${songs === 1 ? "song" : "songs"}`;
+
+/** Over the foot of a queue scrolled away from the song playing: goes back to it. */
+export function BackToCurrent({ away, onShow }: { away: "up" | "down" | null; onShow: (section: QueueSection) => void }) {
+  return <button type="button" className="queueBack" data-away={away ?? undefined} inert={!away} onClick={() => onShow("next")}>
+    <DropdownChevron />
+    Back to current
+  </button>;
+}
 
 /** Names the part of the queue in view, and scrolls to the other: played songs sit above the current one. */
 export function QueueHeading({ section, onShow, played, upcoming, durationSeconds, onClearPlayed, onClearUpcoming, children }: {

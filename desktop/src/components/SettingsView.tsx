@@ -1,3 +1,4 @@
+import { TextField } from "../design-system/TextField";
 import { useClientConnection } from "../hooks/ClientConnectionContext";
 import { applyLoudnessTarget, useStages } from "../hooks/useStages";
 import { useEffect, useState, type RefCallback, useSyncExternalStore } from "react";
@@ -7,7 +8,7 @@ import { useAudioSettings } from "../hooks/AudioSettingsContext";
 import { automaticUpdateChecks, checkForUpdate, installUpdate, setAutomaticUpdateChecks, updatesSupported, useAppUpdate } from "../hooks/useAppUpdate";
 import { enabledOutputsFirst, MAX_OUTPUT_LATENCY_MS, MAX_TARGET_LUFS, MIN_TARGET_LUFS, type AudioSettings, type DspPreset, type NormalizationMode, type OutputSettings } from "../utils/audioSettings";
 import { ANIMATION_FPS_OPTIONS } from "../utils/frameRate";
-import { MAX_LYRICS_OFFSET_MS, type AppPreferences, type Theme } from "../utils/preferences";
+import { MAX_LYRICS_OFFSET_MS, qualityIndicators, type AppPreferences, type Theme } from "../utils/preferences";
 import { setVocalTiming, vocalTimingStatus, type StreamingProvider, type VocalTimingStatus } from "../api/server";
 import { useProviders } from "../hooks/useServiceAvailability";
 import { can } from "../utils/providers";
@@ -16,7 +17,7 @@ import { ServiceSettings } from "./ServiceSettings";
 import { DspPanel } from "./settings/DspPanel";
 import { Dropdown } from "../design-system/Dropdown";
 import { LocalSettings } from "./settings/LocalSettings";
-import { Segmented, SettingRow, Toggle } from "./settings/SettingsControls";
+import { acceptsNumber, Segmented, SettingRow, Toggle } from "./settings/SettingsControls";
 import "./SettingsView.css";
 import { LocalServerSettings } from "./settings/LocalServerSettings";
 import { useManagedServer } from "./settings/ManagedServer";
@@ -101,7 +102,7 @@ function usePlayingOn() {
 }
 
 type SettingsPreferences = Pick<AppPreferences["ui"],
-  "theme" | "showAudioQuality" | "playbackBarStyle" | "librarySidebarStyle" | "reduceMotion" | "simplifiedAnimations" | "animateSwirl" | "lyricMotion" | "maxAnimationFps"
+  "theme" | "showAudioQuality" | "qualityIndicator" | "bigscreenQualityIndicator" | "hideBigscreenControls" | "playbackBarStyle" | "librarySidebarStyle" | "reduceMotion" | "simplifiedAnimations" | "animateSwirl" | "lyricMotion" | "maxAnimationFps"
   | "autoSyncLyrics" | "lyricsOffsetMs" | "servicePlaylistVisibility" | "libraryStatsPlaylists" | "shortcuts"
 >;
 
@@ -124,7 +125,7 @@ export function SettingsView({
   onRescanLocalMusic, onServiceConnected, registerScrollElement,
 }: SettingsViewProps) {
   const {
-    theme, showAudioQuality, playbackBarStyle, librarySidebarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps,
+    theme, showAudioQuality, qualityIndicator, bigscreenQualityIndicator, hideBigscreenControls, playbackBarStyle, librarySidebarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps,
     autoSyncLyrics, lyricsOffsetMs, servicePlaylistVisibility, libraryStatsPlaylists, shortcuts,
   } = preferences;
   const animationLevel = reduceMotion ? 0 : simplifiedAnimations ? 1 : 2;
@@ -146,7 +147,7 @@ export function SettingsView({
       <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">General</h1></header>
       <div className="settingsGroup">
         <h2 className="uiSectionLabel">Sound</h2>
-        <SettingRow label="Volume normalization" hint={audio.native ? undefined : DESKTOP_ONLY}
+        <SettingRow label="Volume normalization" keywords="ReplayGain leveling" hint={audio.native ? undefined : DESKTOP_ONLY}
           help="Evens out loudness between songs with one fixed gain per song or album. Dynamics are untouched: nothing is compressed or limited.">
           {/* Album keeps each album's own balance, so it is where normalization starts. */}
           <Toggle label="Volume normalization" checked={audio.settings.normalization !== "off"} disabled={!audio.native || audio.loading || audio.saving}
@@ -158,13 +159,13 @@ export function SettingsView({
         </SettingRow>}
         {audio.settings.normalization !== "off" && <SettingRow label="Target loudness" help="The loudness songs are brought to. Higher is louder; quiet songs only rise as far as their peaks allow, so nothing clips.">
           <span className="settingsFieldRow settingsUnitInput">
-            <input className="uiField" type="number" aria-label="Target loudness (LUFS)" min={MIN_TARGET_LUFS} max={MAX_TARGET_LUFS} step={0.1} required
+            <TextField type="number" aria-label="Target loudness (LUFS)" min={MIN_TARGET_LUFS} max={MAX_TARGET_LUFS} step={0.1} required
               key={targetLufs} defaultValue={targetLufs} disabled={audio.saving}
               onBlur={async e => {
                 const input = e.currentTarget;
                 const target = input.valueAsNumber;
                 const saved = targetLufs;
-                if (!input.checkValidity()) { input.reportValidity(); input.value = String(saved); return; }
+                if (!acceptsNumber(input)) { input.value = String(saved); return; }
                 if (target === saved) return;
                 if (activeStage) {
                   const stage = { ...activeStage, targetLufs: target };
@@ -194,9 +195,9 @@ export function SettingsView({
     <section id="settings-panel-appearance" role="region" aria-labelledby="settings-tab-appearance" hidden={tab !== "appearance"}>
       <header className="settingsPageHeader"><h1 className="settingsTitle uiPageTitle">Appearance</h1></header>
       <div className="settingsGroup">
-        <SettingRow label="Theme">
+        <SettingRow label="Theme" keywords="dark mode light mode color">
           <Dropdown<Theme> label="Theme" value={theme} onChange={theme => onPreferencesChange({ theme })}
-            options={[{ value: "dark", label: "Dark" }, { value: "ambra", label: "AMBRA" }, { value: "light", label: "Light" }]} />
+            options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }]} />
         </SettingRow>
       </div>
       <div className="settingsGroup">
@@ -222,18 +223,19 @@ export function SettingsView({
         <SettingRow label="Song specs" help="Show the song's format, bitrate, and signal path in the playback bar.">
           <Toggle label="Show song specs" checked={showAudioQuality} onChange={showAudioQuality => onPreferencesChange({ showAudioQuality })} />
         </SettingRow>
-        <SettingRow label="Animations" help="Reduced makes most transitions instant. Simplified keeps shorter transitions and fewer effects. Default uses the full set of transitions and effects.">
-          <div className="settingsAnimationLevel">
-            <input type="range" min={0} max={ANIMATION_LEVELS.length - 1} step={1} value={animationLevel}
-              aria-label="Animations" aria-valuetext={ANIMATION_LEVELS[animationLevel]}
-              onChange={event => {
-                const level = event.currentTarget.valueAsNumber;
-                onPreferencesChange({ reduceMotion: level === 0, simplifiedAnimations: level === 1 });
-              }} />
-            <div className="settingsAnimationLabels" aria-hidden="true">
-              {ANIMATION_LEVELS.map((label, level) => <span key={label} data-selected={level === animationLevel || undefined}>{label}</span>)}
-            </div>
-          </div>
+        {showAudioQuality && <SettingRow label="Quality indicator" keywords="song specs" help="Simplified is a colored light. Full writes every detail under the progress bar. Right-click the indicator to switch it too.">
+          <Segmented label="Quality indicator" value={qualityIndicator} onChange={qualityIndicator => onPreferencesChange({ qualityIndicator })} options={qualityIndicators} />
+        </SettingRow>}
+        {showAudioQuality && <SettingRow label="Quality indicator in Big Screen" keywords="song specs">
+          <Segmented label="Quality indicator in Big Screen" value={bigscreenQualityIndicator}
+            onChange={bigscreenQualityIndicator => onPreferencesChange({ bigscreenQualityIndicator })} options={qualityIndicators} />
+        </SettingRow>}
+        <SettingRow label="Hide playback controls in Big Screen" help="They fade out with the other controls when the pointer rests, and the progress bar lifts to the middle of the bar.">
+          <Toggle label="Hide playback controls in Big Screen" checked={hideBigscreenControls} onChange={hideBigscreenControls => onPreferencesChange({ hideBigscreenControls })} />
+        </SettingRow>
+        <SettingRow label="Animations" keywords="reduce motion" help="Reduced makes most transitions instant. Simplified keeps shorter transitions and fewer effects. Default uses the full set of transitions and effects.">
+          <Segmented label="Animations" value={ANIMATION_LEVELS[animationLevel]} options={ANIMATION_LEVELS.map(level => ({ value: level, label: level }))}
+            onChange={level => onPreferencesChange({ reduceMotion: level === "Reduced", simplifiedAnimations: level === "Simplified" })} />
         </SettingRow>
         <SettingRow label="Animation frame rate" help="Caps how often lyrics and the swirl redraw. A lower cap saves power on high refresh rate displays.">
           <Segmented label="Animation frame rate" value={String(maxAnimationFps)} onChange={fps => onPreferencesChange({ maxAnimationFps: Number(fps) })}
@@ -257,12 +259,12 @@ export function SettingsView({
         </SettingRow>
         <SettingRow label="Lyrics offset" help="For a delay in your speakers or headphones, like Bluetooth. A positive offset shows lyrics earlier, on every song.">
           <span className="settingsFieldRow settingsUnitInput">
-            <input className="uiField" type="number" aria-label="Lyrics offset (milliseconds)" min={-MAX_LYRICS_OFFSET_MS} max={MAX_LYRICS_OFFSET_MS} step={10} required
+            <TextField type="number" aria-label="Lyrics offset (milliseconds)" min={-MAX_LYRICS_OFFSET_MS} max={MAX_LYRICS_OFFSET_MS} step={10} required
               key={lyricsOffsetMs} defaultValue={lyricsOffsetMs}
               onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
               onBlur={e => {
                 const input = e.currentTarget;
-                if (!input.checkValidity()) { input.reportValidity(); input.value = String(lyricsOffsetMs); return; }
+                if (!acceptsNumber(input)) { input.value = String(lyricsOffsetMs); return; }
                 if (input.valueAsNumber !== lyricsOffsetMs) onPreferencesChange({ lyricsOffsetMs: input.valueAsNumber });
               }} />
             <small>ms</small>
@@ -347,7 +349,7 @@ function OutputCard({ output, presets, on, playing, busy = false, canPlay, onPla
   const where = on ? ` on ${on}` : "";
   return <article className="settingsOutput" data-selected={playing || undefined}>
     <div className="settingsOutputHeader">
-      <input className="uiField settingsOutputName" aria-label={`Name for ${output.name}${where}`} key={output.name} defaultValue={output.name} maxLength={200}
+      <TextField className="settingsOutputName" aria-label={`Name for ${output.name}${where}`} key={output.name} defaultValue={output.name} maxLength={200}
         disabled={busy} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
         onBlur={e => { const name = e.currentTarget.value.trim(); if (name && name !== output.name) void update({ name }); else e.currentTarget.value = output.name; }} />
       {playing && <span className="settingsChip settingsChipActive">Playing</span>}
@@ -371,7 +373,7 @@ function OutputCard({ output, presets, on, playing, busy = false, canPlay, onPla
         onChange={mode => void update({ exclusiveMode: mode === "exclusive" })}
         options={[{ value: "shared", label: "Shared" }, { value: "exclusive", label: "Exclusive" }]} />
     </SettingRow>
-    <SettingRow label="Resync delay" help="Silence played before a new stream starts, for receivers that need time to lock on to the signal, as when the format changes.">
+    <SettingRow label="Resync delay" help="Silence played before a song when you skip or the format changes, for receivers that need time to lock on to the signal.">
       <MillisecondsInput label={`Resync delay for ${output.name}${where}`} value={output.resyncDelayMs} max={10000} disabled={busy}
         onChange={resyncDelayMs => update({ resyncDelayMs })} />
     </SettingRow>
@@ -399,13 +401,13 @@ function LocalOutputCard({ output, onEditPreset }: { output: OutputSettings; onE
 /** A whole number of milliseconds, saved when the field is left; put back when refused. */
 function MillisecondsInput({ label, value, max, disabled, onChange }: { label: string; value: number; max: number; disabled?: boolean; onChange: (milliseconds: number) => Promise<unknown> }) {
   return <span className="settingsFieldRow settingsUnitInput">
-    <input className="uiField" type="number" aria-label={label} min={0} max={max} step={1} required
+    <TextField type="number" aria-label={label} min={0} max={max} step={1} required
       key={value} defaultValue={value} disabled={disabled}
       onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
       onBlur={async e => {
         const input = e.currentTarget;
         const milliseconds = input.valueAsNumber;
-        if (!input.checkValidity()) { input.reportValidity(); input.value = String(value); return; }
+        if (!acceptsNumber(input)) { input.value = String(value); return; }
         if (milliseconds !== value && await onChange(milliseconds) === false) input.value = String(value);
       }} />
     <small>ms</small>  </span>;

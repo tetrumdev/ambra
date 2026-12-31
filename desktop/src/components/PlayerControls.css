@@ -28,9 +28,10 @@
     cursor: default;
 }
 
+/* Even, like the button, so it starts on a whole pixel. */
 #playBtn svg {
-    width: 25px;
-    height: 25px;
+    width: 26px;
+    height: 26px;
     pointer-events: none;
 }
 
@@ -64,14 +65,20 @@
     max-height: none;
 }
 
-#controls .playbackShuffle[aria-pressed="false"]:enabled img {
+/* No circle or ring behind a playback control in any state: full strength means on. */
+#controls .playbackShuffle[aria-pressed="false"]:enabled img,
+#controls .playbackRepeat[data-mode="off"]:enabled img {
     opacity: 0.45;
 }
 
-#controls .playbackRepeat[aria-pressed="true"] {
-    background: var(--surface-selection);
+#controls .playbackRepeat[data-mode="track"]::after {
+    content: "1";
+    grid-area: 1 / 1;
+    font: 700 8px/1 var(--font-sans);
+    color: var(--ink);
+    pointer-events: none;
 }
 
-.playbackRepeat[data-mode="track"] {
-    box-shadow: inset 0 0 0 var(--border-width) var(--border-hover);
+#controls .playbackRepeat img {
+    grid-area: 1 / 1;
 }

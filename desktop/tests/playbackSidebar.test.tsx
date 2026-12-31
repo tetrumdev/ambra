@@ -1,3 +1,4 @@
+import type { PlaylistMenuOptions } from "../src/components/TrackCollectionMenu";
 import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
@@ -73,7 +74,7 @@ function song(name: string): Track {
   return {
     globalId: `local:/Music/${name}.flac`, provider: "local", providerTrackId: name, playbackKind: "direct",
     name, artist: "Artist", album: "Album", artists: [], albumArtists: [], durationSeconds: 180,
-    audio: `/Music/${name}.flac`, cover: "/ambra.svg", nativeCover: null,
+    audio: `/Music/${name}.flac`, cover: "/ambraIcon.svg", nativeCover: null,
   };
 }
 
@@ -432,6 +433,42 @@ test("the sidebar divider clamps drag and keyboard resizing and restores the cho
   }
 });
 
+test("a song row's heart likes it without selecting it, and gives its place to the check while selecting", async () => {
+  const { TrackList } = await import("../src/components/TrackList");
+  const track = song("Liked from its row");
+  const other = song("Selected with it");
+  const toggle = mock(() => {});
+  const viewport = document.createElement("div");
+  document.body.append(viewport);
+  const root = createRoot(viewport);
+  const click = (selector: string, ctrlKey = false, row = 0) => act(async () => {
+    viewport.querySelectorAll(selector)[row]!.dispatchEvent(new dom.MouseEvent("click", { ctrlKey, bubbles: true, cancelable: true }) as unknown as MouseEvent);
+  });
+  const render = (ids: string[]) => act(async () => root.render(
+    <TrackList tracks={[track, other]} playlistOptions={{ playlists: [], createPlaylist: () => {}, addTrackToPlaylist: () => {}, likes: { ids: new Set(ids), toggle } } as unknown as PlaylistMenuOptions}
+      playTrack={() => {}} playTracks={() => {}} playStandalone={() => {}} addToQueue={() => {}} playNext={() => {}} />,
+  ));
+  try {
+    await render([]);
+    await click(".trackLikeButton");
+    expect(toggle.mock.calls).toEqual([[[track]]] as never);
+    expect(viewport.querySelector("[data-selected]")).toBeNull();
+    await render([track.globalId]);
+    expect(viewport.querySelector(".trackLikeButton")!.getAttribute("aria-pressed")).toBe("true");
+    await click(".trackName");
+    await click(".trackName", true, 1);
+    expect(viewport.querySelectorAll(".trackLikeButton")).toHaveLength(0);
+    expect(viewport.querySelector(".selectionIndicator")!.getAttribute("src")).toBe("/select.svg");
+    await act(async () => { viewport.querySelector(".trackName")!.dispatchEvent(new dom.MouseEvent("contextmenu", { bubbles: true, cancelable: true }) as unknown as MouseEvent); });
+    const like = [...document.querySelectorAll<HTMLElement>(".menuItem")].find(item => item.textContent === "Like 1 Song")!;
+    await act(async () => like.click());
+    expect(toggle.mock.calls.at(-1)).toEqual([[track, other]] as never);
+  } finally {
+    await act(async () => root.unmount());
+    viewport.remove();
+  }
+});
+
 test("a song row plays on a double-click, and on a single click only from its play button", async () => {
   const { TrackList } = await import("../src/components/TrackList");
   const { NowPlayingProvider } = await import("../src/hooks/useNowPlaying");
@@ -705,7 +742,7 @@ test("empty collections offer a route into the library and local music settings"
   try {
     await act(async () => root.render(<AudioSettingsProvider api={audio}><App localOnly /></AudioSettingsProvider>));
     const downloaded = Array.from(viewport.querySelectorAll<HTMLButtonElement>(".sidebarLibrarySections button"))
-      .find(button => button.textContent === "Downloaded")!;
+      .find(button => button.textContent === "Downloads")!;
     await click(downloaded);
     expect(viewport.querySelector(".libraryPlayActions")).toBeNull();
     expect(emptyAction().textContent).toBe("Browse tracks");

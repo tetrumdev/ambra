@@ -1,3 +1,4 @@
+import { TextField } from "../../design-system/TextField";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { connectToServer, getServerConnection, subscribeServerConnection, type ConnectionMethod } from "../../api/serverConnection";
@@ -6,6 +7,8 @@ import { flushPersistentState } from "../../utils/persistentStorage";
 import { flushServerState, withServerStateTransition } from "../../utils/serverState";
 import { Help, SettingRow, Toggle } from "./SettingsControls";
 import { ServerUpdate } from "./ServerUpdate";
+import { openJoin } from "../../utils/inviteDialogs";
+import { isInvite } from "../../utils/invites";
 import { Dropdown } from "../../design-system/Dropdown";
 import {
   MAIN_SESSION, coreOutputs, coreSession, coreSessions, createCoreSession, removeCoreSession, renameCoreSession, setCoreSession, subscribeCore, syncCoreSettings,
@@ -38,7 +41,7 @@ export async function applyConnection(command: ConnectionCommand, setSharedPlayb
   });
 }
 
-function JoinFlow({ server, onCancel, onConnected }: {
+export function JoinFlow({ server, onCancel, onConnected }: {
   server: { name: string; address: string };
   onCancel: () => void;
   onConnected: () => void;
@@ -122,7 +125,10 @@ function FindServers({ onConnected }: { onConnected: () => void }) {
     finally { setSearching(false); }
   }, []);
   useEffect(() => { void search(); }, [search]);
-  const join = () => { if (address.trim()) setJoining({ name: address.trim(), address: address.trim() }); };
+  const join = () => {
+    if (isInvite(address)) openJoin(address);
+    else if (address.trim()) setJoining({ name: address.trim(), address: address.trim() });
+  };
   if (joining) return <JoinFlow key={joining.address} server={joining} onCancel={() => setJoining(null)} onConnected={onConnected} />;
   return <>
     <div className="settingsGroup">
@@ -136,9 +142,9 @@ function FindServers({ onConnected }: { onConnected: () => void }) {
     </div>
     <div className="settingsGroup">
       <h2 className="uiSectionLabel">Connect by address</h2>
-      <SettingRow label="Address or pairing link" help="An IP address, a hostname, the ambra://pair/ link from the server's QR code, or an invite from a friend.">
+      <SettingRow label="Address or pairing link" help="An IP address, a hostname, or the ambra://pair/ link from the server's QR code.">
         <span className="settingsActions">
-          <input className="uiField serverAddressInput" aria-label="Server address or pairing link" placeholder="ambra://pair/… or music.local" value={address}
+          <TextField className="serverAddressInput" aria-label="Server address or pairing link" placeholder="ambra://pair/… or music.local" value={address}
             onChange={event => setAddress(event.currentTarget.value)} onKeyDown={event => { if (event.key === "Enter") join(); }} />
           <button type="button" className="uiButton" disabled={!address.trim()} onClick={join}>Connect</button>
         </span>
@@ -254,7 +260,7 @@ function PlaybackSessions() {
     </Fragment>)}
     {naming ? <SettingRow label={naming.id ? "Rename session" : "New session"}>
       <span className="settingsActions">
-        <input className="uiField" type="text" aria-label="Session name" value={naming.name} maxLength={60} autoFocus
+        <TextField type="text" aria-label="Session name" value={naming.name} maxLength={60} autoFocus
           onChange={event => setNaming({ ...naming, name: event.target.value })}
           onKeyDown={event => { if (event.key === "Enter") save(); else if (event.key === "Escape") setNaming(null); }} />
         <button type="button" className="uiButton" disabled={!naming.name.trim()} onClick={save}>Save</button>
@@ -298,6 +304,12 @@ export function ServerSettings({ active, children }: { active: boolean; children
     : network.method === "Tailcat" ? network.tailcatPath?.kind === "direct" ? "Tailcat (direct)"
       : network.tailcatPath?.kind === "derp" ? "Tailcat (DERP relay)" : "Tailcat (path unknown)"
     : network.method === "Public" ? "Internet (direct)" : null;
+  const joinFriend = isTauri() && <div className="settingsGroup">
+    <h2 className="uiSectionLabel">Friends</h2>
+    <SettingRow label="Listen along with a friend" hint="Their invite is a link, or a code of 8 letters and digits.">
+      <button type="button" className="uiButton" onClick={() => openJoin()}>Enter a code</button>
+    </SettingRow>
+  </div>;
   const addServer = () => void flushServerState().then(() => setSetup(true)).catch(reason => setError(String(reason)));
   return <>
     {error && <p className="settingsError" role="alert">{error}</p>}
@@ -326,7 +338,7 @@ export function ServerSettings({ active, children }: { active: boolean; children
               : "Controls the server's queue and shares this device's outputs with it. Turn it off to play your own local queue."}>
               <Toggle label={server.friend ? "Listen along" : "Shared playback"} checked={sharedPlayback} disabled={!connected && !sharedPlayback} onChange={shared => void setSharedPlayback(shared).catch(reason => setError(String(reason)))} />
             </SettingRow>
-            <SettingRow label="Connection type"
+            <SettingRow label="Connection type" keywords={connectionMethods.map(method => method.label).join(" ")}
               help="Automatic chooses the best available connection. A manual type never falls back to another. Changing the type reconnects and turns off shared playback.">
               <Dropdown label="Connection type" value={connection?.connectionMethod ?? ""} options={connectionMethods}
                 disabled={changing || !isTauri()}
@@ -340,6 +352,7 @@ export function ServerSettings({ active, children }: { active: boolean; children
         </article>
       </div>
       {server && !server.friend && sharedPlayback && connected && <PlaybackSessions />}
+      {joinFriend}
       {isTauri() && (server || saved.length > 0) && <SavedServers saved={saved} changing={changing} onAdd={addServer}
         onChange={(command, args) => void change(command, args)} />}
       {children}

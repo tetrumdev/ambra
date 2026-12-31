@@ -1,24 +1,57 @@
 .uiField {
     box-sizing: border-box;
     min-width: 0;
-    min-height: var(--control-compact);
+    min-height: 36px;
     padding: 0 var(--space-3);
-    border: var(--border-width) solid var(--border-input);
+    border: 0;
     border-radius: var(--radius-field);
-    background: var(--surface-field);
+    background: var(--field);
     color: var(--ink);
     font: inherit;
     font-size: var(--text-control);
     -webkit-user-select: text;
     user-select: text;
+    transition: background-color var(--motion-feedback), box-shadow var(--motion-feedback);
+}
+
+.uiField:hover:not(:disabled) {
+    background: var(--field-hover);
+}
+
+/* The browser's up and down buttons; the arrow keys still step the number. */
+.uiField::-webkit-inner-spin-button,
+.uiField::-webkit-outer-spin-button {
+    margin: 0;
+    appearance: none;
+}
+
+/* The browser's eye in a password field. */
+.uiField::-ms-reveal {
+    display: none;
 }
 
 .uiField:disabled {
     opacity: var(--disabled-opacity);
 }
 
-.uiField:focus {
-    border-color: var(--border-hover);
+input.uiField:focus {
+    background: var(--field-active);
+    box-shadow: inset 0 0 0 1px rgb(var(--ink-rgb) / 0.16);
+}
+
+/* A name is typed as the heading it will become, straight onto its dialog. */
+input.uiField.uiTitleField {
+    width: 100%;
+    min-height: 0;
+    padding: 2px 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    font-family: var(--font-serif);
+    font-size: 2rem;
+    font-weight: var(--weight-medium);
+    line-height: 1.25;
+    letter-spacing: var(--tracking-title);
 }
 
 .uiField::placeholder {
@@ -27,9 +60,9 @@
 
 .uiSearch {
     box-sizing: border-box;
-    border: var(--border-width) solid var(--border-input);
+    border: var(--border-width) solid var(--menu-edge);
     border-radius: var(--radius-pill);
-    background: var(--glass-control);
+    background: var(--glass-pill);
     color: var(--ink);
     font-family: var(--font-sans);
     -webkit-backdrop-filter: var(--glass-blur);
@@ -38,9 +71,7 @@
 }
 
 .uiSearch:focus-within {
-    border-color: var(--border-hover);
-    background: var(--glass-menu);
-    box-shadow: 0 0 7px rgb(255 255 255 / 0.3);
+    border-color: rgb(var(--ink-rgb) / 0.16);
 }
 
 .uiSearch:has(:is(input, .searchExpandButton)[data-tab-focus]:focus) {
@@ -64,9 +95,10 @@
     overscroll-behavior: contain;
     scroll-padding-block: var(--menu-inset);
     font-size: var(--text-small);
+    --menu-glass: var(--glass-popup);
     border: var(--border-width) solid var(--menu-edge);
-    border-radius: var(--radius-md);
-    background: var(--glass-popup);
+    border-radius: var(--radius-lg);
+    background: var(--menu-glass);
     box-shadow: var(--menu-shadow);
     color: var(--ink);
     font-family: var(--font-sans);
@@ -88,9 +120,10 @@
 }
 
 .uiFeedbackPill {
-    border: var(--border-width) solid var(--border-control);
+    border: var(--border-width) solid var(--menu-edge);
     border-radius: var(--radius-pill);
     background: var(--glass-feedback);
+    box-shadow: var(--menu-shadow);
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
     color: var(--ink);
@@ -104,7 +137,7 @@
     animation: fadeIn 60ms backwards;
 
     :is(.menuItem, .uiMenuOption) {
-        animation: menuItemIn 110ms cubic-bezier(0.2, 0, 0, 1) backwards;
+        animation: menuItemIn 110ms cubic-bezier(0.2, 0, 0, 1) backwards, fadeIn 110ms backwards;
         animation-delay: min(calc((sibling-index() - 1) * 5ms), 40ms);
     }
 
@@ -113,7 +146,7 @@
     }
 }
 
-.uiMenu:is([data-above], .devAudioControls, .lyricsSyncPanel, .downloadActivityPanel) {
+.uiMenu:is([data-above], .devAudioControls, .lyricsSyncPanel) {
     --menu-item-from: 0 5px;
 }
 
@@ -126,11 +159,167 @@
 }
 
 @keyframes menuItemIn {
-    from { opacity: 0; translate: var(--menu-item-from, 0 -5px); }
+    from { translate: var(--menu-item-from, 0 -5px); }
 }
 
 @keyframes fadeIn {
     from { opacity: 0; }
+}
+
+/* With full motion a menu pours out of where it was asked for (`--menu-origin`, hooks/useMenuOpening.ts):
+   its glass, drawn apart on `::before`, stretches open on a spring, while the items fan out of the
+   same place one behind another. Only the glass is ever distorted, so it stays a list opening and
+   not a card growing. The menu's own glass takes over, unchanged, once the spring has settled. */
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"])
+:is(.uiMenuPopup, .lyricsSyncPanel, .settingsHelpPanel).uiMenu:not([data-instant], [data-menu-ghost], [data-scrolls]) {
+    --menu-fan: 9px;
+    animation: menuGlassApart var(--motion-liquid-duration);
+
+    &::before {
+        content: "";
+        position: absolute;
+        inset: calc(-1 * var(--border-width));
+        z-index: -1;
+        border: var(--border-width) solid var(--menu-edge);
+        border-radius: inherit;
+        background: var(--menu-glass);
+        box-shadow: var(--menu-shadow);
+        -webkit-backdrop-filter: var(--glass-blur);
+        backdrop-filter: var(--glass-blur);
+        transform-origin: var(--menu-origin, 50% 0);
+        visibility: hidden;
+        pointer-events: none;
+        animation: menuGlassPours var(--motion-liquid), menuGlassShown var(--motion-liquid-duration);
+    }
+
+    > :not(.menuSubList),
+    > .menuSubList > * {
+        --menu-item-from: 0 max(calc(sibling-index() * -1 * var(--menu-fan)), -120px);
+        animation: menuItemIn var(--motion-liquid) backwards, fadeIn 130ms ease-out backwards;
+        animation-delay: min(calc((sibling-index() - 1) * 7ms), 70ms);
+    }
+
+    /* Rows further in ride along with the part of the menu that holds them. */
+    > :not(.menuSubList) :is(.menuItem, .uiMenuOption) {
+        animation: none;
+    }
+
+    &:is([data-above], .devAudioControls, .lyricsSyncPanel) > * {
+        --menu-item-from: 0 min(calc((sibling-count() - sibling-index() + 1) * var(--menu-fan)), 120px);
+        animation-delay: min(calc((sibling-count() - sibling-index()) * 7ms), 70ms);
+    }
+
+    /* A submenu slides out from beside its item, without the spring. From one item to the next it is
+       a single surface: the glass moves over and takes its new size while the contents crossfade. */
+    &.menuFlyout {
+        --menu-pour: 0.82;
+        animation-duration: var(--motion-enter-duration);
+
+        &::before {
+            animation: menuGlassPours var(--motion-enter), menuGlassShown var(--motion-enter-duration);
+        }
+
+        > :not(.menuSubList),
+        > .menuSubList > * {
+            --menu-item-from: inherit;
+            animation: menuItemIn var(--motion-enter) backwards, fadeIn 130ms ease-out backwards;
+        }
+
+        &[data-follows] {
+            --menu-item-from: 0 0;
+
+            &::before {
+                transform-origin: 0 0;
+                animation-name: menuGlassFollows, menuGlassShown;
+            }
+
+            > :not(.menuSubList),
+            > .menuSubList > * {
+                animation-delay: 40ms;
+            }
+        }
+    }
+}
+
+/* The next submenu has taken over the glass, so only the old contents fade, before it leaves them behind. */
+body:has(> .menuFlyout[data-follows]:not([data-menu-ghost])) > .menuFlyout[data-menu-ghost] {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+
+    > * {
+        animation: menuContentsOut 70ms ease-out forwards;
+    }
+}
+
+@keyframes menuContentsOut {
+    to { opacity: 0; }
+}
+
+.uiMenu:is([data-above], .devAudioControls, .lyricsSyncPanel) {
+    --menu-origin: 50% 100%;
+}
+
+/* Panels hold a few tall parts, which would leave a glass that starts as small as a list's. */
+.uiMenu:is(.devAudioControls, .lyricsSyncPanel, .settingsHelpPanel, :has(input)) {
+    --menu-pour: 0.82;
+}
+
+@keyframes menuGlassApart {
+    from, to {
+        overflow: visible;
+        border-color: transparent;
+        background: transparent;
+        box-shadow: none;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+}
+
+@keyframes menuGlassPours {
+    from { scale: 0.92 var(--menu-pour, 0.56); }
+}
+
+@keyframes menuGlassFollows {
+    from { translate: var(--flyout-from); scale: var(--flyout-from-scale); }
+}
+
+@keyframes menuGlassShown {
+    from, to { visibility: visible; }
+}
+
+/* Exactly one item is lit in each menu, and at once. A song's menu moves the focus along with the
+   pointer, so its lit item is the focused one, or the one whose submenu holds the focus. Hover can't
+   say it: it also counts whatever is expanded (keyboardHover.ts), lighting two. The other menus light
+   the item under the pointer, or else the focused one. */
+:is(#trackCollectionMenu, .menuFlyout, .fieldMenu, .dropdownMenu, .columnPickerMenu) {
+    :is(.menuItem, .uiMenuOption) {
+        border-radius: var(--radius-field);
+
+        &:is(:hover, :focus-visible):not(:disabled) {
+            background-color: transparent;
+        }
+    }
+
+    &:is(#trackCollectionMenu, .menuFlyout:not([data-picker])) .menuItem.menuItem:focus:not(:disabled),
+    &:not(:has(.menuItem:focus)) .menuItem.menuItem[aria-expanded="true"],
+    &:is(.menuFlyout[data-picker], .fieldMenu, .dropdownMenu, .columnPickerMenu) :is(.menuItem, .uiMenuOption):hover:hover:not(:disabled),
+    &:is(.menuFlyout[data-picker], .fieldMenu, .dropdownMenu, .columnPickerMenu):not(:has(:is(.menuItem, .uiMenuOption):hover)) :is(.menuItem, .uiMenuOption):focus-visible:focus {
+        background-color: rgb(var(--ink-rgb) / 0.1);
+        box-shadow: var(--row-edge);
+    }
+}
+
+/* Items give under the press and spring back. */
+:root[data-expressive-motion]:not([data-reduce-motion], [data-graphics="low"]) .uiMenu :is(.menuItem, .uiMenuOption) {
+    transition: scale var(--motion-liquid);
+
+    &:enabled:active {
+        scale: 0.97;
+        transition: scale var(--motion-press-down);
+    }
 }
 
 /* Output and dropdown options share a rounded highlight and a check for the active choice. */
@@ -204,6 +393,14 @@
     letter-spacing: var(--tracking-title);
 }
 
+/* Over a name typed as the title, the heading steps back to say what is being named. */
+.uiDialog h2.uiSectionLabel {
+    font-family: inherit;
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    letter-spacing: var(--tracking-label);
+}
+
 .uiDialogClose {
     display: block;
     min-height: var(--space-6);
@@ -265,7 +462,7 @@
     color: var(--error-text);
 }
 
-:root[data-reduce-motion] .uiSearch {
+:root[data-reduce-motion] :is(.uiSearch, .uiField) {
     transition: none;
 }
 

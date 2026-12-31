@@ -10,7 +10,7 @@ import { LAND_MS, RIPPLE_MS, rippleScale } from "../ripple";
 import type { Track } from "../client";
 import { Icon, type IconName } from "../Icons";
 import { Sheet, SheetScrollView, useTrail, type SheetMotion } from "../Sheet";
-import { colors, fill, fonts, haptic, radius, space, springs, textSize } from "../theme";
+import { colors, fill, fonts, haptic, radius, raised, raisedStrong, space, springs, textSize } from "../theme";
 import { Touchable, type Anchor, type Frame, type RowLeave } from "../Touchable";
 import { CARRY_GIVE, morphY, squash, squish, useFluid } from "./fluid";
 import { ROW_HEIGHT, RowLift } from "../TrackRow";
@@ -529,14 +529,17 @@ function MenuOptions({ actions, close, onRemove, returningCard }: { returningCar
   // A short phone gets slimmer options, so more of the menu (and the song above it) fits.
   const compact = useWindowDimensions().height < COMPACT_BELOW;
   const [removing, setRemoving] = useState(false);
+  const list = blocks(actions);
+  /** How many things arrive ahead of a block: each tile comes in by itself, a card as one. */
+  const before = (index: number) => list.slice(0, index).reduce((count, block) => count + (block.kind === "tiles" ? block.actions.length : 1), 0);
   return (
     <SheetScrollView style={[styles.options, styles.trailRoom]} contentContainerStyle={[styles.blocks, styles.trailRoomContent]} scrollsToTop={false} bounces={false} showsVerticalScrollIndicator={false}>
       {/* Each block follows the sheet up a beat behind the last, so the menu settles rather than appears. */}
-      {blocks(actions).map((block, index) => <Trailing key={index} index={index} raised={block.kind === "footer"}><Animated.View entering={appear(index)} style={block.kind === "card" ? styles.card : block.kind === "footer" ? styles.footer : styles.tiles}>
+      {list.map((block, index) => <Trailing key={index} index={index} raised={block.kind === "footer"}><Animated.View entering={block.kind === "tiles" ? undefined : appear(before(index))} style={block.kind === "card" ? styles.card : block.kind === "footer" ? styles.footer : styles.tiles}>
         {block.kind === "hero"
           ? <MenuHero action={block.actions[0]} compact={compact} onPress={() => choose(block.actions[0])} />
           : block.kind === "tiles"
-          ? block.actions.map((action, at) => <MenuTile key={action.label} action={action} compact={compact} wide={at === block.actions.length - 1 && block.actions.length % 2 === 1} onPress={() => choose(action)} />)
+          ? block.actions.map((action, at) => <MenuTile key={action.label} action={action} order={before(index) + at} compact={compact} wide={at === block.actions.length - 1 && block.actions.length % 2 === 1} onPress={() => choose(action)} />)
           : block.kind === "footer"
           ? <>
             {block.actions.length > 0 && <View style={[styles.card, styles.footerCard]}>
@@ -565,10 +568,10 @@ function Trailing({ index, raised, children }: { index: number; raised?: boolean
 function RemovePill({ actions, open, compact, onToggle, onChoose }: { actions: MenuAction[]; open: boolean; compact: boolean; onToggle: () => void; onChoose: (action: MenuAction) => void }) {
   const only = actions.length === 1 && actions[0].short ? actions[0] : null;
   const shown = useSharedValue(0);
-  useEffect(() => { shown.set(withSpring(open ? 1 : 0, springs.settle)); }, [open, shown]);
+  useEffect(() => { shown.set(withSpring(open ? 1 : 0, open ? springs.bouncy : springs.settle)); }, [open, shown]);
   const popup = useAnimatedStyle(() => {
     const at = shown.get();
-    return { opacity: Math.min(1, at * 1.6), transform: [{ translateY: 8 * (1 - at) }, { scale: 0.88 + 0.12 * at }] };
+    return { opacity: Math.min(1, at * 1.6), transform: [{ translateY: 8 * (1 - at) }, { scale: 0.6 + 0.4 * at }] };
   });
   return (
     <View style={styles.removeAnchor}>
@@ -594,7 +597,7 @@ function RemovePill({ actions, open, compact, onToggle, onChoose }: { actions: M
   );
 }
 
-/** The menu's main action, as the page's own Play button: a full-width pill in ink. */
+/** The menu's main action, as the page's own Play button: a full-width pill. */
 function MenuHero({ action, compact, onPress }: { action: MenuAction; compact: boolean; onPress: () => void }) {
   return (
     <Touchable
@@ -607,28 +610,30 @@ function MenuHero({ action, compact, onPress }: { action: MenuAction; compact: b
       onPress={onPress}
       style={[styles.hero, compact && styles.heroCompact]}
     >
-      <Icon name={action.icon} size={16} color={colors.base} optical />
+      <Icon name={action.icon} size={16} color={colors.text} optical />
       <Text style={styles.heroLabel} numberOfLines={1}>{action.label}</Text>
     </Touchable>
   );
 }
 
 /** A block in a two-column grid: its icon, then its name, for the choices people reach for most. */
-function MenuTile({ action, wide, compact, onPress }: { action: MenuAction; wide: boolean; compact: boolean; onPress: () => void }) {
+function MenuTile({ action, order, wide, compact, onPress }: { action: MenuAction; /** Its place in line as the menu arrives. */ order: number; wide: boolean; compact: boolean; onPress: () => void }) {
   return (
-    <Touchable
-      accessibilityRole="menuitem"
-      accessibilityLabel={action.label}
-      accessibilityState={{ disabled: action.disabled }}
-      disabled={action.disabled}
-      haptic="select"
-      scale={0.95}
-      onPress={onPress}
-      style={[styles.tile, wide && styles.tileWide, compact && styles.tileCompact]}
-    >
-      <Icon name={action.icon} size={MENU_ICON} color={colors.text} optical />
-      <Text style={styles.tileLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{action.short ?? action.label}</Text>
-    </Touchable>
+    <Animated.View entering={appear(order)} style={[styles.tileSlot, wide && styles.tileWide]}>
+      <Touchable
+        accessibilityRole="menuitem"
+        accessibilityLabel={action.label}
+        accessibilityState={{ disabled: action.disabled }}
+        disabled={action.disabled}
+        haptic="select"
+        scale={0.95}
+        onPress={onPress}
+        style={[styles.tile, compact && styles.tileCompact]}
+      >
+        <Icon name={action.icon} size={MENU_ICON} color={colors.text} optical />
+        <Text style={styles.tileLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{action.short ?? action.label}</Text>
+      </Touchable>
+    </Animated.View>
   );
 }
 
@@ -665,7 +670,7 @@ const ICON_GAP = space.md;
 /** Screens shorter than this (every iPhone but the tallest) get the slimmer menu. */
 const COMPACT_BELOW = 860;
 
-const appear = (index: number) => FadeInDown.delay(40 + index * 45).springify().damping(springs.settle.damping).stiffness(springs.settle.stiffness).mass(springs.settle.mass);
+const appear = (index: number) => FadeInDown.delay(30 + index * 26).springify().damping(springs.bouncy.damping).stiffness(springs.bouncy.stiffness).mass(springs.bouncy.mass);
 
 const styles = StyleSheet.create({
   heading: { flexDirection: "row", alignItems: "center", gap: space.md + space.xs / 2, paddingHorizontal: space.xs, paddingTop: space.xs, paddingBottom: space.md + space.xs / 2 },
@@ -684,7 +689,7 @@ const styles = StyleSheet.create({
   footer: { flexDirection: "row", alignItems: "stretch", justifyContent: "flex-end", gap: space.sm },
   footerCard: { flex: 1 },
   removeAnchor: { flex: 1 },
-  pill: { flexDirection: "row", alignItems: "center", gap: ICON_GAP, minHeight: 56, flexGrow: 1, paddingHorizontal: INSET, borderRadius: radius.lg + 2, borderCurve: "continuous", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
+  pill: { flexDirection: "row", alignItems: "center", gap: ICON_GAP, minHeight: 56, flexGrow: 1, paddingHorizontal: INSET, borderRadius: radius.lg + 2, borderCurve: "continuous", ...raised },
   pillCompact: { minHeight: 48 },
   pillOpen: { backgroundColor: fill.faint },
   pillLabel: { color: colors.error, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "500" },
@@ -695,16 +700,15 @@ const styles = StyleSheet.create({
   tiles: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
   // Two to a row; an odd last one takes the whole row.
   heroCompact: { height: 48 },
-  hero: { flexBasis: "100%", flexGrow: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, height: 56, borderRadius: radius.pill, backgroundColor: colors.text },
-  heroLabel: { color: colors.base, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "600" },
-  // Raised a tone above the sheet, with a hairline edge catching the light along the top: surfaces
-  // that sit on the sheet rather than shapes printed on it.
+  hero: { flexBasis: "100%", flexGrow: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, height: 56, borderRadius: radius.pill, ...raisedStrong },
+  heroLabel: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "600" },
   // Inset on the icon's side only: a name runs nearly to the edge, so "Add to Queue" stays on one line on a 375 pt phone.
-  tile: { flexBasis: "47%", flexGrow: 1, minHeight: 60, flexDirection: "row", alignItems: "center", gap: ICON_GAP, paddingLeft: INSET, paddingRight: space.xs, borderRadius: radius.lg + 2, borderCurve: "continuous", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
+  tileSlot: { flexBasis: "47%", flexGrow: 1 },
+  tile: { minHeight: 60, flexDirection: "row", alignItems: "center", gap: ICON_GAP, paddingLeft: INSET, paddingRight: space.xs, borderRadius: radius.lg + 2, borderCurve: "continuous", ...raised },
   tileWide: { flexBasis: "100%" },
   tileCompact: { minHeight: 50 },
   tileLabel: { flex: 1, color: colors.text, fontFamily: fonts.sans, fontSize: textSize.body, fontWeight: "500" },
-  card: { borderRadius: radius.lg + 2, borderCurve: "continuous", overflow: "hidden", backgroundColor: fill.card, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge },
+  card: { borderRadius: radius.lg + 2, borderCurve: "continuous", overflow: "hidden", ...raised },
   // Icon and name sit where the tiles' do, so every block lines up down the sheet.
   item: { flexDirection: "row", alignItems: "center", gap: ICON_GAP, minHeight: 56, paddingHorizontal: INSET },
   itemCompact: { minHeight: 48 },

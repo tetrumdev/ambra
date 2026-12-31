@@ -122,6 +122,11 @@
     overflow-anchor: none;
 }
 
+/* Holds its contents' margins, so its height is all the room it takes. */
+.collectionLead {
+    display: flow-root;
+}
+
 .playlistHeaderAnchor {
     height: 63px;
 }
@@ -303,9 +308,10 @@
     width: 36px;
     height: 36px;
     padding: 0;
-    background-color: transparent;
-    border: 1px solid var(--ink);
+    background-color: var(--pill);
+    border: 0;
     border-radius: 50%;
+    box-shadow: var(--pill-edge);
     color: var(--ink);
 }
 
@@ -314,15 +320,13 @@
 }
 
 .libraryCompactPlay {
-    background-color: var(--ink);
-    border-color: transparent;
+    background-color: var(--pill-strong);
 }
 
 .libraryCompactPlay img {
     width: 12px;
     /* A triangle's weight sits left of its box; nudge it to look centred. */
     margin-left: 2px;
-    filter: invert(calc(1 - var(--icon-invert)));
 }
 
 .libraryCompactBtn img[src="/menu.svg"] {
@@ -371,10 +375,10 @@
     /* Both fixed boxes stick together; only the painted edge follows the collapse. */
     top: calc(var(--playlist-expanded-header-height) + 16px);
     transform: translateY(
-        calc(
+        var(--playlist-headings-shift, calc(
             var(--playlist-current-header-height) -
                 var(--playlist-expanded-header-height)
-        )
+        ))
     );
     /* Its own layer: drawn in place, the fade meets a moving fractional edge, which needs a GPU
        program of its own, and building it froze the first scroll after every launch for over 100 ms. */
@@ -476,10 +480,6 @@
     width: 24px;
     height: 24px;
     margin: 0 -4px 0 -8px;
-}
-
-.libraryTools .dropdownTrigger {
-    border-radius: var(--radius-pill);
 }
 
 .libraryEntityGrid {
@@ -598,53 +598,51 @@
     display: inline-flex;
     align-items: center;
     box-sizing: border-box;
-    /* The height the untrimmed line and 10px padding gave, which the options button matches. */
-    height: calc(1lh + 22px);
-    font-size: var(--text-body);
+    height: var(--control-regular);
+    font-size: var(--text-small);
     font-weight: var(--weight-semibold);
     padding: 0 var(--space-5);
     gap: 10px;
+    border: 0;
     border-radius: var(--radius-pill);
-}
-
-.libraryPlayBtn {
-    background-color: var(--ink);
-    border: 1px solid transparent;
-    color: var(--ink-inverse);
-}
-
-.libraryPlayBtn img {
-    width: 14px;
-    filter: invert(calc(1 - var(--icon-invert)));
-}
-
-.libraryShuffleBtn {
-    background-color: transparent;
-    border: 1px solid var(--ink);
+    background-color: var(--pill);
+    box-shadow: var(--pill-edge);
     color: var(--ink);
 }
 
-.libraryShuffleBtn img {
-    width: 28px;
-    height: 28px;
+.libraryPlayBtn {
+    background-color: var(--pill-strong);
 }
 
-/* A circle as tall as the shuffle button, in the same outline style. */
+.libraryPlayBtn img {
+    width: 12px;
+}
+
+.libraryShuffleBtn {
+    padding-inline-start: 14px;
+    gap: 6px;
+}
+
+.libraryShuffleBtn img {
+    width: 26px;
+    height: 26px;
+}
+
+/* A circle as tall as the shuffle button, in the same material. */
 .libraryMoreBtn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    /* The shuffle button's text line and padding, applied across as well as down. */
     align-self: center;
     flex: none;
     box-sizing: border-box;
-    width: calc(1lh + 22px);
+    width: var(--control-regular);
     aspect-ratio: 1;
     padding: 0;
-    font-size: var(--text-body);
-    background-color: transparent;
-    border: 1px solid var(--ink);
+    background-color: var(--pill);
+    border: 0;
     border-radius: 50%;
+    box-shadow: var(--pill-edge);
     color: var(--ink);
 }
 
@@ -658,17 +656,12 @@
     transform: none;
 }
 
-:is(.libraryPlayBtn, .libraryCompactPlay):focus-visible {
-    outline-color: var(--focus-edge);
-    outline-offset: -4px;
-}
-
 :is(.libraryPlayBtn, .libraryCompactPlay):hover:enabled {
-    background-color: var(--action-hover);
+    background-color: var(--pill-strong-hover);
 }
 
 :is(.libraryShuffleBtn, .libraryMoreBtn, .libraryCompactBtn:not(.libraryCompactPlay)):hover:enabled {
-    background-color: var(--surface-hover);
+    background-color: var(--pill-hover);
 }
 
 :is(.libraryPlayBtn, .libraryShuffleBtn, .libraryMoreBtn, .libraryCompactBtn):disabled {
@@ -773,7 +766,7 @@
     gap: 15px;
     display: grid;
     align-items: baseline;
-    padding-left: 15px;
+    padding-inline: 15px var(--space-2);
     top: 0;
     /* Solid through the labels; only the padding below them fades into the rows. */
     background: linear-gradient(
@@ -830,12 +823,6 @@
     color: var(--ink);
 }
 
-.columnSortButton:hover span:first-child,
-.columnSortButton:focus-visible span:first-child {
-    text-decoration: underline;
-    text-underline-offset: 4px;
-}
-
 .columnSortIndicator {
     display: inline-block;
     width: 1em;
@@ -854,7 +841,7 @@
     margin: 0;
     background-color: var(--surface-black);
     cursor: default;
-    padding-left: 15px;
+    padding-left: 7px;
     height: 66px;
     font-size: 0.9rem;
     display: grid;
@@ -870,10 +857,22 @@
     gap: 15px;
     text-align: left;
     font-family: inherit;
+    /* Rows stand a hair apart, each a rounded tile once lit. */
+    border: solid transparent;
+    border-width: 1px var(--space-2);
+    /* Measured from the border's outside; the tile inside it gets an even 12px. */
+    border-radius: 20px / 13px;
+    background-clip: padding-box;
 }
 
-.libraryItem:hover {
-    background-color: var(--surface-field);
+.libraryItem:hover,
+.libraryItem[data-menu-open="true"] {
+    background-image: linear-gradient(var(--row-hover), var(--row-hover));
+    box-shadow: var(--row-edge);
+}
+
+.libraryItem:active:not(:has(:is(button, .entityLink):active)) {
+    background-image: linear-gradient(var(--row-pressed), var(--row-pressed));
 }
 
 .libraryItem[data-reorderable="true"] {
@@ -900,13 +899,10 @@
     transition: none;
 }
 
-.libraryItem[data-menu-open="true"] {
-    background-color: var(--surface-field);
-}
-
 .libraryItem[data-selected="true"],
 .libraryItem[data-selected="true"]:hover {
     background-color: var(--surface-selection);
+    box-shadow: var(--row-edge);
 }
 
 .libraryItem[data-package] {
@@ -972,7 +968,7 @@
     inset-block: 0;
     inset-inline-start: -11px;
     width: 8px;
-    color: var(--accent-warm, var(--ink-muted));
+    color: var(--ink-muted);
     pointer-events: none;
 }
 
@@ -1078,9 +1074,10 @@
     min-width: 160px;
     height: 34px;
     padding: 0 16px;
-    border: 1px solid #ad3c3c;
-    border-radius: 7px;
+    border: 0;
+    border-radius: var(--radius-pill);
     background: #702727;
+    box-shadow: var(--pill-edge);
     color: var(--ink);
     font: inherit;
     font-weight: 600;
@@ -1166,7 +1163,7 @@
     align-content: center;
     justify-content: center;
     cursor: default;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     overflow: hidden;
     display: grid;
     /* Fills the tile whatever the image's own size; the placeholder's is one pixel. */
@@ -1294,9 +1291,10 @@
     color: #5c5c5c;
 }
 
-.trackCollectionMenuTrigger {
+.trackCollectionMenuTrigger,
+.trackLikeButton {
     position: relative;
-    grid-column: -2;
+    grid-area: 1 / -2;
     margin: 0;
     padding: 0;
     align-self: stretch;
@@ -1316,6 +1314,23 @@
 .libraryItem:not([data-selecting="true"]) .trackCollectionMenuTrigger:not(:focus-visible) {
     opacity: 0;
     pointer-events: none;
+}
+
+/* A liked song keeps its heart; the rest show theirs while pointed at. */
+.trackLikeButton img {
+    width: 28px;
+    height: 28px;
+    opacity: 0.6;
+    transition: opacity var(--motion-feedback);
+}
+
+.trackLikeButton:is(:hover, :focus-visible, [aria-pressed="true"]) img {
+    opacity: 1;
+}
+
+.trackLikeButton:not([aria-pressed="true"], :focus-visible, .libraryItem:hover *),
+.trackLikeButton:has(~ .trackCollectionMenuTrigger:focus-visible) {
+    opacity: 0;
 }
 
 .trackCollectionMenuTrigger img {
@@ -1340,11 +1355,12 @@
 
 /* In playlists the row's play/pause button indicates the loaded song. */
 :where(.libraryView:not(.playlistView), .playbackSidebar) .libraryItem[data-now-playing] {
-    background-color: #191919;
+    box-shadow: var(--row-edge);
+    background-color: #1c1c1c;
 }
 
 :where(.libraryView:not(.playlistView), .playbackSidebar) .libraryItem[data-now-playing]:is(:hover, [data-menu-open="true"]) {
-    background-color: #1f1f1f;
+    background-color: #1c1c1c;
 }
 
 /* A revealed song remains highlighted until the listener interacts outside the filter. */

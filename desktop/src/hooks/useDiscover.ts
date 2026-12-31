@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { loadDiscover, type DiscoverResponse, type DiscoverStatus } from "../api/server";
+import { lastDiscover, loadDiscover, type DiscoverResponse, type DiscoverStatus } from "../api/server";
 import { serverBaseUrl } from "../api/serverConnection";
 import { useServiceAvailability } from "./useServiceAvailability";
 import { serverStateStatus, subscribeServerState } from "../utils/serverState";
@@ -26,7 +26,7 @@ export function discoverMessage(status: DiscoverStatus | "error") {
  */
 export function useDiscover() {
   const connected = useServiceAvailability();
-  const [data, setData] = useState<DiscoverResponse | null>(null);
+  const [data, setData] = useState<DiscoverResponse | null>(() => lastDiscover() ?? null);
   const [error, setError] = useState(false);
 
   useEffect(() => {

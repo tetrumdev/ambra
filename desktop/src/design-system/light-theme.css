@@ -1,12 +1,13 @@
 /* Component colors that sit outside the shared palette. */
+/* Not the big-screen queue (#queueList): full screen stays dark in this theme. */
 :root[data-theme="light"]
-    :where(.libraryView:not(.playlistView), .playbackSidebar)
+    :where(.libraryView:not(.playlistView, #queueList), .playbackSidebar)
     .libraryItem[data-now-playing]:not([data-selected="true"], [data-revealed="true"]) {
-    background-color: #eaeaea;
+    background-color: #ececec;
 }
 
 :root[data-theme="light"]
-    :where(.libraryView:not(.playlistView), .playbackSidebar)
+    :where(.libraryView:not(.playlistView, #queueList), .playbackSidebar)
     .libraryItem[data-now-playing]:not([data-selected="true"], [data-revealed="true"]):is(:hover, [data-menu-open="true"]) {
     background-color: var(--surface-selected);
 }
@@ -43,9 +44,9 @@
     }
 
     .navigationSwipe[data-ready="true"] {
-        border-color: var(--ink);
-        background: var(--ink);
-        color: var(--ink-inverse);
+        border-color: transparent;
+        background: #d2d2d2;
+        color: var(--ink);
     }
 
     .lyricsView[data-compact] .lyricsNotice {
@@ -70,10 +71,6 @@
         }
     }
 
-    .downloadActivityPanel footer {
-        border-color: var(--border-subtle);
-    }
-
     .settingsView {
         .settingsServiceMessage {
             color: #32603b;
@@ -93,13 +90,8 @@
         }
 
         .dspWarning {
-            border-color: #b08343;
             background: #faf0df;
             color: #775016;
-        }
-
-        .eqGraph {
-            background: var(--surface-field);
         }
 
         .eqGrid line {
@@ -116,19 +108,6 @@
 
         .eqNode:not([data-selected]) .eqNodeDot {
             fill: var(--surface-field);
-        }
-
-        .dspBandChip:not([aria-selected="true"]),
-        .dspEmpty {
-            border-color: var(--border-subtle);
-        }
-
-        .dspBandChip:not([aria-selected="true"]) {
-            color: var(--ink-secondary);
-        }
-
-        .dspBandChip:not([aria-selected="true"]) b {
-            background: var(--surface-selected);
         }
 
         .settingsSaveBar {

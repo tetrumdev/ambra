@@ -1,0 +1,17 @@
+.fieldMenu {
+    inset: auto;
+    display: grid;
+    min-width: 190px;
+    margin: 0;
+    padding: var(--menu-inset);
+}
+
+.fieldMenu .menuItem {
+    grid-template-columns: 1fr auto;
+}
+
+.fieldMenu kbd {
+    color: var(--ink-muted);
+    font: inherit;
+    font-size: var(--text-caption);
+}

@@ -3,14 +3,14 @@ import { StyleSheet, Text, View } from "react-native";
 import { ScrollView } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { morph, useFluid } from "./fluid";
-import { colors, fonts, haptic, radius, springs, textSize } from "../theme";
+import { colors, fonts, haptic, radius, raisedStrong, springs, textSize } from "../theme";
 import { Touchable } from "../Touchable";
 import { usePageGesture } from "./gestures";
 
 type Item<T extends string> = { value: T; label: string };
 
 /**
- * A row of choices with a white pill behind the chosen one. Picking another sends the pill
+ * A row of choices with a lit pill behind the chosen one. Picking another sends the pill
  * there with a stretch: its leading edge leaves first and the trailing edge catches up.
  */
 export function Segmented<T extends string>({ items, value, onChange, label }: { items: Item<T>[]; value: T; onChange(value: T): void; label: string }) {
@@ -59,8 +59,8 @@ const styles = StyleSheet.create({
   row: { paddingHorizontal: 20, paddingVertical: 4 },
   items: { flexDirection: "row", gap: 6 },
   item: { minHeight: 36, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", borderRadius: radius.pill },
-  pill: { position: "absolute", top: 0, bottom: 0, borderRadius: radius.pill, backgroundColor: colors.text },
+  pill: { position: "absolute", top: 0, bottom: 0, borderRadius: radius.pill, ...raisedStrong },
   hidden: { opacity: 0 },
   text: { fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "600", color: colors.muted },
-  textOn: { color: colors.base },
+  textOn: { color: colors.text },
 });

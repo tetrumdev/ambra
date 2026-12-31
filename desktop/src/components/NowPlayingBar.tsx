@@ -3,7 +3,7 @@ import type { BrowseEntity } from "../utils/browse";
 import type { AudioDeckController } from "../hooks/useAudioPlayer";
 import type { AudioQuality, Track } from "../types/music";
 import type { PlaybackClock } from "../utils/playbackClock";
-import type { PlaybackBarStyle } from "../utils/preferences";
+import type { PlaybackBarStyle, QualityIndicator } from "../utils/preferences";
 import "./NowPlayingBar.css";
 import { AudioDecks } from "./AudioDecks";
 import { PlaybackProgress } from "./PlaybackProgress";
@@ -74,13 +74,16 @@ function PlaybackErrorPill({ error }: { error: string }) {
 
 type NowPlayingBarProps = {
   variant: PlayerBarVariant;
-  minimal?: boolean;
   compactStyle: PlaybackBarStyle;
   onOpenEntity: (entity: BrowseEntity) => void;
   songMenu?: ComponentProps<typeof SongInfo>["menu"];
   track: Track | undefined;
   audioQuality?: AudioQuality | null;
   showAudioQuality?: boolean;
+  qualityIndicator: QualityIndicator;
+  onQualityIndicatorChange: (type: QualityIndicator) => void;
+  /** In Big Screen, the transport leaves with the other controls. */
+  hideControls?: boolean;
   clock: PlaybackClock;
   duration: number;
   isPlaying: boolean;
@@ -124,13 +127,15 @@ function useBuffering(clock: PlaybackClock, playing: boolean) {
 
 export function NowPlayingBar({
   variant,
-  minimal = false,
   compactStyle,
   onOpenEntity,
   songMenu,
   track,
   audioQuality,
   showAudioQuality = false,
+  qualityIndicator,
+  onQualityIndicatorChange,
+  hideControls = false,
   onOpenBigscreen,
   clock,
   duration,
@@ -162,8 +167,9 @@ export function NowPlayingBar({
   const connectOptions = useConnectPlaybackOptions(showPlaybackOptions && onConnect, connectDeviceId ?? null);
   const options = onConnect ? connectOptions : playbackOptions;
   const error = connectOptions.error ?? playbackError;
-  const qualityLight = !minimal && track && showAudioQuality ? <QualityLight track={track} audioQuality={audioQuality} /> : null;
-  const credit = minimal && track ? [track.artist, track.album].filter(Boolean).join(" · ") : null;
+  const qualityLight = track && showAudioQuality
+    ? <QualityLight track={track} audioQuality={audioQuality} type={qualityIndicator} onTypeChange={onQualityIndicatorChange} /> : null;
+  const lightBesideVolume = defaultBar && qualityIndicator === "simplified";
 
   const buffering = useBuffering(clock, isPlaying && !isEmpty && !error);
 
@@ -200,7 +206,8 @@ export function NowPlayingBar({
   }, [track?.globalId, direction]);
 
   return (
-    <div id="bottomInfoBar" ref={bar} data-variant={variant} data-compact-style={variant === "compact" ? compactStyle : undefined}>
+    <div id="bottomInfoBar" ref={bar} data-variant={variant} data-paused={!isPlaying || undefined} data-compact-style={variant === "compact" ? compactStyle : undefined}
+      data-hides-controls={(hideControls && variant === "expanded") || undefined}>
       <div className="bottomInfoBarSurface" aria-hidden="true" />
       <AudioDecks controller={audioDecks} />
       <div className="playerToasts">
@@ -224,7 +231,7 @@ export function NowPlayingBar({
           <img src="/ambraIcon.svg" alt="" />
         )}
       </button>
-      {!minimal && <SongInfo track={track} onOpenEntity={onOpenEntity} menu={songMenu} />}
+      <SongInfo track={track} onOpenEntity={onOpenEntity} menu={songMenu} />
       <div id="playbackCluster">
         <PlayerControls
           desktop
@@ -251,15 +258,11 @@ export function NowPlayingBar({
             songKey={track?.globalId}
             queueStep={queueStep}
           />
-          {minimal && <div className="minimalTrackDetails">
-            <div className="minimalTrackTitle" title={track?.name}>{track?.name ?? "Nothing Playing"}</div>
-            {credit && <div className="minimalTrackCredit" title={credit}>{credit}</div>}
-          </div>}
-          {!defaultBar && qualityLight}
+          {!lightBesideVolume && qualityLight}
         </div>
       </div>
       <div id="extraCtrlsCluster">
-        {defaultBar && qualityLight}
+        {lightBesideVolume && qualityLight}
         <ExtraCtrls onToggleQueue={onToggleQueue} queueSidebarOpen={queueSidebarOpen}
           queuePanelId={variant === "expanded" ? "bigscreenQueue" : "playbackSidebar"} />
       </div>

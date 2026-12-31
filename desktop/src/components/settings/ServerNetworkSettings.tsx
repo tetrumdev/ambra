@@ -1,3 +1,4 @@
+import { TextField } from "../../design-system/TextField";
 import { ServerDisclosure } from "./ServerDisclosure";
 import { useCallback, useEffect, useState } from "react";
 import { ManagedServerHeader, ServerUnavailable, type ManagedServer } from "./ManagedServer";
@@ -82,11 +83,11 @@ function ServerConfiguration({ config, onSaved, admin }: {
     <div className="settingsGroup">
       <h2 className="uiSectionLabel">Server</h2>
       <SettingRow label="Server name" help="The name other Ambra devices see when they find this server.">
-        <input className="uiField serverSettingsField" aria-label="Server name" value={draft.name} required disabled={busy}
+        <TextField className="serverSettingsField" aria-label="Server name" value={draft.name} required disabled={busy}
           onChange={event => { const value = event.currentTarget.value; setEdits(current => ({ ...current, name: value })); }} />
       </SettingRow>
       <SettingRow label="Listen address" help="Use lan to share on all interfaces, local for this computer only, or enter an IP with an optional port. Changes apply after a restart.">
-        <input className="uiField serverSettingsField" aria-label="Listen address" value={bind(draft.bind)} required disabled={busy}
+        <TextField className="serverSettingsField" aria-label="Listen address" value={bind(draft.bind)} required disabled={busy}
           onChange={event => { const value = event.currentTarget.value; setEdits(current => ({ ...current, bind: value })); }} />
       </SettingRow>
     </div>
@@ -96,7 +97,7 @@ function ServerConfiguration({ config, onSaved, admin }: {
         <Toggle label={label} checked={draft[id]} disabled={busy} onChange={value => setEdits(current => ({ ...current, [id]: value }))} />
       </SettingRow>)}
       <SettingRow label="Public endpoint" help="Provide a public IP and port if automatic discovery needs a hint. Leave this blank to use automatic discovery.">
-        <input className="uiField serverSettingsField" aria-label="Public endpoint" placeholder="Automatic" value={draft.publicEndpoint ?? ""} disabled={busy}
+        <TextField className="serverSettingsField" aria-label="Public endpoint" placeholder="Automatic" value={draft.publicEndpoint ?? ""} disabled={busy}
           onChange={event => { const value = event.currentTarget.value; setEdits(current => ({ ...current, publicEndpoint: value || null })); }} />
       </SettingRow>
     </div>

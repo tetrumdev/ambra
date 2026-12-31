@@ -10,10 +10,11 @@ import { flushServerState, hydrateServerState, installServerStateLifecycle, serv
 import { mark } from "./utils/perf";
 import { useStartupWindow } from "./hooks/useStartupWindow";
 import { refreshServiceAvailability } from "./hooks/useServiceAvailability";
+import { InviteDialogs } from "./components/InviteDialogs";
 import { StartupSplash, useStartupReveal } from "./components/StartupSplash";
 import { coreHandOver, type LocalPlayback } from "./api/core";
 
-const sharedPlaybackKey = "ambra.shared-playback.v1";
+import { sharedPlaybackKey } from "./utils/sharedPlaybackKey";
 /** How long a connection attempt may take before the server is shown as disconnected. */
 const SETTLE_MS = 20_000;
 /** Just opened, the app gets this long before anything says the connection or playback is down. */
@@ -214,6 +215,7 @@ export function Root() {
         ? { label: "Reload", run: reloadServerState }
         : { label: "Retry", run: () => void flushServerState().catch(() => {}) } }] : []),
     ]} />
+    <InviteDialogs />
   </ClientConnectionContext.Provider>{splash}</>;
 }
 

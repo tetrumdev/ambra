@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import type { GlobalTrackId, Track } from "../types/music";
 import type { TrackReveal } from "../utils/browse";
+import { onPageInput } from "../utils/revealListItem";
 import { filterTerms, trackMatches } from "../utils/trackFilter";
 
 type PageFilterStore = {
@@ -50,9 +51,6 @@ type PageReveal = {
   highlighted: boolean;
 };
 
-/** Keys that move nothing on the page, so pressing them leaves the found song highlighted. */
-const QUIET_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Escape", "Enter", "Tab"]);
-
 function usePageReveal(target: GlobalTrackId | null, key: RevealKey | null): PageReveal {
   const [dismissed, setDismissed] = useState<RevealKey | null>(null);
   const highlighted = key !== null && dismissed !== key;
@@ -61,14 +59,7 @@ function usePageReveal(target: GlobalTrackId | null, key: RevealKey | null): Pag
     // The list's own jump to the match is a scroll too, so only the listener's input counts:
     // anything done in the filter bar itself (typing, Enter, closing it) keeps the highlight.
     const inFilter = (event: Event) => event.target instanceof Element && event.target.closest(".pageFilter") !== null;
-    const dismiss = (event: Event) => {
-      if (inFilter(event)) return;
-      if (event instanceof KeyboardEvent && QUIET_KEYS.has(event.key)) return;
-      setDismissed(key);
-    };
-    const events = ["pointerdown", "wheel", "keydown", "touchmove"] as const;
-    for (const event of events) window.addEventListener(event, dismiss, { capture: true, passive: true });
-    return () => { for (const event of events) window.removeEventListener(event, dismiss, { capture: true }); };
+    return onPageInput(event => { if (!inFilter(event)) setDismissed(key); });
   }, [highlighted, key]);
   return { target, key, highlighted };
 }

@@ -36,8 +36,6 @@ export function useAppNavigation({
   const [librarySection, setLibrarySection] = useState<LibrarySection>(preferences.ui.navigation?.section ?? "tracks");
   const screen = preferences.ui.screen;
   const isPlayerView = isPlayerScreen(screen);
-  const [minimalPlayer, setMinimalPlayer] = useState(false);
-  if (!isPlayerView && minimalPlayer) setMinimalPlayer(false);
   // Settings is a separate place, never a page the player sits over or returns to.
   const playerReturnScreenRef = useRef<Exclude<AppScreen, "bigscreen" | "lyrics" | "settings">>(
     withoutSettings(preferences.ui.navigation?.playerReturnScreen ?? "library"),
@@ -60,11 +58,11 @@ export function useAppNavigation({
   });
   const closePlaybackSidebar = useCallback(() => {
     if (document.activeElement?.closest("#playbackSidebar, #bigscreenQueue")) {
-      if (!minimalPlayer && document.documentElement.hasAttribute("data-bigscreen-idle")) window.dispatchEvent(new Event(WAKE_PLAYER_EVENT));
-      document.getElementById(minimalPlayer ? "progressBar" : "queueBtn")?.focus({ preventScroll: true });
+      if (document.documentElement.hasAttribute("data-bigscreen-idle")) window.dispatchEvent(new Event(WAKE_PLAYER_EVENT));
+      document.getElementById("queueBtn")?.focus({ preventScroll: true });
     }
     setPlaybackSidebarView(null);
-  }, [minimalPlayer, setPlaybackSidebarView]);
+  }, [setPlaybackSidebarView]);
   const isHomeView = libraryScreen === "home" && !browseEntity;
   const isSearchView = libraryScreen === "search" && !browseEntity;
   // Page history restores content; retain the player overlay and its return screen too.
@@ -210,7 +208,7 @@ export function useAppNavigation({
     // Over the lyrics the key switches the sidebar to the queue; only an open queue closes.
     if (sidebarView === "queue") return closePlaybackSidebar();
     // Opening it wakes the player's resting controls. It stays on screen while they rest, so closing it doesn't.
-    if (isPlayerView && !minimalPlayer && document.documentElement.dataset.bigscreenIdle === "true") window.dispatchEvent(new Event(WAKE_PLAYER_EVENT));
+    if (isPlayerView && document.documentElement.dataset.bigscreenIdle === "true") window.dispatchEvent(new Event(WAKE_PLAYER_EVENT));
     setPlaybackSidebarView("queue");
   });
   const openQueue = useStableCallback(() => {
@@ -407,10 +405,6 @@ export function useAppNavigation({
     } else if (matchesShortcut(event, "switchPlayerView") && isPlayerView) {
       event.preventDefault();
       changePlayerView(screen === "lyrics" ? "bigscreen" : "lyrics");
-    } else if (matchesShortcut(event, "toggleMinimalPlayer") && isPlayerView) {
-      event.preventDefault();
-      if (minimalPlayer) window.dispatchEvent(new window.Event(WAKE_PLAYER_EVENT));
-      setMinimalPlayer(value => !value);
     }
   });
   useEffect(() => {
@@ -419,7 +413,7 @@ export function useAppNavigation({
   }, [handleScreenShortcut]);
 
   return {
-    screen, isPlayerView, minimalPlayer, isSettingsView, isHomeView, isSearchView,
+    screen, isPlayerView, isSettingsView, isHomeView, isSearchView,
     browseEntity, librarySection, setLibrarySection, settingsTab, setSettingsTab,
     sidebarView, setPlaybackSidebarView, closePlaybackSidebar, sidebarWidth, setSidebarWidth,
     librarySidebarWidth, setLibrarySidebarWidth,

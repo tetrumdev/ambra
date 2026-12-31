@@ -4,7 +4,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { usePlaylistImprovement } from "../src/hooks/usePlaylistImprovement";
 import { updateServiceAvailability, useServiceAvailability } from "../src/hooks/useServiceAvailability";
-import { usePlaybackNotice, useSustained } from "../src/hooks/useSustained";
+import { usePlaybackNotice } from "../src/hooks/useSustained";
+import { createPlaybackClock } from "../src/utils/playbackClock";
 import { useServicePlaylists } from "../src/hooks/useServicePlaylists";
 import { refreshServerDownloads, useDownloadJobs } from "../src/utils/offlineDownloads";
 import type { RemoteTrack, StreamingProvider } from "../src/api/server";
@@ -273,25 +274,55 @@ test("undoing a service add waits for it to arrive, then removes just those song
   expect(removals).toHaveLength(1);
 });
 
-test("brief reconnects stay silent while real errors and sustained outages surface", async () => {
+test("a failed background refresh keeps the playlists and says nothing", async () => {
+  updateServiceAvailability(services);
+  let failing: "nothing" | "status" | "listing" = "nothing";
+  globalThis.fetch = (async (url) => {
+    const listing = String(url).endsWith("/playlists");
+    if (failing === (listing ? "listing" : "status")) throw new DOMException("signal timed out", "TimeoutError");
+    return Response.json(listing ? [{ id: "one", name: "One", trackCount: 0, editable: true }] : services);
+  }) as typeof fetch;
+  let store!: ReturnType<typeof useServicePlaylists>;
+  function View() { store = useServicePlaylists(null, true); return null; }
+  root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<View />));
+  for (failing of ["status", "listing"] as const) {
+    await act(async () => store.refresh());
+    expect(store.error).toBeNull();
+    expect(store.groups.map(group => [group.playlists.length, group.error])).toEqual([[1, null]]);
+  }
+});
+
+test("playback errors surface only once wanted music has stayed silent", async () => {
+  const clock = createPlaybackClock();
   let notice: string | null | undefined;
-  let sustained = false;
-  function View({ error }: { error: string | null }) {
-    notice = usePlaybackNotice(error);
-    sustained = useSustained(!!error, 10);
+  function View({ error, playing }: { error: string | null; playing: boolean }) {
+    notice = usePlaybackNotice(error, playing, clock, 20);
     return null;
   }
   root = createRoot(document.createElement("div"));
-  const render = async (error: string | null) => act(async () => root.render(<View error={error} />));
-  await render("Waiting for Phone to reconnect");
+  const render = async (error: string | null, playing: boolean) => act(async () => root.render(<View error={error} playing={playing} />));
+  const wait = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
+  // Paused: nothing to interrupt.
+  await render("Desk is offline", false);
+  await wait();
   expect(notice).toBeNull();
-  await render(null);
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
-  expect(sustained).toBe(false);
-  await render("Reconnecting to the server…");
+  // Playing on regardless.
+  await act(async () => clock.setRunning(true));
+  await render("Could not open audio source", true);
+  await wait();
   expect(notice).toBeNull();
-  await render("Playback failed");
-  expect(notice).toBe("Playback failed");
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
-  expect(sustained).toBe(true);
+  // Silent, but back in time.
+  await act(async () => clock.setRunning(false));
+  expect(notice).toBeNull();
+  await render(null, true);
+  await wait();
+  expect(notice).toBeNull();
+  // The error stops the music for good.
+  await render("Could not open audio source", false);
+  expect(notice).toBeNull();
+  await wait();
+  expect(notice).toBe("Could not open audio source");
+  await render(null, true);
+  expect(notice).toBeNull();
 });

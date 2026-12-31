@@ -54,7 +54,8 @@ type MusicLibrary = {
   /** Adds dropped audio files or folders to the library; resolves to how many songs were added. */
   importFiles: (paths: string[]) => Promise<number>;
   refreshStreamingMusic: () => Promise<number>;
-  removeTracks: (trackIds: GlobalTrackId[]) => void;
+  /** Returns what puts them back. */
+  removeTracks: (trackIds: GlobalTrackId[]) => () => Promise<void>;
   reorderTracks: (orderedTrackIds: GlobalTrackId[]) => void;
 };
 
@@ -441,16 +442,15 @@ export function useMusicLibrary(localOnly: boolean, sharedPlayback = false): Mus
 
   const removeTracks = useCallback((trackIds: GlobalTrackId[]) => {
     const idsToRemove = new Set(trackIds);
-    if (idsToRemove.size === 0) return;
 
     // Presentation tombstones hide the rows immediately; the server forgets them so
     // its saved library stops growing and stops loading removed tracks.
     const streamingTracks = serverTracksRef.current.filter((track) => idsToRemove.has(track.globalId));
-    if (streamingTracks.length > 0) {
-      void removeServerTracks(streamingTracks).catch((reason) =>
+    const forgotten = streamingTracks.length > 0
+      ? removeServerTracks(streamingTracks).catch((reason) =>
         console.warn("Could not remove tracks from the streaming library:", reason),
-      );
-    }
+      )
+      : undefined;
 
     setRemovedTrackIds((currentTrackIds) => {
       if ([...idsToRemove].every((trackId) => currentTrackIds.has(trackId))) {
@@ -461,6 +461,16 @@ export function useMusicLibrary(localOnly: boolean, sharedPlayback = false): Mus
       for (const trackId of idsToRemove) nextTrackIds.add(trackId);
       return nextTrackIds;
     });
+
+    return async () => {
+      setRemovedTrackIds((current) => new Set([...current].filter((trackId) => !idsToRemove.has(trackId))));
+      await forgotten;
+      for (const { provider, providerTrackId } of streamingTracks) {
+        if (provider !== "local") await addServerTrack(provider, providerTrackId);
+      }
+      // A refresh meanwhile may have dropped them; the saved order still has their places.
+      setServerTracks((current) => appendUniqueTracks(current, streamingTracks));
+    };
   }, []);
 
   const rescanLocalMusic = useCallback(async () => {

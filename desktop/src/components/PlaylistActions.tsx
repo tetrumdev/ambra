@@ -1,3 +1,4 @@
+import { TextField } from "../design-system/TextField";
 import { Dialog } from "../design-system/Dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -5,7 +6,7 @@ import type { Playlist } from "../types/music";
 import { TrackCollectionMenu, type TrackCollectionAction } from "./TrackCollectionMenu";
 import { closeDialog, openDialog } from "../utils/dialogs";
 import { MenuDotsIcon } from "./MenuDotsIcon";
-import { isDownloadable, openDownloadDialog } from "../utils/offlineDownloads";
+import { downloadActions } from "../utils/downloadActions";
 import { playlistArtworkUrl } from "../api/playlists";
 import { PlaylistCover } from "./PlaylistCover";
 
@@ -114,12 +115,7 @@ export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, a
           actions={[
             ...(onRename || onChangeCover ? [{ label: "Edit Playlist", icon: "/edit.svg", onSelect: () => edit("edit") }] : []),
             ...actions,
-            {
-              label: "Download Playlist",
-              icon: "/download.svg", group: "download" as const,
-              disabled: !downloadIds.some(isDownloadable),
-              onSelect: () => openDownloadDialog(downloadIds, playlist.name),
-            },
+            ...downloadActions(downloadIds, playlist.name),
             ...(onDelete ? [{ label: "Delete Playlist", icon: "/delete.svg", group: "remove" as const, onSelect: () => edit("delete") }] : []),
           ]}
         />,
@@ -151,7 +147,7 @@ export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, a
           }}
         >
           <div className="uiDialogContent">
-            <h2>
+            <h2 className={action === "edit" ? "uiSectionLabel" : undefined}>
               {action === "edit" ? "Edit playlist" : "Delete playlist?"}
             </h2>
             {action === "edit" ? (
@@ -165,8 +161,7 @@ export function PlaylistActions({ playlist, onRename, onDelete, onChangeCover, a
                 )}
                 <div>
                   {onRename && (
-                    <input className="uiField"
-                      spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
+                    <TextField title
                       data-dialog-focus=""
                       aria-label="Playlist name"
                       placeholder="Playlist name"

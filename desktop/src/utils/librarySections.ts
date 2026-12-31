@@ -7,7 +7,7 @@ export const librarySections: Array<{ id: LibrarySection; label: string }> = [
   { id: "artists", label: "Artists" },
   { id: "albums", label: "Albums" },
   { id: "tracks", label: "Tracks" },
-  { id: "downloaded", label: "Downloaded" },
+  { id: "downloaded", label: "Downloads" },
   { id: "stats", label: "Listening Stats" },
 ];
 

@@ -5,7 +5,7 @@ import type { Track } from "./client";
 import { useDownloadMark } from "./downloads";
 import { Icon } from "./Icons";
 import Animated, { interpolate, makeMutable, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, type SharedValue } from "react-native-reanimated";
-import { SettleWash } from "./ripple";
+import { LAND_MS, SettleWash, WASH_RETURN_MS } from "./ripple";
 import { SwipeOffset, SwipeRow, type Swipes } from "./shell/SwipeRow";
 import { LiftMark, RowRemoval } from "./shell/ContextMenu";
 import { colors, fill, fonts, space, textSize } from "./theme";
@@ -73,7 +73,15 @@ function BoundLine({ bound, bind }: { bound: Bound; bind: string }) {
   const offset = useContext(SwipeOffset);
   const settle = useContext(SettleWash);
   // This song's own stepping back, which the rest of its binding follows.
-  const own = useDerivedValue(() => (offset ? interpolate(Math.abs(offset.get()), [0, 32], [1, 0], "clamp") : 1) * (settle ? settle.get() : 1));
+  const own = useDerivedValue(() => {
+    const swipe = offset ? interpolate(Math.abs(offset.get()), [0, 32], [1, 0], "clamp") : 1;
+    if (!settle) return swipe;
+    const index = settle.place.get();
+    if (settle.hidden.get() || index === settle.from?.get() || index === settle.landing?.get()) return 0;
+    return index === settle.rippleAt?.get()
+      ? swipe * interpolate(settle.rowClock.get(), [LAND_MS, LAND_MS + WASH_RETURN_MS], [0, 1], "clamp")
+      : swipe;
+  });
   useAnimatedReaction(() => own.get(), now => {
     if (now < 1) bindFade.set({ bind, level: 1 - now, owner: me });
     else if (bindFade.get().owner === me) bindFade.set({ bind: "", level: 0, owner: 0 });

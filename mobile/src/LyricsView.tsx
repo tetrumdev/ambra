@@ -20,7 +20,7 @@ import { advanceNativeDot, advanceNativeLetter, lyricClockStep, lyricFontSize, n
 import { LyricCell, LyricList, LyricMeasurements, WordLayout, useLyricScroll } from "./useLyricScroll";
 import { Icon } from "./Icons";
 import { Touchable } from "./Touchable";
-import { colors, fonts, radius, space, textSize } from "./theme";
+import { colors, fill, fonts, radius, space, textSize } from "./theme";
 
 // MaskedView 0.3.2's constructor intersection loses component props with TypeScript 6.
 const FadeMask = MaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
@@ -471,7 +471,7 @@ const styles = StyleSheet.create({
   credit: { color: "rgba(255,255,255,0.6)", fontFamily: fonts.sans, fontSize: textSize.detail, lineHeight: 18 },
   source: { color: "rgba(255,255,255,0.4)", fontFamily: fonts.sans, fontSize: textSize.caption, lineHeight: 17 },
   plainNote: { gap: space.md, marginBottom: 26 },
-  resume: { position: "absolute", bottom: 8, alignSelf: "center", minHeight: 42, paddingHorizontal: 17, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: "#454545", backgroundColor: "rgba(22,22,22,0.94)", flexDirection: "row", alignItems: "center", gap: space.sm },
+  resume: { position: "absolute", bottom: 8, alignSelf: "center", minHeight: 42, paddingHorizontal: 17, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: fill.faint, borderTopColor: fill.edge, backgroundColor: "rgba(22,22,22,0.94)", flexDirection: "row", alignItems: "center", gap: space.sm },
   resumeText: { color: colors.text, fontFamily: fonts.sans, fontSize: textSize.detail, fontWeight: "500" },
   message: { flex: 1, alignItems: "flex-start", justifyContent: "center", paddingHorizontal: 30, gap: 18 },
   messageTitle: { color: "rgba(255,255,255,0.85)", fontFamily: fonts.sans, fontWeight: "600", fontSize: textSize.display, lineHeight: 35.5, letterSpacing: -0.98 },

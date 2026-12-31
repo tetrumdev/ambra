@@ -34,7 +34,12 @@ fn current_size(window: &Window) -> Option<Size> {
     if window.is_fullscreen().ok()? || window.is_maximized().ok()? || window.is_minimized().ok()? {
         return None;
     }
-    let size = window.inner_size().ok()?;
+    let mut size = window.inner_size().ok()?;
+    // The window starts with its title bar, so its size is kept as if it still had it.
+    #[cfg(windows)]
+    {
+        size.height = size.height.saturating_sub(crate::window_frame::title_bar_room(window));
+    }
     let size = Size {
         width: size.width,
         height: size.height,

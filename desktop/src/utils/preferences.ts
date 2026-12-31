@@ -13,9 +13,12 @@ export type AppScreen = "bigscreen" | "lyrics" | "home" | "library" | "search" |
 export type LyricMotion = "system" | "full" | "reduced";
 export type PlayerView = Extract<AppScreen, "bigscreen" | "lyrics">;
 export type PlaybackBarStyle = "simple" | "familiar";
+/** A light, or every detail as text under the progress bar. */
+export type QualityIndicator = "simplified" | "full";
+export const qualityIndicators: { value: QualityIndicator; label: string }[] = [{ value: "simplified", label: "Simplified" }, { value: "full", label: "Full" }];
 /** "spotify" names a look, covers in one list, and not a service: it is saved and shared with older apps under that name. */
 export type LibrarySidebarStyle = "default" | "spotify";
-export type Theme = "dark" | "ambra" | "light";
+export type Theme = "dark" | "light";
 
 export function isPlayerScreen(screen: AppScreen): screen is PlayerView {
   return screen === "bigscreen" || screen === "lyrics";
@@ -48,6 +51,10 @@ export type AppPreferences = {
     screen: AppScreen;
     theme: Theme;
     showAudioQuality: boolean;
+    qualityIndicator: QualityIndicator;
+    bigscreenQualityIndicator: QualityIndicator;
+    /** Big Screen's transport leaves with its other controls, and the progress bar takes its place. */
+    hideBigscreenControls: boolean;
     playbackBarStyle: PlaybackBarStyle;
     librarySidebarStyle: LibrarySidebarStyle;
     /** Instant transitions across the app; independent of the system's animation setting. */
@@ -104,6 +111,9 @@ export const defaultPreferences: AppPreferences = {
     screen: "home",
     theme: "dark",
     showAudioQuality: false,
+    qualityIndicator: "simplified",
+    bigscreenQualityIndicator: "simplified",
+    hideBigscreenControls: false,
     playbackBarStyle: "simple",
     librarySidebarStyle: "default",
     reduceMotion: false,
@@ -212,9 +222,12 @@ function migratePreferences(value: unknown): AppPreferences {
   const showAudioQuality = typeof ui.showAudioQuality === "boolean"
     ? ui.showAudioQuality
     : defaultPreferences.ui.showAudioQuality;
+  const qualityIndicator: QualityIndicator = ui.qualityIndicator === "full" ? "full" : "simplified";
+  const bigscreenQualityIndicator: QualityIndicator = ui.bigscreenQualityIndicator === "full" ? "full" : "simplified";
+  const hideBigscreenControls = ui.hideBigscreenControls === true;
   // "default" was the old name for the familiar layout.
   const playbackBarStyle = ui.playbackBarStyle === "familiar" || ui.playbackBarStyle === "default" ? "familiar" : defaultPreferences.ui.playbackBarStyle;
-  const theme = ui.theme === "ambra" || ui.theme === "light" ? ui.theme : defaultPreferences.ui.theme;
+  const theme = ui.theme === "light" ? "light" : defaultPreferences.ui.theme;
   const librarySidebarStyle = ui.librarySidebarStyle === "spotify" ? "spotify" : defaultPreferences.ui.librarySidebarStyle;
   const reduceMotion = typeof ui.reduceMotion === "boolean"
     ? ui.reduceMotion
@@ -258,7 +271,7 @@ function migratePreferences(value: unknown): AppPreferences {
     case 1:
       return {
         version: 4,
-        ui: { screen: screen === "search" ? "library" : screen, theme, showAudioQuality, playbackBarStyle, librarySidebarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
+        ui: { screen: screen === "search" ? "library" : screen, theme, showAudioQuality, qualityIndicator, bigscreenQualityIndicator, hideBigscreenControls, playbackBarStyle, librarySidebarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
         search: { ...defaultPreferences.search },
         playback: { ...defaultPreferences.playback },
       };
@@ -277,7 +290,7 @@ function migratePreferences(value: unknown): AppPreferences {
 
       return {
         version: 4,
-        ui: { screen: screen === "search" ? "library" : screen, theme, showAudioQuality, playbackBarStyle, librarySidebarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
+        ui: { screen: screen === "search" ? "library" : screen, theme, showAudioQuality, qualityIndicator, bigscreenQualityIndicator, hideBigscreenControls, playbackBarStyle, librarySidebarStyle, reduceMotion, simplifiedAnimations, animateSwirl, lyricMotion, maxAnimationFps, autoSyncLyrics, lyricsOffsetMs, playerView, navigation, playlistGroups, playlistPickerGroups, playlistOrder, servicePlaylistVisibility, libraryStatsPlaylists, trackColumns, hiddenTrackColumns, shortcuts },
         search: { ...defaultPreferences.search },
         playback: { trackId, positionSeconds },
       };
@@ -302,6 +315,9 @@ function migratePreferences(value: unknown): AppPreferences {
         ui: {
           screen: screen === "search" && !query.trim() ? "library" : screen,
           showAudioQuality,
+          qualityIndicator,
+          bigscreenQualityIndicator,
+          hideBigscreenControls,
           theme,
           playbackBarStyle,
           librarySidebarStyle,
@@ -350,6 +366,9 @@ function migratePreferences(value: unknown): AppPreferences {
         ui: {
           screen: screen === "search" && !query.trim() ? "library" : screen,
           showAudioQuality,
+          qualityIndicator,
+          bigscreenQualityIndicator,
+          hideBigscreenControls,
           theme,
           playbackBarStyle,
           librarySidebarStyle,
