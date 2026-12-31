@@ -54,7 +54,7 @@ import {
 import { phoneEndpointInfo, subscribePhoneEndpoint } from "./phoneEndpoint";
 import { playbackNotice } from "./connectionNotices";
 import { Controls, PlayPauseButton } from "./Controls";
-import { usePlaybackNotice } from "../../desktop/src/hooks/useSustained";
+import { useSustained } from "../../desktop/src/hooks/useSustained";
 import { ConnectionStatus } from "./StatusDot";
 import { AlbumCover } from "./AlbumCover";
 import { Artwork } from "./Artwork";
@@ -1449,7 +1449,11 @@ export const Player = memo(function Player({ connectionError = null, onChangeSer
   const recedeDimStyle = useAnimatedStyle(() => ({ opacity: Math.min(1, sheetDepth.get()) * 0.25 }));
 
   const phoneId = useSyncExternalStore(subscribePhoneEndpoint, () => phoneEndpointInfo()?.id);
-  const shownError = usePlaybackNotice(playbackNotice(error, view?.output, phoneId) ?? playbackNotice(view?.error, view?.output, phoneId));
+  const notice = playbackNotice(error, view?.output, phoneId) ?? playbackNotice(view?.error, view?.output, phoneId);
+  // A reconnect that is still being tried shows only once it takes a while.
+  const retrying = /^(Waiting for .+ to reconnect|Reconnecting\b|Server reconnecting\b)/i.test(notice ?? "");
+  const prolonged = useSustained(retrying);
+  const shownError = retrying && !prolonged ? null : notice;
   const outputs = playingOutputs(view);
   const lead = outputs[0] ?? view?.output;
   const leadName = lead?.deviceId === PHONE_DEVICE_ID && (offlineActive() || lead.endpointId === phoneId)
