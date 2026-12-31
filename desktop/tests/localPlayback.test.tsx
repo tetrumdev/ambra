@@ -1,3 +1,4 @@
+import type { Track } from "../src/types/music";
 import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
@@ -154,4 +155,20 @@ test("local audio, position, queue, playlists and settings survive repeated live
   } finally {
     await act(async () => root.unmount()); globalThis.fetch = previousFetch;
   }
+});
+
+test("a song played from search takes the current one's place and leaves the rest of the queue", async () => {
+  const entry = (id: string) => ({
+    track: { globalId: `local:${id}`, name: id } as unknown as Track, source: { kind: "search" as const, id: "search", entryId: 1 }, shufflePackageId: null,
+  });
+  let queue: ReturnType<typeof useQueue>;
+  function QueueHarness() { queue = useQueue([], null, true); return null; }
+  dom.localStorage.removeItem("ambra.queue.v1");
+  const root = createRoot(dom.document.createElement("div") as unknown as HTMLElement);
+  await act(async () => root.render(<QueueHarness />));
+  await act(async () => queue.addAllToQueue([entry("one"), entry("two"), entry("three")]));
+  await act(async () => queue.replaceCurrent(entry("found")));
+  expect(queue!.entries.map(({ track }) => track.name)).toEqual(["found", "two", "three"]);
+  expect(queue!.historyEntries.map(({ track }) => track.name)).toEqual(["one"]);
+  await act(async () => root.unmount());
 });

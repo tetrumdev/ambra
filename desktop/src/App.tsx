@@ -93,6 +93,7 @@ import {
   loadPreferences,
   savePlayback,
   savePreferences,
+  showsQuality,
   isPlayerScreen,
   type AppPreferences,
   type PlaylistGroup,
@@ -1215,6 +1216,7 @@ function App({
     addToQueueFromCollection,
     playNextFromCollection,
     queueCollection,
+    playFromSearch,
     playStandaloneFromSearch,
     addToQueueFromSearch,
     playNextFromSearch,
@@ -1580,6 +1582,7 @@ function App({
                   canRetry={search.canRetry}
                   retry={search.retry}
                   error={search.error}
+                  playTrack={playFromSearch}
                   playStandalone={playStandaloneFromSearch}
                   addToQueue={addToQueueFromSearch}
                   playNext={playNextFromSearch}
@@ -1798,7 +1801,7 @@ function App({
           compactStyle={preferences.ui.playbackBarStyle}
           track={player.currentTrack}
           audioQuality={player.audioQuality}
-          showAudioQuality={preferences.ui.showAudioQuality}
+          showAudioQuality={showsQuality(preferences.ui.showAudioQuality, isPlayerView ? "bigscreen" : "compact")}
           qualityIndicator={isPlayerView ? preferences.ui.bigscreenQualityIndicator : preferences.ui.qualityIndicator}
           onQualityIndicatorChange={type => updateUiPreferences(isPlayerView ? { bigscreenQualityIndicator: type } : { qualityIndicator: type })}
           hideControls={preferences.ui.hideBigscreenControls}

@@ -325,12 +325,16 @@
     cursor: default;
 }
 
-/* Keep the volume and queue in the same corner across player layouts. */
+/* Keep the volume and queue in the same corner across player layouts, their icons level with the progress bar. */
 #extraCtrlsCluster {
-    --extra-controls-bottom: 28px;
+    --extra-controls-bottom: 29px;
     position: absolute;
     right: 20px;
     bottom: var(--extra-controls-bottom);
+}
+
+#bottomInfoBar[data-variant="compact"] #extraCtrlsCluster {
+    --extra-controls-bottom: calc((100px - 35px) / 2);
 }
 
 #bottomInfoBar[data-compact-style="familiar"] #extraCtrlsCluster {

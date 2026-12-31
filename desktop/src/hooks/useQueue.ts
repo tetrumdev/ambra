@@ -43,6 +43,8 @@ export type QueueController = {
     startTrackId: GlobalTrackId,
   ) => QueueItem | undefined;
   playStandalone: (entry: QueueItem) => void;
+  /** Plays the song in the current one's place; what's up next stays. */
+  replaceCurrent: (entry: QueueItem) => void;
   addToQueue: (entry: QueueItem) => void;
   playNext: (entry: QueueItem) => void;
   /** Several songs, in order, straight after the current one. */
@@ -177,6 +179,11 @@ export function useQueue(
 
   const playStandalone = useCallback((entry: QueueItem) => {
     commitState(replaceActiveQueue(stateRef.current, [entry]));
+  }, [commitState]);
+
+  const replaceCurrent = useCallback((entry: QueueItem) => {
+    const current = stateRef.current;
+    commitState({ ...current, ...replaceActiveQueue(current, [entry, ...current.upcoming]) });
   }, [commitState]);
 
   const addToQueue = useCallback((entry: QueueItem) => {
@@ -314,6 +321,7 @@ export function useQueue(
     toggleShuffle,
     playFromContext,
     playStandalone,
+    replaceCurrent,
     addToQueue,
     playNext,
     playNextAll,

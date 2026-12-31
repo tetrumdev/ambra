@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { noteWindowShown } from "../components/StartupSplash";
+import { warmMenus } from "../utils/warmMenus";
 
 /** A library still scanning on its first launch must not keep the window from appearing. */
 const REVEAL_LIMIT_MS = 1500;
@@ -41,6 +42,8 @@ export function useStartupWindow(ready: boolean) {
             void appWindow.setFocus().catch((error) => {
               console.error("Could not focus the main window:", error);
             });
+            // Once the focus has arrived: without it menus are drawn plain (followWindowFocus).
+            setTimeout(() => void warmMenus(), 1500);
           }
         }).catch((error) => {
           shown.current = false;

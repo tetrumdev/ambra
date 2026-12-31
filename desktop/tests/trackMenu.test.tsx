@@ -55,9 +55,9 @@ test("a pointer open focuses the menu without selecting Play", async () => {
   await mount();
   expect(document.activeElement).toBe(menu());
   expect(menu().dataset.navigation).toBeUndefined();
-  expect(document.activeElement).not.toBe(item("Play"));
+  expect(document.activeElement).not.toBe(item("Play Alone"));
   await key("ArrowDown");
-  expect(document.activeElement).toBe(item("Play"));
+  expect(document.activeElement).toBe(item("Play Alone"));
   expect(menu().dataset.navigation).toBe("keyboard");
 });
 
@@ -66,16 +66,16 @@ test("ArrowUp from an unselected pointer menu starts at the last action", async 
   await key("ArrowUp");
   expect(document.activeElement).toBe(item("Add to Queue"));
   await key("ArrowDown");
-  expect(document.activeElement).toBe(item("Play"));
+  expect(document.activeElement).toBe(item("Play Alone"));
 });
 
 test("keyboard opens retain navigation and restore focus on close", async () => {
   let closed = false;
   await mount(true, () => { closed = true; });
-  expect(document.activeElement).toBe(item("Play"));
+  expect(document.activeElement).toBe(item("Play Alone"));
   expect(menu().dataset.navigation).toBe("keyboard");
   await key("End"); expect(document.activeElement).toBe(item("Add to Queue"));
-  await key("Home"); expect(document.activeElement).toBe(item("Play"));
+  await key("Home"); expect(document.activeElement).toBe(item("Play Alone"));
   await key("Escape"); expect(closed).toBe(true);
   await act(async () => root!.unmount()); root = undefined;
   expect(document.activeElement).toBe(trigger);
@@ -99,13 +99,13 @@ test("a menu for no single song keeps its actions once the accounts are known", 
   expect([...host.querySelectorAll(".menuItem")].map(entry => entry.textContent)).toEqual(["Edit Playlist", "Delete Playlist"]);
 });
 
-test("a playing song offers Pause in Play's place, and a list-less song plays alone", () => {
+test("a playing song offers Pause in Play From Here's place, and a list-less song only plays alone", () => {
   const noop = () => {};
   const labels = (actions: Partial<Parameters<typeof trackPlaybackActions>[0]>) =>
     trackPlaybackActions({ playOnly: noop, playNext: noop, addToQueue: noop, ...actions }).map(action => action.label);
-  expect(labels({ play: noop })).toEqual(["Play", "Play Only This Song", "Play Next", "Add to Queue"]);
-  expect(labels({ play: noop, pause: noop })).toEqual(["Pause", "Play Only This Song", "Play Next", "Add to Queue"]);
-  expect(labels({})).toEqual(["Play", "Play Next", "Add to Queue"]);
+  expect(labels({ play: noop })).toEqual(["Play Alone", "Play From Here", "Play Next", "Add to Queue"]);
+  expect(labels({ play: noop, pause: noop })).toEqual(["Pause", "Play Alone", "Play Next", "Add to Queue"]);
+  expect(labels({})).toEqual(["Play Alone", "Play Next", "Add to Queue"]);
 });
 
 // Optional real-browser regression: point AMBRA_TEST_PLAYWRIGHT at an installed
@@ -180,9 +180,9 @@ try {
     await page.locator("#field").fill("previous focus");
     await page.locator("#pointerTrigger").click();
     await page.waitForSelector('#root #trackCollectionMenu');
-    assert.equal(await color("Play"), base);
+    assert.equal(await color("Play Alone"), base);
     await item("Play Next").hover();
-    assert.equal(await color("Play"), base);
+    assert.equal(await color("Play Alone"), base);
     assert.equal(await color("Play Next"), highlighted);
     await item("Add to Queue").hover();
     assert.equal(await color("Play Next"), base);
@@ -195,9 +195,9 @@ try {
     await page.locator("#keyboardTrigger").focus();
     await page.keyboard.press("Enter");
     await page.waitForSelector('#root #trackCollectionMenu');
-    assert.equal(await color("Play"), highlighted);
+    assert.equal(await color("Play Alone"), highlighted);
     await item("Play Next").hover();
-    assert.equal(await color("Play"), base);
+    assert.equal(await color("Play Alone"), base);
     assert.equal(await color("Play Next"), highlighted);
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#keyboardTrigger").evaluate(element => element === document.activeElement), true);
@@ -214,7 +214,7 @@ try {
         && box.top >= 0 && box.bottom <= innerHeight && item.bottom <= box.bottom && item.top >= box.top;
     });
     await page.keyboard.press("Home");
-    assert.equal(await color("Play"), highlighted);
+    assert.equal(await color("Play Alone"), highlighted);
     assert.deepEqual(errors, []);
     console.log('Pointer and keyboard menu styles passed');
 } finally { await browser.close(); }

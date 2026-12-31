@@ -102,14 +102,17 @@ export function usePlaybackActions({
       selectedSearchTrack(trackId),
     );
 
-  const playStandaloneFromSearch = useStableCallback(async (trackId: GlobalTrackId) => {
+  const startFromSearch = async (start: "playStandalone" | "replaceCurrent", trackId: GlobalTrackId) => {
     if (friend) return queueFromSearch("addToQueue", trackId);
     const { context, track } = await resolvedSearchContext(trackId);
     const entry = queueEntryForTrack(context, trackId);
     if (!entry) return;
-    queue.playStandalone(entry);
+    queue[start](entry);
     player.playTrack(trackId, track);
-  });
+  };
+  const playStandaloneFromSearch = useStableCallback((id: GlobalTrackId) => startFromSearch("playStandalone", id));
+  /** Search results are no list to play through, so the song takes the current one's place and the queue stays. */
+  const playFromSearch = useStableCallback((id: GlobalTrackId) => startFromSearch("replaceCurrent", id));
 
   const queueFromSearch = async (action: QueueAction, trackId: GlobalTrackId) => {
     if (queue.currentEntry) {
@@ -194,7 +197,7 @@ export function usePlaybackActions({
   return {
     onEntityAction, playFromCollection, shuffleCollection,
     playStandaloneFromCollection, addToQueueFromCollection, playNextFromCollection, queueCollection,
-    playStandaloneFromSearch, addToQueueFromSearch, playNextFromSearch, selectedSearchTrack,
+    playFromSearch, playStandaloneFromSearch, addToQueueFromSearch, playNextFromSearch, selectedSearchTrack,
     jumpToQueueEntry, replayQueueHistoryEntry, deleteQueueEntries,
   };
 }

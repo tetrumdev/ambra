@@ -79,6 +79,9 @@ export function useCoreQueue(availableTracks: Track[]): QueueController {
     return entries[0];
   }, [change]);
   const playStandalone = useCallback((entry: QueueItem) => { change(state => replaceActiveQueue(state, [entry])); }, [change]);
+  const replaceCurrent = useCallback((entry: QueueItem) => {
+    change(state => ({ ...state, ...replaceActiveQueue(state, [entry, ...state.upcoming]) }));
+  }, [change]);
   const addToQueue = useCallback((entry: QueueItem) => {
     change(state => state.current ? { ...state, upcoming: [...state.upcoming, entry] } : { ...state, current: entry });
   }, [change]);
@@ -166,7 +169,7 @@ export function useCoreQueue(availableTracks: Track[]): QueueController {
     isRestored: true,
     shuffleActive: Boolean(state.current && state.shuffleActive),
     toggleShuffle,
-    playFromContext, playStandalone, addToQueue, playNext, playNextAll, shuffleContext, addAllToQueue,
+    playFromContext, playStandalone, replaceCurrent, addToQueue, playNext, playNextAll, shuffleContext, addAllToQueue,
     next, completeCurrent, previous, jumpTo, replayHistory, reorderEntries, removeHistoryEntries, removeEntries, peekNext,
     change: useCallback(transform => { const before = stateRef.current; return change(transform) !== before; }, [change]),
   };

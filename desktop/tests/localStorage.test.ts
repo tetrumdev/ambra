@@ -35,7 +35,12 @@ test("the playback bar defaults to the simplified layout and remembers the famil
     const preferences = loadPreferences();
     savePreferences({ ...preferences, ui: { ...preferences.ui, playbackBarStyle: "familiar" } });
     expect(loadPreferences().ui.playbackBarStyle).toBe("familiar");
-    expect(loadPreferences().ui.showAudioQuality).toBe(true);
+    // The switch it used to be showed it in both players.
+    expect(loadPreferences().ui.showAudioQuality).toBe("both");
+    savePreferences({ ...preferences, ui: { ...preferences.ui, showAudioQuality: "bigscreen" } });
+    expect(loadPreferences().ui.showAudioQuality).toBe("bigscreen");
+    setPersistentItem(preferencesKey, JSON.stringify({ version: 4, ui: { showAudioQuality: false } }));
+    expect(loadPreferences().ui.showAudioQuality).toBe("nowhere");
   } finally {
     if (previous === null) removePersistentItem(preferencesKey);
     else setPersistentItem(preferencesKey, previous);

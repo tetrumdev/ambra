@@ -67,9 +67,9 @@ export function songMenuPosition(event: MouseEvent<HTMLElement>): MenuPosition {
 }
 
 type TrackPlaybackActions = {
-  /** Set while the song plays: offers Pause in Play's place. */
+  /** Set while the song plays: offers Pause in Play From Here's place. */
   pause?: () => void;
-  /** Plays the song and carries on through its list; without it, Play plays the song alone. */
+  /** Plays the song and carries on through its list; left out where there is no list to carry on through. */
   play?: () => void;
   playOnly: () => void;
   playNext: () => void;
@@ -84,8 +84,9 @@ export function trackPlaybackActions({ pause, play, playOnly, playNext, addToQue
   // A friend adds to the queue; what plays now isn't theirs to replace.
   if (visitingFriend()) return queueing;
   return [
-    pause ? { label: "Pause", icon: "/pause.svg", onSelect: pause } : { label: "Play", icon: "/play.svg", onSelect: play ?? playOnly },
-    ...(play ? [{ label: "Play Only This Song", icon: "/skip.svg", onSelect: playOnly }] : []),
+    ...(pause ? [{ label: "Pause", icon: "/pause.svg", onSelect: pause }] : []),
+    { label: "Play Alone", icon: "/play.svg", onSelect: playOnly },
+    ...(play && !pause ? [{ label: "Play From Here", icon: "/skip.svg", onSelect: play }] : []),
     ...queueing,
   ];
 }

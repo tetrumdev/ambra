@@ -176,7 +176,7 @@ test("mix loading and insufficient-history states stay within their row", async 
 test("keyboard menu supports playback, queue, next, standalone and Escape", async () => {
   await mount([], played);
   const trigger = container.querySelector<HTMLButtonElement>('section[aria-label="Recently played"] button[aria-haspopup=menu]')!;
-  for (const [label, action] of [["Play", "play"], ["Add to Queue", "queue"], ["Play Next", "next"], ["Play Only This Song", "standalone"]]) {
+  for (const [label, action] of [["Play From Here", "play"], ["Add to Queue", "queue"], ["Play Next", "next"], ["Play Alone", "standalone"]]) {
     await act(async () => { trigger.focus(); trigger.click(); });
     const menu = document.querySelector('[role="menu"]')!;
     expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
@@ -215,7 +215,7 @@ test("a song card's cover plays it, and its button and a right-click open the sa
     .toEqual([["play", [track.globalId], track.globalId]]);
   await mouse(card.querySelector(".homeCardOptions")!, "click", 1);
   const fromButton = labels();
-  expect(fromButton).toEqual(expect.arrayContaining(["Play", "Play Next", "Add to Queue", "Go to Album"]));
+  expect(fromButton).toEqual(expect.arrayContaining(["Play Alone", "Play From Here", "Play Next", "Add to Queue", "Go to Album"]));
   await act(async () => document.querySelector<HTMLElement>("#trackMenuBackdrop")!.click());
   await mouse(card.querySelector(".homeArtwork")!, "contextmenu", 0, 2, 65, 115);
   expect(labels()).toEqual(fromButton);

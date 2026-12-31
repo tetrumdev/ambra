@@ -43,6 +43,7 @@ type SearchViewProps = {
   error: string | null;
   canRetry: boolean;
   retry: () => void;
+  playTrack: (trackId: GlobalTrackId) => void;
   playStandalone: (trackId: GlobalTrackId) => void;
   addToQueue: (trackId: GlobalTrackId) => void;
   playNext: (trackId: GlobalTrackId) => void;
@@ -268,6 +269,7 @@ export function SearchView({
   error,
   canRetry,
   retry,
+  playTrack,
   playStandalone,
   addToQueue,
   playNext,
@@ -330,7 +332,7 @@ export function SearchView({
     const track = shownTracks.find(candidate => candidate.globalId === item.dataset.trackId);
     if (!track) return null;
     if (action === "select") { selection.select(track.globalId); return ""; }
-    if (action === "play") { playStandalone(track.globalId); return ""; }
+    if (action === "play") { playTrack(track.globalId); return ""; }
     if (selection.isSelecting && selection.selectedIds.has(track.globalId)) {
       actOnSelection(action === "queue" ? "queue" : "nextAll");
       return "";
@@ -348,7 +350,7 @@ export function SearchView({
     setOpenMenu({ trackId, at });
   }
   const resultProps = {
-    onOpenEntity, playTrack: playStandalone, openMenu: openSongMenu, onToggle: selection.toggle, selecting: selection.isSelecting,
+    onOpenEntity, playTrack, openMenu: openSongMenu, onToggle: selection.toggle, selecting: selection.isSelecting,
     onSelect: (event: React.MouseEvent, trackId: GlobalTrackId) => { if (!hasDirectSongAction(event.target)) selection.select(trackId, event); },
   };
 

@@ -5,10 +5,17 @@
     gap: 10px;
 }
 
+/* The level hangs below the icon, outside the layout, so the icons line up with the bar. */
 .volumeControlContainer {
+    position: relative;
     display: grid;
     place-items: center;
-    grid-template-rows: 35px auto;
+    grid-template-rows: 35px;
+}
+
+.volumeControlContainer > .volumePercentage {
+    position: absolute;
+    top: 100%;
 }
 
 .clickMenuBackdrop {

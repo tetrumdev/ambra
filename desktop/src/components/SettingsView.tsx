@@ -8,7 +8,7 @@ import { useAudioSettings } from "../hooks/AudioSettingsContext";
 import { automaticUpdateChecks, checkForUpdate, installUpdate, setAutomaticUpdateChecks, updatesSupported, useAppUpdate } from "../hooks/useAppUpdate";
 import { enabledOutputsFirst, MAX_OUTPUT_LATENCY_MS, MAX_TARGET_LUFS, MIN_TARGET_LUFS, type AudioSettings, type DspPreset, type NormalizationMode, type OutputSettings } from "../utils/audioSettings";
 import { ANIMATION_FPS_OPTIONS } from "../utils/frameRate";
-import { MAX_LYRICS_OFFSET_MS, qualityIndicators, type AppPreferences, type Theme } from "../utils/preferences";
+import { MAX_LYRICS_OFFSET_MS, qualityIndicators, qualityPlacements, showsQuality, type AppPreferences, type Theme } from "../utils/preferences";
 import { setVocalTiming, vocalTimingStatus, type StreamingProvider, type VocalTimingStatus } from "../api/server";
 import { useProviders } from "../hooks/useServiceAvailability";
 import { can } from "../utils/providers";
@@ -220,14 +220,14 @@ export function SettingsView({
           <Segmented label="Playback bar" value={playbackBarStyle} onChange={playbackBarStyle => onPreferencesChange({ playbackBarStyle })}
             options={[{ value: "simple", label: "Simplified" }, { value: "familiar", label: "Familiar" }]} />
         </SettingRow>
-        <SettingRow label="Song specs" help="Show the song's format, bitrate, and signal path in the playback bar.">
-          <Toggle label="Show song specs" checked={showAudioQuality} onChange={showAudioQuality => onPreferencesChange({ showAudioQuality })} />
+        <SettingRow label="Quality indicator" keywords="song specs" help="Where the playback bar shows the song's format, bitrate, and signal path.">
+          <Segmented label="Quality indicator" value={showAudioQuality} onChange={showAudioQuality => onPreferencesChange({ showAudioQuality })} options={qualityPlacements} />
         </SettingRow>
-        {showAudioQuality && <SettingRow label="Quality indicator" keywords="song specs" help="Simplified is a colored light. Full writes every detail under the progress bar. Right-click the indicator to switch it too.">
-          <Segmented label="Quality indicator" value={qualityIndicator} onChange={qualityIndicator => onPreferencesChange({ qualityIndicator })} options={qualityIndicators} />
+        {showsQuality(showAudioQuality, "compact") && <SettingRow label="Indicator in Normal View" keywords="song specs" help="Simplified is a colored light. Full writes every detail under the progress bar. Right-click the indicator to switch it too.">
+          <Segmented label="Indicator in Normal View" value={qualityIndicator} onChange={qualityIndicator => onPreferencesChange({ qualityIndicator })} options={qualityIndicators} />
         </SettingRow>}
-        {showAudioQuality && <SettingRow label="Quality indicator in Big Screen" keywords="song specs">
-          <Segmented label="Quality indicator in Big Screen" value={bigscreenQualityIndicator}
+        {showsQuality(showAudioQuality, "bigscreen") && <SettingRow label="Indicator in Big Screen" keywords="song specs">
+          <Segmented label="Indicator in Big Screen" value={bigscreenQualityIndicator}
             onChange={bigscreenQualityIndicator => onPreferencesChange({ bigscreenQualityIndicator })} options={qualityIndicators} />
         </SettingRow>}
         <SettingRow label="Hide playback controls in Big Screen" help="They fade out with the other controls when the pointer rests, and the progress bar lifts to the middle of the bar.">

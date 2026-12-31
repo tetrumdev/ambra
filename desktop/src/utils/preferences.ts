@@ -15,6 +15,12 @@ export type PlayerView = Extract<AppScreen, "bigscreen" | "lyrics">;
 export type PlaybackBarStyle = "simple" | "familiar";
 /** A light, or every detail as text under the progress bar. */
 export type QualityIndicator = "simplified" | "full";
+/** The players that show the quality indicator. */
+export type QualityPlacement = "nowhere" | "compact" | "bigscreen" | "both";
+export const qualityPlacements: { value: QualityPlacement; label: string }[] = [
+  { value: "nowhere", label: "Nowhere" }, { value: "compact", label: "Normal View" }, { value: "bigscreen", label: "Big Screen" }, { value: "both", label: "Both" },
+];
+export const showsQuality = (placement: QualityPlacement, player: "compact" | "bigscreen") => placement === "both" || placement === player;
 export const qualityIndicators: { value: QualityIndicator; label: string }[] = [{ value: "simplified", label: "Simplified" }, { value: "full", label: "Full" }];
 /** "spotify" names a look, covers in one list, and not a service: it is saved and shared with older apps under that name. */
 export type LibrarySidebarStyle = "default" | "spotify";
@@ -50,7 +56,7 @@ export type AppPreferences = {
   ui: {
     screen: AppScreen;
     theme: Theme;
-    showAudioQuality: boolean;
+    showAudioQuality: QualityPlacement;
     qualityIndicator: QualityIndicator;
     bigscreenQualityIndicator: QualityIndicator;
     /** Big Screen's transport leaves with its other controls, and the progress bar takes its place. */
@@ -110,7 +116,7 @@ export const defaultPreferences: AppPreferences = {
   ui: {
     screen: "home",
     theme: "dark",
-    showAudioQuality: false,
+    showAudioQuality: "nowhere",
     qualityIndicator: "simplified",
     bigscreenQualityIndicator: "simplified",
     hideBigscreenControls: false,
@@ -219,9 +225,9 @@ function migratePreferences(value: unknown): AppPreferences {
     : ui.screen === "queue"
       ? queueReturnScreen === "home" || queueReturnScreen === "search" ? queueReturnScreen : "library"
       : defaultPreferences.ui.screen;
-  const showAudioQuality = typeof ui.showAudioQuality === "boolean"
-    ? ui.showAudioQuality
-    : defaultPreferences.ui.showAudioQuality;
+  // It used to be a switch for both players.
+  const showAudioQuality = ui.showAudioQuality === true ? "both"
+    : qualityPlacements.find(({ value }) => value === ui.showAudioQuality)?.value ?? defaultPreferences.ui.showAudioQuality;
   const qualityIndicator: QualityIndicator = ui.qualityIndicator === "full" ? "full" : "simplified";
   const bigscreenQualityIndicator: QualityIndicator = ui.bigscreenQualityIndicator === "full" ? "full" : "simplified";
   const hideBigscreenControls = ui.hideBigscreenControls === true;

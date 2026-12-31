@@ -592,7 +592,7 @@ test("songs select like files, and one menu acts on whatever is selected", async
     await mouse(row(0), "contextmenu", { button: 2 });
     expect(selected()).toEqual(["One"]);
     const fromRightClick = labels();
-    expect(fromRightClick).toEqual(expect.arrayContaining(["Play", "Play Only This Song", "Play Next", "Add to Queue", "Go to Album", "Credits"]));
+    expect(fromRightClick).toEqual(expect.arrayContaining(["Play Alone", "Play From Here", "Play Next", "Add to Queue", "Go to Album", "Credits"]));
     await escape();
     await mouse(row(0).querySelector(".trackCollectionMenuTrigger")!, "click");
     expect(labels()).toEqual(fromRightClick);
@@ -683,7 +683,7 @@ test("a queued song's menu replaces an open playlist menu, and both start songs 
     expect(labels()).toEqual([]);
     expect(document.querySelector(".menuFlyout")).toBeNull();
     await mouse(row(first), "contextmenu", 0, 2, 310, 155);
-    expect(labels()).toContain("Play Only This Song");
+    expect(labels()).toContain("Play Alone");
     expect(row(first).dataset.menuOpen).toBe("true");
     await mouse(find(".sidebarSettingsButton"), "click", 1);
     expect(labels()).toEqual([]);
@@ -692,7 +692,7 @@ test("a queued song's menu replaces an open playlist menu, and both start songs 
     // Opened from the keyboard, the menu starts on its first action and returns to its button.
     const dots = find(".trackCollectionMenuTrigger", row(second));
     await act(async () => { dots.focus(); dots.click(); });
-    expect(document.activeElement?.textContent).toBe("Play");
+    expect(document.activeElement?.textContent).toBe("Play Alone");
     await act(async () => {
       document.activeElement!.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }) as unknown as KeyboardEvent);
     });
@@ -819,11 +819,18 @@ test("page history restores scroll positions and clears the page filter across v
     expect(filter()).toBeNull();
 
     await click(".sidebarSettingsButton");
-    const specs = viewport.querySelector<HTMLInputElement>('[aria-label="Show song specs"]')!;
-    const previous = specs.checked;
-    await act(async () => specs.click());
-    expect(loadPreferences().ui.showAudioQuality).toBe(!previous);
-    await act(async () => specs.click());
+    const place = (label: string) => act(async () => {
+      [...viewport.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Quality indicator"] [role="radio"]')]
+        .find(option => option.textContent === label)!.click();
+    });
+    const styles = () => ["Normal View", "Big Screen"].filter(player => viewport.querySelector(`[aria-label="Indicator in ${player}"]`));
+    expect(styles()).toEqual([]);
+    await place("Big Screen");
+    expect(loadPreferences().ui.showAudioQuality).toBe("bigscreen");
+    expect(styles()).toEqual(["Big Screen"]);
+    await place("Both");
+    expect(styles()).toEqual(["Normal View", "Big Screen"]);
+    await place("Nowhere");
     await click('.pageHistoryControls [aria-label="Back"]');
     expect(libraryPage().querySelector("h1")?.textContent).toContain("Tracks");
     expect(libraryPage().scrollTop).toBe(60);

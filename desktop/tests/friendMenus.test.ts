@@ -19,9 +19,9 @@ test("a friend adds to the server's queue, and still plays their own music apart
   setServerOnline(true);
   expect(labels()).toEqual(["Play Next", "Add to Queue"]);
   setServerOnline(false);
-  expect(labels()).toContain("Play");
+  expect(labels()).toContain("Play Alone");
   friend = false;
   await connectToServer();
   setServerOnline(true);
-  expect(labels()).toContain("Play");
+  expect(labels()).toContain("Play Alone");
 });
