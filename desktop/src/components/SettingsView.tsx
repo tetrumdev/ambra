@@ -5,7 +5,7 @@ import { useEffect, useState, type RefCallback, useSyncExternalStore } from "rea
 import { getVersion } from "@tauri-apps/api/app";
 import { isTauri } from "@tauri-apps/api/core";
 import { useAudioSettings } from "../hooks/AudioSettingsContext";
-import { automaticUpdateChecks, checkForUpdate, installUpdate, setAutomaticUpdateChecks, updatesSupported, useAppUpdate } from "../hooks/useAppUpdate";
+import { automaticUpdateChecks, checkForUpdate, installUpdate, setAutomaticUpdateChecks, updatesSupported, useAppUpdate, useInterfaceState } from "../hooks/useAppUpdate";
 import { enabledOutputsFirst, MAX_OUTPUT_LATENCY_MS, MAX_TARGET_LUFS, MIN_TARGET_LUFS, type AudioSettings, type DspPreset, type NormalizationMode, type OutputSettings } from "../utils/audioSettings";
 import { ANIMATION_FPS_OPTIONS } from "../utils/frameRate";
 import { MAX_LYRICS_OFFSET_MS, qualityIndicators, qualityPlacements, showsQuality, type AppPreferences, type Theme } from "../utils/preferences";
@@ -415,6 +415,7 @@ function MillisecondsInput({ label, value, max, disabled, onChange }: { label: s
 
 function UpdateSettings() {
   const update = useAppUpdate();
+  const ui = useInterfaceState();
   const [version, setVersion] = useState<string | null>(null);
   const [automatic, setAutomatic] = useState(automaticUpdateChecks);
   useEffect(() => {
@@ -422,6 +423,7 @@ function UpdateSettings() {
   }, []);
   const status = !updatesSupported ? "Released desktop app only"
     : update.status === "checking" ? "Checking…"
+    : ui.ready && (update.status === "idle" || update.status === "current") ? "An interface update is ready. Reopen Ambra to use it."
     : update.status === "current" ? "Up to date"
     : update.status === "available" ? `${update.version} is available`
     : update.status === "installing" ? `Updating${update.progress === null ? "…" : ` · ${Math.round(update.progress * 100)}%`}`
@@ -429,13 +431,13 @@ function UpdateSettings() {
     : null;
   return <div className="settingsGroup">
     <h2 className="uiSectionLabel">Updates</h2>
-    <SettingRow label={version ? `AMBRA ${version}` : "AMBRA"} hint={status}>
+    <SettingRow label={version ? `AMBRA ${version}${ui.build ? ` · interface ${ui.build}` : ""}` : "AMBRA"} hint={status}>
       {update.status === "available"
         ? <button type="button" className="uiButton uiButtonPrimary" onClick={() => void installUpdate()}>Update and restart</button>
         : <button type="button" className="uiButton" disabled={!updatesSupported || update.status === "checking" || update.status === "installing"}
           onClick={() => void checkForUpdate()}>Check for updates</button>}
     </SettingRow>
-    <SettingRow label="Check automatically" help="Ambra only looks for updates; it never installs one without asking.">
+    <SettingRow label="Check automatically" help="New versions are never installed without asking. Small interface updates apply the next time Ambra opens.">
       <Toggle label="Check for updates automatically" checked={automatic} disabled={!updatesSupported}
         onChange={next => { setAutomatic(next); setAutomaticUpdateChecks(next); }} />
     </SettingRow>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { noteWindowShown } from "../components/StartupSplash";
 import { warmMenus } from "../utils/warmMenus";
@@ -29,6 +29,8 @@ export function useStartupWindow(ready: boolean) {
       timer = setTimeout(async () => {
         if (cancelled) return;
         shown.current = true;
+        // Until this, an updated interface counts as broken and is replaced by the built-in one.
+        void invoke("interface_started").catch(() => {});
         const appWindow = getCurrentWindow();
         // A development reload or remount must not activate an existing window.
         if (await appWindow.isVisible().catch(() => false)) {

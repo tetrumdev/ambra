@@ -31,6 +31,7 @@ mod display_wake;
 mod downloads;
 mod identifier_migration;
 mod keyboard;
+mod interface_update;
 mod library_index;
 mod local_artwork;
 mod local_import;
@@ -1118,20 +1119,19 @@ fn startup_elapsed_ms() -> u64 {
 pub fn run() {
     let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into())).with_writer(std::io::stderr).with_ansi(false).try_init();
     let _ = PROCESS_STARTED.set(Instant::now());
-    let context = tauri::generate_context!();
+    let mut context = tauri::generate_context!();
     // Before the webview or anything else opens the app's folders.
     identifier_migration::migrate(&context.config().identifier);
     #[cfg(debug_assertions)]
-    let context = {
-        let mut context = context;
+    {
         if env::var_os("AMBRA_DATA_DIR").is_some_and(|path| !path.is_empty())
             && env::args().any(|argument| argument == "--network-test-stdin")
         {
             // Isolated test credentials must also have isolated browser storage.
             for window in &mut context.config_mut().app.windows { window.incognito = true; }
         }
-        context
-    };
+    }
+    let interface = interface_update::load(&mut context);
     let builder = tauri::Builder::default();
     // First of the plugins, so a second start ends before it opens anything. A copy with its own data is its own app.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -1148,6 +1148,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_update::PendingUpdate::default())
+        .manage(interface)
         .manage(display_wake::DisplayWake::default())
         .manage(remote_endpoint::SharedOutput::default())
         .setup(|app| {
@@ -1170,6 +1171,7 @@ pub fn run() {
             if let Err(error) = tauri_plugin_deep_link::DeepLinkExt::deep_link(app).register_all() { eprintln!("Could not register ambra:// links: {error}"); }
             media_controls::setup(app)?;
             native_audio::setup(app);
+            interface_update::watch(app.handle());
             downloads::setup(app);
             #[cfg(debug_assertions)]
             network_test::start(app.handle().clone());
@@ -1220,6 +1222,9 @@ pub fn run() {
             media_controls::set_native_media_commands_enabled,
             app_update::check_for_update,
             app_update::install_update,
+            interface_update::interface_started,
+            interface_update::interface_status,
+            interface_update::update_interface,
             display_wake::set_display_wake,
             playlist_export::export_playlist_csv,
             remote_endpoint::set_shared_output,

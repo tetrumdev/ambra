@@ -23,6 +23,20 @@ function publish(next: AppUpdateState) {
   for (const listener of listeners) listener();
 }
 
+/** `build` 0 is the interface built into the app; `ready` means a newer one starts with the next launch. */
+export type InterfaceState = { build: number; ready: boolean };
+let interfaceState: InterfaceState = { build: 0, ready: false };
+
+/** Nobody waits for a new interface, so a failed try is only logged; the next check tries again. */
+async function updateInterface(command: "interface_status" | "update_interface") {
+  try {
+    interfaceState = await invoke<InterfaceState>(command);
+    for (const listener of listeners) listener();
+  } catch (error) {
+    console.warn("Could not update the interface:", error);
+  }
+}
+
 export const updatesSupported = isTauri() && import.meta.env.PROD;
 
 export function automaticUpdateChecks() {
@@ -42,8 +56,11 @@ export async function checkForUpdate(quiet = false) {
   if (!updatesSupported || state.status === "checking" || state.status === "installing") return;
   const previous = state;
   if (!quiet) publish({ status: "checking" });
+  const interfaceChecked = updateInterface("update_interface");
   try {
     const update = await invoke<AvailableUpdate | null>("check_for_update");
+    // So "Up to date" is never said just before a new interface turns up.
+    if (!update) await interfaceChecked;
     if (!update) publish(quiet && previous.status === "error" ? previous : { status: "current" });
     else publish({
       status: "available", version: update.version, notes: update.notes,
@@ -77,11 +94,18 @@ export function dismissUpdate() {
   if (state.status === "available") publish({ ...state, dismissed: true });
 }
 
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+
 export function useAppUpdate() {
-  return useSyncExternalStore(listener => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  }, () => state);
+  return useSyncExternalStore(subscribe, () => state);
+}
+
+export function useInterfaceState() {
+  useEffect(() => { if (updatesSupported) void updateInterface("interface_status"); }, []);
+  return useSyncExternalStore(subscribe, () => interfaceState);
 }
 
 /** Checks a little after launch, so startup stays quick, and every few hours after that. */

@@ -79,6 +79,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 # Updates ship as v2 artifacts (raw installers, `.app.tar.gz`); the `zip` feature only reads v1 bundles.
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
 tauri-plugin-deep-link = "2"
+# Interface updates are signed like the app's own, and packed as a plain tar.
+minisign-verify = "0.3"
+tar = { version = "0.4", default-features = false }
 
 # There a link starts the app again, and the one already running takes it over; macOS does so by itself.
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
