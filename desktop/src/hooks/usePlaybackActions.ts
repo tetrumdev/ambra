@@ -6,7 +6,7 @@ import type { AudioPlayer } from "./useAudioPlayer";
 import { queueEntryForTrack, type QueueController } from "./useQueue";
 import type { useTrackSearch } from "./useTrackSearch";
 import { searchQueueContext, shuffledContextEntries } from "../utils/queueModel";
-import { restoreRemoved, withdrawQueued } from "../utils/queueNavigation";
+import { restoreRemoved, undoReorder, withdrawQueued, type QueueEntryRef } from "../utils/queueNavigation";
 import { announceShortcut, queuedNotice } from "../utils/shortcuts";
 import { useStableCallback } from "./useStableCallback";
 
@@ -194,10 +194,16 @@ export function usePlaybackActions({
     else player.clear();
   });
 
+  const reorderQueueEntries = useStableCallback((history: QueueEntryRef[], upcoming: QueueEntryRef[]) => {
+    const moved = queue.reorderEntries(history, upcoming);
+    if (moved) announceShortcut(upcoming.some(ref => "item" in ref) ? "Added to the queue" : "Moved in the queue",
+      () => queue.change(state => undoReorder(state, moved)));
+  });
+
   return {
     onEntityAction, playFromCollection, shuffleCollection,
     playStandaloneFromCollection, addToQueueFromCollection, playNextFromCollection, queueCollection,
     playFromSearch, playStandaloneFromSearch, addToQueueFromSearch, playNextFromSearch, selectedSearchTrack,
-    jumpToQueueEntry, replayQueueHistoryEntry, deleteQueueEntries,
+    jumpToQueueEntry, replayQueueHistoryEntry, deleteQueueEntries, reorderQueueEntries,
   };
 }

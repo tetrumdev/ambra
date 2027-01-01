@@ -27,6 +27,7 @@ import {
   removeQueueHistory,
   rewindQueue,
   type QueueEntryRef,
+  type QueueReorder,
   type QueueState,
 } from "../utils/queueNavigation";
 
@@ -58,7 +59,8 @@ export type QueueController = {
   previous: () => QueueItem | undefined;
   jumpTo: (queueId: number) => QueueItem | undefined;
   replayHistory: (historyId: string) => QueueItem | undefined;
-  reorderEntries: (history: QueueEntryRef[], upcoming: QueueEntryRef[]) => void;
+  /** Null when nothing moved. */
+  reorderEntries: (history: QueueEntryRef[], upcoming: QueueEntryRef[]) => QueueReorder | null;
   removeHistoryEntries: (historyIds: string[]) => void;
   removeEntries: (queueIds: QueueId[]) => {
     currentRemoved: boolean;
@@ -278,8 +280,11 @@ export function useQueue(
   }, [commitState]);
 
   const reorderEntries = useCallback((history: QueueEntryRef[], upcoming: QueueEntryRef[]) => {
-    const nextState = reorderQueue(stateRef.current, history, upcoming, historyEntry);
-    if (nextState !== stateRef.current) commitState(nextState);
+    const before = stateRef.current;
+    const after = reorderQueue(before, history, upcoming, historyEntry);
+    if (after === before) return null;
+    commitState(after);
+    return { before, after };
   }, [commitState]);
 
   const removeHistoryEntries = useCallback((historyIds: string[]) => {

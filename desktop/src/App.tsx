@@ -1099,17 +1099,22 @@ function App({
 
   const reorderCollectionTracks = useStableCallback(
     (orderedTrackIds: GlobalTrackId[]) => {
+      // Dragging leaves a sorted view for the list's own order, so undoing returns to it.
+      const announce = (place: string, undo: Undo) => announceShortcut(`Moved in ${place}`, async () => {
+        if ((await undo()) === false) return false;
+        setCollectionSorts((current) => ({ ...current, [collectionSortKey]: collectionSort }));
+      });
       if (selectedPlaylist) {
-        if (selectedPlaylist.provider)
+        const { id, name, provider, trackIds } = selectedPlaylist;
+        if (provider)
           void servicePlaylistStore
-            .reorderTracks(selectedPlaylist.id, orderedTrackIds)
+            .reorderTracks(id, orderedTrackIds)
+            .then((done) => { if (done) announce(`“${name}”`, () => servicePlaylistStore.reorderTracks(id, trackIds)); })
             .catch(() => {});
-        else if (
-          !playlistStore.reorderTracks(selectedPlaylist.id, orderedTrackIds)
-        )
-          return;
+        else if (playlistStore.reorderTracks(id, orderedTrackIds)) announce(`“${name}”`, () => playlistStore.reorderTracks(id, trackIds));
+        else return;
       } else {
-        library.reorderTracks(orderedTrackIds);
+        announce("your library", library.reorderTracks(orderedTrackIds));
       }
       changeCollectionSort(null);
     },
@@ -1224,6 +1229,7 @@ function App({
     jumpToQueueEntry,
     replayQueueHistoryEntry,
     deleteQueueEntries,
+    reorderQueueEntries,
   } = usePlaybackActions({
     queue,
     player,
@@ -1882,7 +1888,7 @@ function App({
             historyEntries={queue.historyEntries}
             jumpTo={jumpToQueueEntry}
             replayHistory={replayQueueHistoryEntry}
-            reorderEntries={queue.reorderEntries}
+            reorderEntries={reorderQueueEntries}
             deleteEntries={deleteQueueEntries}
             deleteHistoryEntries={queue.removeHistoryEntries}
             playlistOptions={playlistOptions}
@@ -1911,7 +1917,7 @@ function App({
             onReplayHistory={replayQueueHistoryEntry}
             onRemove={deleteQueueEntries}
             onRemoveHistory={queue.removeHistoryEntries}
-            reorderEntries={queue.reorderEntries}
+            reorderEntries={reorderQueueEntries}
             onOpenEntity={openEntity}
             filter={queueFilter}
             lyrics={

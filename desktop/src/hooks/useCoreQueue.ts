@@ -144,7 +144,9 @@ export function useCoreQueue(availableTracks: Track[]): QueueController {
     return item;
   }, [change]);
   const reorderEntries = useCallback((history: QueueEntryRef[], upcoming: QueueEntryRef[]) => {
-    change(state => reorderQueue(state, history, upcoming, historyEntry));
+    const before = stateRef.current;
+    const after = change(state => reorderQueue(state, history, upcoming, historyEntry));
+    return after === before ? null : { before, after };
   }, [change]);
   const removeHistoryEntries = useCallback((historyIds: string[]) => {
     change(state => removeQueueHistory(state, new Set(historyIds)));

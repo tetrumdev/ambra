@@ -3,7 +3,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { QueueItem, Track } from "../src/types/music";
-import { advanceQueue, removeQueueEntries, restoreRemoved, withdrawQueued, type QueueState } from "../src/utils/queueNavigation";
+import { advanceQueue, removeQueueEntries, reorderQueue, restoreRemoved, undoReorder, withdrawQueued, type QueueState } from "../src/utils/queueNavigation";
 import { announceShortcut } from "../src/utils/shortcuts";
 
 const item = (name: string, entryId = 1): QueueItem => ({ track: { globalId: `tidal:${name}`, name } as Track, source: { kind: "library", id: "library", entryId }, shufflePackageId: null });
@@ -40,6 +40,33 @@ test("undoing the removal of the current song makes it current again", () => {
     const { state, undo } = remove(queue(..."abc"), ids);
     expect(names(undo(state))).toBe("abc");
   }
+});
+
+test("undoing a reorder puts songs back in order, also after the queue has moved on", () => {
+  const before = queue(..."abcd");
+  const after = reorderQueue(before, [], [4, 2, 3].map(queueId => ({ queueId })), archive);
+  const undo = (state: QueueState) => undoReorder(state, { before, after });
+  expect(names(after)).toBe("adbc");
+  expect(names(undo(after))).toBe("abcd");
+  // The moved song has started: it stays played, and the rest follows in the old order.
+  const playing = undo(advanceQueue(after, archive).state);
+  expect(names(playing)).toBe("dbc");
+  expect(playing.history.map(entry => entry.track.name)).toEqual(["a"]);
+  // Songs queued since stay, at the end; a different queue isn't touched.
+  expect(names(undo({ ...after, upcoming: [...after.upcoming, item("x")] }))).toBe("abcdx");
+  const other = queue("z", "d", "b", "c");
+  expect(undo(other)).toBe(other);
+  const changed = queue("a", "b", "c");
+  expect(undo(changed)).toBe(changed);
+});
+
+test("undoing a move across the current song returns it to the played ones", () => {
+  const before: QueueState = { ...queue(..."cde"), history: ["a", "b"].map(name => ({ ...archive(item(name)), historyId: name })) };
+  const after = reorderQueue(before, [{ historyId: "a" }], [{ historyId: "b" }, { queueId: 2 }, { queueId: 3 }], archive);
+  expect(names(after)).toBe("cbde");
+  const undone = undoReorder(after, { before, after });
+  expect(names(undone)).toBe("cde");
+  expect(undone.history.map(entry => entry.track.name)).toEqual(["a", "b"]);
 });
 
 const dom = new Window({ url: "http://localhost/" });

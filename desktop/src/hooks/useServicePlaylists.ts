@@ -435,6 +435,8 @@ export function useServicePlaylists(
       if (!result) throw new Error("Load the playlist before changing its songs.");
       const byId = new Map(result.tracks.map(track => [track.globalId, track]));
       const tracks = request.trackIds.flatMap(trackId => byId.get(trackId) ?? []);
+      // An order from before other songs were added (an undo) keeps those, at the end.
+      if (request.action === "reorder") tracks.push(...result.tracks.filter(track => !request.trackIds.includes(track.globalId)));
       if (request.action === "reorder") {
         // The new order shows at once; the reload after the change confirms it.
         currentContents.current = { ...currentContents.current, [id]: { ...result, tracks } };

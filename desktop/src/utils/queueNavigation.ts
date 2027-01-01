@@ -207,6 +207,32 @@ export function reorderQueue(
   return { ...state, history, upcoming };
 }
 
+/** The queue before and after a reorder, for taking it back. */
+export type QueueReorder = { before: QueueState; after: QueueState };
+
+/**
+ * Takes a reorder back, also once the queue has played on or gained songs at its end: songs played
+ * since stay played. After any other change the old order no longer fits, so the queue stays as it is.
+ */
+export function undoReorder(state: QueueState, { before, after }: QueueReorder): QueueState {
+  const idOf = (item: QueueItem | null) => item?.track.globalId;
+  const laidOut = after.upcoming.map(idOf);
+  let started = 0;
+  while (!laidOut.slice(started).every((id, index) => id === idOf(state.upcoming[index] ?? null))) started += 1;
+  if (idOf(state.current) !== (started ? laidOut[started - 1] : idOf(after.current))) return state;
+  const played = laidOut.slice(0, started);
+  const unplayed = (item: QueueItem) => {
+    const at = played.indexOf(idOf(item));
+    if (at >= 0) played.splice(at, 1);
+    return at < 0;
+  };
+  return {
+    ...state,
+    upcoming: [...before.upcoming.filter(unplayed), ...state.upcoming.slice(laidOut.length - started)],
+    history: [...before.history.filter(unplayed), ...state.history.slice(Math.max(0, state.history.length - started))],
+  };
+}
+
 export function removeQueueHistory(state: QueueState, historyIds: ReadonlySet<string>): QueueState {
   const history = state.history.filter(entry => !historyIds.has(entry.historyId));
   return history.length === state.history.length ? state : { ...state, history };

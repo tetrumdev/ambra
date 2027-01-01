@@ -56,7 +56,8 @@ type MusicLibrary = {
   refreshStreamingMusic: () => Promise<number>;
   /** Returns what puts them back. */
   removeTracks: (trackIds: GlobalTrackId[]) => () => Promise<void>;
-  reorderTracks: (orderedTrackIds: GlobalTrackId[]) => void;
+  /** Gives back what puts the earlier order back. */
+  reorderTracks: (orderedTrackIds: GlobalTrackId[]) => () => void;
 };
 
 const LOCAL_RESCAN_DELAY_MS = 1500;
@@ -528,6 +529,7 @@ export function useMusicLibrary(localOnly: boolean, sharedPlayback = false): Mus
       setLibraryOrder((current) =>
         reorderLibraryTracks(current, orderedTrackIds),
       );
+      return () => setLibraryOrder(libraryOrder);
     },
   };
 }

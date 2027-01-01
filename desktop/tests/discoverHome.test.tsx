@@ -24,7 +24,7 @@ const mixNamed = (title: string): AmbraMix => ({ id: "artist-1", title, detail: 
 let next: DiscoverResponse = { mixes: [mixNamed("Main Artist Mix")], status: "ready", refreshAfterMs: null };
 const played = [{ track, lastPlayedAt: Date.now() }] as ListeningEntry[];
 
-beforeAll(() => {
+beforeAll(async () => {
   Object.defineProperty(dom.document, "fonts", { value: { ready: Promise.resolve() } });
   Object.assign(globalThis, {
     window: dom, document: dom.document, navigator: dom.navigator, HTMLElement: dom.HTMLElement, Element: dom.Element,
@@ -39,6 +39,8 @@ beforeAll(() => {
     throw new Error(`Unexpected URL: ${String(url)}`);
   }) as typeof fetch;
   updateServiceAvailability({ tidal: false, qobuz: false, spotify: false });
+  // The app loads this page on demand, which a slow disk can stretch past the test's click.
+  await import("../src/components/PlaylistView");
 });
 afterEach(async () => {
   await act(async () => { root?.unmount(); });

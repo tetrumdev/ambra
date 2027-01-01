@@ -51,7 +51,9 @@
     scale: 1.1;
     opacity: 0.62;
 }
-:is(#trackCollectionMenu, .menuFlyout) .menuItem:is(:hover, :focus-visible) .menuIcon {
+/* As bright as the label whenever the highlight is on it, also while its submenu is open (controls.css). */
+:is(#trackCollectionMenu, .menuFlyout) .menuItem:is(:hover, :focus) .menuIcon,
+:is(#trackCollectionMenu, .menuFlyout):not(:has(.menuItem:focus)) .menuItem[aria-expanded="true"] .menuIcon {
     opacity: 1;
 }
 
@@ -167,7 +169,7 @@
 .playlistPickerTrigger .dropdownChevron {
     color: var(--ink-secondary);
 }
-.menuItem[data-group="remove"]:enabled:not(:hover, :focus-visible) {
+.menuItem[data-group="remove"]:enabled:not(:hover, :focus) {
     color: var(--ink-secondary);
 }
 :is(#trackCollectionMenu, .menuFlyout) > * {
