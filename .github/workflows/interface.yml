@@ -15,6 +15,7 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,10 +31,10 @@ jobs:
           git diff --stat --exit-code "$tag" HEAD -- desktop/src-tauri desktop/server-version crates ||
             { echo "::error::The files above changed since $tag, so this needs a release"; exit 1; }
       - run: ./scripts/check-sensitive-files.sh
+      # Set up as in test.yml: the desktop tests need the newest Bun and the phone app's packages.
       - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.2.9
-      - run: bun install --frozen-lockfile && bun run build && bun run test
+      - run: bun install --cwd desktop --frozen-lockfile && bun install --cwd mobile --frozen-lockfile
+      - run: bun run build && bun run test
         working-directory: desktop
       - name: Sign and publish
         env:
