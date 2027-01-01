@@ -387,6 +387,8 @@
     font-size: 0.65rem;
     font-variant-numeric: tabular-nums;
     line-height: 1;
+    /* A group's range ("4–15%") is wider than the icon it hangs under. */
+    white-space: nowrap;
     color: var(--ink);
 }
 

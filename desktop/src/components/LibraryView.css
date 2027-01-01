@@ -863,6 +863,8 @@
     /* Measured from the border's outside; the tile inside it gets an even 12px. */
     border-radius: 20px / 13px;
     background-clip: padding-box;
+    /* Lit and unlit at once: a fading selection under the instant hover and press tints flickers on a click. */
+    transition-property: opacity;
 }
 
 .libraryItem:hover,
@@ -872,7 +874,8 @@
 }
 
 .libraryItem:active:not(:has(:is(button, .entityLink):active)) {
-    background-image: linear-gradient(var(--row-pressed), var(--row-pressed));
+    /* The selected shade already, so letting go changes nothing. */
+    background-image: linear-gradient(var(--surface-selection), var(--surface-selection));
 }
 
 .libraryItem[data-reorderable="true"] {
@@ -902,6 +905,7 @@
 .libraryItem[data-selected="true"],
 .libraryItem[data-selected="true"]:hover {
     background-color: var(--surface-selection);
+    background-image: none;
     box-shadow: var(--row-edge);
 }
 
@@ -910,7 +914,6 @@
     transform-origin: 50% 0;
     /* Unfolding, it springs a touch past its size before settling. */
     transition:
-        background-color var(--motion-hover),
         height calc(var(--bind-speed, 200ms) * 0.65) cubic-bezier(0.2, 0.9, 0.3, 1),
         opacity calc(var(--bind-speed, 200ms) * 0.45) ease-out,
         transform calc(var(--bind-speed, 200ms) * 0.65) cubic-bezier(0.3, 1.45, 0.55, 1);
